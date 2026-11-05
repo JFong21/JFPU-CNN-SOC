@@ -10,11 +10,13 @@
 set part    xc7a100tcsg324-1
 set prog    infer
 set clk_mhz 100
+set synth_xdc 0
 for {set i 0} {$i < [llength $argv]} {incr i 2} {
     switch -- [lindex $argv $i] {
         -prog    { set prog    [lindex $argv [expr {$i + 1}]] }
         -clk_mhz { set clk_mhz [lindex $argv [expr {$i + 1}]] }
         -part    { set part    [lindex $argv [expr {$i + 1}]] }
+        -synth_xdc { set synth_xdc [lindex $argv [expr {$i + 1}]] }
         default  { puts "ignoring unknown option [lindex $argv $i]" }
     }
 }
@@ -35,7 +37,13 @@ foreach f [split [string trim [read $fh]] "\n"] {
 }
 close $fh
 read_verilog -sv $root/board/nexys_a7_top.sv
-read_xdc $root/constraints/nexys_a7.xdc
+
+# Vivado 2023.2 crashes (EXCEPTION_ACCESS_VIOLATION after "Finished RTL Optimization
+# Phase 1") when this design is synthesized with a clock constraint, even with only
+# the create_clock line. So by default synthesis runs unconstrained and the XDC is
+# applied before opt/place/route. Timing still closes at 100 MHz (WNS +0.214 ns on
+# 2026-11-05). -synth_xdc 1 brings back timing-driven synthesis, to retry the crash.
+if {$synth_xdc} { read_xdc $root/constraints/nexys_a7.xdc }
 
 synth_design -top nexys_a7_top -part $part \
     -generic "FW_HEX=\"$fw_hex\"" \
@@ -45,6 +53,7 @@ synth_design -top nexys_a7_top -part $part \
     -generic CLK_MHZ=$clk_mhz
 write_checkpoint -force $outdir/post_synth.dcp
 report_utilization -file $outdir/utilization_synth.rpt
+if {!$synth_xdc} { read_xdc $root/constraints/nexys_a7.xdc }
 
 opt_design
 place_design
