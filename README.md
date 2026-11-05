@@ -1,4 +1,4 @@
-# cnn_soc
+# JFPU-CNN-SOC
 
 A small CNN inference accelerator on the [`jfpu_riscv`](https://github.com/JFong21/jfpu_riscv)
 RV32I core, for the Nexys A7-100T. Iteration 1 classifies 100 MNIST test images
