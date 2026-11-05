@@ -62,6 +62,11 @@ vivado -mode batch -source scripts/program.tcl -tclargs build/infer/nexys_a7_inf
 
 `-clk_mhz 50` puts an MMCM in front if 100 MHz doesn't close.
 
+Vivado 2023.2 crashes inside timing-driven synthesis of this design, so `build.tcl`
+synthesizes without the XDC and applies it for place and route (see the comment
+there). At 100 MHz: WNS +0.214 ns, WHS +0.056 ns. 12,259 LUTs, 7,601 FFs, 48 BRAM
+tiles, 43 DSPs (the accelerator is 10,040 LUTs and all 43 DSPs).
+
 ## The network and the numbers
 
 conv 3x3x1x8 + ReLU, maxpool, conv 3x3x8x16 + ReLU, maxpool, FC 400 -> 10, no padding.
