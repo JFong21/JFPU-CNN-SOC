@@ -1,0 +1,81 @@
+// Nexys A7-100T top: clock, reset, pins around soc_top.
+//
+// CLK_MHZ = 100 runs the SoC straight off the 100 MHz oscillator. Any other value
+// (e.g. 50) puts an MMCM in between - the fallback while timing isn't closed.
+// Reset: CPU_RESETN (active low) or MMCM not locked, asserted asynchronously,
+// released synchronously after a few clocks, so the core never comes out of
+// reset before the clock is stable (integration.md section 8).
+module nexys_a7_top #(
+    parameter     FW_HEX      = "",
+    parameter     WEIGHT_INIT = "",
+    parameter     BIAS_INIT   = "",
+    parameter     IMAGE_INIT  = "",
+    parameter int CLK_MHZ     = 100
+)(
+    input  logic        CLK100MHZ,
+    input  logic        CPU_RESETN,
+    input  logic [15:0] SW,
+    input  logic        BTNC, BTNU, BTNL, BTNR, BTND,
+    output logic [15:0] LED,
+    output logic        CA, CB, CC, CD, CE, CF, CG, DP,
+    output logic [7:0]  AN
+);
+    logic clk, locked;
+
+    if (CLK_MHZ == 100) begin : g_direct
+        assign clk    = CLK100MHZ;
+        assign locked = 1'b1;
+    end else begin : g_mmcm
+        // VCO = 100 * 10 = 1000 MHz, out = 1000 / (1000 / CLK_MHZ)
+        logic clkfb, clk_mmcm;
+        MMCME2_BASE #(
+            .CLKIN1_PERIOD    (10.0),
+            .CLKFBOUT_MULT_F  (10.0),
+            .DIVCLK_DIVIDE    (1),
+            .CLKOUT0_DIVIDE_F (1000.0 / CLK_MHZ)
+        ) u_mmcm (
+            .CLKIN1   (CLK100MHZ),
+            .CLKFBIN  (clkfb),
+            .CLKFBOUT (clkfb),
+            .CLKOUT0  (clk_mmcm),
+            .LOCKED   (locked),
+            .RST      (1'b0),
+            .PWRDWN   (1'b0),
+            .CLKFBOUTB(), .CLKOUT0B(), .CLKOUT1(), .CLKOUT1B(), .CLKOUT2(), .CLKOUT2B(),
+            .CLKOUT3(), .CLKOUT3B(), .CLKOUT4(), .CLKOUT5(), .CLKOUT6()
+        );
+        BUFG u_bufg (.I(clk_mmcm), .O(clk));
+    end
+
+    // reset synchronizer: async assert, sync release
+    logic [3:0] rst_sr;
+    logic       rst_n;
+    always_ff @(posedge clk or negedge CPU_RESETN or negedge locked) begin
+        if (!CPU_RESETN || !locked) rst_sr <= '0;
+        else                        rst_sr <= {rst_sr[2:0], 1'b1};
+    end
+    assign rst_n = rst_sr[3];
+
+    logic [7:0] seg_n;
+    soc_top #(
+        .FW_HEX      (FW_HEX),
+        .WEIGHT_INIT (WEIGHT_INIT),
+        .BIAS_INIT   (BIAS_INIT),
+        .IMAGE_INIT  (IMAGE_INIT),
+        .CLK_HZ      (CLK_MHZ * 1_000_000)
+    ) u_soc (
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .leds         (LED),
+        .sw           (SW),
+        .btn          ({BTND, BTNR, BTNL, BTNU, BTNC}),
+        .seg_n        (seg_n),
+        .an_n         (AN),
+        .scratch_we   (),
+        .console_we   (),
+        .scratch      (),
+        .console_data (),
+        .accel_busy   ()
+    );
+    assign {DP, CG, CF, CE, CD, CC, CB, CA} = seg_n;
+endmodule

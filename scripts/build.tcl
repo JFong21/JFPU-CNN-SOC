@@ -1,0 +1,67 @@
+# Non-project Vivado build of the Nexys A7 bitstream.
+#
+#   vivado -mode batch -source scripts/build.tcl -tclargs [-prog infer] [-clk_mhz 100]
+#
+# Firmware and memory images must exist first (make fw; mem/ is committed).
+# $readmemh paths are passed as absolute paths, so the memories can't come up
+# empty because synthesis ran in another directory. Outputs land in build/<prog>/.
+
+set part    xc7a100tcsg324-1
+set prog    infer
+set clk_mhz 100
+for {set i 0} {$i < [llength $argv]} {incr i 2} {
+    switch -- [lindex $argv $i] {
+        -prog    { set prog    [lindex $argv [expr {$i + 1}]] }
+        -clk_mhz { set clk_mhz [lindex $argv [expr {$i + 1}]] }
+        -part    { set part    [lindex $argv [expr {$i + 1}]] }
+        default  { puts "ignoring unknown option [lindex $argv $i]" }
+    }
+}
+
+set root   [file normalize [file dirname [info script]]/..]
+set outdir $root/build/$prog
+file mkdir $outdir
+
+set fw_hex $root/fw/build/$prog.hex
+foreach f [list $fw_hex $root/mem/weights.hex $root/mem/bias.hex $root/mem/images.hex] {
+    if {![file exists $f]} { error "missing $f - run make fw / make export first" }
+}
+
+source $root/ip/riscv-core/rv32i_core.tcl
+set fh [open $root/rtl/soc.f r]
+foreach f [split [string trim [read $fh]] "\n"] {
+    if {[string trim $f] ne ""} { read_verilog -sv $root/$f }
+}
+close $fh
+read_verilog -sv $root/board/nexys_a7_top.sv
+read_xdc $root/constraints/nexys_a7.xdc
+
+synth_design -top nexys_a7_top -part $part \
+    -generic "FW_HEX=\"$fw_hex\"" \
+    -generic "WEIGHT_INIT=\"$root/mem/weights.hex\"" \
+    -generic "BIAS_INIT=\"$root/mem/bias.hex\"" \
+    -generic "IMAGE_INIT=\"$root/mem/images.hex\"" \
+    -generic CLK_MHZ=$clk_mhz
+write_checkpoint -force $outdir/post_synth.dcp
+report_utilization -file $outdir/utilization_synth.rpt
+
+opt_design
+place_design
+phys_opt_design
+route_design
+write_checkpoint -force $outdir/post_route.dcp
+
+report_utilization -file $outdir/utilization.rpt
+report_utilization -hierarchical -hierarchical_depth 3 -file $outdir/utilization_hier.rpt
+report_timing_summary -max_paths 20 -file $outdir/timing.rpt
+report_drc -file $outdir/drc.rpt
+
+set wns [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]]
+set whs [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -hold]]
+puts "TIMING: WNS $wns ns, WHS $whs ns at $clk_mhz MHz"
+set fh [open $outdir/timing_summary.txt w]
+puts $fh "prog $prog clk_mhz $clk_mhz WNS $wns WHS $whs"
+close $fh
+
+write_bitstream -force $outdir/nexys_a7_$prog.bit
+puts "BITSTREAM: $outdir/nexys_a7_$prog.bit"

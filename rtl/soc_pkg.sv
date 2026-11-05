@@ -1,0 +1,16 @@
+// SoC-wide constants: the second-level address map inside the core's IO window
+// (spec 5.2). adr[31:28] is already 0x1 when a request reaches the bus.
+package soc_pkg;
+    localparam int N_SLAVES = 7;
+    // slave index = adr[27:24]
+    localparam int S_GPIO  = 0;
+    localparam int S_CSR   = 1;
+    localparam int S_ACT0  = 2;
+    localparam int S_ACT1  = 3;
+    localparam int S_WBUF  = 4;
+    localparam int S_ROM   = 5;
+    localparam int S_BIAS  = 6;
+    // log2 of each slave's window; anything above it inside the 16 MB slot is unmapped
+    localparam int WIN_BITS [N_SLAVES] = '{12, 12, 13, 13, 13, 17, 8};
+    localparam logic [31:0] DEFAULT_RDATA = 32'hDEAD_BEEF;
+endpackage

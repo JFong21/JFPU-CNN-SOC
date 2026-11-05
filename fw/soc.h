@@ -1,0 +1,73 @@
+// MMIO map of the CNN SoC (spec 5.2, 6.2, 7). Every access goes through a
+// volatile pointer, so polling loops are never hoisted.
+#pragma once
+#include <stdint.h>
+
+#define REG(a) (*(volatile uint32_t *)(a))
+
+// ---- GPIO ----------------------------------------------------------------
+#define GPIO_BASE   0x10000000u
+#define LEDS        REG(GPIO_BASE + 0x00)
+#define CYCLES      REG(GPIO_BASE + 0x04)
+#define SEG7        REG(GPIO_BASE + 0x08)
+#define SEG7_BLANK  REG(GPIO_BASE + 0x0C)
+#define SWITCHES    REG(GPIO_BASE + 0x10)
+#define BUTTONS     REG(GPIO_BASE + 0x14)
+#define SCRATCH     REG(GPIO_BASE + 0x18)   // simulation: writing it ends the run
+#define CONSOLE     REG(GPIO_BASE + 0x1C)   // simulation: prints a byte
+
+#define BTN_C 0x01u
+#define BTN_U 0x02u
+#define BTN_L 0x04u
+#define BTN_R 0x08u
+#define BTN_D 0x10u
+#define BTN_PRESSED(b) ((b) << 8)            // sticky bits in BUTTONS, write 1 to clear
+
+#define SIM_PASS 0x1u
+#define SIM_FAIL 0xBADu
+
+// ---- accelerator -----------------------------------------------------------
+#define ACC_BASE    0x11000000u
+#define ACC_CTRL    REG(ACC_BASE + 0x00)
+#define ACC_STATUS  REG(ACC_BASE + 0x04)
+#define ACC_CYCLES  REG(ACC_BASE + 0x08)
+#define ACC_SHAPE_IN REG(ACC_BASE + 0x10)
+#define ACC_SHAPE_K REG(ACC_BASE + 0x14)
+#define ACC_MODE    REG(ACC_BASE + 0x18)
+#define ACC_W_BASE  REG(ACC_BASE + 0x1C)
+#define ACC_B_BASE  REG(ACC_BASE + 0x20)
+#define ACC_REQ_M   REG(ACC_BASE + 0x24)
+#define ACC_REQ_CFG REG(ACC_BASE + 0x28)
+#define ACC_SCORE(i) REG(ACC_BASE + 0x40 + 4 * (i))
+
+#define CTRL_START    0x1u
+#define CTRL_SOFT_RST 0x2u
+#define STATUS_BUSY   0x1u
+#define STATUS_DONE   0x2u
+#define STATUS_ERR    0x4u
+
+#define ACT_BUF0    0x12000000u
+#define ACT_BUF1    0x13000000u
+#define ACT_BYTES   8192u
+#define WBUF        0x14000000u
+#define WBUF_BYTES  8192u
+#define IMG_ROM     0x15000000u
+#define BIAS_RAM    0x16000000u
+#define BIAS_BYTES  256u
+
+// ---- simulation console -------------------------------------------------------
+static inline void putc_(char c) { CONSOLE = (uint8_t)c; }
+static inline void puts_(const char *s) { while (*s) putc_(*s++); }
+static inline void puthex(uint32_t v) {
+    for (int i = 28; i >= 0; i -= 4) putc_("0123456789abcdef"[(v >> i) & 0xF]);
+}
+static inline void putdec(uint32_t v) {      // no M extension: subtract powers of ten
+    static const uint32_t p10[] = {1000000000u, 100000000u, 10000000u, 1000000u,
+                                   100000u, 10000u, 1000u, 100u, 10u, 1u};
+    int started = 0;
+    for (int i = 0; i < 10; i++) {
+        int d = 0;
+        while (v >= p10[i]) { v -= p10[i]; d++; }
+        if (d || started || i == 9) { putc_('0' + d); started = 1; }
+    }
+}
