@@ -3,7 +3,8 @@
 #   make fw                     build firmware (fw/build/*.hex)
 #   make sim                    build the Verilator SoC model
 #   make run PROG=infer         run one firmware program in the SoC model
-#   make test                   count + memtest + infer in the SoC model, then the cocotb unit tests
+#   make test                   count + memtest + infer in the SoC model, UART path, then the cocotb unit tests
+#   make uart-sim UART_N=20     host/cnn_host.py sends MNIST test images to the SoC model over a pty
 #   make dv                     cocotb unit tests only (dv/)
 #   make ml                     retrain, quantize and export (needs torch, torchvision)
 #   make export                 just re-export mem/, fw/model_params.h, golden/ from ml/build
@@ -19,7 +20,7 @@ VFLAGS  += --trace
 endif
 SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/mem/weights.hex"' -GBIAS_INIT='"$(ROOT)/mem/bias.hex"' \
              -GIMAGE_INIT='"$(ROOT)/mem/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
-             -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4
+             -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=16
 
 RTL := $(shell cat rtl/soc.f)
 
@@ -43,7 +44,14 @@ test: fw
 	$(MAKE) run PROG=count
 	$(MAKE) run PROG=memtest
 	$(MAKE) run PROG=infer
+	$(MAKE) uart-sim
 	$(MAKE) dv
+
+# the real host script against the Verilator model over a pseudo-terminal
+UART_N ?= 20
+uart-sim:
+	$(MAKE) sim PROG=infer
+	python3 scripts/uart_sim.py $(SIM_DIR)/infer/Vsoc_top $(UART_N)
 
 dv:
 	$(MAKE) -C dv
@@ -58,4 +66,4 @@ clean:
 	rm -rf sim/obj sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test dv ml export clean
+.PHONY: fw sim run test uart-sim dv ml export clean

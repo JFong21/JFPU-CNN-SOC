@@ -11,6 +11,9 @@
 //   BTNC   next image      BTNU  run all 100, show correct count and mismatches
 //   BTND   diagnostics: per-layer checksums of image 0 against the golden dump
 //
+//   UART   a PC can send images at any time (host/cnn_host.py); the display then shows
+//          "C" + images received + prediction, and LED12 lights. Any button returns
+//
 // Simulation (SW15 up): diagnostics, then all 100 images, scores compared with
 // the integer model's, results printed, then the run ends pass/fail.
 #include "soc.h"
@@ -82,9 +85,8 @@ static void zero_tail(uint32_t base, uint32_t bytes) {
 
 static int err;
 
-static int infer(uint32_t idx, uint32_t *cycles) {
-    uint32_t t0 = CYCLES;
-    copy_image(idx);
+// the network on whatever image is in act buf 0, from whatever source
+static int infer_loaded(void) {
     if (run_layer(&L_CONV1)) err++;
     layer_cycles[0] = ACC_CYCLES;
     maxpool_2x2(ACT_BUF1, ACT_BUF0, 26, 26, 8);
@@ -94,9 +96,79 @@ static int infer(uint32_t idx, uint32_t *cycles) {
     if (run_layer(&L_FC)) err++;
     layer_cycles[2] = ACC_CYCLES;
     for (int i = 0; i < N_CLASSES; i++) scores[i] = (int32_t)ACC_SCORE(i);
-    int pred = argmax(scores, N_CLASSES);
+    return argmax(scores, N_CLASSES);
+}
+
+static int infer(uint32_t idx, uint32_t *cycles) {
+    uint32_t t0 = CYCLES;
+    copy_image(idx);
+    int pred = infer_loaded();
     *cycles = CYCLES - t0;
     return pred;
+}
+
+// ---- UART image protocol (iteration 2) -----------------------------------------
+//   PC -> board                         board -> PC
+//   'P'                                 'p' "CNN1"
+//   'I' + 784 pixels (uint8) + sum8     'R' pred, 10 x int32 scores, cycles, 3 x layer cycles
+//                                       (all little-endian, 58 bytes) or 'E' code
+//   'Z'                                 'z', and ends a simulation run (no effect on hardware)
+// Pixels are raw MNIST 0..255; the board quantizes them (>> 1) as it stores them,
+// exactly like the ROM images, so every image source fills act buf 0 the same way.
+// sum8 is the sum of the 784 pixel bytes mod 256. Error codes: 1 bad checksum,
+// 2 timeout (no byte for 100 ms mid-image), 3 receive overrun, 4 unknown command.
+#define UART_TIMEOUT 10000000u          // 100 ms at 100 MHz
+
+static int uart_getc_timeout(uint32_t *c) {
+    uint32_t t0 = CYCLES;
+    while (!(UART_STATUS & UART_RX_VALID))
+        if (CYCLES - t0 > UART_TIMEOUT) return -1;
+    *c = UART_DATA & 0xFF;
+    return 0;
+}
+
+static void uart_error(uint8_t code) {
+    uart_putc('E');
+    uart_putc(code);
+}
+
+static uint32_t uart_images, uart_pred = 0xF;
+
+// returns 1 if a command was handled
+static int uart_poll(void) {
+    if (!(UART_STATUS & UART_RX_VALID)) return 0;
+    uint32_t cmd = UART_DATA & 0xFF;
+    if (cmd == 'P') {
+        uart_putc('p'); uart_putc('C'); uart_putc('N'); uart_putc('N'); uart_putc('1');
+    } else if (cmd == 'Z') {
+        uart_putc('z');
+        while (!(UART_STATUS & UART_TX_IDLE)) ;
+        SCRATCH = SIM_PASS;
+    } else if (cmd == 'I') {
+        volatile uint8_t *d = (volatile uint8_t *)ACT_BUF0;
+        uint32_t sum = 0, c;
+        for (int i = 0; i < IMG_BYTES; i++) {
+            if (uart_getc_timeout(&c)) { uart_error(2); return 1; }
+            sum += c;
+            d[i] = (uint8_t)(c >> 1);
+        }
+        if (uart_getc_timeout(&c)) { uart_error(2); return 1; }
+        if (UART_STATUS & UART_RX_OVERRUN) { UART_STATUS = UART_RX_OVERRUN; uart_error(3); return 1; }
+        if ((sum & 0xFF) != c) { uart_error(1); return 1; }
+        uint32_t t0 = CYCLES;
+        int pred = infer_loaded();
+        uint32_t cyc = CYCLES - t0;
+        uart_putc('R');
+        uart_putc((uint8_t)pred);
+        for (int i = 0; i < N_CLASSES; i++) uart_put32((uint32_t)scores[i]);
+        uart_put32(cyc);
+        for (int i = 0; i < 3; i++) uart_put32(layer_cycles[i]);
+        uart_images++;
+        uart_pred = (uint32_t)pred;
+    } else {
+        uart_error(4);
+    }
+    return 1;
 }
 
 static int scores_match(uint32_t idx) {
@@ -175,8 +247,14 @@ void main(void) {
     uint32_t all_correct = 0, all_mismatch = 0;
     int show_all = 0, run = 1;
     BUTTONS = BTN_PRESSED(0x1F);
+    int uart_mode = 0;
     for (;;) {
+        if (uart_poll()) {
+            uart_mode = 1;
+            LEDS = (uart_pred < 10 ? (1u << uart_pred) : 0) | 0x1000u;   // LED12: UART mode
+        }
         uint32_t b = BUTTONS;
+        if (b & BTN_PRESSED(0x1F)) uart_mode = 0;
         if (b & BTN_PRESSED(BTN_C)) {
             BUTTONS = BTN_PRESSED(BTN_C);
             idx = (idx == N_IMAGES - 1) ? 0 : idx + 1;
@@ -214,6 +292,10 @@ void main(void) {
         if (SWITCHES & 1) {
             SEG7_BLANK = 0;
             SEG7 = to_bcd(cyc);
+        } else if (uart_mode) {
+            // digit 7 "C", 5-2 images received over the UART, 0 the last prediction
+            SEG7_BLANK = 0x42;
+            SEG7 = (0xCu << 28) | (to_bcd(uart_images) & 0xFFFF) << 8 | uart_pred;
         } else if (show_all) {
             // "A" (all), correct count in digits 6-4, mismatches vs intmodel in 2-0
             SEG7_BLANK = 0x08;

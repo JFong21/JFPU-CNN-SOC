@@ -10,7 +10,9 @@ module soc_top
     parameter int    MEM_WORDS   = 4096,       // IMEM and DMEM each; fw/link.ld must match
     parameter int    CLK_HZ      = 100_000_000,
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
-    parameter int    REFRESH_CYCLES  = CLK_HZ / 8000
+    parameter int    REFRESH_CYCLES  = CLK_HZ / 8000,
+    parameter int    UART_BAUD       = 1_000_000,
+    parameter int    UART_DIV        = CLK_HZ / UART_BAUD
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -19,6 +21,8 @@ module soc_top
     input  logic [4:0]  btn,
     output logic [7:0]  seg_n,
     output logic [7:0]  an_n,
+    input  logic        uart_rxd,
+    output logic        uart_txd,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -93,6 +97,20 @@ module soc_top
         .console_we (console_we),
         .scratch    (scratch),
         .console_data (console_data)
+    );
+
+    uart #(.DIV(UART_DIV)) u_uart (
+        .clk   (clk),
+        .rst_n (rst_n),
+        .stb   (s_stb[S_UART]),
+        .we    (we),
+        .adr   (adr),
+        .dat_w (dat_w),
+        .sel   (sel),
+        .ack   (s_ack[S_UART]),
+        .dat_r (s_dat[S_UART]),
+        .rxd   (uart_rxd),
+        .txd   (uart_txd)
     );
 
     image_rom #(.INIT(IMAGE_INIT)) u_rom (
