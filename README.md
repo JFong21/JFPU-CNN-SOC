@@ -31,7 +31,7 @@ for bit, image by image.
 | `rtl/` | `soc_top`, the bus, GPIO, image ROM, `tdp_ram`, bus SVAs (`wb_checker`) |
 | `rtl/accel/` | `accel_top` (CSRs + memories), `accel_engine` (sequencer/AGU, drain, writeback), `pe_array`, `pe`, `requant`, `act_buf` |
 | `board/`, `constraints/` | Nexys A7 top (clock, reset sync, pins) and XDC |
-| `fw/` | `count` (M0), `memtest` (M2), `infer` (iteration 1), `link.ld` for 16 KiB |
+| `fw/` | `count` (M0), `memtest` (M2), `infer` (iteration 1), `swbase` (software baseline), `link.ld` for 16 KiB |
 | `ml/` | `train.py`, `quantize.py`, `intmodel.py` (the spec of truth), `export.py`, `netdef.py` |
 | `mem/` | generated: `weights.hex`, `bias.hex`, `images.hex`, `labels.hex` |
 | `golden/` | generated: per-image scores and predictions, per-layer dumps for the first 10 images |
@@ -77,9 +77,25 @@ so the AGU has no FC mode.
 The input is `pixel >> 1` (0..127), and the float model is trained on exactly that
 divided by 128, so input quantization loses nothing.
 
-Accelerator cycles per image (`RUN_CYCLES`): conv1 3659, conv2 4340, fc 880 = 8879.
-A whole image including the firmware's copy and pooling is about 74k cycles; pooling
-over the bus dominates.
+### Cycles (SoC simulation, same at any clock)
+
+| | accelerated (`fw/infer.c`) | software only (`fw/swbase.c`) | speedup |
+|---|---|---|---|
+| conv1 | 3,659 | 6,718,781 | 1836x |
+| conv2 | 4,340 | 13,047,645 | 3006x |
+| fc | 880 | 300,910 | 342x |
+| conv + fc layers | 8,879 | 20,067,336 | 2260x |
+| whole image (copy, layers, both pools, argmax) | ~74,000 | ~20,134,000 | ~272x |
+
+At 100 MHz that's about 0.74 ms per image against 201 ms. The accelerated numbers
+are `RUN_CYCLES` per layer, constant for every image. The software baseline computes
+the same integer network on the core (and matches the integer model exactly), with
+strength-reduced address math and an 8-bit shift-add multiply, since there's no M
+extension. With libgcc's `__mulsi3` instead (`-DLIBGCC_MUL`) it's 38.8M cycles.
+
+On the accelerated path, the firmware's max-pooling over the bus is now about 64k of
+the 74k cycles, so pooling (word-wide reads, or hardware pooling) is the next thing
+to speed up.
 
 ## Board UI (`fw/infer.c`)
 
