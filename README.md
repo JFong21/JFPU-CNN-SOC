@@ -56,7 +56,7 @@ Board (Vivado 2023.2, non-project):
 
 ```sh
 make fw
-vivado -mode batch -source scripts/build.tcl -tclargs -prog infer -clk_mhz 100
+vivado -mode batch -source scripts/build.tcl -tclargs -prog infer -clk_mhz 100   # uses fw/hex/infer.hex
 vivado -mode batch -source scripts/program.tcl -tclargs build/infer/nexys_a7_infer.bit
 ```
 
