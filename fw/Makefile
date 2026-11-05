@@ -1,0 +1,27 @@
+# Firmware for the CNN SoC. Builds against the core's crt0.S and a local link.ld
+# whose LENGTH matches the SoC's MEM_WORDS (4096 words = 16 KiB).
+#   make -C fw            all programs -> build/<prog>.hex
+RISCV   ?= riscv64-unknown-elf-
+CORE    := ../ip/riscv-core
+BUILD   := build
+PROGS   := count memtest infer
+CFLAGS  := -march=rv32i -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
+           -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I.
+LDFLAGS := -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
+
+all: $(PROGS:%=$(BUILD)/%.hex)
+
+$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h link.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+
+$(BUILD)/%.hex: $(BUILD)/%.elf
+	$(RISCV)objcopy -O binary $< $(BUILD)/$*.bin
+	python3 $(CORE)/tools/bin2hex.py $(BUILD)/$*.bin $@
+
+clean:
+	rm -rf $(BUILD)
+
+.PHONY: all clean
+.SECONDARY:

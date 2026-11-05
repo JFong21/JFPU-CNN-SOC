@@ -1,0 +1,3 @@
+[submodule "ip/riscv-core"]
+	path = ip/riscv-core
+	url = https://github.com/JFong21/jfpu_riscv.git
