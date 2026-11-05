@@ -66,9 +66,14 @@ set_property -dict { PACKAGE_PIN T14 IOSTANDARD LVCMOS33 } [get_ports {AN[5]}]
 set_property -dict { PACKAGE_PIN K2  IOSTANDARD LVCMOS33 } [get_ports {AN[6]}]
 set_property -dict { PACKAGE_PIN U13 IOSTANDARD LVCMOS33 } [get_ports {AN[7]}]
 
+## USB-UART bridge (names from the FPGA's point of view in Digilent's XDC are swapped:
+## UART_TXD_IN is the PC's transmit, into the FPGA)
+set_property -dict { PACKAGE_PIN C4  IOSTANDARD LVCMOS33 } [get_ports UART_TXD_IN]
+set_property -dict { PACKAGE_PIN D4  IOSTANDARD LVCMOS33 } [get_ports UART_RXD_OUT]
+
 ## everything off-chip here is slow human I/O, synchronized in RTL
-set_false_path -from [get_ports {CPU_RESETN SW[*] BTNC BTNU BTNL BTNR BTND}]
-set_false_path -to   [get_ports {LED[*] CA CB CC CD CE CF CG DP AN[*]}]
+set_false_path -from [get_ports {CPU_RESETN SW[*] BTNC BTNU BTNL BTNR BTND UART_TXD_IN}]
+set_false_path -to   [get_ports {LED[*] CA CB CC CD CE CF CG DP AN[*] UART_RXD_OUT}]
 
 set_property CFGBVS VCCO [current_design]
 set_property CONFIG_VOLTAGE 3.3 [current_design]

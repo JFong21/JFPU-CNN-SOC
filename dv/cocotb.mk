@@ -5,7 +5,7 @@ VERILOG_SOURCES := $(addprefix $(ROOT)/,$(SRCS))
 SIM_BUILD       := sim_build/$(TOPLEVEL)
 COCOTB_RESULTS_FILE := results/$(TOPLEVEL).xml
 $(shell mkdir -p results)
-EXTRA_ARGS      += --assert -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN
+EXTRA_ARGS      += --assert -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN $(PARAMS)
 ifeq ($(WAVES),1)
 EXTRA_ARGS      += --trace-fst --trace-structs
 endif

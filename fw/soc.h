@@ -55,6 +55,23 @@
 #define BIAS_RAM    0x16000000u
 #define BIAS_BYTES  256u
 
+// ---- UART (1 Mbaud 8N1 over the board's USB port) ------------------------------
+#define UART_BASE    0x17000000u
+#define UART_DATA    REG(UART_BASE + 0x00)
+#define UART_STATUS  REG(UART_BASE + 0x04)
+#define UART_RX_VALID   0x1u
+#define UART_TX_FULL    0x2u
+#define UART_RX_OVERRUN 0x4u
+#define UART_TX_IDLE    0x8u
+
+static inline void uart_putc(uint8_t c) {
+    while (UART_STATUS & UART_TX_FULL) ;
+    UART_DATA = c;
+}
+static inline void uart_put32(uint32_t v) {
+    for (int i = 0; i < 4; i++) { uart_putc((uint8_t)v); v >>= 8; }
+}
+
 // ---- simulation console -------------------------------------------------------
 static inline void putc_(char c) { CONSOLE = (uint8_t)c; }
 static inline void puts_(const char *s) { while (*s) putc_(*s++); }

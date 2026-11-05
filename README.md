@@ -19,6 +19,7 @@ for bit, image by image.
                         ├── weight buf (1024 x 64)           0x1400_0000
                         ├── image ROM (100 x 784 B)          0x1500_0000
                         ├── bias RAM (64 x int32)            0x1600_0000
+                        ├── UART, 1 Mbaud 8N1 (USB port)     0x1700_0000
                         └── default slave: 0xDEAD_BEEF       anything else
           engine: act(64b) + weight(64b) ─► 8x8 PEs ─► 8x requant+ReLU ─► other act buf / SCORE
 ```
@@ -37,7 +38,8 @@ for bit, image by image.
 | `golden/` | generated: per-image scores and predictions, per-layer dumps for the first 10 images |
 | `sim/` | Verilator testbench for the whole SoC running real firmware |
 | `dv/` | cocotb unit tests: PE, array, act buf, requant, accel top |
-| `scripts/` | Vivado `build.tcl` and `program.tcl` |
+| `host/` | `cnn_host.py`: send images from a PC over the UART and check the scores |
+| `scripts/` | Vivado `build.tcl` and `program.tcl`, `uart_sim.py` |
 
 ## Running it
 
@@ -102,6 +104,36 @@ On the accelerated path, the firmware's max-pooling over the bus is now about 64
 the 74k cycles, so pooling (word-wide reads, or hardware pooling) is the next thing
 to speed up.
 
+## Sending images from a PC (iteration 2)
+
+The board's USB port is also a serial port. `fw/infer.c` accepts images on it at
+any time, at 1 Mbaud 8N1, alongside the button UI:
+
+```sh
+pip install -r host/requirements.txt
+python host/cnn_host.py --port COM5 ping                 # the higher of the board's two COM ports
+python host/cnn_host.py --port COM5 mnist -n 10000       # all 10k test images, each checked
+                                                         # bit-exact against ml/intmodel.py
+python host/cnn_host.py --port COM5 image digit.png      # your own image: grayscale, inverted if
+                                                         # it's dark-on-light, resized to 28x28
+```
+
+Protocol (all little-endian), defined in `fw/infer.c`:
+
+| PC sends | board replies |
+|---|---|
+| `P` | `p` `CNN1` |
+| `I` + 784 raw pixels (uint8) + sum of the pixels mod 256 | `R` + prediction (1 B) + 10 int32 scores + total cycles + 3 layer cycles (58 B), or `E` + code (1 bad checksum, 2 timeout, 3 overrun, 4 unknown command) |
+
+The board quantizes pixels (`>> 1`) as it stores them, the same way the ROM images
+were made, so a PC image and a ROM image go through identical hardware.
+
+`make uart-sim` runs the same script against the Verilator model: the testbench puts
+the SoC's UART on a pseudo-terminal (`+pty`), and the script sends the last 100 test
+images (ones that aren't in the ROM) plus some deliberately bad frames. All 100
+match the integer model exactly. A frame is about 7.9 ms on the wire at 1 Mbaud,
+so expect around 110 images/s on the board, about 90 s for all 10k.
+
 ## Board UI (`fw/infer.c`)
 
 - 7-seg: digits 7-6 image index, 5 prediction, 4 true label, 2-0 running correct count
@@ -110,6 +142,8 @@ to speed up.
 - BTNC next image. BTNU runs all 100 and shows `A`, correct count, mismatch count
 - BTND diagnostics: per-layer checksums of image 0 vs the golden dump (`d1A9 600d`)
 - SW0 shows the last inference's cycle count. SW15 is the simulation batch mode
+- after an image arrives over the UART: digit 7 `C`, digits 5-2 images received,
+  digit 0 the prediction, LED12 on, LEDs 9-0 one-hot prediction. Any button goes back
 
 ## Differences from the spec
 

@@ -18,7 +18,9 @@ module nexys_a7_top #(
     input  logic        BTNC, BTNU, BTNL, BTNR, BTND,
     output logic [15:0] LED,
     output logic        CA, CB, CC, CD, CE, CF, CG, DP,
-    output logic [7:0]  AN
+    output logic [7:0]  AN,
+    input  logic        UART_TXD_IN,     // PC -> FPGA
+    output logic        UART_RXD_OUT     // FPGA -> PC
 );
     logic clk, locked;
 
@@ -57,6 +59,8 @@ module nexys_a7_top #(
     assign rst_n = rst_sr[3];
 
     logic [7:0] seg_n;
+    logic       uart_rx_s;
+    assign uart_rx_s = UART_TXD_IN;      // synchronized inside the UART
     soc_top #(
         .FW_HEX      (FW_HEX),
         .WEIGHT_INIT (WEIGHT_INIT),
@@ -71,6 +75,8 @@ module nexys_a7_top #(
         .btn          ({BTND, BTNR, BTNL, BTNU, BTNC}),
         .seg_n        (seg_n),
         .an_n         (AN),
+        .uart_rxd     (uart_rx_s),
+        .uart_txd     (UART_RXD_OUT),
         .scratch_we   (),
         .console_we   (),
         .scratch      (),
