@@ -18,7 +18,7 @@ ifeq ($(TRACE),1)
 VFLAGS  += --trace
 endif
 SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/mem/weights.hex"' -GBIAS_INIT='"$(ROOT)/mem/bias.hex"' \
-             -GIMAGE_INIT='"$(ROOT)/mem/images.hex"' -GFW_HEX='"$(ROOT)/fw/build/$(PROG).hex"' \
+             -GIMAGE_INIT='"$(ROOT)/mem/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4
 
 RTL := $(shell cat rtl/soc.f)
@@ -27,11 +27,11 @@ fw:
 	$(MAKE) -C fw
 
 # one model per program, since the firmware is baked in through a parameter
-$(SIM_DIR)/$(PROG)/Vsoc_top: $(RTL) sim/tb_soc.cpp fw/build/$(PROG).hex mem/weights.hex
+$(SIM_DIR)/$(PROG)/Vsoc_top: $(RTL) sim/tb_soc.cpp fw/hex/$(PROG).hex mem/weights.hex
 	@mkdir -p $(SIM_DIR)/$(PROG)
 	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(SIM_DIR)/$(PROG) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(SIM_DIR).$(PROG).log 2>&1 || (tail -40 $(SIM_DIR).$(PROG).log; false)
 
-fw/build/%.hex: fw
+fw/hex/%.hex: fw
 	@true
 
 sim: fw $(SIM_DIR)/$(PROG)/Vsoc_top

@@ -9,7 +9,13 @@ CFLAGS  := -march=rv32i -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
            -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I.
 LDFLAGS := -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 
-all: $(PROGS:%=$(BUILD)/%.hex)
+# hex/ is committed, so the Vivado build works on a machine without the RISC-V
+# toolchain. make keeps it in step with the sources.
+all: $(PROGS:%=hex/%.hex)
+
+hex/%.hex: $(BUILD)/%.hex
+	@mkdir -p hex
+	cp $< $@
 
 $(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h link.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)

@@ -2,7 +2,8 @@
 #
 #   vivado -mode batch -source scripts/build.tcl -tclargs [-prog infer] [-clk_mhz 100]
 #
-# Firmware and memory images must exist first (make fw; mem/ is committed).
+# Firmware and memory images are committed (fw/hex/, mem/), so no RISC-V toolchain
+# is needed here. After changing firmware, run make fw first.
 # $readmemh paths are passed as absolute paths, so the memories can't come up
 # empty because synthesis ran in another directory. Outputs land in build/<prog>/.
 
@@ -22,7 +23,7 @@ set root   [file normalize [file dirname [info script]]/..]
 set outdir $root/build/$prog
 file mkdir $outdir
 
-set fw_hex $root/fw/build/$prog.hex
+set fw_hex $root/fw/hex/$prog.hex
 foreach f [list $fw_hex $root/mem/weights.hex $root/mem/bias.hex $root/mem/images.hex] {
     if {![file exists $f]} { error "missing $f - run make fw / make export first" }
 }
