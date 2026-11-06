@@ -3,7 +3,9 @@
 // Port A of every memory belongs to the bus outright; port B to the engine.
 //
 // CSRs (word access only):
-//   0x00 CTRL       W   [0] START, [1] SOFT_RST (write 1 to pulse)
+//   0x00 CTRL       W   [0] START, [1] SOFT_RST (write 1 to pulse). START is ignored
+//                       while BUSY, and so is a config write; BUSY includes the cycle
+//                       a START is in flight
 //   0x04 STATUS     R   [0] BUSY, [1] DONE (sticky, cleared by START), [2] ERR
 //   0x08 RUN_CYCLES R   cycles from START to DONE of the last run
 //   0x10 SHAPE_IN   RW  [7:0] H_in, [15:8] W_in, [24:16] C_in
@@ -46,8 +48,10 @@ module accel_top #(
     logic [31:0] score_data;
     logic [5:0]  off;
     logic        csr_wr;
+    logic        locked;
 
     assign off    = adr[7:2];
+    assign locked = busy || start;
     assign csr_wr = csr_stb && we;
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -62,9 +66,11 @@ module accel_top #(
             run_cycles <= '0;
         end else begin
             csr_ack  <= csr_stb;
-            start    <= csr_wr && off == 6'h00 && dat_w[0] && !busy;
+            // locked = busy || start: the cycle a START is in flight the engine is
+            // still IDLE, but it is already committed to the config it is reading
+            start    <= csr_wr && off == 6'h00 && dat_w[0] && !locked;
             soft_rst <= csr_wr && off == 6'h00 && dat_w[1];
-            if (csr_wr && !busy) begin
+            if (csr_wr && !locked) begin
                 case (off)
                     6'h04: shape_in <= dat_w;
                     6'h05: shape_k  <= dat_w;
@@ -105,7 +111,11 @@ module accel_top #(
                 // START is registered, so for the one cycle it is in flight it already
                 // reads as BUSY and not DONE - a poll right behind the START write must
                 // not see the previous run's DONE
-                6'h01:   csr_dat <= {29'd0, err_st && !start, done_st && !start, busy || start};
+                // and on the cycle the engine finishes, BUSY has dropped but done_st is
+                // not set yet, so DONE/ERR come straight from the engine's pulse -
+                // STATUS never reads 0 between a START and the end of its run
+                6'h01:   csr_dat <= {29'd0, (err_st || (eng_done && eng_err)) && !start,
+                                     (done_st || eng_done) && !start, busy || start};
                 6'h02:   csr_dat <= run_cycles;
                 6'h04:   csr_dat <= shape_in;
                 6'h05:   csr_dat <= shape_k;

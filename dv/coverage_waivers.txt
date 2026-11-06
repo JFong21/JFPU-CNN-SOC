@@ -1,0 +1,52 @@
+# Code-coverage waivers for the CNN SoC, read by scripts/cov_report.py.
+# Each line takes a set of points out of the denominator; the report still lists them.
+# Format: <file>:<line|*> <page> <comment-regex>  # why
+# The core (ip/riscv-core) is left out of this report: its own dv/ closes it.
+#
+# --- structurally constant bits: the value can never reach them -----------------------------
+accel_engine.sv:*  v_toggle  ^(x0|nt_out)\[[012]\]$                  # x0 steps by 8 and nt_out = nt*8*Ho*Wo: always multiples of 8
+accel_engine.sv:*  v_toggle  ^(in_row|in_tile|out_row|out_tile)\[1[345]\]$  # offsets inside one 8 KB buffer, < 2^13
+accel_engine.sv:*  v_toggle  ^c_off\[1[45]\]$                        # c_off <= C*H*W <= 8192
+accel_engine.sv:*  v_toggle  ^nt_out\[(1[3-9]|2[0-3])\]$             # nt_out < out_bytes <= 8192
+accel_engine.sv:*  v_toggle  ^drain_addr\[(1[7-9]|2[0-3])\]$         # drain_addr < nt_out + 8*Ho*Wo <= 8*8192 + 8192 < 2^17
+accel_engine.sv:*  v_toggle  ^k\[1[1-6]\]$                           # k <= K <= 1024 (W_BASE + K*n_nt <= 1024)
+accel_engine.sv:*  v_toggle  ^nt\[[34]\]$                            # nt < n_nt <= 8 (B_BASE + 8*n_nt <= 64)
+accel_engine.sv:*  v_toggle  ^b_end\[9\]$                            # b_end <= 63 + 8*32 = 319
+accel_engine.sv:*  v_toggle  ^w_end\[22\]$                           # w_end <= 1023 + 511*225*32 < 2^22
+requant.sv:*       v_toggle  ^m1\[(1[6-9]|[2-4][0-9])\]$             # m1 = {32'd0, M}: M is 16 bits
+uart.sv:*          v_toggle  ^dat_r\[([89]|[12][0-9]|3[01])\]$       # DATA and STATUS are 8 and 4 bits wide
+soc_fabric.sv:*    v_toggle  ^s_dat\[7\]\[([89]|[12][0-9]|3[01])\]$  # the UART's read data, same as above
+uart.sv:*          v_toggle  ^(rx_cnt|tx_cnt)\[5\]$                  # DIV=32 in the block test: the counters load at most DIV-1 = 31
+gpio.sv:*          v_toggle  ^ref_cnt\[3\]$                          # REFRESH_CYCLES=8 in the block test: counts 0..7
+#
+# --- data the SoC never carries -------------------------------------------------------------
+soc_fabric.sv:*    v_toggle  ^s_dat\[5\]\[(7|15|23|31)\]$            # ROM bytes are pixel >> 1, so bit 7 of each byte is 0 (the rom block test uses a synthetic image that toggles them)
+#
+# --- counters that would need a longer run ----------------------------------------------------
+accel_top.sv:*     v_toggle  ^run_cycles\[(1[89]|2[0-9]|3[01])\]$    # the longest test run is 190k cycles (bit 17); the counter is a plain incrementer
+gpio.sv:*          v_toggle  ^cycles\[(2[3-9]|3[01])\]$              # free-running; the longest run (infer, 7.7M cycles) reaches bit 22
+#
+# --- testbench pins at the CPU-level top --------------------------------------------------------
+# tb_soc.cpp holds the switches at SW15, the buttons at 0, and only ever reads SCRATCH as 1;
+# the same nets toggle fully in the gpio block test and the fabric test.
+soc_top.sv:*       v_toggle  ^(sw|btn|leds|scratch|console_data)(\[\d+\])?$   # driven by tb_soc.cpp constants
+soc_fabric.sv:*    v_toggle  ^btn(\[\d+\])?$                         # the fabric test holds the buttons at 0 (BUTTONS is checked as 0); the gpio test toggles them
+#
+# --- unreachable code -------------------------------------------------------------------------
+accel_engine.sv:363  v_line  case        # default arm of the state case: st only ever takes the 11 named states
+image_rom.sv:17      v_branch else       # every build passes INIT (an empty ROM is not a configuration anyone uses)
+#
+# --- Verilator 5.020 drops the counters ---------------------------------------------------------
+# A function that returns from inside a case, or an if inside a function's loop, gets
+# coverage points but no counter increments, so they read 0 though the code runs every
+# cycle (the same issue as the core's rv32i_pkg.sv waivers). test_gpio checks every glyph
+# and every write lane functionally (gpio:glyph:*, gpio:wsel:*).
+gpio.sv:159          v_line    case      # hex7() case item
+gpio.sv:160          v_line    case      # hex7() case item
+gpio.sv:161          v_line    case      # hex7() case item
+gpio.sv:162          v_line    case      # hex7() case item
+gpio.sv:163          v_line    case      # hex7() case item
+gpio.sv:164          v_line    case      # hex7() case item
+gpio.sv:165          v_line    case      # hex7() case item
+gpio.sv:166          v_line    case      # hex7() case item
+gpio.sv:52           v_branch  if        # merge(): the per-lane if inside the loop

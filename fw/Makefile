@@ -4,7 +4,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase
+PROGS   := count memtest infer swbase systest
 CFLAGS  := -march=rv32i -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
            -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I.
 LDFLAGS := -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments

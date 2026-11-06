@@ -29,15 +29,15 @@ for bit, image by image.
 | path | |
 |---|---|
 | `ip/riscv-core` | the core, a submodule pinned to a tag. Never edited here |
-| `rtl/` | `soc_top`, the bus, GPIO, image ROM, `tdp_ram`, bus SVAs (`wb_checker`) |
+| `rtl/` | `soc_top` (core + `soc_fabric`), `soc_fabric` (the bus and every slave), GPIO, image ROM, UART, `tdp_ram`, bus SVAs (`wb_checker`) |
 | `rtl/accel/` | `accel_top` (CSRs + memories), `accel_engine` (sequencer/AGU, drain, writeback), `pe_array`, `pe`, `requant`, `act_buf` |
 | `board/`, `constraints/` | Nexys A7 top (clock, reset sync, pins) and XDC |
-| `fw/` | `count` (M0), `memtest` (M2), `infer` (iteration 1), `swbase` (software baseline), `link.ld` for 16 KiB |
+| `fw/` | `count` (M0), `memtest` (M2), `infer` (iteration 1), `swbase` (software baseline), `systest` (SoC system test), `link.ld` for 16 KiB |
 | `ml/` | `train.py`, `quantize.py`, `intmodel.py` (the spec of truth), `export.py`, `netdef.py` |
 | `mem/` | generated: `weights.hex`, `bias.hex`, `images.hex`, `labels.hex` |
 | `golden/` | generated: per-image scores and predictions, per-layer dumps for the first 10 images |
 | `sim/` | Verilator testbench for the whole SoC running real firmware |
-| `dv/` | cocotb unit tests: PE, array, act buf, requant, accel top |
+| `dv/` | cocotb block tests (PE, array, act buf, requant, UART, GPIO, ROM, bus, accel), the `soc_fabric` pyuvm integration env, coverage and mutation scripts. Status in `dv/COVERAGE.md` |
 | `host/` | `cnn_host.py`: send images from a PC over the UART and check the scores |
 | `scripts/` | Vivado `build.tcl` and `program.tcl`, `uart_sim.py` |
 
@@ -51,6 +51,9 @@ git clone --recursive <this repo>
 make test                    # count, memtest and infer in the SoC model, then every cocotb test
 make run PROG=infer          # 100 images through the SoC model, compared with the integer model
 make -C dv accel N_IMAGES=10 N_SHAPES=100 SEED=1
+make -C dv fabric            # integration: interconnect + every slave under the pyuvm scoreboard
+make -C dv cov-regress       # every test with coverage, then the reports (dv/COVERAGE.md)
+python3 dv/scripts/mutate.py # inject 29 known bugs, check every one is caught
 make ml                      # retrain, requantize, re-export (rewrites mem/, golden/, fw/*.h)
 ```
 
@@ -151,6 +154,9 @@ so expect around 110 images/s on the board, about 90 s for all 10k.
   when firmware writes it) and `0x1C CONSOLE` (a byte the testbench prints). Both are
   harmless on the board.
 - A rejected descriptor sets ERR **together with** DONE, so a DONE poll still ends.
+- START and the config registers are ignored while BUSY, and BUSY includes the cycle a
+  START is in flight. STATUS always reads BUSY or DONE between a START and the end of
+  its run. After SOFT_RST, read STATUS once before touching a buffer.
 - For the one cycle START is in flight, STATUS already reads BUSY and not DONE, so a
   poll right behind the START write can't see the previous run's DONE.
 - Extra ERR checks: input over 8 KB, bias past entry 64, zero sizes, raw mode with

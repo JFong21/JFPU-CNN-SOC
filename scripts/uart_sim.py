@@ -20,6 +20,8 @@ if st.returncode:
     sys.exit(1)
 host = subprocess.run([sys.executable, os.path.join(root, 'host', 'cnn_host.py'), '--port', port,
                        '--timeout', '60', '--end-sim', 'mnist', '-n', n, '--start', '9900'])
+if host.returncode:
+    p.kill()                     # the host gave up, so nothing will end the simulation
 out, _ = p.communicate(timeout=600)
 print(out, end='')
 sys.exit(host.returncode or p.returncode)

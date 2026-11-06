@@ -1,5 +1,6 @@
-// The SoC, board-independent: jfpu_riscv core + Wishbone interconnect + GPIO/7-seg
-// + image ROM + CNN accelerator (spec 5). Board tops add clocking, reset and pins.
+// The SoC, board-independent: jfpu_riscv core + soc_fabric (Wishbone interconnect,
+// GPIO/7-seg, UART, image ROM, CNN accelerator; spec 5). Board tops add clocking,
+// reset and pins.
 module soc_top
     import soc_pkg::*;
 #(
@@ -30,7 +31,7 @@ module soc_top
     output logic [7:0]  console_data,
     output logic        accel_busy
 );
-    logic        cyc, stb, we, ack, stall;
+    logic        cyc, stb, we, ack;
     logic [31:0] adr, dat_w, dat_r;
     logic [3:0]  sel;
 
@@ -54,93 +55,24 @@ module soc_top
         .wb_sel_o   (sel),
         .wb_ack_i   (ack),
         .wb_dat_i   (dat_r),
-        .wb_stall_i (stall)
-    );
-    assign stall = 1'b0;
-
-    logic [N_SLAVES-1:0] s_stb, s_ack;
-    logic [31:0]         s_dat [N_SLAVES];
-
-    soc_bus u_bus (
-        .clk     (clk),
-        .rst_n   (rst_n),
-        .m_cyc   (cyc),
-        .m_stb   (stb),
-        .m_adr   (adr),
-        .m_ack   (ack),
-        .m_dat_r (dat_r),
-        .s_stb   (s_stb),
-        .s_ack   (s_ack),
-        .s_dat_r (s_dat)
+        .wb_stall_i (1'b0)
     );
 
-    gpio #(
+    soc_fabric #(
+        .WEIGHT_INIT     (WEIGHT_INIT),
+        .BIAS_INIT       (BIAS_INIT),
+        .IMAGE_INIT      (IMAGE_INIT),
         .CLK_HZ          (CLK_HZ),
         .DEBOUNCE_CYCLES (DEBOUNCE_CYCLES),
-        .REFRESH_CYCLES  (REFRESH_CYCLES)
-    ) u_gpio (
-        .clk        (clk),
-        .rst_n      (rst_n),
-        .stb        (s_stb[S_GPIO]),
-        .we         (we),
-        .adr        (adr),
-        .dat_w      (dat_w),
-        .sel        (sel),
-        .ack        (s_ack[S_GPIO]),
-        .dat_r      (s_dat[S_GPIO]),
-        .leds       (leds),
-        .sw         (sw),
-        .btn        (btn),
-        .seg_n      (seg_n),
-        .an_n       (an_n),
-        .scratch_we (scratch_we),
-        .console_we (console_we),
-        .scratch    (scratch),
-        .console_data (console_data)
-    );
-
-    uart #(.DIV(UART_DIV)) u_uart (
-        .clk   (clk),
-        .rst_n (rst_n),
-        .stb   (s_stb[S_UART]),
-        .we    (we),
-        .adr   (adr),
-        .dat_w (dat_w),
-        .sel   (sel),
-        .ack   (s_ack[S_UART]),
-        .dat_r (s_dat[S_UART]),
-        .rxd   (uart_rxd),
-        .txd   (uart_txd)
-    );
-
-    image_rom #(.INIT(IMAGE_INIT)) u_rom (
-        .clk   (clk),
-        .rst_n (rst_n),
-        .stb   (s_stb[S_ROM]),
-        .adr   (adr),
-        .ack   (s_ack[S_ROM]),
-        .dat_r (s_dat[S_ROM])
-    );
-
-    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT)) u_accel (
-        .clk      (clk),
-        .rst_n    (rst_n),
-        .we       (we),
-        .adr      (adr),
-        .dat_w    (dat_w),
-        .sel      (sel),
-        .csr_stb  (s_stb[S_CSR]),  .csr_ack  (s_ack[S_CSR]),  .csr_dat  (s_dat[S_CSR]),
-        .act0_stb (s_stb[S_ACT0]), .act0_ack (s_ack[S_ACT0]), .act0_dat (s_dat[S_ACT0]),
-        .act1_stb (s_stb[S_ACT1]), .act1_ack (s_ack[S_ACT1]), .act1_dat (s_dat[S_ACT1]),
-        .wbuf_stb (s_stb[S_WBUF]), .wbuf_ack (s_ack[S_WBUF]), .wbuf_dat (s_dat[S_WBUF]),
-        .bias_stb (s_stb[S_BIAS]), .bias_ack (s_ack[S_BIAS]), .bias_dat (s_dat[S_BIAS]),
-        .busy     (accel_busy)
-    );
-
-`ifndef SYNTHESIS
-    wb_checker u_wb_chk (
+        .REFRESH_CYCLES  (REFRESH_CYCLES),
+        .UART_DIV        (UART_DIV)
+    ) u_fabric (
         .clk (clk), .rst_n (rst_n),
-        .cyc (cyc), .stb (stb), .ack (ack), .s_stb (s_stb), .s_ack (s_ack)
+        .cyc (cyc), .stb (stb), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+        .ack (ack), .dat_r (dat_r),
+        .leds (leds), .sw (sw), .btn (btn), .seg_n (seg_n), .an_n (an_n),
+        .uart_rxd (uart_rxd), .uart_txd (uart_txd),
+        .scratch_we (scratch_we), .console_we (console_we), .scratch (scratch),
+        .console_data (console_data), .accel_busy (accel_busy)
     );
-`endif
 endmodule
