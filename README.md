@@ -67,6 +67,10 @@ vivado -mode batch -source scripts/program.tcl -tclargs build/infer/nexys_a7_inf
 
 `-clk_mhz 50` puts an MMCM in front if 100 MHz doesn't close.
 
+For the GUI, `scripts/create_project.tcl` makes a regular Vivado project from the same
+sources (`-run 1` also runs synthesis through bitstream), then open
+`build/vivado_project/jfpu_cnn_soc.xpr`.
+
 Vivado 2023.2 crashes inside timing-driven synthesis of this design, so `build.tcl`
 synthesizes without the XDC and applies it for place and route (see the comment
 there). At 100 MHz: WNS +0.214 ns, WHS +0.056 ns. 12,259 LUTs, 7,601 FFs, 48 BRAM
