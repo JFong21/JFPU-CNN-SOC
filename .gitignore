@@ -1,5 +1,6 @@
 build/
 sim/obj/
+sim/obj_cov/
 sim/obj.*.log
 fw/build/
 dv/sim_build/
