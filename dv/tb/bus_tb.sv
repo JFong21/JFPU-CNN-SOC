@@ -1,0 +1,25 @@
+// soc_bus + wb_checker with the slave read data flattened, so cocotb can model
+// all eight slaves. s_dat_flat[32i +: 32] is slave i's read data.
+module bus_tb
+    import soc_pkg::*;
+(
+    input  logic                  clk,
+    input  logic                  rst_n,
+    input  logic                  m_cyc,
+    input  logic                  m_stb,
+    input  logic [31:0]           m_adr,
+    output logic                  m_ack,
+    output logic [31:0]           m_dat_r,
+    output logic [N_SLAVES-1:0]   s_stb,
+    input  logic [N_SLAVES-1:0]   s_ack,
+    input  logic [32*N_SLAVES-1:0] s_dat_flat
+);
+    logic [31:0] s_dat [N_SLAVES];
+    for (genvar i = 0; i < N_SLAVES; i++) begin : g_d
+        assign s_dat[i] = s_dat_flat[32*i +: 32];
+    end
+    soc_bus dut (.clk, .rst_n, .m_cyc, .m_stb, .m_adr, .m_ack, .m_dat_r,
+                 .s_stb, .s_ack, .s_dat_r (s_dat));
+    wb_checker chk (.clk, .rst_n, .cyc (m_cyc), .stb (m_stb), .ack (m_ack),
+                    .s_stb, .s_ack);
+endmodule

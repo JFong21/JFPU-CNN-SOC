@@ -11,4 +11,5 @@ rtl/accel/requant.sv
 rtl/accel/act_buf.sv
 rtl/accel/accel_engine.sv
 rtl/accel/accel_top.sv
+rtl/soc_fabric.sv
 rtl/soc_top.sv
