@@ -51,9 +51,12 @@ synth_design -top nexys_a7_top -part $part \
     -generic "BIAS_INIT=\"$root/mem/bias.hex\"" \
     -generic "IMAGE_INIT=\"$root/mem/images.hex\"" \
     -generic CLK_MHZ=$clk_mhz
+# apply the XDC before writing the checkpoint, so post_synth.dcp opens with its clock
+# and pins (otherwise the GUI reports "no timing constraints")
+if {!$synth_xdc} { read_xdc $root/constraints/nexys_a7.xdc }
 write_checkpoint -force $outdir/post_synth.dcp
 report_utilization -file $outdir/utilization_synth.rpt
-if {!$synth_xdc} { read_xdc $root/constraints/nexys_a7.xdc }
+report_timing_summary -max_paths 10 -file $outdir/timing_synth.rpt
 
 opt_design
 place_design
