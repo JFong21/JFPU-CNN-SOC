@@ -159,8 +159,12 @@ module accel_engine (
     logic        drain_wr;
     assign drain_wr = drain && !cfg_raw && (4'(f) < vcols);
 
+    // SOFT_RST also empties the pipeline: BUSY drops at once, so the bus may own the
+    // buffers on the very next cycle and a late write here would land on top of it
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            for (int t = 0; t < RQ_LAT; t++) sb_we[t] <= 1'b0;
+        end else if (abort) begin
             for (int t = 0; t < RQ_LAT; t++) sb_we[t] <= 1'b0;
         end else begin
             sb_we[0] <= drain_wr;
@@ -186,7 +190,7 @@ module accel_engine (
     // raw mode: kernel f of tile nt, output position 0
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) score_we <= 1'b0;
-        else        score_we <= drain && cfg_raw && (4'(f) < vcols);
+        else        score_we <= drain && cfg_raw && (4'(f) < vcols) && !abort;
     end
     always_ff @(posedge clk) begin
         score_idx  <= 4'({nt, 3'b000} + 8'(f));

@@ -1,33 +1,77 @@
-# cocotb unit tests for the accelerator, simulated with Verilator (spec 9).
-# The Python integer model in ml/intmodel.py is the scoreboard everywhere.
+# cocotb tests for the CNN SoC, simulated with Verilator (spec 9).
+# Block level: every block on its own against a Python model. Integration level:
+# soc_fabric (interconnect + every slave, no CPU) under a pyuvm environment, and the
+# whole SoC running fw/systest.c on the real core (top-level Makefile, soc-cov).
 #
-#   make -C dv                 every block below
-#   make -C dv pe | array | act_buf | requant | accel
+#   make -C dv                 every block below, then the fabric
+#   make -C dv pe | array | act_buf | requant | uart | gpio | rom | bus | accel | fabric
 #   make -C dv accel TESTCASE=test_layers N_IMAGES=10 SEED=3
+#   make -C dv VCOV=1 <blocks> also collect Verilator line/branch/toggle coverage
+#   make -C dv cov-regress     every block + fabric + the firmware SoC runs with coverage,
+#                              then both reports (build/cov/*.json, COVERAGE.md has the numbers)
+#   make -C dv cov-report      just the reports, from what build/ already has
+#
+# Every run writes its functional coverage to build/fcov/<block>.json. SEED replays a
+# failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
-BLOCKS := pe array act_buf requant uart accel
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
-export SEED N_IMAGES N_SHAPES
+export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
+export FCOV_DIR := $(abspath build/fcov)
 
 all: $(BLOCKS)
 
-RUN = $(MAKE) --no-print-directory -f $(abspath cocotb.mk) ROOT=$(ROOT)
+# $(call run,block,toplevel,module,srcs[,params])
+define run
+	@mkdir -p build/cov build/fcov
+	FCOV_RUN=$(1) $(MAKE) --no-print-directory -f $(abspath cocotb.mk) ROOT=$(ROOT) VCOV=$(VCOV) \
+		TOPLEVEL=$(2) MODULE=$(3) SRCS="$(4)" PARAMS="$(5)" RESULTS=results/$(1).xml
+	@if [ "$(VCOV)" = 1 ]; then mv -f coverage.dat build/cov/$(1).dat; fi
+	@! grep -q "<failure" results/$(1).xml
+endef
+
+ACCEL_SRCS := rtl/tdp_ram.sv rtl/accel/pe.sv rtl/accel/pe_array.sv rtl/accel/requant.sv \
+              rtl/accel/act_buf.sv rtl/accel/accel_engine.sv rtl/accel/accel_top.sv
 
 pe:
-	$(RUN) TOPLEVEL=pe MODULE=test_pe SRCS="rtl/accel/pe.sv"
+	$(call run,pe,pe,test_pe,rtl/accel/pe.sv)
 array:
-	$(RUN) TOPLEVEL=pe_array_tb MODULE=test_array SRCS="rtl/accel/pe.sv rtl/accel/pe_array.sv dv/tb/pe_array_tb.sv"
+	$(call run,array,pe_array_tb,test_array,rtl/accel/pe.sv rtl/accel/pe_array.sv dv/tb/pe_array_tb.sv)
 act_buf:
-	$(RUN) TOPLEVEL=act_buf MODULE=test_act_buf SRCS="rtl/tdp_ram.sv rtl/accel/act_buf.sv"
+	$(call run,act_buf,act_buf,test_act_buf,rtl/tdp_ram.sv rtl/accel/act_buf.sv)
 requant:
-	$(RUN) TOPLEVEL=requant MODULE=test_requant SRCS="rtl/accel/requant.sv"
+	$(call run,requant,requant,test_requant,rtl/accel/requant.sv)
 uart:
-	$(RUN) TOPLEVEL=uart MODULE=test_uart SRCS="rtl/uart.sv" PARAMS=-GDIV=32
+	$(call run,uart,uart,test_uart,rtl/uart.sv,-GDIV=32)
+gpio:
+	$(call run,gpio,gpio,test_gpio,rtl/gpio.sv,-GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8)
+# a synthetic ROM image where every word is different and nonzero, so an off-by-one
+# at either end shows (the real images are mostly zero at the edges)
+rom:
+	@mkdir -p build
+	python3 tests/test_rom.py --hex build/rom_test.hex
+	$(call run,rom,image_rom,test_rom,rtl/image_rom.sv,-GINIT='\"$(abspath build/rom_test.hex)\"')
+bus:
+	$(call run,bus,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv)
 accel:
-	$(RUN) TOPLEVEL=accel_top MODULE=test_accel \
-		SRCS="rtl/tdp_ram.sv rtl/accel/pe.sv rtl/accel/pe_array.sv rtl/accel/requant.sv rtl/accel/act_buf.sv rtl/accel/accel_engine.sv rtl/accel/accel_top.sv"
+	$(call run,accel,accel_top,test_accel,$(ACCEL_SRCS))
+fabric:
+	$(call run,fabric,soc_fabric,test_fabric,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv \
+		rtl/gpio.sv rtl/image_rom.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
+		-GIMAGE_INIT='\"$(ROOT)/mem/images.hex\"' -GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8 -GUART_DIV=16)
+
+cov-regress:
+	rm -rf build/cov build/fcov results
+	$(MAKE) --no-print-directory $(BLOCKS) VCOV=1
+	$(MAKE) --no-print-directory -C $(ROOT) soc-cov
+	$(MAKE) --no-print-directory cov-report
+
+cov-report:
+	python3 scripts/cov_report.py --waivers coverage_waivers.txt --json build/cov/code_coverage.json \
+		--holes build/cov/*.dat
+	python3 scripts/func_report.py --json build/cov/func_coverage.json --holes build/fcov/*.json
 
 clean:
-	rm -rf sim_build results results.xml __pycache__ tests/__pycache__ tb/__pycache__
+	rm -rf sim_build results results.xml build __pycache__ tests/__pycache__ tb/__pycache__
 
-.PHONY: all clean $(BLOCKS)
+.PHONY: all clean cov-regress cov-report $(BLOCKS)

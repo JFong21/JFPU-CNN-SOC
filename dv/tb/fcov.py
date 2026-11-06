@@ -1,0 +1,221 @@
+"""Functional coverage model for the CNN SoC, as plain-Python covergroups.
+
+Every bin of every block is enumerated up front in ALL_BINS, so a hole is a bin
+with a zero count, never a bin nobody thought to name. Tests call cov().hit(name)
+and cov().save() at the end. Each cocotb run writes build/fcov/<run>.json (the run
+name comes from the FCOV_RUN environment variable that dv/Makefile sets), and
+scripts/func_report.py merges them and scores the union against ALL_BINS.
+
+Groups (the first field of a bin name):
+    bus    interconnect decode: every slave read and write, every window's first and
+           last word, the hole above every window, the 8 empty slots, back-to-back
+           pairs between targets
+    gpio   every register both ways, every write lane set, button press / release /
+           bounce / sticky clear, every 7-seg digit lit and blanked, every glyph
+    uart   RX byte classes, baud error, glitch, framing error, break, FIFO full,
+           overrun set / clear, TX full / drop / idle, every legal STATUS value
+    rom    first / last / past-the-end words, writes dropped
+    csr    accelerator CSRs: every register both ways, writes while BUSY, START while
+           BUSY, SOFT_RST idle / busy / in every engine state, STATUS values
+    accel  layer runs: every rejection cause, modes, directions, partial widths and
+           column tiles, kernel extremes, the legal boundaries of every size check,
+           requant extremes, saturation
+    soc    integration crosses only the fabric and firmware tests can reach
+"""
+
+import collections
+import json
+import os
+
+SLAVES = ['gpio', 'csr', 'act0', 'act1', 'wbuf', 'rom', 'bias', 'uart']
+WIN_BITS = [12, 12, 13, 13, 13, 17, 8, 8]
+TARGETS = SLAVES + ['default']
+
+GPIO_REGS = ['leds', 'cycles', 'seg7', 'blank', 'switches', 'buttons', 'scratch', 'console',
+             'unmapped']
+CSR_RW = ['shape_in', 'shape_k', 'mode', 'w_base', 'b_base', 'req_m', 'req_cfg']
+ERR_CAUSES = ['kh0', 'kw0', 'c0', 'cout0', 'kh_gt_h', 'kw_gt_w', 'in_big', 'w_end', 'b_end',
+              'same_buf', 'out_big', 'raw_not_1x1', 'raw_cout_gt16']
+ENGINE_STATES = ['CFG1', 'CFG2', 'CFG3', 'CHECK', 'BIAS', 'LOAD', 'FEED', 'WAIT', 'DRAIN', 'FLUSH']
+
+
+def _uart_status_bins():
+    out = []
+    for v in range(16):
+        if v & 2 and v & 8:          # TX_FULL and TX_IDLE at once is impossible
+            continue
+        out.append(f'uart:status:{v:x}')
+    return out
+
+
+def _bins():
+    b = []
+    # ---- bus ----
+    for s in SLAVES:
+        b += [f'bus:{s}:r', f'bus:{s}:w', f'bus:{s}:first', f'bus:{s}:last', f'bus:{s}:hole']
+    b += [f'bus:empty_slot:{i:x}' for i in range(8, 16)]
+    b += ['bus:default:r', 'bus:default:w', 'bus:stb_without_cyc']
+    b += [f'bus:b2b:{a}:{c}' for a in TARGETS for c in TARGETS]
+    # ---- gpio ----
+    for r in GPIO_REGS:
+        b += [f'gpio:{r}:r', f'gpio:{r}:w']
+    b += [f'gpio:wsel:{s:x}' for s in range(1, 16)]
+    for i in range(5):
+        b += [f'gpio:btn{i}:press', f'gpio:btn{i}:release', f'gpio:btn{i}:bounce',
+              f'gpio:btn{i}:sticky_clear']
+    b += ['gpio:sticky_clear_wrong_lane']
+    b += [f'gpio:digit{i}:lit' for i in range(8)] + [f'gpio:digit{i}:blank' for i in range(8)]
+    b += [f'gpio:glyph:{h:x}' for h in range(16)]
+    b += ['gpio:sw:all_ones', 'gpio:sw:all_zeros', 'gpio:cycles:monotonic']
+    # ---- uart ----
+    b += ['uart:rx:zero', 'uart:rx:ff', 'uart:rx:other', 'uart:rx:slow', 'uart:rx:fast',
+          'uart:rx:nominal', 'uart:rx:glitch', 'uart:rx:framing', 'uart:rx:break',
+          'uart:rx:back_to_back', 'uart:rx:fifo_full', 'uart:rx:overrun_set',
+          'uart:rx:overrun_clear', 'uart:rx:overrun_keep', 'uart:rx:read_empty',
+          'uart:rx:data_after_overrun', 'uart:rx:unmapped_read',
+          'uart:tx:full', 'uart:tx:drop', 'uart:tx:idle', 'uart:tx:sel0_ignored',
+          'uart:tx:back_to_back', 'uart:txrx:concurrent']
+    b += _uart_status_bins()
+    # ---- rom ----
+    b += ['rom:first', 'rom:last', 'rom:past_end', 'rom:write_dropped', 'rom:img_first',
+          'rom:img_last', 'rom:img_boundary']
+    # ---- csr ----
+    for r in CSR_RW:
+        b += [f'csr:{r}:w', f'csr:{r}:r', f'csr:{r}:w_busy']
+    b += ['csr:status:r', 'csr:run_cycles:r', 'csr:ctrl:start', 'csr:ctrl:soft_rst',
+          'csr:ctrl:start_and_soft_rst', 'csr:ctrl:zero', 'csr:unmapped:r', 'csr:unmapped:w',
+          'csr:start_busy', 'csr:soft_rst_idle', 'csr:soft_rst_after_err']
+    b += [f'csr:score{i}:r' for i in range(16)]
+    b += [f'csr:soft_rst_in:{s}' for s in ENGINE_STATES]
+    b += ['csr:status:idle', 'csr:status:busy', 'csr:status:done', 'csr:status:done_err',
+          'csr:back_to_back_runs']
+    # ---- accel ----
+    b += [f'accel:err:{c}' for c in ERR_CAUSES] + ['accel:err:multi']
+    b += ['accel:mode:raw', 'accel:mode:requant', 'accel:dir:0to1', 'accel:dir:1to0',
+          'accel:raw:buf1']
+    b += [f'accel:width:{w}' for w in range(1, 9)]
+    b += ['accel:nt:1', 'accel:nt:2', 'accel:nt:3plus', 'accel:cout_partial', 'accel:cout_full',
+          'accel:k:1', 'accel:k:ge256', 'accel:kernel:1x1', 'accel:kernel:wide',
+          'accel:kernel:tall', 'accel:kernel:ge8', 'accel:out:1x1', 'accel:out:1row',
+          'accel:in:max', 'accel:out:max', 'accel:w_end:max', 'accel:b_end:max',
+          'accel:raw:cout16', 'accel:relu:0', 'accel:relu:1', 'accel:s:0', 'accel:s:31',
+          'accel:m:0', 'accel:m:max', 'accel:sat:hi', 'accel:sat:lo', 'accel:sat:relu0',
+          'accel:after_abort', 'accel:after_err', 'accel:run_cycles']
+    # ---- soc ----
+    b += ['soc:poll_while_busy', 'soc:uart_during_run', 'soc:gpio_during_run',
+          'soc:rom_during_run', 'soc:default_during_run', 'soc:rom_to_act', 'soc:reset_mid_run',
+          'soc:reset_mid_uart', 'soc:fw:byte_lanes', 'soc:fw:half_lanes', 'soc:fw:layer',
+          'soc:fw:raw', 'soc:fw:err', 'soc:fw:soft_rst', 'soc:fw:uart_loop', 'soc:fw:default',
+          'soc:fw:rom']
+    return b
+
+
+ALL_BINS = _bins()
+_ALL = set(ALL_BINS)
+assert len(_ALL) == len(ALL_BINS), 'duplicate bin names'
+
+
+class Coverage:
+    def __init__(self, run):
+        self.run = run
+        self.bins = collections.Counter()
+        self.unknown = set()
+
+    def hit(self, name, n=1):
+        if name not in _ALL:
+            self.unknown.add(name)
+            return
+        self.bins[name] += n
+
+    def save(self, path=None):
+        path = path or os.path.join(os.environ.get('FCOV_DIR', 'build/fcov'), f'{self.run}.json')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        old = {}
+        if os.path.exists(path):          # several tests of one module share the file
+            with open(path) as f:
+                old = json.load(f).get('bins', {})
+        merged = collections.Counter(old)
+        merged.update(self.bins)
+        self.bins.clear()
+        with open(path, 'w') as f:
+            json.dump({'run': self.run, 'bins': dict(merged),
+                       'unknown': sorted(self.unknown)}, f, indent=1, sort_keys=True)
+        assert not self.unknown, f'bins not in fcov.ALL_BINS: {sorted(self.unknown)}'
+
+
+_cov = None
+
+
+def cov():
+    """The run's one Coverage object."""
+    global _cov
+    if _cov is None:
+        _cov = Coverage(os.environ.get('FCOV_RUN', 'adhoc'))
+    return _cov
+
+
+def bus_target(adr):
+    """The slave name (or 'default') a 32-bit address decodes to, and the
+    position class: 'first', 'last', 'hole', 'empty_slot' or ''."""
+    slot = (adr >> 24) & 0xF          # adr[31:28] is 1 by construction: the core only
+    off = adr & 0xFFFFFF              # forwards its IO window, and soc_bus ignores it
+    if slot >= len(SLAVES):
+        return 'default', 'empty_slot'
+    if off >> WIN_BITS[slot]:
+        return 'default', 'hole'
+    pos = ''
+    if off >> 2 == 0:
+        pos = 'first'
+    elif off >> 2 == (1 << (WIN_BITS[slot] - 2)) - 1:
+        pos = 'last'
+    return SLAVES[slot], pos
+
+
+def sample_bus(c, adr, we, prev):
+    """One bus request: decode bins and the back-to-back pair with prev (or None)."""
+    tgt, pos = bus_target(adr)
+    slot = (adr >> 24) & 0xF
+    c.hit(f'bus:{tgt}:{"w" if we else "r"}')
+    if pos == 'empty_slot':
+        c.hit(f'bus:empty_slot:{slot:x}')
+    elif pos == 'hole':
+        c.hit(f'bus:{SLAVES[slot]}:hole')
+    elif pos:
+        c.hit(f'bus:{tgt}:{pos}')
+    if prev is not None:
+        c.hit(f'bus:b2b:{prev}:{tgt}')
+    return tgt
+
+
+def accel_errors(H, W, C, KH, KW, Cout, in_buf, out_buf, raw, w_base, b_base):
+    """Every reason accel_engine's CHECK state rejects a descriptor (spec 6.2 plus
+    the extras in the README). Field widths are applied the way the CSRs truncate."""
+    H, W, C = H & 0xFF, W & 0xFF, C & 0x1FF
+    KH, KW, Cout = KH & 0xF, KW & 0xF, Cout & 0xFF
+    w_base, b_base = w_base & 0x3FF, b_base & 0x3F
+    why = []
+    if KH == 0: why.append('kh0')
+    if KW == 0: why.append('kw0')
+    if C == 0: why.append('c0')
+    if Cout == 0: why.append('cout0')
+    if KH > H: why.append('kh_gt_h')
+    if KW > W: why.append('kw_gt_w')
+    # the engine computes these in fixed widths; mirror them
+    ho, wo = (H - KH + 1) & 0xFF, (W - KW + 1) & 0xFF
+    n_nt = ((Cout + 7) >> 3) & 0x3F
+    k_len = (C * ((KH * KW) & 0xFF)) & 0x1FFFF
+    in_bytes = (C * ((H * W) & 0xFFFF)) & 0xFFFFFF
+    howo = (ho * wo) & 0xFFFF
+    out_bytes = (howo * Cout) & 0xFFFFFF
+    w_end = (w_base + k_len * n_nt) & 0x7FFFFF
+    b_end = (b_base + (n_nt << 3)) & 0x3FF
+    if in_bytes > 8192: why.append('in_big')
+    if w_end > 1024: why.append('w_end')
+    if b_end > 64: why.append('b_end')
+    if not raw:
+        if in_buf == out_buf: why.append('same_buf')
+        if out_bytes > 8192: why.append('out_big')
+    else:
+        if howo != 1: why.append('raw_not_1x1')
+        if Cout > 16: why.append('raw_cout_gt16')
+    return why

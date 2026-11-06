@@ -9,15 +9,25 @@
 #   make ml                     retrain, quantize and export (needs torch, torchvision)
 #   make export                 just re-export mem/, fw/model_params.h, golden/ from ml/build
 #   make TRACE=1 run PROG=...   also dump soc.fst
+#   make run PROG=systest       the SoC system test (fw/systest.c), UART looped back
+#   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
+#                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
 ROOT    := $(abspath .)
 CORE    := ip/riscv-core
 PROG    ?= infer
 SIM_DIR := sim/obj
+ifeq ($(VCOV),1)
+SIM_DIR := sim/obj_cov
+endif
 VFLAGS  := --cc --exe --build -j 0 --top-module soc_top --assert -Wno-fatal -Wno-lint -Wno-style \
            -Wno-MULTIDRIVEN -O3 -CFLAGS -O1
 ifeq ($(TRACE),1)
 VFLAGS  += --trace
 endif
+ifeq ($(VCOV),1)
+VFLAGS  += --coverage-line --coverage-toggle --coverage-underscore
+endif
+RUN_ARGS_systest := +uart_loop
 SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/mem/weights.hex"' -GBIAS_INIT='"$(ROOT)/mem/bias.hex"' \
              -GIMAGE_INIT='"$(ROOT)/mem/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=16
@@ -38,11 +48,12 @@ fw/hex/%.hex: fw
 sim: fw $(SIM_DIR)/$(PROG)/Vsoc_top
 
 run: sim
-	$(SIM_DIR)/$(PROG)/Vsoc_top $(if $(filter 1,$(TRACE)),+trace)
+	$(SIM_DIR)/$(PROG)/Vsoc_top $(if $(filter 1,$(TRACE)),+trace) $(RUN_ARGS_$(PROG)) $(RUN_ARGS)
 
 test: fw
 	$(MAKE) run PROG=count
 	$(MAKE) run PROG=memtest
+	$(MAKE) run PROG=systest
 	$(MAKE) run PROG=infer
 	$(MAKE) uart-sim
 	$(MAKE) dv
@@ -56,6 +67,19 @@ uart-sim:
 dv:
 	$(MAKE) -C dv
 
+# firmware runs with coverage; each run's "@cov <bin>" console lines become functional
+# coverage (dv/scripts/fw_cov.py)
+SOC_COV_PROGS := systest count memtest infer
+soc-cov: $(SOC_COV_PROGS:%=soc-cov-%)
+
+soc-cov-%: fw
+	@mkdir -p dv/build/cov dv/build/fcov
+	$(MAKE) --no-print-directory sim VCOV=1 PROG=$*
+	sim/obj_cov/$*/Vsoc_top $(RUN_ARGS_$*) +cov=dv/build/cov/soc_$*.dat > sim/obj_cov/$*.out \
+		|| (tail -20 sim/obj_cov/$*.out; false)
+	@tail -1 sim/obj_cov/$*.out
+	python3 dv/scripts/fw_cov.py soc_$* sim/obj_cov/$*.out dv/build/fcov/soc_$*.json
+
 ml:
 	cd ml && python3 train.py && python3 quantize.py && python3 intmodel.py && python3 export.py
 
@@ -66,4 +90,4 @@ clean:
 	rm -rf sim/obj sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test uart-sim dv ml export clean
+.PHONY: fw sim run test uart-sim dv soc-cov ml export clean
