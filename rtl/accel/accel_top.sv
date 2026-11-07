@@ -243,7 +243,10 @@ module accel_top #(
     );
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin wbuf_ack <= 1'b0; wbuf_hi_q <= 1'b0; end
-        else        begin wbuf_ack <= wbuf_stb; wbuf_hi_q <= adr[2]; end
+        else begin
+            wbuf_ack <= wbuf_stb;
+            if (wbuf_stb) wbuf_hi_q <= adr[2];      // BIG uses it a cycle late: see act_buf
+        end
     end
     if (BIG) begin : g_wbuf_reg
         always_ff @(posedge clk) wbuf_dat <= wbuf_hi_q ? wbuf_a_q[63:32] : wbuf_a_q[31:0];

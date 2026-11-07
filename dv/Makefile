@@ -14,7 +14,8 @@
 # Every run writes its functional coverage to build/fcov/<block>.json. SEED replays a
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big video_eth
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big video_eth \
+          bus_big fabric_big
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
 export FCOV_DIR := $(abspath build/fcov)
@@ -59,6 +60,14 @@ fabric:
 	$(call run,fabric,soc_fabric,test_fabric,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv \
 		rtl/gpio.sv rtl/image_rom.sv rtl/video_eth.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
 		-GIMAGE_INIT='\"$(ROOT)/mem/images.hex\"' -GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8 -GUART_DIV=16)
+
+# the detector build's map and its one-access-late memories, at the bus level
+fabric_big:
+	$(call run,fabric_big,soc_fabric,test_fabric_big,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv \
+		rtl/gpio.sv rtl/image_rom.sv rtl/video_eth.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
+		-GBIG=1 -GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8 -GUART_DIV=16)
+bus_big:
+	$(call run,bus_big,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv,-GBIG=1)
 
 accel_big:
 	$(call run,accel_big,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1)

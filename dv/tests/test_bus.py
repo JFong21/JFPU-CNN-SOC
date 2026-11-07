@@ -11,23 +11,27 @@ import cocotb
 from cocotb.triggers import RisingEdge, FallingEdge, Timer
 
 from common import start_clock, seed
-from fcov import cov, sample_bus, bus_target, SLAVES, WIN_BITS
+from fcov import cov, sample_bus, bus_target, SLAVES, WIN_BITS, WIN_BITS_BIG
 
 N = len(SLAVES)
+
+
+def big(dut):
+    return int(dut.BIG.value) == 1
 
 
 def tag(i, adr):
     return ((i + 1) << 28 | (adr * 2654435761 >> 4)) & 0xFFFFFFFF
 
 
-def pick_adr(rng):
+def pick_adr(rng, wb=WIN_BITS):
     slot = rng.randrange(16)
     r = rng.random()
     if slot < N and r < 0.75:
-        top = (1 << WIN_BITS[slot]) - 4
+        top = (1 << wb[slot]) - 4
         off = rng.choice([0, top, rng.randrange(0, top + 4, 4)])
     elif slot < N:
-        lo = 1 << WIN_BITS[slot]                   # above the window: right at its end too
+        lo = 1 << wb[slot]                   # above the window: right at its end too
         off = rng.choice([lo, lo + 4 * rng.randrange(lo // 4), rng.randrange(lo, 1 << 24, 4)])     # above the window
     else:
         off = rng.randrange(0, 1 << 24, 4)
@@ -38,6 +42,9 @@ def pick_adr(rng):
 async def test_random(dut):
     rng = seed()
     c = cov()
+    B = big(dut)
+    wb = WIN_BITS_BIG if B else WIN_BITS
+    dut._log.info(f'BIG={int(B)}')
     dut.m_cyc.value = 0
     dut.m_stb.value = 0
     dut.s_ack.value = 0
@@ -47,7 +54,7 @@ async def test_random(dut):
     pending = None                 # (address, expected slave) acked this cycle
     for _ in range(30000):
         kind = rng.choices(['req', 'idle', 'stb_only'], [80, 15, 5])[0]
-        adr = pick_adr(rng)
+        adr = pick_adr(rng, wb)
         we = rng.randrange(2)
         dut.m_adr.value = adr
         dut.m_cyc.value = int(kind != 'stb_only' and (kind == 'req' or rng.random() < 0.5))
@@ -63,7 +70,7 @@ async def test_random(dut):
         dut.s_dat_flat.value = dat
         # combinational: the strobes for this request, the response for the last
         await Timer(1, units='ns')
-        tgt, _ = bus_target(adr)
+        tgt, _ = bus_target(adr, B)
         req = kind == 'req'
         want_stb = (1 << SLAVES.index(tgt)) if req and tgt != 'default' else 0
         assert dut.s_stb.value.integer == want_stb, f'{adr:#x}: s_stb {dut.s_stb.value} want {want_stb:08b}'
@@ -74,9 +81,10 @@ async def test_random(dut):
         else:
             assert dut.m_ack.value == 0, 'ack without a request'
         if kind == 'stb_only':
-            c.hit('bus:stb_without_cyc')
+            if not B:
+                c.hit('bus:stb_without_cyc')
         if req:
-            prev = sample_bus(c, adr, we, prev)
+            prev = sample_bus(c, adr, we, prev, B)
         else:
             prev = None
         await RisingEdge(dut.clk)

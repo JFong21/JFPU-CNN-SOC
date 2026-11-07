@@ -29,6 +29,7 @@ import os
 
 SLAVES = ['gpio', 'csr', 'act0', 'act1', 'wbuf', 'rom', 'bias', 'uart']
 WIN_BITS = [12, 12, 13, 13, 13, 17, 8, 8]
+WIN_BITS_BIG = [12, 12, 16, 16, 18, 20, 11, 8]     # the detector build (soc_pkg WIN_BITS_BIG)
 TARGETS = SLAVES + ['default']
 
 GPIO_REGS = ['leds', 'cycles', 'seg7', 'blank', 'switches', 'buttons', 'scratch', 'console',
@@ -36,6 +37,7 @@ GPIO_REGS = ['leds', 'cycles', 'seg7', 'blank', 'switches', 'buttons', 'scratch'
 CSR_RW = ['shape_in', 'shape_k', 'mode', 'w_base', 'b_base', 'req_m', 'req_cfg']
 ERR_CAUSES = ['kh0', 'kw0', 'c0', 'cout0', 'kh_gt_h', 'kw_gt_w', 'in_big', 'w_end', 'b_end',
               'same_buf', 'out_big', 'raw_not_1x1', 'raw_cout_gt16']
+LATE_MEMS = ['act0', 'act1', 'wbuf', 'bias', 'video']     # BIG: bus reads one access late
 ENGINE_STATES = ['CFG1', 'CFG2', 'CFG3', 'CHECK', 'BIAS', 'LOAD', 'FEED', 'WAIT', 'DRAIN', 'FLUSH']
 
 
@@ -107,6 +109,18 @@ def _bins():
           'soc:reset_mid_uart', 'soc:fw:byte_lanes', 'soc:fw:half_lanes', 'soc:fw:layer',
           'soc:fw:raw', 'soc:fw:err', 'soc:fw:soft_rst', 'soc:fw:uart_loop', 'soc:fw:default',
           'soc:fw:rom']
+    # ---- the detector build (BIG): bus map and the one-access-late memories ----
+    for s in SLAVES:
+        b += [f'bus_big:{s}:r', f'bus_big:{s}:w', f'bus_big:{s}:first', f'bus_big:{s}:last',
+              f'bus_big:{s}:hole']
+    b += ['bus_big:default:r', 'bus_big:default:w']
+    for m in LATE_MEMS:
+        b += [f'big:{m}:{k}' for k in ('b2b', 'gap', 'other', 'after_write', 'byte_write',
+                                        'survives_regs')]
+    b += ['big:video:rx_ram', 'big:imm:csr', 'big:imm:gpio', 'big:imm:uart', 'big:imm:video_regs']
+    for s in SLAVES:
+        b += [f'big:map:{s}:first', f'big:map:{s}:last', f'big:map:{s}:hole']
+    b += ['big:map:empty_slot', 'big:random']
     return b
 
 
@@ -154,26 +168,36 @@ def cov():
     return _cov
 
 
-def bus_target(adr):
+def bus_target(adr, big=False):
     """The slave name (or 'default') a 32-bit address decodes to, and the
-    position class: 'first', 'last', 'hole', 'empty_slot' or ''."""
+    position class: 'first', 'last', 'hole', 'empty_slot' or ''. big: the BIG map."""
+    wb = WIN_BITS_BIG if big else WIN_BITS
     slot = (adr >> 24) & 0xF          # adr[31:28] is 1 by construction: the core only
     off = adr & 0xFFFFFF              # forwards its IO window, and soc_bus ignores it
     if slot >= len(SLAVES):
         return 'default', 'empty_slot'
-    if off >> WIN_BITS[slot]:
+    if off >> wb[slot]:
         return 'default', 'hole'
     pos = ''
     if off >> 2 == 0:
         pos = 'first'
-    elif off >> 2 == (1 << (WIN_BITS[slot] - 2)) - 1:
+    elif off >> 2 == (1 << (wb[slot] - 2)) - 1:
         pos = 'last'
     return SLAVES[slot], pos
 
 
-def sample_bus(c, adr, we, prev):
-    """One bus request: decode bins and the back-to-back pair with prev (or None)."""
-    tgt, pos = bus_target(adr)
+def sample_bus(c, adr, we, prev, big=False):
+    """One bus request: decode bins and the back-to-back pair with prev (or None).
+    big: the BIG map, whose bins are bus_big:*"""
+    tgt, pos = bus_target(adr, big)
+    if big:
+        slot = (adr >> 24) & 0xF
+        c.hit(f'bus_big:{tgt}:{"w" if we else "r"}')
+        if pos == 'hole':
+            c.hit(f'bus_big:{SLAVES[slot]}:hole')
+        elif pos in ('first', 'last'):
+            c.hit(f'bus_big:{tgt}:{pos}')
+        return tgt
     slot = (adr >> 24) & 0xF
     c.hit(f'bus:{tgt}:{"w" if we else "r"}')
     if pos == 'empty_slot':
