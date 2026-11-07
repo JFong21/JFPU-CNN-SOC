@@ -177,9 +177,40 @@ the `BIG` parameter and a separate board top, `board/nexys_a7_det_top.sv`.
 ```sh
 python host/detect_cam.py                 # webcam -> board over USB-UART (4 Mbaud), boxes in a window
 python host/detect_cam.py check -n 100    # COCO frames, every grid checked bit-exact vs the integer model
+python host/detect_cam.py --video clip.mp4 --record --compare   # keep a run to review (below)
 python host/detect_cam.py phy             # read the Ethernet PHY over MDIO
 python host/detect_cam.py --eth 192.168.7.2   # the same over Ethernet, once a cable is plugged in
 ```
+
+### Recording and reviewing what the board did
+
+```sh
+python host/detect_cam.py --video clip.mp4 --record --compare     # or --images DIR, or the webcam
+python host/detect_cam.py review build/runs/<time>
+```
+
+`--record` keeps a run folder (default `build/runs/<time>`, or `--record DIR`):
+
+| file | |
+|---|---|
+| `boxes.mp4` | the video as the network saw it (centre 4:3 crop), the board's boxes in green with scores |
+| `log.jsonl` | one line per frame: boxes `[score, x0, y0, x1, y1]` in units of the frame, round trip and board time |
+| `summary.json` | frames, skipped frames, mean round trip and board time, link, confidence threshold |
+| `frames.bin` | with `--keep-frames`: the exact 57,600 byte frames sent, to replay through `ml/det_export.py run_int` |
+
+`--compare` also runs the integer model on every frame on the PC: its boxes are drawn thin red
+under the board's green ones, each log line gets `ref_boxes` and `mismatch_bytes` (how many of
+the 400 grid bytes differ), and the summary counts frames that differed. Expect 0: the board
+matched on every frame tested so far. It slows the PC side to about 5 fps.
+
+`review` steps through a run: space plays or pauses, A/D or the arrow keys step a frame, P jumps
+to the next frame with people, M to the next one that differed from the integer model, Q quits.
+A panel under the frame lists its boxes and timing.
+
+What comes back from the board is the 400-byte grid, not pixels. The frame it ran on is
+already pinned down: the UART path rejects a frame whose checksum doesn't match, and Ethernet
+drops packets with a bad FCS. So `--keep-frames` and `--compare` together are a complete record.
+Echoing the 57.6 KB frame back would double the time on the USB link for no new information.
 
 Build and program (needs no RISC-V toolchain: `fw/hex/detect.hex` and `mem/det/` are committed):
 
