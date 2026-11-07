@@ -14,6 +14,7 @@ What this adds over test_fabric (the default build):
     registers) answering at once, and none of them disturbing a memory's pending word.
 """
 import collections
+import os
 
 import cocotb
 from cocotb.clock import Clock
@@ -26,11 +27,14 @@ FRAME_BYTES = 57600
 DEFAULT = 0xDEADBEEF
 LATE = ['act0', 'act1', 'wbuf', 'bias', 'video']
 
+COLS = int(os.environ.get('COLS') or 8)          # must match the -GCOLS the model was built with
+WBUF_BASE = 0x14000000
+WBUF_BYTES = 32768 * 8 // COLS * (1 << (COLS - 1).bit_length())   # WB_DEPTH words, 2^EB bytes apart
 # (memory, base, bytes, writable)
 REGIONS = [
     ('act0', 0x12000000, 1 << 16, True),
     ('act1', 0x13000000, 1 << 16, True),
-    ('wbuf', 0x14000000, 1 << 18, True),
+    ('wbuf', 0x14000000, WBUF_BYTES, True),
     ('bias', 0x16000000, 1 << 11, True),
     ('video', 0x15000000, FRAME_BYTES, True),      # frame RAM
     ('video', 0x150A0000, 1 << 11, False),         # RX RAM: only the MAC writes it
@@ -63,6 +67,8 @@ class Model:
 
     def access(self, adr, we, dat, sel):
         """Returns the expected read data (None: don't check)."""
+        if WBUF_BASE + WBUF_BYTES <= adr < WBUF_BASE + (1 << WIN_BITS_BIG[4]):
+            adr -= WBUF_BYTES * ((adr - WBUF_BASE) // WBUF_BYTES)   # the window is bigger than the RAM: aliases
         m, wr = self.region(adr)
         if m is not None:
             got = self.pending[m]
