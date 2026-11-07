@@ -7,7 +7,8 @@
 //   'M' + reg                              'm' + PHY management register reg (u16 LE)
 //   'Z'                                    'z', ends a simulation run
 // Pixels are int8 (pixel >> 1), planar: all R, all G, all B. sum8 is their sum mod 256. Errors:
-// 1 bad checksum, 2 timeout (100 ms without a byte), 3 receive overrun, 4 unknown command.
+// 1 bad checksum, 2 timeout (100 ms without a byte), 3 receive overrun (bytes lost because the
+// frame arrived while an Ethernet frame was being inferred), 4 unknown command.
 //
 // Ethernet: board at 192.168.7.2, UDP port 5005. Video packets are handled by rtl/video_eth.sv.
 // When a frame completes, the same 'R' reply goes back to the sender. ARP is answered here.
@@ -38,6 +39,8 @@ static const uint8_t my_mac[6] = {0x02, 0x4A, 0x46, 0x50, 0x55, 0x01};
 
 static uint32_t frames, run_cycles;
 static uint32_t phy_ctl = 0x10;         // PHY out of reset, MDC low
+// .data is loaded with the bitstream and a reset doesn't reload it (crt0 only clears .bss)
+static volatile uint32_t cold_boot = 1, selftest_ok = 1;
 
 // In this build a bus read of a memory returns what the previous read addressed (act_buf.sv)
 static inline uint32_t rd32(const volatile uint32_t *p) { (void)*p; return *p; }
@@ -55,12 +58,14 @@ static void zero_tail(uint32_t base, uint32_t bytes) {
     for (uint32_t i = bytes; i & 3; i++) p[i] = 0;
 }
 
+// The frame from the frame RAM (Ethernet, the golden frame) or already in ACT_BUF0 (UART).
 // ACT_BUF0 holds the grid afterwards; ck, if not null, gets each layer's checksum
-static int infer_frame(uint32_t *ck) {
+static int infer_frame(int from_frame_ram, uint32_t *ck) {
     int err = 0;
     uint32_t t0 = CYCLES;
     volatile uint32_t *s = (volatile uint32_t *)FRAME_RAM, *d = (volatile uint32_t *)ACT_BUF0;
-    for (uint32_t i = 0; i < FRAME_BYTES / 4; i++) d[i] = rd32(s + i);
+    if (from_frame_ram)
+        for (uint32_t i = 0; i < FRAME_BYTES / 4; i++) d[i] = rd32(s + i);
     for (int l = 0; l < N_LAYERS; l++) {
         if (run_layer(&layers[l])) err = 1;
         if (ck) {
@@ -96,6 +101,14 @@ static int getc_to(uint32_t *c) {
 
 static void uart_err(uint8_t code) { uart_putc('E'); uart_putc(code); }
 
+// Bytes are only lost while we're busy elsewhere (an Ethernet frame's inference), and then the
+// frame comes up short and times out: that's an overrun, not a slow host.
+static void uart_timeout(void) {
+    uint32_t over = UART_STATUS & UART_RX_OVERRUN;
+    UART_STATUS = UART_RX_OVERRUN;
+    uart_err(over ? 3 : 2);
+}
+
 // ---- PHY management, bit-banged IEEE 802.3 clause 22 --------------------------------------
 static void mdc_bit(uint32_t out, int drive) {
     uint32_t v = phy_ctl | (out ? 2u : 0u) | (drive ? 4u : 0u);
@@ -121,7 +134,11 @@ static uint32_t phy_read(uint32_t reg) {
 }
 
 static void uart_poll(void) {
-    if (!(UART_STATUS & UART_RX_VALID)) return;
+    uint32_t st = UART_STATUS;
+    if (!(st & UART_RX_VALID)) {
+        if (st & UART_RX_OVERRUN) UART_STATUS = UART_RX_OVERRUN;   // idle: whatever was lost is over
+        return;
+    }
     uint32_t cmd = UART_DATA & 0xFF, c;
     if (cmd == 'P') {
         uart_putc('p'); uart_putc('D'); uart_putc('E'); uart_putc('T'); uart_putc('1');
@@ -130,22 +147,22 @@ static void uart_poll(void) {
         while (!(UART_STATUS & UART_TX_IDLE)) ;
         SCRATCH = SIM_PASS;
     } else if (cmd == 'M') {
-        if (getc_to(&c)) { uart_err(2); return; }
+        if (getc_to(&c)) { uart_timeout(); return; }
         uint32_t v = phy_read(c & 31);
         uart_putc('m'); uart_putc((uint8_t)v); uart_putc((uint8_t)(v >> 8));
     } else if (cmd == 'F') {
-        volatile uint8_t *d = (volatile uint8_t *)FRAME_RAM;
+        // straight into ACT_BUF0: video packets may be writing the frame RAM meanwhile
+        volatile uint8_t *d = (volatile uint8_t *)ACT_BUF0;
         uint32_t sum = 0;
-        UART_STATUS = UART_RX_OVERRUN;
         for (uint32_t i = 0; i < FRAME_BYTES; i++) {
-            if (getc_to(&c)) { uart_err(2); return; }
+            if (getc_to(&c)) { uart_timeout(); return; }
             sum += c;
             d[i] = (uint8_t)c;
         }
-        if (getc_to(&c)) { uart_err(2); return; }
+        if (getc_to(&c)) { uart_timeout(); return; }
         if (UART_STATUS & UART_RX_OVERRUN) { UART_STATUS = UART_RX_OVERRUN; uart_err(3); return; }
         if ((sum & 0xFF) != c) { uart_err(1); return; }
-        infer_frame(0);
+        infer_frame(0, 0);
         frames++;
         uart_putc('R');
         volatile uint8_t *g = (volatile uint8_t *)ACT_BUF0;
@@ -221,7 +238,7 @@ static void eth_poll(void) {
     }
     if (st & ST_FRAME) {
         ETH_STATUS = ST_FRAME;
-        infer_frame(0);
+        infer_frame(1, 0);
         frames++;
         reply_frame();
         show(0x2000u);
@@ -232,7 +249,7 @@ static void eth_poll(void) {
 // The frame RAM powers up holding the golden frame; each layer has to match the integer model.
 static int golden_test(int verbose) {
     uint32_t ck[N_LAYERS];
-    int ok = !infer_frame(ck);
+    int ok = !infer_frame(1, ck);
     for (int l = 0; l < N_LAYERS; l++) {
         if (ck[l] != golden_ck[l]) ok = 0;
         if (verbose) {
@@ -245,7 +262,11 @@ static int golden_test(int verbose) {
 
 void main(void) {
     int sim = (SWITCHES >> 15) & 1;
-    int ok = golden_test(sim);
+    // after a reset (CPU_RESETN) the frame RAM holds the last video frame, not the golden one,
+    // so the power-up result stands
+    int ok = selftest_ok;
+    if (cold_boot || sim) ok = selftest_ok = golden_test(sim);
+    cold_boot = 0;
     if (sim) {
         puts_("cycles "); putdec(run_cycles); putc_('\n');
         SCRATCH = ok ? SIM_PASS : SIM_FAIL;
