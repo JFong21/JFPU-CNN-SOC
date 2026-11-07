@@ -169,7 +169,86 @@ so a consistent swap on the bus side cancels out. The fabric scoreboard reads th
 ## Not covered yet
 
 - `wb_stall_i`: the core ignores it and no slave stalls, so there is nothing to test.
-- The board top (`board/nexys_a7_top.sv`: clock, reset synchronizer, pins) runs only in
-  Vivado.
+- The board tops' real Xilinx primitives (MMCM jitter and phase, the ODDR's output timing):
+  `test_board` uses stand-ins, so it checks the tops' logic, not the vendor models.
 - Random firmware (the core's random-program generator driving SoC traffic). `systest`
   is directed with randomized data.
+
+## Detector build (BIG): bus, UART, GPIO, board tops
+
+Added with the person detector (PR #3). Everything below is in `make -C dv cov-regress`;
+the numbers come from the runs it makes (`uart gpio rom bus bus_big fabric fabric_big
+board_base board_mmcm board_det`, `make soc-cov`, `make uart-proto VCOV=1`).
+
+| layer | what | where |
+|---|---|---|
+| block | the bus block test on the BIG map | `make -C dv bus_big` |
+| integration, no CPU | `soc_fabric` with BIG=1: the BIG map at every window's edges, and a model of the one-access-late memories (act buffers, weight buffer, bias, video_eth's RAMs) checked under every spacing of the "read twice" pair: back to back, idle cycles with junk on the address lines, other slaves in between, after a write, byte lanes; the registers that are not late (CSRs, GPIO, UART, video_eth's) | `dv/tests/test_fabric_big.py` |
+| board | both Nexys A7 tops (direct 100 MHz, the 50 MHz MMCM fallback, the detector top) with stand-ins for MMCME2_BASE / BUFG / ODDR / IOBUF and the real core running `fw/boardtest.c`: reset held until lock, released on the 4th clock edge, asserted at once by CPU_RESETN (also a pulse between edges) and by losing lock; every switch, LED, segment, anode, button and UART pin; the MDIO pad's direction, pull-up and read-back; ETH_REFCLK at 50 MHz; the RMII TX pins | `dv/tests/test_board.py`, `make -C dv board` |
+| system, UART protocol | the PC end of `detect.c`'s and `infer.c`'s UART protocol over a pty: ping, unknown commands, frames / images bit-exact against the integer model / golden scores, bad checksum, timeout mid-frame and before the checksum (and in `M`), commands queued while busy (the FIFO overruns; the 64 that fit are answered and the next frame is not blamed), the PHY register read (against a clause 22 PHY model in `tb_soc.cpp`) raw and through `host/detect_cam.py`'s own `UartLink`, and, with a UART faster than the firmware (UART_DIV=3), the mid-frame overrun reply `E 3` | `scripts/uart_proto_sim.py`, `make uart-proto` |
+
+### Numbers (this repo's `rtl/` and `board/`, the files this section covers)
+
+| file | line | branch | toggle |
+|---|---:|---:|---:|
+| `uart.sv` | 16/16 | 34/34 | 170/170 |
+| `gpio.sv` | 31/31 | 23/23 | 384/384 |
+| `soc_bus.sv` | 5/5 | 2/2 | 351/351 |
+| `soc_fabric.sv` | - | - | 459/459 |
+| `soc_top.sv` | - | - | 162/162 |
+| `image_rom.sv` | 3/3 | 3/3 | 116/116 |
+| `wb_checker.sv` | - | - | 21/21 |
+| `board/nexys_a7_top.sv` | 1/1 | 2/2 | 73/73 |
+| `board/nexys_a7_det_top.sv` | 1/1 | 2/2 | 91/91 |
+
+No new waivers were needed. The board runs build gpio / uart with the board's real
+parameters (a 10 ms debounce counter, 1 and 4 Mbaud), so their counters are wider than
+in the block tests; `cov_report.py` takes only `board/` points from `board_*.dat`.
+
+Functional bins, all hit: `bus_big` 42/42, `big` 61/61, `board` 16/16, `proto` 28/28
+(on top of the existing bus 132, gpio 89, uart 35, rom 7, soc 17).
+
+### Bug found and fixed
+
+**"Read twice" only worked when the two loads were adjacent instructions.** In the BIG
+build the act buffers' and the weight buffer's bus reads are registered (to close timing),
+so a read returns the word the previous access addressed. But the select that picks the
+word out of the RAM output (`act_buf`'s bank group `a_grp_q`, `accel_top`'s weight-buffer
+half `wbuf_hi_q`) was registered every cycle from whatever was on `adr`, and it is used a
+cycle after the request. The core's address lines show its MEM stage even without a
+strobe, so with any instruction between the two loads (or another slave's access) the
+second read returned bytes from the wrong bank group or the wrong half. Today's
+`detect.hex` happens to keep every pair adjacent (checked in its disassembly), so it
+worked by luck of scheduling; a compiler change or a stall would have broken it. Both
+selects now load only on a request. Found by `test_fabric_big` (`gap` and `other`
+spacings); the mutants `big_act_sel_any_cycle` and `big_wbuf_half_any_cycle` put the old
+code back and are caught.
+
+The contract (`act_buf.sv`, `accel_top.sv`, `video_eth.sv`): a BIG memory read returns the
+word the previous access to that same memory addressed (read or write; for a write, the
+word as it was before), however far apart the accesses and whatever is on the bus between.
+
+Also fixed, in the testbench: `test_gpio.test_registers` lost a write on its first cycle
+with some seeds (SEED=744599230): its clock model and its bus driver both woke on the
+same edge, and the driver cleared the pending request before the model had read it if it
+ran first. The model now takes and clears the request itself.
+
+### Measured along the way
+
+- The detector firmware's UART receive loop keeps up with bytes 40 cycles apart
+  (UART_DIV=4, 25 Mbaud at 100 MHz) and overruns at 30. The board runs 4 Mbaud (250
+  cycles per byte), about 6x margin.
+- A frame sent while the board is still in its power-up self-test (about 2M cycles, 20 ms)
+  overruns the FIFO; the host's `UartLink` pings first and waits for the answer, which
+  avoids it.
+
+### Mutation check
+
+9 more mutants (38 in all): the two read-twice selects, the BIG act and video windows,
+the reset synchronizer one stage short, without its async CPU_RESETN assert, ignoring
+LOCKED (both tops), and the MDIO buffer's direction inverted. All caught.
+
+### Running it
+
+    make -C dv bus_big fabric_big board        # ~2 min
+    make uart-proto                            # ~5 min (detector frames are 57,600 bytes)

@@ -5,6 +5,7 @@
 #   make run PROG=infer         run one firmware program in the SoC model
 #   make test                   count + memtest + infer in the SoC model, UART path, then the cocotb unit tests
 #   make uart-sim UART_N=20     host/cnn_host.py sends MNIST test images to the SoC model over a pty
+#   make uart-proto             every UART command and error reply of detect.c and infer.c (pty)
 #   make dv                     cocotb unit tests only (dv/)
 #   make ml                     retrain, quantize and export (needs torch, torchvision)
 #   make export                 just re-export mem/, fw/model_params.h, golden/ from ml/build
@@ -16,9 +17,13 @@
 ROOT    := $(abspath .)
 CORE    := ip/riscv-core
 PROG    ?= infer
+UART_DIV ?= 16
 SIM_DIR := sim/obj
 ifeq ($(VCOV),1)
 SIM_DIR := sim/obj_cov
+endif
+ifneq ($(UART_DIV),16)
+SIM_DIR := $(SIM_DIR)_div$(UART_DIV)
 endif
 VFLAGS  := --cc --exe --build -j 0 --top-module soc_top --assert -Wno-fatal -Wno-lint -Wno-style \
            -Wno-MULTIDRIVEN -O3 -CFLAGS -O1
@@ -34,7 +39,7 @@ MEMDIR = $(if $(filter detect,$(PROG)),mem/det,mem)
 SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROOT)/$(MEMDIR)/bias.hex"' \
              -GIMAGE_INIT='"$(ROOT)/$(MEMDIR)/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
              $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16) \
-             -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=16
+             -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
 RTL := $(shell cat rtl/soc.f)
 
@@ -72,6 +77,21 @@ uart-sim:
 dv:
 	$(MAKE) -C dv
 
+# every command and error reply of the firmware's UART protocol, PC side, over a pty
+# (scripts/uart_proto_sim.py). The overrun suites need a UART faster than the firmware's
+# receive loop, so they use a model built with UART_DIV=$(FAST_DIV). With VCOV=1 only the
+# short overrun suites run on a coverage model: the main suites move ~100M cycles of UART
+# traffic, hours under coverage, and add functional bins rather than code coverage.
+FAST_DIV ?= 3
+uart-proto: uart-proto-detect uart-proto-infer
+uart-proto-%: fw
+	@mkdir -p dv/build/cov dv/build/fcov
+	$(MAKE) --no-print-directory sim PROG=$* VCOV=
+	python3 scripts/uart_proto_sim.py sim/obj/$*/Vsoc_top --prog $* --suite main
+	$(MAKE) --no-print-directory sim PROG=$* UART_DIV=$(FAST_DIV)
+	python3 scripts/uart_proto_sim.py $(SIM_DIR)_div$(FAST_DIV)/$*/Vsoc_top --prog $* --suite overrun \
+		--div $(FAST_DIV) $(if $(filter 1,$(VCOV)),--cov dv/build/cov/proto_$*_overrun.dat)
+
 # firmware runs with coverage; each run's "@cov <bin>" console lines become functional
 # coverage (dv/scripts/fw_cov.py)
 SOC_COV_PROGS := systest count memtest infer
@@ -95,4 +115,4 @@ clean:
 	rm -rf sim/obj sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test uart-sim dv soc-cov ml export clean
+.PHONY: fw sim run test uart-sim uart-proto dv soc-cov ml export clean

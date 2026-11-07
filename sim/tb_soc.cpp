@@ -9,6 +9,7 @@
 // 127.0.0.1:PORT; scripts/sys_test.py drives both.
 // uart_div must match the UART_DIV the model was built with (the Makefile uses 16).
 // +uart_loop sends every byte the SoC transmits straight back to it (fw/systest.c).
+// A clause 22 PHY model answers MDIO reads (MdioModel). eth_clk runs at half the clock.
 // +cov=FILE writes Verilator coverage there when the model was built with VCOV=1.
 // Prints the firmware's console output, ends when firmware writes SCRATCH
 // (1 = pass, anything else = fail) or on timeout. Exit code 0 only on pass.
@@ -237,6 +238,43 @@ struct EthModel {
     }
 };
 
+// IEEE 802.3 clause 22 PHY management, read only, at PHY address 1: what fw/detect.c's 'M'
+// command bit-bangs through video_eth's PHY register. Register r reads as phy_reg(r); any other
+// PHY address leaves the line to its pull-up (all ones). Sampled on MDC rising edges.
+struct MdioModel {
+    static uint16_t phy_reg(int r) { return (uint16_t)(0x7C0F ^ (r * 0x1111)); }
+    int last_mdc = 0, ones = 0, hdr_n = -1, out_n = -1;
+    uint32_t hdr = 0;
+    uint16_t data = 0;
+    int line = 1;                                  // towards the SoC
+    void tick(int mdc, int mdio_o, int oe) {
+        if (mdc && !last_mdc) {                    // rising edge
+            if (out_n >= 0) {                      // turnaround, then data MSB first
+                out_n++;
+                if (out_n == 1)       line = 0;
+                else if (out_n <= 17) line = (data >> (17 - out_n)) & 1;
+                else                  { line = 1; out_n = -1; }
+            } else if (oe) {
+                int b = mdio_o & 1;
+                if (hdr_n < 0) {
+                    if (b) ones++;
+                    else if (ones >= 32) { hdr_n = 1; hdr = 0; }   // the start bits' 0
+                    else ones = 0;
+                } else {
+                    hdr = (hdr << 1) | b;
+                    if (++hdr_n == 14) {           // 0 1 | op | phy | reg, the first 0 already in
+                        int st = (hdr >> 12) & 1, op = (hdr >> 10) & 3;
+                        int phy = (hdr >> 5) & 31, reg = hdr & 31;
+                        if (st == 1 && op == 2 && phy == 1) { data = phy_reg(reg); out_n = 0; }
+                        hdr_n = -1; ones = 0;
+                    }
+                }
+            }
+        }
+        last_mdc = mdc;
+    }
+};
+
 int main(int argc, char **argv) {
     auto ctx = std::make_unique<VerilatedContext>();
     ctx->commandArgs(argc, argv);
@@ -249,6 +287,7 @@ int main(int argc, char **argv) {
     UartModel uart;
     EthModel eth;
     int tcp_port = 0;
+    MdioModel mdio;
     for (int i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "+tcp=", 5))    tcp_port = atoi(argv[i] + 5);
         if (!strncmp(argv[i], "+udp=", 5))    eth.open(atoi(argv[i] + 5));
@@ -277,6 +316,7 @@ int main(int argc, char **argv) {
     memset(digits, 0xFF, sizeof digits);
     top->uart_rxd = 1;
     top->btn = 0;
+    top->mdio_i = 1;
     top->clk = 0;
     top->rst_n = 0;
     top->eval();
@@ -290,6 +330,10 @@ int main(int argc, char **argv) {
         top->btn = eth.btn_hold > 0 ? (eth.btn_hold--, eth.btn) : 0;
         if (eth.sw >= 0) { top->sw = eth.sw; eth.sw = -1; }
         top->eth_clk = !(cyc & 1);             // 50 MHz, rising with every other clk edge
+        if (eth.fd < 0) {             // no host: a few preamble-only dibits (no SFD, so no frame), then idle
+            top->rmii_crs_dv = cyc >= 100 && cyc < 120;
+            top->rmii_rxd = (cyc >= 100 && cyc < 120) ? ((cyc & 2) ? 1 : 2) : 0;
+        }
         top->clk = 1; top->eval();
         if (!(cyc & 1)) eth.tx_sample(top->rmii_tx_en, top->rmii_txd);
 #if VM_TRACE
@@ -323,6 +367,8 @@ int main(int argc, char **argv) {
             }
             if (eth.end) { result = 1; break; }
         }
+        mdio.tick(top->mdc, top->mdio_o, top->mdio_oe);
+        top->mdio_i = mdio.line;
         if (top->console_we) { putchar(top->console_data); fflush(stdout); }
         // with a host on +udp only END! ends the run: a stray 'Z' in a frame's pixels mustn't
         if (top->scratch_we && eth.fd < 0) { result = top->scratch; break; }
