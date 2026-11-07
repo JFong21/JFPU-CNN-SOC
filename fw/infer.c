@@ -147,6 +147,7 @@ static int uart_poll(void) {
     } else if (cmd == 'I') {
         volatile uint8_t *d = (volatile uint8_t *)ACT_BUF0;
         uint32_t sum = 0, c;
+        UART_STATUS = UART_RX_OVERRUN;      // an overrun from before this frame isn't this frame's error
         for (int i = 0; i < IMG_BYTES; i++) {
             if (uart_getc_timeout(&c)) { uart_error(2); return 1; }
             sum += c;
@@ -255,6 +256,8 @@ void main(void) {
         }
         uint32_t b = BUTTONS;
         if (b & BTN_PRESSED(0x1F)) uart_mode = 0;
+        // L and R have no action, but their sticky bits would hold uart_mode at 0 forever
+        if (b & BTN_PRESSED(BTN_L | BTN_R)) BUTTONS = BTN_PRESSED(BTN_L | BTN_R);
         if (b & BTN_PRESSED(BTN_C)) {
             BUTTONS = BTN_PRESSED(BTN_C);
             idx = (idx == N_IMAGES - 1) ? 0 : idx + 1;

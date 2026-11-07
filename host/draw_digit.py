@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Draw a digit with the mouse; the CNN SoC on the board classifies it.
+
+  python host/draw_digit.py              # finds the Nexys A7's USB serial port
+  python host/draw_digit.py --port COM5
+
+Every time the pen lifts, the drawing goes through the same steps that made MNIST
+(fit a 20x20 box, centre by centre of mass in 28x28) and over the UART to fw/infer.c.
+The board shows the prediction on digit 0 of the 7-segment display and replies with
+the scores, which appear here too. Needs pyserial, numpy and Pillow.
+"""
+import argparse
+import os
+import sys
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cnn_host import Board, CLK_HZ
+
+# In tenths of an MNIST pixel, so 180 + 25 fills the 20 pixel box with a 2.5 pixel stroke.
+# The stroke is redrawn at this width, so a small drawing isn't a fat one after scaling.
+DIGIT_SPAN, PEN = 180, 25
+MIN_SPAN = 10           # canvas pixels; anything smaller is a stray click, not a digit
+FTDI_VID = 0x0403
+
+
+def strokes_to_bitmap(strokes):
+    """strokes: lists of (x, y) in any units. Returns a white-on-black PIL image."""
+    pts = np.array([p for s in strokes for p in s], dtype=float)
+    origin = pts.min(axis=0)
+    scale = DIGIT_SPAN / max(np.ptp(pts, axis=0).max(), 1.0)
+    size = DIGIT_SPAN + 2 * PEN
+    img = Image.new('L', (size, size))
+    d = ImageDraw.Draw(img)
+    for s in strokes:
+        xy = [tuple((np.array(p) - origin) * scale + PEN) for p in s]
+        d.line(xy, fill=255, width=PEN, joint='curve')
+        for x, y in (xy[0], xy[-1]):        # round the ends; also makes a lone click a dot
+            d.ellipse((x - PEN / 2, y - PEN / 2, x + PEN / 2, y + PEN / 2), fill=255)
+    return img
+
+
+def fit_mnist(bitmap):
+    """White-on-black PIL 'L' image -> 28x28 uint8, the way MNIST itself was made."""
+    box = bitmap.getbbox()
+    if box is None:
+        return np.zeros((28, 28), dtype=np.uint8)
+    digit = bitmap.crop(box)
+    k = 20 / max(digit.size)
+    digit = digit.resize((max(1, round(digit.width * k)), max(1, round(digit.height * k))), Image.LANCZOS)
+    a = np.asarray(digit, dtype=float)
+    cy = (a.sum(axis=1) * np.arange(a.shape[0])).sum() / a.sum()
+    cx = (a.sum(axis=0) * np.arange(a.shape[1])).sum() / a.sum()
+    # image centre is 13.5; a very lopsided digit stops at the edge rather than being cut off
+    left = int(np.clip(round(13.5 - cx), 0, 28 - digit.width))
+    top = int(np.clip(round(13.5 - cy), 0, 28 - digit.height))
+    out = Image.new('L', (28, 28))
+    out.paste(digit, (left, top))
+    return np.asarray(out, dtype=np.uint8)
+
+
+def preprocess(strokes):
+    return fit_mnist(strokes_to_bitmap(strokes))
+
+
+def find_port():
+    from serial.tools import list_ports
+    com = [p.device for p in list_ports.comports() if p.vid == FTDI_VID]
+    if not com:
+        raise RuntimeError('no Nexys A7 USB serial port found: is it plugged in and on?')
+    # with two ports the UART is the higher-numbered one (the other is JTAG)
+    return max(com, key=lambda d: (len(d), d))
+
+
+def open_board(port, baud=1_000_000, timeout=1.0):
+    board = Board(port or find_port(), baud, timeout)
+    try:
+        board.ping()
+    except (OSError, RuntimeError):
+        board.s.close()
+        raise
+    return board
+
+
+class App:
+    SIZE, SHOW = 336, 140      # drawing canvas, and the 28x28 preview
+
+    def __init__(self, root, connect):
+        import tkinter as tk
+        self.tk_image = None
+        self.connect, self.board, self.strokes = connect, None, []
+        root.title('CNN SoC digit')
+        self.canvas = tk.Canvas(root, width=self.SIZE, height=self.SIZE, bg='black',
+                                highlightthickness=0, cursor='crosshair')
+        self.canvas.grid(row=0, column=0, rowspan=3, padx=8, pady=8)
+        self.canvas.bind('<ButtonPress-1>', self.pen_down)
+        self.canvas.bind('<B1-Motion>', self.pen_move)
+        self.canvas.bind('<ButtonRelease-1>', self.pen_up)
+        self.pred = tk.Label(root, text='-', font=('TkDefaultFont', 72, 'bold'))
+        self.pred.grid(row=0, column=1, padx=8)
+        tk.Label(root, text='What the CNN sees:').grid(row=1, column=1, sticky='s')
+        self.preview = tk.Label(root, bg='black')
+        self.preview.grid(row=2, column=1, padx=8, sticky='n')
+        tk.Button(root, text='Clear (C)', command=self.clear).grid(row=3, column=1, pady=4)
+        root.bind('c', lambda e: self.clear())
+        self.status = tk.Label(root, text='Draw a digit', anchor='w', justify='left', wraplength=self.SIZE)
+        self.status.grid(row=3, column=0, sticky='w', padx=8, pady=4)
+        self.show_preview(np.zeros((28, 28), dtype=np.uint8))
+
+    def show_preview(self, px):
+        from PIL import ImageTk
+        big = Image.fromarray(px).resize((self.SHOW, self.SHOW), Image.NEAREST)
+        self.tk_image = ImageTk.PhotoImage(big)     # tkinter keeps no reference of its own
+        self.preview.configure(image=self.tk_image)
+
+    def pen_down(self, e):
+        self.strokes.append([(e.x, e.y)])
+
+    def pen_move(self, e):
+        x0, y0 = self.strokes[-1][-1]
+        self.canvas.create_line(x0, y0, e.x, e.y, fill='white', width=28, capstyle='round')
+        self.strokes[-1].append((e.x, e.y))
+
+    def pen_up(self, e):
+        pts = np.array([p for s in self.strokes for p in s])
+        if np.ptp(pts, axis=0).max() < MIN_SPAN:
+            return
+        px = preprocess(self.strokes)
+        self.show_preview(px)
+        try:
+            if self.board is None:
+                self.board = self.connect()
+            pred, scores, cycles, _ = self.board.classify(px)
+        except (OSError, RuntimeError) as err:
+            # the board may just be reprogramming or on its diagnostics screen, so the next stroke retries
+            if self.board is not None:
+                self.board.s.close()
+                self.board = None
+            self.pred.configure(text='?')
+            self.status.configure(text=f'{err}\nA button press leaves the diagnostics screen. Next stroke retries.')
+            return
+        self.pred.configure(text=str(pred))
+        ranked = '  '.join(f'{i}:{scores[i]}' for i in np.argsort(scores)[::-1][:3])
+        self.status.configure(text=f'Top scores  {ranked}\n{cycles} cycles, '
+                                   f'{cycles / CLK_HZ * 1e3:.2f} ms at 100 MHz')
+
+    def clear(self):
+        self.strokes = []
+        self.canvas.delete('all')
+        self.pred.configure(text='-')
+        self.status.configure(text='Draw a digit')
+        self.show_preview(np.zeros((28, 28), dtype=np.uint8))
+
+
+def main():
+    import tkinter as tk
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--port', help='serial port; default: find the Nexys A7')
+    a = ap.parse_args()
+    root = tk.Tk()
+    App(root, lambda: open_board(a.port))
+    root.mainloop()
+
+
+if __name__ == '__main__':
+    main()
