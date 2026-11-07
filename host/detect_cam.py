@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Show people found by the detector on the board, boxes drawn over the video.
 
-  python host/detect_cam.py                      # webcam -> board over USB-UART (3 Mbaud)
+  python host/detect_cam.py                      # webcam -> board over USB-UART (4 Mbaud)
   python host/detect_cam.py --eth 192.168.7.2    # webcam -> board over Ethernet
   python host/detect_cam.py --video clip.mp4     # a file instead of the webcam
   python host/detect_cam.py check -n 50          # dataset frames, checked bit-exact vs the
@@ -189,7 +189,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('cmd', nargs='?', default='video', choices=['video', 'check', 'phy'])
     ap.add_argument('--port', help='serial port; default: find the Nexys A7')
-    ap.add_argument('--baud', type=int, default=3_000_000)
+    ap.add_argument('--baud', type=int, default=4_000_000)
     ap.add_argument('--eth', help="use Ethernet: the board's IP")
     ap.add_argument('--camera', type=int, default=0)
     ap.add_argument('--video', help='a video file instead of the webcam')

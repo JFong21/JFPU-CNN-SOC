@@ -16,6 +16,7 @@
 //            frame it holds that packet's headers (the sender's MAC and IP). A frame that
 //            isn't video is held until RX_VALID is cleared; while it is set, this RAM is left alone
 //   0xC0000  TX RAM (2 KB), a whole frame starting at the destination MAC
+// Reads of the three RAMs come one read late, like the act buffers (act_buf.sv): read twice.
 //
 // Video packet: IPv4/UDP to port 5005, UDP payload = "VF", frame id (u16 LE), byte offset
 // (u32 LE), pixels. A packet with a bad FCS writes the RAM but isn't counted, so its frame
@@ -66,7 +67,12 @@ module video_eth #(
         sel_rx_q    <= sel_rx;
         sel_tx_q    <= sel_tx;
     end
-    assign dat_r = sel_frame_q ? frame_q : sel_rx_q ? rx_q : sel_tx_q ? tx_q : reg_q;
+    logic [31:0] ram_q, ram_r;
+    assign ram_q = sel_frame_q ? frame_q : sel_rx_q ? rx_q : tx_q;
+    always_ff @(posedge clk) begin
+        ram_r      <= (sel_frame_q || sel_rx_q || sel_tx_q) ? ram_q : ram_r;
+    end
+    assign dat_r = (sel_frame_q || sel_rx_q || sel_tx_q) ? ram_r : reg_q;
 
     // ---- memories: port A on the bus clock, port B on eth_clk ---------------------------
     logic [3:0]  fr_we, rx_we;

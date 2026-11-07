@@ -13,7 +13,20 @@ from common import start_clock, seed
 from wb_bfm import WbMaster
 import intmodel as im
 from netdef import pack_weights
-from test_accel import desc_regs, run, load_weights, load_bias, as_bytes, ACT
+from test_accel import desc_regs, run, load_weights, load_bias, as_bytes, ACT, WBUF, BIAS
+
+
+class Bus(WbMaster):
+    """BIG memories answer a read one read late (act_buf.sv): read twice."""
+    async def read_mem(self, adr):
+        await self.read(adr)
+        return await self.read(adr)
+
+    async def read_bytes(self, base, n):
+        out = bytearray()
+        for i in range(0, n, 4):
+            out += (await self.read_mem(base + i)).to_bytes(4, 'little')
+        return bytes(out[:n])
 
 
 def regs_for(L, in_buf, out_buf, M, S, relu):
@@ -71,7 +84,7 @@ async def test_random(dut):
     rng = seed()
     nrng = np.random.default_rng(rng.randrange(1 << 30))
     await start_clock(dut)
-    bus = WbMaster(dut)
+    bus = Bus(dut)
     for t in range(int(os.environ.get('N_SHAPES') or 40)):
         L = random_layer(rng)
         if t < 8:                                 # every partial tile width, with stride and padding
@@ -85,7 +98,7 @@ async def test_limits(dut):
     rng = seed()
     nrng = np.random.default_rng(rng.randrange(1 << 30))
     await start_clock(dut)
-    bus = WbMaster(dut)
+    bus = Bus(dut)
     cases = [
         dict(H=120, W=160, C=3, KH=3, KW=3, Cout=12, st2=1, pad=1, w_base=32768 - 54, b_base=512 - 16),   # detector c1
         dict(H=128, W=128, C=4, KH=1, KW=1, Cout=4, st2=0, pad=0, w_base=0, b_base=0),                    # 64 KB in, 64 KB out
@@ -98,9 +111,26 @@ async def test_limits(dut):
 
 
 @cocotb.test()
+async def test_mem_reads(dut):
+    """read twice, alternating memories and buffers: each returns its own word"""
+    await start_clock(dut)
+    bus = Bus(dut)
+    await bus.write(WBUF + 8 * 100, 0x11223344)
+    await bus.write(WBUF + 8 * 100 + 4, 0x55667788)
+    await bus.write(BIAS + 4 * 500, 0x0BADCAFE)
+    await bus.write(ACT[0] + 65532, 0xA5A5A5A5)
+    await bus.write(ACT[1] + 12, 0x01020304)
+    assert await bus.read_mem(WBUF + 8 * 100) == 0x11223344
+    assert await bus.read_mem(WBUF + 8 * 100 + 4) == 0x55667788
+    assert await bus.read_mem(BIAS + 4 * 500) == 0x0BADCAFE
+    assert await bus.read_mem(ACT[0] + 65532) == 0xA5A5A5A5
+    assert await bus.read_mem(ACT[1] + 12) == 0x01020304
+
+
+@cocotb.test()
 async def test_errors(dut):
     await start_clock(dut)
-    bus = WbMaster(dut)
+    bus = Bus(dut)
     base = dict(H=10, W=10, C=1, KH=3, KW=3, Cout=8, st2=0, pad=1, w_base=0, b_base=0)
     bad = [
         dict(base, KH=1, KW=1),                    # padding with anything but 3x3

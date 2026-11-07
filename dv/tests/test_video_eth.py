@@ -49,6 +49,8 @@ async def xfer(dut, adr, we=0, data=0, sel=0xF):
 
 
 async def rd(dut, adr):
+    if not REGS <= adr < RXRAM:
+        await xfer(dut, adr)             # memories answer one read late (video_eth.sv)
     return await xfer(dut, adr)
 
 

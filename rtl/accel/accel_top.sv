@@ -17,6 +17,7 @@
 //   0x28 REQ_CFG    RW  [4:0] S, [8] RELU
 //   0x40-0x7C SCORE R   raw int32 results of an OUT_RAW run, kernel order
 // A rejected config sets ERR together with DONE, so a DONE poll still ends.
+// BIG: bus reads of the four memories come one read late (see act_buf): read twice.
 module accel_top #(
     parameter        WEIGHT_INIT = "",
     parameter        BIAS_INIT   = "",
@@ -244,16 +245,26 @@ module accel_top #(
         if (!rst_n) begin wbuf_ack <= 1'b0; wbuf_hi_q <= 1'b0; end
         else        begin wbuf_ack <= wbuf_stb; wbuf_hi_q <= adr[2]; end
     end
-    assign wbuf_dat = wbuf_hi_q ? wbuf_a_q[63:32] : wbuf_a_q[31:0];
+    if (BIG) begin : g_wbuf_reg
+        always_ff @(posedge clk) wbuf_dat <= wbuf_hi_q ? wbuf_a_q[63:32] : wbuf_a_q[31:0];
+    end else begin : g_wbuf_comb
+        assign wbuf_dat = wbuf_hi_q ? wbuf_a_q[63:32] : wbuf_a_q[31:0];
+    end
 
     // bias RAM: 64 x int32
+    logic [31:0] bias_q;
+    if (BIG) begin : g_bias_reg
+        always_ff @(posedge clk) bias_dat <= bias_q;
+    end else begin : g_bias_comb
+        assign bias_dat = bias_q;
+    end
     tdp_ram #(.WIDTH(32), .DEPTH(1 << B_AW), .INIT(BIAS_INIT)) u_bias (
         .clk     (clk),
         .a_en    (bias_stb),
         .a_we    (we ? sel : 4'd0),
         .a_addr  (adr[B_AW+1:2]),
         .a_wdata (dat_w),
-        .a_rdata (bias_dat),
+        .a_rdata (bias_q),
         .b_en    (bias_rd_en),
         .b_we    (4'd0),
         .b_addr  (bias_rd_addr),
