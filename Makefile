@@ -33,7 +33,7 @@ RUN_ARGS_systest := +uart_loop
 MEMDIR = $(if $(filter detect,$(PROG)),mem/det,mem)
 SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROOT)/$(MEMDIR)/bias.hex"' \
              -GIMAGE_INIT='"$(ROOT)/$(MEMDIR)/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
-             $(if $(filter detect,$(PROG)),-GBIG=1) \
+             $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=16
 
 RTL := $(shell cat rtl/soc.f)

@@ -13,7 +13,17 @@ from common import start_clock, seed
 from wb_bfm import WbMaster
 import intmodel as im
 from netdef import pack_weights
-from test_accel import desc_regs, run, load_weights, load_bias, as_bytes, ACT, WBUF, BIAS
+from test_accel import desc_regs, run, load_bias, as_bytes, ACT, WBUF, BIAS
+
+COLS = int(os.environ.get('COLS') or 8)          # must match the -GCOLS the model was built with
+WB_DEPTH = 32768 * 8 // COLS
+STRIDE = 1 << (COLS - 1).bit_length()             # bytes between weight words on the bus
+
+
+async def load_weights(bus, words, base=0):
+    for i, w in enumerate(words):
+        for l in range(COLS // 4):
+            await bus.write(WBUF + STRIDE * (base + i) + 4 * l, (w >> (32 * l)) & 0xFFFFFFFF)
 
 
 class Bus(WbMaster):
@@ -42,8 +52,11 @@ def out_shape(L):
 
 
 def cycles(L):
+    """per column tile COLS+1 bias cycles; per output tile LOAD + FEED K + WAIT + DRAIN COLS,
+    WAIT = RD_LAT 4 + array latency (7 + COLS-1 + 2) - 1"""
     Ho, Wo = out_shape(L)
-    return 11 + (L['Cout'] + 7) // 8 * (9 + Ho * ((Wo + 7) // 8) * (L['C'] * L['KH'] * L['KW'] + 28))
+    return 11 + (L['Cout'] + COLS - 1) // COLS * (COLS + 1 + Ho * ((Wo + 7) // 8) * (
+        L['C'] * L['KH'] * L['KW'] + 1 + 4 + 7 + COLS - 1 + 2 - 1 + COLS))
 
 
 async def run_one(bus, dut, rng, nrng, L, tag=''):
@@ -53,8 +66,8 @@ async def run_one(bus, dut, rng, nrng, L, tag=''):
     w = nrng.integers(-128, 128, (Cout, C, KH, KW)).astype(np.int8)
     b = nrng.integers(-5000, 5000, Cout)
     x = nrng.integers(-128, 128, (C, H, W)).astype(np.int8)
-    n_pad = (Cout + 7) // 8 * 8
-    await load_weights(bus, pack_weights(w, n_pad), L['w_base'])
+    n_pad = (Cout + COLS - 1) // COLS * COLS
+    await load_weights(bus, pack_weights(w, n_pad, COLS), L['w_base'])
     await load_bias(bus, list(b) + [0] * (n_pad - Cout), L['b_base'])
     await bus.write_bytes(ACT[in_buf], as_bytes(x))
     st, cyc = await run(bus, dut, regs_for(L, in_buf, 1 - in_buf, M, S, relu), max_cycles=2000000)
@@ -73,10 +86,10 @@ def random_layer(rng):
     KH, KW = (3, 3) if pad else (rng.randrange(1, 6), rng.randrange(1, 6))
     H, W = rng.randrange(max(1, KH - 2 * pad), 40), rng.randrange(max(1, KW - 2 * pad), 45)
     C, Cout = rng.randrange(1, 13), rng.randrange(1, 40)
-    n_nt = (Cout + 7) // 8
+    n_nt = (Cout + COLS - 1) // COLS
     K = C * KH * KW
     return dict(H=H, W=W, C=C, KH=KH, KW=KW, Cout=Cout, st2=rng.randrange(2), pad=pad,
-                w_base=rng.randrange(0, 32768 - n_nt * K + 1), b_base=rng.randrange(0, 512 - n_nt * 8 + 1))
+                w_base=rng.randrange(0, WB_DEPTH - n_nt * K + 1), b_base=rng.randrange(0, 512 - n_nt * COLS + 1))
 
 
 @cocotb.test()
@@ -100,7 +113,8 @@ async def test_limits(dut):
     await start_clock(dut)
     bus = Bus(dut)
     cases = [
-        dict(H=120, W=160, C=3, KH=3, KW=3, Cout=12, st2=1, pad=1, w_base=32768 - 54, b_base=512 - 16),   # detector c1
+        dict(H=120, W=160, C=3, KH=3, KW=3, Cout=12, st2=1, pad=1, w_base=WB_DEPTH - 27 * ((12 + COLS - 1) // COLS),
+             b_base=512 - (12 + COLS - 1) // COLS * COLS),                                                  # detector c1, at the ends of both memories
         dict(H=128, W=128, C=4, KH=1, KW=1, Cout=4, st2=0, pad=0, w_base=0, b_base=0),                    # 64 KB in, 64 KB out
         dict(H=1, W=1, C=3, KH=3, KW=3, Cout=1, st2=1, pad=1, w_base=0, b_base=0),                        # all padding but one pixel
         dict(H=255, W=4, C=1, KH=3, KW=3, Cout=1, st2=0, pad=1, w_base=0, b_base=0),                      # H = 255 with padding
@@ -115,13 +129,13 @@ async def test_mem_reads(dut):
     """read twice, alternating memories and buffers: each returns its own word"""
     await start_clock(dut)
     bus = Bus(dut)
-    await bus.write(WBUF + 8 * 100, 0x11223344)
-    await bus.write(WBUF + 8 * 100 + 4, 0x55667788)
+    await bus.write(WBUF + STRIDE * 100, 0x11223344)
+    await bus.write(WBUF + STRIDE * 100 + 4, 0x55667788)
     await bus.write(BIAS + 4 * 500, 0x0BADCAFE)
     await bus.write(ACT[0] + 65532, 0xA5A5A5A5)
     await bus.write(ACT[1] + 12, 0x01020304)
-    assert await bus.read_mem(WBUF + 8 * 100) == 0x11223344
-    assert await bus.read_mem(WBUF + 8 * 100 + 4) == 0x55667788
+    assert await bus.read_mem(WBUF + STRIDE * 100) == 0x11223344
+    assert await bus.read_mem(WBUF + STRIDE * 100 + 4) == 0x55667788
     assert await bus.read_mem(BIAS + 4 * 500) == 0x0BADCAFE
     assert await bus.read_mem(ACT[0] + 65532) == 0xA5A5A5A5
     assert await bus.read_mem(ACT[1] + 12) == 0x01020304
@@ -138,7 +152,7 @@ async def test_errors(dut):
         dict(base, pad=0, H=2),                    # kernel over the input, no padding
         dict(base, H=256 - 1, W=255, C=2),         # input over 64 KB
         dict(base, H=128, W=128, KH=1, KW=1, pad=0, Cout=5),  # output over 64 KB
-        dict(base, w_base=32768 - 8),              # weights past the end
+        dict(base, w_base=WB_DEPTH - 8),           # weights past the end
         dict(base, b_base=512 - 7),                # bias past the end
     ]
     for i, L in enumerate(bad):

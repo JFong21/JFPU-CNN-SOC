@@ -12,7 +12,8 @@ GRID_H, GRID_W, GRID_C = 8, 10, 5
 GRID_BYTES = GRID_H * GRID_W * GRID_C
 CELL = 16                  # input pixels per grid cell
 
-WBUF_WORDS = 32768         # 64-bit words in the weight buffer (BIG build)
+COLS = 16                  # accelerator array columns; board/nexys_a7_det_top.sv COLS must match
+WBUF_WORDS = 32768 * 8 // COLS   # words of COLS bytes in the weight buffer (BIG build)
 BIAS_WORDS = 512           # int32 entries in the bias RAM
 ACT_BYTES = 65536          # per activation buffer
 
@@ -26,12 +27,12 @@ def layout():
     out, wb, bb, H, W, C = [], 0, 0, IMG_H, IMG_W, IMG_C
     for name, cout, st in _NET:
         Ho, Wo = (H - 1) // st + 1, (W - 1) // st + 1
-        K, n_pad = C * 9, (cout + 7) // 8 * 8
+        K, n_pad = C * 9, (cout + COLS - 1) // COLS * COLS
         out.append(dict(name=name, H=H, W=W, C=C, KH=3, KW=3, Cout=cout, stride=st, pad=1,
                         relu=name != 'head', raw=False, K=K, N_pad=n_pad, H_out=Ho, W_out=Wo,
                         W_BASE=wb, B_BASE=bb))
         assert H * W * C <= ACT_BYTES and Ho * Wo * cout <= ACT_BYTES, name
-        wb += n_pad // 8 * K
+        wb += n_pad // COLS * K
         bb += n_pad
         H, W, C = Ho, Wo, cout
     assert (H, W, C) == (GRID_H, GRID_W, GRID_C)
@@ -43,10 +44,12 @@ def macs():
     return sum(L['H_out'] * L['W_out'] * L['Cout'] * L['K'] for L in layout())
 
 
-def run_cycles(L, rd_lat=4):
-    """RUN_CYCLES of one layer on the BIG engine, see accel_engine.sv."""
+def run_cycles(L, rd_lat=4, cols=None):
+    """RUN_CYCLES of one layer on the BIG engine, see accel_engine.sv: per column tile COLS+1
+    bias cycles, per output tile LOAD + FEED K + WAIT (rd_lat + array latency - 1) + DRAIN COLS."""
+    cols = cols or COLS
     tiles = L['H_out'] * ((L['W_out'] + 7) // 8)
-    return 10 + (L['N_pad'] // 8) * (9 + tiles * (L['K'] + 24 + rd_lat))
+    return 11 + ((L['Cout'] + cols - 1) // cols) * (cols + 1 + tiles * (1 + L['K'] + rd_lat + 7 + cols - 1 + 2 - 1 + cols))
 
 
 def sigmoid(x):
