@@ -17,7 +17,8 @@ from common import start_clock, seed
 from wb_bfm import WbMaster
 import intmodel as im
 from netdef import pack_weights
-from test_accel import desc_regs, run, load_bias, as_bytes, ACT, WBUF, BIAS
+from test_accel import desc_regs, run, load_bias, as_bytes, ACT, WBUF, BIAS, CSR
+from fcov import cov
 
 COLS = int(os.environ.get('COLS') or 8)          # must match the -GCOLS the model was built with
 WB_DEPTH = 32768 * 8 // COLS
