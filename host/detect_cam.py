@@ -94,12 +94,26 @@ class UdpLink:
         self.addr = (ip, UDP_PORT)
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+        self.timeout = timeout
         self.s.settimeout(timeout)
         self.id = int(time.time()) & 0xFFFF
 
     def infer(self, frame):
         raw = frame.astype(np.uint8).tobytes()
         self.id = (self.id + 1) & 0xFFFF
+        # The reply has no frame id: a reply to a frame we already gave up on (it came in after
+        # the timeout) would otherwise be taken as this frame's, and every frame after it too.
+        self.s.setblocking(False)
+        try:
+            while True:
+                try:
+                    self.s.recvfrom(2048)
+                except ConnectionResetError:    # Windows: an ICMP unreachable from earlier
+                    pass
+        except (BlockingIOError, InterruptedError):
+            pass
+        finally:
+            self.s.settimeout(self.timeout)
         for off in range(0, len(raw), CHUNK):
             self.s.sendto(b'VF' + struct.pack('<HI', self.id, off) + raw[off:off + CHUNK], self.addr)
         b, _ = self.s.recvfrom(2048)            # a timeout here: a packet was lost, skip the frame
