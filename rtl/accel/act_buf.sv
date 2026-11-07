@@ -83,7 +83,9 @@ module act_buf #(
             a_grp_q <= '0;
         end else begin
             ack     <= stb;
-            a_grp_q <= a_grp;
+            // only on a request: with RD_REG the data register below keeps reloading from
+            // this, and between requests the bus address is anything (the core's changes)
+            if (stb) a_grp_q <= a_grp;
         end
     end
     logic [31:0] a_mux;
