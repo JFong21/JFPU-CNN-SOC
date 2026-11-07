@@ -60,13 +60,16 @@ fabric:
 		rtl/gpio.sv rtl/image_rom.sv rtl/video_eth.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
 		-GIMAGE_INIT='\"$(ROOT)/mem/images.hex\"' -GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8 -GUART_DIV=16)
 
+# the detector's array width; ml/det_netdef.py COLS and board/nexys_a7_det_top.sv must agree
+COLS ?= 16
+export COLS
 accel_big:
-	$(call run,accel_big,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1)
+	$(call run,accel_big,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1 -GCOLS=$(COLS))
 video_eth:
 	$(call run,video_eth,video_eth,test_video_eth,rtl/video_eth.sv)
 det_soc:
 	$(call run,det_soc,soc_top,test_det_soc,$(shell cat ../rtl/soc.f),\
-		-F $(ROOT)/ip/riscv-core/rv32i_core.f -GBIG=1 -GUART_DIV=16 -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 \
+		-F $(ROOT)/ip/riscv-core/rv32i_core.f -GBIG=1 -GCOLS=$(COLS) -GUART_DIV=16 -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 \
 		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
 		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"')
 

@@ -48,20 +48,20 @@ def flatten_kernel(w):
     return w.reshape(w.shape[0], -1)
 
 
-def pack_weights(w_int8, n_pad):
-    """One layer's int8 kernels -> list of 64-bit words, spec 6.1.
+def pack_weights(w_int8, n_pad, cols=8):
+    """One layer's int8 kernels -> list of words of `cols` bytes, spec 6.1.
 
-    word nt*K + k, byte lane f = kernel nt*8 + f at reduction index k.
+    word nt*K + k, byte lane f = kernel nt*cols + f at reduction index k.
     """
     wf = flatten_kernel(w_int8).astype(np.int64)
     cout, K = wf.shape
     padded = np.zeros((n_pad, K), dtype=np.int64)
     padded[:cout] = wf
     words = []
-    for nt in range(n_pad // 8):
+    for nt in range(n_pad // cols):
         for k in range(K):
             v = 0
-            for f in range(8):
-                v |= (int(padded[nt * 8 + f, k]) & 0xFF) << (8 * f)
+            for f in range(cols):
+                v |= (int(padded[nt * cols + f, k]) & 0xFF) << (8 * f)
             words.append(v)
     return words

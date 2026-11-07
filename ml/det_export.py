@@ -60,11 +60,11 @@ def main():
 
     wbuf, bias = [0] * nd.WBUF_WORDS, [0] * nd.BIAS_WORDS
     for L, p in zip(lay, q):
-        words = pack_weights(p['w'], L['N_pad'])
+        words = pack_weights(p['w'], L['N_pad'], nd.COLS)
         wbuf[L['W_BASE']:L['W_BASE'] + len(words)] = words
         for f in range(L['Cout']):
             bias[L['B_BASE'] + f] = int(p['b'][f])
-    write_hex(os.path.join(ROOT, 'mem/det/weights.hex'), wbuf, 16)
+    write_hex(os.path.join(ROOT, 'mem/det/weights.hex'), wbuf, 2 * nd.COLS)
     write_hex(os.path.join(ROOT, 'mem/det/bias.hex'), bias, 8)
 
     imgs = np.load(os.path.join(a.cache, 'val_imgs.npy'), mmap_mode='r')

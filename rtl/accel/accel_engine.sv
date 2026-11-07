@@ -19,10 +19,16 @@
 //   MODE[4] zero padding of 1 on every side, for 3x3 kernels only: reads outside the
 //           input feed zeros (which is activation 0, since the zero point is 0)
 // and pipeline stages for its larger BRAM arrays: RD_LAT 4 and one more on the write.
+//
+// COLS kernels run side by side (array columns), so a weight word holds COLS bytes and a
+// column tile nt covers kernels nt*COLS .. +COLS-1. The 8 rows are fixed by the act buffers.
+// The weight buffer holds the same bytes whatever COLS is: WB_DEPTH words of COLS bytes.
 module accel_engine #(
     parameter bit BIG    = 0,
+    parameter int COLS   = 8,
+    localparam int WB_DEPTH = (BIG ? 32768 : 1024) * 8 / COLS,
     localparam int ACT_AW = BIG ? 16 : 13,
-    localparam int WB_AW  = BIG ? 15 : 10,
+    localparam int WB_AW  = $clog2(WB_DEPTH),
     localparam int B_AW   = BIG ? 9 : 6,
     localparam int BANKS  = BIG ? 16 : 8
 )(
@@ -59,7 +65,7 @@ module accel_engine #(
     // weight buffer and bias RAM reads
     output logic        wt_rd_en,
     output logic [WB_AW-1:0] wt_rd_addr,
-    input  logic [63:0] wt_rd_data,
+    input  logic [8*COLS-1:0] wt_rd_data,
     output logic        bias_rd_en,
     output logic [B_AW-1:0]  bias_rd_addr,
     input  logic [31:0] bias_rd_data,
@@ -69,7 +75,9 @@ module accel_engine #(
     output logic [31:0] score_data
 );
     localparam int N         = 8;
-    localparam int ARRAY_LAT = 2 * (N - 1) + 2;    // pe_array LATENCY
+    localparam int ARRAY_LAT = (N - 1) + (COLS - 1) + 2;    // pe_array LATENCY
+    localparam int FB        = $clog2(COLS);
+    localparam int RECIP     = (65536 + COLS - 1) / COLS;  // ceil(x / COLS) = (x * RECIP) >> 16 for x < 512
     localparam int RD_LAT    = BIG ? 4 : 2;        // [addr reg] BRAM read [data reg] edge register
     localparam int WAIT_CYC  = RD_LAT + ARRAY_LAT - 1;
     localparam int RQ_REQ    = 4;                  // requant LATENCY
@@ -86,7 +94,7 @@ module accel_engine #(
     logic [7:0]  khkw;
     logic [16:0] k_len;
     logic [23:0] in_bytes, out_bytes;
-    logic [5:0]  n_nt;                     // column tiles = ceil(cout / 8)
+    logic [5:0]  n_nt;                     // column tiles = ceil(cout / COLS)
     logic [22:0] w_end;
     logic [1:0]  pad2;                     // total padding per axis, 0 or 2
     logic [8:0]  w_step;                   // input bytes per output row
@@ -105,22 +113,23 @@ module accel_engine #(
     logic [11:0] r_off;                    // r*W
     logic [15:0] out_tile;                 // y*Wo + x0
     logic [15:0] out_row;                  // y*Wo
-    logic [23:0] nt_out;                   // nt*8*Ho*Wo
+    logic [23:0] nt_out;                   // nt*COLS*Ho*Wo
     logic [23:0] drain_addr;
     logic [WB_AW-1:0] wt_tile;             // W_BASE + nt*K
-    logic [3:0]  bcnt;
-    logic [4:0]  wcnt;
-    logic [2:0]  f;
-    logic [3:0]  vrows, vcols;             // 1..8
+    logic [FB:0] bcnt;
+    logic [5:0]  wcnt;
+    logic [FB-1:0] f;
+    logic [3:0]  vrows;                    // 1..8
+    logic [FB:0] vcols;                    // 1..COLS
     logic        load;
 
-    logic signed [31:0] bias_reg [N];
+    logic signed [31:0] bias_reg [COLS];
 
     // ---- feed pipeline ----------------------------------------------------------
     logic        feed;                     // a read issued this cycle
     logic [RD_LAT-2:0] feed_sr;            // feed_sr[RD_LAT-2]: this cycle's read data feeds the array
-    logic [63:0] edge_act, edge_wt;
-    logic [63:0] lane_act, lane_wt;        // read data in array lane order
+    logic [63:0] edge_act, lane_act;       // read data in array lane order
+    logic [8*COLS-1:0] edge_wt, lane_wt;
 
     assign feed = (st == FEED);
     logic [ACT_AW-1:0] act_addr_d;
@@ -134,14 +143,15 @@ module accel_engine #(
     end
     always_ff @(posedge clk) begin
         edge_act <= feed_sr[RD_LAT-2] ? lane_act : 64'd0;
-        edge_wt  <= feed_sr[RD_LAT-2] ? lane_wt  : 64'd0;
+        edge_wt  <= feed_sr[RD_LAT-2] ? lane_wt  : '0;
     end
 
     if (BIG) begin : g_big_rd
         // stride, padding: 8 lane enables computed with the address, then carried along
         logic signed [10:0] yy, xb;
         logic [7:0] ok_d, ok_q [3];
-        logic [63:0] act_lanes, wt_q;
+        logic [63:0] act_lanes;
+        logic [8*COLS-1:0] wt_q;
         logic        sq [3];
         assign yy = 11'($signed({1'b0, y, 2'b00}) >> (cfg_s2 ? 1 : 2)) + 11'(r) - (cfg_pad ? 11'sd1 : 11'sd0);
         assign xb = 11'($signed({1'b0, x0, 2'b00}) >> (cfg_s2 ? 1 : 2)) + 11'(s) - (cfg_pad ? 11'sd1 : 11'sd0);
@@ -177,8 +187,8 @@ module accel_engine #(
         assign lane_wt     = wt_rd_data;
     end
 
-    logic signed [31:0] acc [N][N];
-    pe_array #(.N(N)) u_array (
+    logic signed [31:0] acc [N][COLS];
+    pe_array #(.N(N), .M(COLS)) u_array (
         .clk  (clk),
         .load (load),
         .bias (bias_reg),
@@ -215,7 +225,7 @@ module accel_engine #(
     logic [ACT_AW-1:0] sb_addr [RQ_LAT];
     logic [7:0]  sb_mask [RQ_LAT];
     logic        drain_wr;
-    assign drain_wr = drain && !cfg_raw && (4'(f) < vcols);
+    assign drain_wr = drain && !cfg_raw && ((FB+1)'(f) < vcols);
 
     // SOFT_RST also empties the pipeline: BUSY drops at once, so the bus may own the
     // buffers on the very next cycle and a late write here would land on top of it
@@ -254,28 +264,31 @@ module accel_engine #(
     // raw mode: kernel f of tile nt, output position 0
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) score_we <= 1'b0;
-        else        score_we <= drain && cfg_raw && (4'(f) < vcols) && !abort;
+        else        score_we <= drain && cfg_raw && ((FB+1)'(f) < vcols) && !abort;
     end
     always_ff @(posedge clk) begin
-        score_idx  <= 4'({nt, 3'b000} + 8'(f));
+        score_idx  <= 4'(10'(nt) * 10'(COLS) + 10'(f));
         score_data <= acc[0][f];
     end
 
     // ---- bias read for a column tile ---------------------------------------------
     assign bias_rd_en   = (st == BIAS);
-    assign bias_rd_addr = B_AW'(10'(cfg_b_base) + {2'b00, nt, 3'b000} + 10'(bcnt[2:0]));
+    assign bias_rd_addr = B_AW'(10'(cfg_b_base) + 10'(nt) * 10'(COLS) + 10'(bcnt));
     logic       bias_v;
-    logic [2:0] bias_j;
+    logic [FB-1:0] bias_j;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) bias_v <= 1'b0;
-        else        bias_v <= (st == BIAS) && bcnt < 4'd8;
+        else        bias_v <= (st == BIAS) && bcnt < (FB+1)'(COLS);
     end
     always_ff @(posedge clk) begin
-        bias_j <= bcnt[2:0];
+        bias_j <= bcnt[FB-1:0];
         if (bias_v) bias_reg[bias_j] <= bias_rd_data;
     end
 
     // ---- control ---------------------------------------------------------------------
+    function automatic logic [FB:0] minc(logic [8:0] v);
+        return (v >= 9'(COLS)) ? (FB+1)'(COLS) : v[FB:0];
+    endfunction
     function automatic logic [3:0] min8(logic [8:0] v);
         return (v >= 9'd8) ? 4'd8 : v[3:0];
     endfunction
@@ -302,14 +315,14 @@ module accel_engine #(
                 w_step <= cfg_s2 ? {cfg_w, 1'b0} : {1'b0, cfg_w};
                 hw   <= cfg_h * cfg_w;
                 khkw <= cfg_kh * cfg_kw;
-                n_nt <= 6'((9'(cfg_cout) + 9'd7) >> 3);
+                n_nt <= 6'(((24'(cfg_cout) + 24'(COLS - 1)) * 24'(RECIP)) >> 16);
                 st   <= CFG1;
             end
             CFG1: begin
                 howo     <= ho * wo;
                 k_len    <= 17'(cfg_c) * 17'(khkw);
                 in_bytes <= 24'(cfg_c) * 24'(hw);
-                b_end    <= 10'(cfg_b_base) + 10'({n_nt, 3'b000});
+                b_end    <= 10'(cfg_b_base) + 10'(n_nt) * 10'(COLS);
                 st       <= CFG2;
             end
             CFG2: begin
@@ -322,7 +335,7 @@ module accel_engine #(
                     || 9'(cfg_kh) > 9'(cfg_h) + 9'(pad2) || 9'(cfg_kw) > 9'(cfg_w) + 9'(pad2)
                     || (cfg_pad && (cfg_kh != 4'd3 || cfg_kw != 4'd3))
                     || in_bytes > 24'(1 << ACT_AW)
-                    || w_end > 23'(1 << WB_AW) || b_end > 10'(1 << B_AW)
+                    || w_end > 23'(WB_DEPTH) || b_end > 10'(1 << B_AW)
                     || (!cfg_raw && (cfg_in_buf == cfg_out_buf || out_bytes > 24'(1 << ACT_AW)))
                     || ( cfg_raw && (howo != 16'd1 || cfg_cout > 8'd16));
                 st  <= CHECK;
@@ -340,16 +353,16 @@ module accel_engine #(
                     st      <= BIAS;
                 end
             end
-            BIAS: begin                  // issue 8 reads, the 9th cycle lands the last
-                bcnt <= bcnt + 4'd1;
-                if (bcnt == 4'd8) begin
+            BIAS: begin                  // issue COLS reads, the next cycle lands the last
+                bcnt <= bcnt + 1'b1;
+                if (bcnt == (FB+1)'(COLS)) begin
                     y        <= '0;
                     x0       <= '0;
                     in_row   <= cfg_pad ? -16'(cfg_w)        : '0;
                     in_tile  <= cfg_pad ? -16'(cfg_w) - 16'd1 : '0;
                     out_row  <= '0;
                     out_tile <= '0;
-                    vcols    <= min8(9'(cfg_cout) - {1'b0, nt, 3'b000});
+                    vcols    <= minc(9'(cfg_cout) - 9'(10'(nt) * 10'(COLS)));
                     vrows    <= min8({1'b0, wo});
                     st       <= LOAD;
                 end
@@ -381,17 +394,17 @@ module accel_engine #(
                 end
             end
             WAIT: begin
-                wcnt <= wcnt + 5'd1;
-                if (wcnt == 5'(WAIT_CYC - 1)) begin
+                wcnt <= wcnt + 6'd1;
+                if (wcnt == 6'(WAIT_CYC - 1)) begin
                     f          <= '0;
                     drain_addr <= nt_out + 24'(out_tile);
                     st         <= DRAIN;
                 end
             end
             DRAIN: begin
-                f          <= f + 3'd1;
+                f          <= f + 1'b1;
                 drain_addr <= drain_addr + 24'(howo);
-                if (f == 3'd7) begin
+                if (f == FB'(COLS - 1)) begin
                     // next tile: x0, then y, then nt
                     if (9'(x0) + 9'd8 < 9'(wo)) begin
                         x0       <= x0 + 8'd8;
@@ -411,7 +424,7 @@ module accel_engine #(
                     end else if (6'(nt) != n_nt - 6'd1) begin
                         nt      <= nt + 5'd1;
                         wt_tile <= wt_tile + WB_AW'(k_len);
-                        nt_out  <= nt_out + {howo, 3'b000};
+                        nt_out  <= nt_out + 24'(howo) * 24'(COLS);
                         bcnt    <= '0;
                         st      <= BIAS;
                     end else begin
@@ -421,8 +434,8 @@ module accel_engine #(
                 end
             end
             FLUSH: begin                 // let the last writes leave the requant pipeline
-                wcnt <= wcnt + 5'd1;
-                if (wcnt == 5'(RQ_LAT + 1)) begin
+                wcnt <= wcnt + 6'd1;
+                if (wcnt == 6'(RQ_LAT + 1)) begin
                     done <= 1'b1;
                     st   <= IDLE;
                 end
