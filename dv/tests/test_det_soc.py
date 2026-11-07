@@ -134,3 +134,37 @@ async def test_system(dut):
 
 async def _recv_n(dut, n):
     return [await uart_recv(dut) for _ in range(n)]
+
+
+@cocotb.test()
+async def test_reply_with_chatter(dut):
+    """A Windows PC on a direct cable keeps talking while it streams: mDNS, IPv6 neighbour
+    discovery, NetBIOS, ARP refreshes. The reply to a frame must still go to the port and IP the
+    video came from, not to whatever frame last landed in the RX RAM."""
+    from test_video_eth import udp_packet
+    await boot(dut)
+    rng = np.random.default_rng(2)
+    frame = rng.integers(0, 128, (nd.IMG_C, nd.IMG_H, nd.IMG_W)).astype(np.int8)
+    want = de.run_int(de.load_q(), frame)[-1]
+    raw = frame.astype(np.uint8).tobytes()
+    board_mac = bytes([0x02, 0x4A, 0x46, 0x50, 0x55, 0x01])
+    c = cocotb.start_soon(capture(dut))
+    for k, off in enumerate(range(0, len(raw), 1400)):
+        app = b'VF' + struct.pack('<HI', 77, off) + raw[off:off + 1400]
+        udp = struct.pack('>HHHH', 6001, 5005, 8 + len(app), 0) + app
+        ip = bytes([0x45, 0]) + struct.pack('>H', 20 + len(udp)) + bytes(5) + bytes([17]) + bytes(2) + PC_IP + BOARD_IP + udp
+        await send(dut, eth(board_mac, PC_MAC, b'\x08\x00', ip))
+        if k == 40:      # mDNS just before the last packet
+            await send(dut, udp_packet(5353, 5353, bytes(40), src_mac=PC_MAC))
+    # NetBIOS broadcast while the board works on the frame
+    await send(dut, udp_packet(137, 137, bytes(50), src_mac=PC_MAC, dst_ip=bytes([192, 168, 7, 255]),
+                               dst_mac=b'\xff' * 6))
+    b = check_fcs(await c)
+    assert b[:6] == PC_MAC, b[:6].hex()
+    ip = b[14:34]
+    assert ip[16:20] == PC_IP, f'reply to IP {ip[16:20].hex()}'
+    sport, dport, ulen, _ = struct.unpack('>HHHH', b[34:42])
+    assert dport == 6001, f'reply to port {dport}, the video came from 6001'
+    assert ip_sum(ip) == 0xFFFF
+    grid = np.frombuffer(b[43:43 + nd.GRID_BYTES], dtype=np.int8).reshape(nd.GRID_C, nd.GRID_H, nd.GRID_W)
+    assert (grid == want).all()
