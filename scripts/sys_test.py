@@ -318,7 +318,7 @@ def detect_tests(a):
     def _():
         fe, fu = frames(2)
         send_frame(udp.s, fe, 904)
-        sim.wait_cycles(700_000)                             # the frame lands, inference starts
+        sim.wait_cycles(500_000)   # the frame lands at ~470k (100 Mbit); 8x16 inference then runs ~700k
         raw = fu.astype(np.uint8).tobytes()
         uart.s.reset_input_buffer()
         uart.s.write(b'F' + raw + bytes([sum(raw) & 0xFF]))
