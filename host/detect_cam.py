@@ -4,12 +4,13 @@
   python host/detect_cam.py                      # webcam -> board over USB-UART (4 Mbaud)
   python host/detect_cam.py --eth 192.168.7.2    # webcam -> board over Ethernet
   python host/detect_cam.py --video clip.mp4     # a file instead of the webcam
-  python host/detect_cam.py --video clip.mp4 --out boxes.mp4   # write the result, no window
+  python host/detect_cam.py --video clip.mp4 --record --compare   # keep a reviewable run
+  python host/detect_cam.py review build/runs/<time>                # step through it
   python host/detect_cam.py check -n 50          # dataset frames, checked bit-exact vs the
                                                  #   integer model, and measures the link
   python host/detect_cam.py phy                  # read the Ethernet chip over its management bus
 
-Press Q in the video window to quit. The board's replies are raw grids; boxes are decoded here
+Press Q in the video window to quit. --record keeps boxes.mp4 (green: the board's boxes, thin red\nwith --compare: the integer model's), log.jsonl (every frame's boxes, scores and timing) and summary.json. The board's replies are raw grids; boxes are decoded here
 (ml/det_netdef.py). The network sees 160x120, so the video is centre-cropped to 4:3 and shrunk.
 Needs pyserial, numpy, opencv-python.
 """
@@ -120,42 +121,155 @@ def link_from(a):
     return UdpLink(a.eth) if a.eth else UartLink(a.port, a.baud)
 
 
-def cmd_video(a):
+def draw(view, boxes, color, thick, scores=True):
     import cv2
-    link = link_from(a)
-    s = s_out()
+    h, w = view.shape[:2]
+    for score, x0, y0, x1, y1 in boxes:
+        p0, p1 = (int(x0 * w), int(y0 * h)), (int(x1 * w), int(y1 * h))
+        cv2.rectangle(view, p0, p1, color, thick)
+        if scores:
+            cv2.putText(view, f'{score:.2f}', (p0[0], max(14, p0[1] - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+
+
+def frames_from(a):
+    """(bgr frame) from the webcam, a video file, or a folder of images, in order"""
+    import cv2
+    import glob
+    if a.images:
+        for f in sorted(glob.glob(os.path.join(a.images, '*'))):
+            img = cv2.imread(f)
+            if img is not None:
+                yield img
+        return
     cap = cv2.VideoCapture(a.video if a.video else a.camera)
     if not cap.isOpened():
         raise RuntimeError('could not open the video source')
-    t_last, fps = time.time(), 0.0
-    out = cv2.VideoWriter(a.out, cv2.VideoWriter_fourcc(*'mp4v'), 10, (640, 480)) if a.out else None
     while True:
         ok, bgr = cap.read()
         if not ok:
-            break
+            return
+        yield bgr
+
+
+def cmd_video(a):
+    """Run video through the board. Shows a window, and with --record keeps everything needed to
+    review it afterwards: the annotated video, every frame's boxes and timing, and (with
+    --compare) the integer model's boxes and any byte where the board disagreed with it."""
+    import cv2
+    link = link_from(a)
+    s = s_out()
+    q = None
+    if a.compare:
+        import det_export as de
+        q = de.load_q()
+    run = out = log = None
+    if a.record:
+        run = a.record if a.record != 'auto' else os.path.join(ROOT, 'build', 'runs', time.strftime('%Y%m%d-%H%M%S'))
+        os.makedirs(run, exist_ok=True)
+        out = cv2.VideoWriter(os.path.join(run, 'boxes.mp4'), cv2.VideoWriter_fourcc(*'mp4v'), a.fps, (640, 480))
+        log = open(os.path.join(run, 'log.jsonl'), 'w')
+        raw = open(os.path.join(run, 'frames.bin'), 'wb') if a.keep_frames else None
+        print('recording to', run)
+    t_last, fps, n, stats = time.time(), 0.0, 0, dict(rtt=0.0, board=0, skipped=0, mismatched=0)
+    for bgr in frames_from(a):
         frame, view = to_frame(bgr)
+        t0 = time.time()
         try:
             grid, cyc = link.infer(frame)
         except (TimeoutError, socket.timeout) as e:
             print('skipped a frame:', e)
+            stats['skipped'] += 1
             continue
+        rtt = time.time() - t0
+        boxes = nd.decode(grid, s, a.conf)
         view = cv2.resize(view, (640, 480))
-        for score, x0, y0, x1, y1 in nd.decode(grid, s, a.conf):
-            p0, p1 = (int(x0 * 640), int(y0 * 480)), (int(x1 * 640), int(y1 * 480))
-            cv2.rectangle(view, p0, p1, (0, 255, 0), 2)
-            cv2.putText(view, f'{score:.2f}', (p0[0], max(14, p0[1] - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+        rec = dict(frame=n, t=round(t0, 3), rtt_ms=round(rtt * 1e3, 1), board_ms=round(cyc / 1e5, 2),
+                   boxes=[[round(v, 4) for v in b] for b in boxes])
+        if q is not None:
+            want = de.run_int(q, frame)[-1]
+            ref = nd.decode(want, s, a.conf)
+            rec['ref_boxes'] = [[round(v, 4) for v in b] for b in ref]
+            rec['mismatch_bytes'] = int((grid != want).sum())
+            stats['mismatched'] += rec['mismatch_bytes'] > 0
+            draw(view, ref, (0, 0, 255), 1, scores=False)       # integer model: thin red
+        draw(view, boxes, (0, 255, 0), 2)                       # board: green
         now = time.time()
         fps = 0.9 * fps + 0.1 / max(now - t_last, 1e-3)
         t_last = now
-        cv2.putText(view, f'{fps:.1f} fps, {cyc / 1e5:.1f} ms on the board', (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+        hud = f'#{n}  {fps:.1f} fps  board {cyc / 1e5:.1f} ms  {len(boxes)} people'
+        if q is not None:
+            hud += '  MISMATCH' if rec['mismatch_bytes'] else '  = int model'
+        cv2.putText(view, hud, (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
         if out:
             out.write(view)
-            continue
-        cv2.imshow('person detector (Q quits)', view)
-        if cv2.waitKey(1) & 0xFF == ord('q'):
-            break
+            log.write(json.dumps(rec) + '\n')
+            if raw:
+                raw.write(frame.astype(np.uint8).tobytes())
+        stats['rtt'] += rtt
+        stats['board'] += cyc
+        n += 1
+        if not a.no_window:
+            cv2.imshow('person detector (Q quits)', view)
+            if cv2.waitKey(1) & 0xFF == ord('q'):
+                break
+    summary = dict(frames=n, skipped=stats['skipped'], mean_rtt_ms=round(stats['rtt'] / max(n, 1) * 1e3, 1),
+                   mean_board_ms=round(stats['board'] / max(n, 1) / 1e5, 2), conf=a.conf, link='eth' if a.eth else 'uart')
+    if q is not None:
+        summary['frames_differing_from_int_model'] = stats['mismatched']
+    print(summary)
     if out:
         out.release()
+        log.close()
+        if raw:
+            raw.close()
+        with open(os.path.join(run, 'summary.json'), 'w') as f:
+            json.dump(summary, f, indent=1)
+    return stats['mismatched'] == 0
+
+
+def cmd_review(a):
+    """Step through a recorded run: space plays/pauses, D or right arrow next frame, A or left arrow
+    previous, P next frame with people, M next frame that differed from the integer model, Q quits."""
+    import cv2
+    run = a.run
+    recs = [json.loads(l) for l in open(os.path.join(run, 'log.jsonl'))]
+    cap = cv2.VideoCapture(os.path.join(run, 'boxes.mp4'))
+    if not recs:
+        raise RuntimeError('empty run')
+    print(open(os.path.join(run, 'summary.json')).read() if os.path.exists(os.path.join(run, 'summary.json')) else '')
+    i, playing = 0, False
+    while True:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+        ok, view = cap.read()
+        if not ok:
+            break
+        r = recs[i]
+        lines = [f"frame {r['frame']}/{len(recs) - 1}  round trip {r['rtt_ms']} ms  board {r['board_ms']} ms"]
+        lines += [f'  person {b[0]:.2f} at ({b[1]:.2f},{b[2]:.2f})-({b[3]:.2f},{b[4]:.2f})' for b in r['boxes'][:5]]
+        if 'mismatch_bytes' in r:
+            lines.append(f"  differs from int model in {r['mismatch_bytes']} bytes" if r['mismatch_bytes'] else '  equals int model')
+        panel = np.zeros((18 * len(lines) + 8, view.shape[1], 3), np.uint8)
+        for k, t in enumerate(lines):
+            cv2.putText(panel, t, (8, 18 + 18 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1)
+        cv2.imshow('review (space play, A/D step, P people, M mismatch, Q quit)', np.vstack([view, panel]))
+        key = cv2.waitKeyEx(100 if playing else 0)
+        c = key & 0xFF if key >= 0 else -1
+        if c == ord('q') or key == 27:
+            break
+        elif c == ord(' '):
+            playing = not playing
+        elif c == ord('a') or key in (2424832, 65361):
+            i = max(0, i - 1); playing = False
+        elif c == ord('p'):
+            i = next((k for k in range(i + 1, len(recs)) if recs[k]['boxes']), i)
+        elif c == ord('m'):
+            i = next((k for k in range(i + 1, len(recs)) if recs[k].get('mismatch_bytes')), i)
+        elif c == ord('d') or key in (2555904, 65363) or playing:
+            if i + 1 < len(recs):
+                i += 1
+            else:
+                playing = False
+    cv2.destroyAllWindows()
 
 
 def cmd_check(a):
@@ -194,18 +308,26 @@ def cmd_phy(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('cmd', nargs='?', default='video', choices=['video', 'check', 'phy'])
+    ap.add_argument('cmd', nargs='?', default='video', choices=['video', 'review', 'check', 'phy'])
+    ap.add_argument('run', nargs='?', help='review: the run folder --record wrote')
     ap.add_argument('--port', help='serial port; default: find the Nexys A7')
     ap.add_argument('--baud', type=int, default=4_000_000)
     ap.add_argument('--eth', help="use Ethernet: the board's IP")
     ap.add_argument('--camera', type=int, default=0)
     ap.add_argument('--video', help='a video file instead of the webcam')
-    ap.add_argument('--out', help='write the boxes to this video file instead of showing a window')
+    ap.add_argument('--images', help='a folder of images instead of the webcam')
+    ap.add_argument('--record', nargs='?', const='auto', help='keep a reviewable run in this folder '
+                    '(default build/runs/<time>): boxes.mp4, log.jsonl, summary.json')
+    ap.add_argument('--compare', action='store_true', help='also run the integer model on every frame: '
+                    'its boxes drawn thin red, and any byte the board got differently logged')
+    ap.add_argument('--keep-frames', action='store_true', help='with --record: also the exact frames sent (frames.bin)')
+    ap.add_argument('--no-window', action='store_true')
+    ap.add_argument('--fps', type=float, default=10, help='frame rate written into boxes.mp4')
     ap.add_argument('--conf', type=float, default=0.4)
     ap.add_argument('-n', type=int, default=20)
     ap.add_argument('--cache', default='J:/cnn_soc/det_cache')
     a = ap.parse_args()
-    ok = {'video': cmd_video, 'check': cmd_check, 'phy': cmd_phy}[a.cmd](a)
+    ok = {'video': cmd_video, 'review': cmd_review, 'check': cmd_check, 'phy': cmd_phy}[a.cmd](a)
     sys.exit(0 if ok in (None, True) else 1)
 
 
