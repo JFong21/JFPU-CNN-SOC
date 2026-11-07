@@ -125,8 +125,8 @@ MUTANTS = [
      'off_r  <= b_off_q;', 'off_r  <= b_off;', ['accel_big']),
     ('big_act_grp_ungated', 'rtl/accel/act_buf.sv',
      'if (stb) a_grp_q <= a_grp;', 'a_grp_q <= a_grp;', ['accel_big']),
-    ('big_wbuf_half_ungated', 'rtl/accel/accel_top.sv',
-     'if (wbuf_stb) wbuf_hi_q <= adr[2];', 'wbuf_hi_q <= adr[2];', ['accel_big']),
+    ('big_wbuf_lane_ungated', 'rtl/accel/accel_top.sv',
+     'if (wbuf_stb) wbuf_lane_q <= wbuf_lane;', 'wbuf_lane_q <= wbuf_lane;', ['accel_big']),
     ('eth_fcs_not_inverted', 'rtl/video_eth.sv',
      'txd_o <= ~crc[2*(4*n[1:0] + d) +: 2];', 'txd_o <= crc[2*(4*n[1:0] + d) +: 2];', ['video_eth']),
     ('eth_tx_no_padding', 'rtl/video_eth.sv',
@@ -147,6 +147,15 @@ MUTANTS = [
      "end else if (!hold_q && n < 12'd2048) begin", "end else if (n < 12'd2048) begin", ['video_eth']),
     ('eth_port_lo_unchecked', 'rtl/video_eth.sv',
      "if (n == 12'd37 && sh != 8'h8D) video <= 1'b0;", '', ['video_eth']),
+    ('eth_id_never_closes', 'rtl/video_eth.sv',
+     'if (have_id && pkt_id == cur_id) begin', 'if (pkt_id == cur_id) begin', ['video_eth']),
+    ('eth_src_dst_port', 'rtl/video_eth.sv',
+     "if (n >= 12'd34 && n < 12'd36) hdr[8*(n - 12'd28) +: 8] <= sh;",
+     "if (n >= 12'd36 && n < 12'd38) hdr[8*(n - 12'd30) +: 8] <= sh;", ['video_eth']),
+    ('eth_src_last_packet', 'rtl/video_eth.sv',
+     "if (good_tgl != good_tgl_q) good_cnt <= good_cnt + 16'd1;",
+     "if (good_tgl != good_tgl_q) begin good_cnt <= good_cnt + 16'd1; src_st <= u_rx_mac.hdr; end",
+     ['video_eth']),
 ]
 
 

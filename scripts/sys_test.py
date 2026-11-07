@@ -258,6 +258,7 @@ def detect_tests(a):
         sock.settimeout(timeout)
         b = sock.recv(2048)
         assert b[0] == ord('R'), b[:8]
+        udp.last_cycles = struct.unpack('<I', b[1 + nd.GRID_BYTES:5 + nd.GRID_BYTES])[0]
         return np.frombuffer(b[1:1 + nd.GRID_BYTES], np.int8).reshape(nd.GRID_C, nd.GRID_H, nd.GRID_W)
 
     @test('eth: broadcast from the PC right after a frame: reply still reaches the sender')
@@ -317,8 +318,20 @@ def detect_tests(a):
     @test('mixed: UART frame while an Ethernet frame is being inferred -> E3 overrun, then fine')
     def _():
         fe, fu = frames(2)
+        # The UART frame has to start while the Ethernet frame is being inferred: too early and
+        # the firmware takes the UART frame first, too late and nothing is lost. A fixed wait
+        # doesn't survive a faster array (8x16 halves the inference), so time one frame first.
+        c0 = sim.state()[2]
+        send_frame(udp.s, fe, 903)
+        reply(udp.s)
+        total = sim.state()[2] - c0
+        infer = udp.last_cycles
+        land = total - infer
+        c0 = sim.state()[2]
         send_frame(udp.s, fe, 904)
-        sim.wait_cycles(500_000)   # the frame lands at ~470k (100 Mbit); 8x16 inference then runs ~700k
+        while sim.state()[2] - c0 < land + infer // 4:       # no sleep: overshoot must stay small
+            pass
+        print(f'  frame lands ~{land} cycles in, inference {infer}; UART starts at {sim.state()[2] - c0}')
         raw = fu.astype(np.uint8).tobytes()
         uart.s.reset_input_buffer()
         uart.s.write(b'F' + raw + bytes([sum(raw) & 0xFF]))
