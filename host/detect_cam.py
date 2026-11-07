@@ -201,7 +201,7 @@ def main():
     ap.add_argument('--camera', type=int, default=0)
     ap.add_argument('--video', help='a video file instead of the webcam')
     ap.add_argument('--out', help='write the boxes to this video file instead of showing a window')
-    ap.add_argument('--conf', type=float, default=0.5)
+    ap.add_argument('--conf', type=float, default=0.4)
     ap.add_argument('-n', type=int, default=20)
     ap.add_argument('--cache', default='J:/cnn_soc/det_cache')
     a = ap.parse_args()
