@@ -236,3 +236,76 @@ async def test_bus(dut):
     dut.mdio_i.value = 0
     await FallingEdge(dut.clk)
     assert (await rd(dut, REGS + 0x10)) == 0x17
+
+
+SRC = REGS + 0x18                        # SRC_MAC, SRC_PORT, SRC_IP of the frame's last packet
+
+
+def udp_packet(sport, dport, payload, src_ip=bytes([192, 168, 7, 1]), dst_ip=bytes([224, 0, 0, 251]),
+               src_mac=b'\x11\x22\x33\x44\x55\x66', dst_mac=b'\x01\x00\x5e\x00\x00\xfb'):
+    udp = struct.pack('>HHHH', sport, dport, 8 + len(payload), 0) + payload
+    ip = bytes([0x45, 0]) + struct.pack('>H', 20 + len(udp)) + bytes(5) + bytes([17]) + bytes(2) + \
+        src_ip + dst_ip + udp
+    return eth(dst_mac, src_mac, b'\x08\x00', ip)
+
+
+async def sender(dut):
+    b = b''
+    for i in range(3):
+        b += (await rd(dut, SRC + 4 * i)).to_bytes(4, 'little')
+    return b[0:6], b[6:8], b[8:12]
+
+
+@cocotb.test()
+async def test_sender_with_chatter(dut):
+    """the reply address of a frame is its video packets' sender, even when other traffic from the
+    PC (mDNS, IPv6, an ARP refresh: a Windows PC on a direct cable sends all of these) arrives
+    in the middle of the frame or after it. The RX RAM can't be trusted for that: a non-video
+    frame takes it over."""
+    rng = seed()
+    await setup(dut)
+    px = bytes(rng.randrange(128) for _ in range(FRAME_BYTES))
+    offs = list(range(0, FRAME_BYTES, 1400))
+    for k, off in enumerate(offs):
+        await send(dut, video_packet(11, off, px[off:off + 1400]))
+        if k == 5:                       # mDNS from the same PC, then firmware handles RX_VALID
+            await send(dut, udp_packet(5353, 5353, bytes(40)))
+            assert (await rd(dut, REGS)) & 2 == 2
+            await wr(dut, REGS, 2)
+        if k == 20:                      # an IPv6 multicast, left pending as firmware would
+            await send(dut, eth(b'\x33\x33\x00\x00\x00\x16', b'\x11\x22\x33\x44\x55\x66', b'\x86\xdd',
+                                bytes(range(60))))
+    # and one more after the frame, while firmware is busy with it
+    await send(dut, udp_packet(137, 137, bytes(50), dst_ip=bytes([192, 168, 7, 255])))
+    assert (await rd(dut, REGS)) & 1 == 1, 'frame not ready'
+    mac, port, ip = await sender(dut)
+    assert mac == b'\x11\x22\x33\x44\x55\x66', mac.hex()
+    assert port == struct.pack('>H', 6000), f'sender port {port.hex()}'
+    assert ip == bytes([192, 168, 7, 1]), ip.hex()
+
+
+@cocotb.test()
+async def test_long_frame(dut):
+    """a frame past the 12 bit byte counter (a broken sender, or noise with CRS_DV stuck) must not
+    wrap the counter and write over the start of the RX RAM"""
+    await setup(dut)
+    body = bytes((i * 7) & 0xFF for i in range(4200))
+    await send(dut, eth(b'\xff' * 6, b'\x11\x22\x33\x44\x55\x66', b'\x08\x06', body))
+    assert (await rd(dut, RXRAM)) == 0xFFFFFFFF, 'RX RAM start overwritten by bytes past 4096'
+    assert (await rd(dut, RXRAM + 4)) == 0x2211FFFF
+    assert (await rd(dut, REGS + 8)) >= 2048, 'RX_LEN wrapped'
+
+
+@cocotb.test()
+async def test_same_id_again(dut):
+    """after a frame completes, a frame with the same id (a restarted sender, a re-sent frame) is a
+    new frame, not 57600 more bytes of the old one"""
+    rng = seed()
+    await setup(dut)
+    px = bytes(rng.randrange(128) for _ in range(FRAME_BYTES))
+    await send_frame(dut, 3, px)
+    assert (await rd(dut, REGS)) & 1 == 1
+    await wr(dut, REGS, 1)
+    await send_frame(dut, 3, px[::-1])
+    assert (await rd(dut, REGS)) & 1 == 1, 'second frame with the same id never completed'
+    assert (await rd(dut, BASE)) == int.from_bytes(px[::-1][:4], 'little')
