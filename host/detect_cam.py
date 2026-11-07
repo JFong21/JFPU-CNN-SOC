@@ -312,6 +312,10 @@ def cmd_phy(a):
     link = UartLink(a.port, a.baud)
     id1, id2, st = link.phy(2), link.phy(3), link.phy(1)
     print(f'PHY id {id1:04x} {id2:04x} (LAN8720 is 0007 c0fx), status {st:04x}: link {"up" if st & 4 else "down"}')
+    spd = (link.phy(31) >> 2) & 7               # LAN8720 special status: 1/5 = 10 Mbit, 2/6 = 100 Mbit
+    if st & 4 and spd in (1, 5):
+        print('WARNING: link is 10 Mbit; the MAC (video_eth.sv) is 100 Mbit RMII only and will see garbage.'
+              ' Use a 100 Mbit port or force 100 Mbit on the PC.')
     return id1 == 0x0007 and (id2 & 0xFFF0) == 0xC0F0
 
 
