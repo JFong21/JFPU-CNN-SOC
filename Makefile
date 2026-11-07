@@ -79,14 +79,15 @@ dv:
 
 # every command and error reply of the firmware's UART protocol, PC side, over a pty
 # (scripts/uart_proto_sim.py). The overrun suites need a UART faster than the firmware's
-# receive loop, so they use a model built with UART_DIV=$(FAST_DIV).
+# receive loop, so they use a model built with UART_DIV=$(FAST_DIV). With VCOV=1 only the
+# short overrun suites run on a coverage model: the main suites move ~100M cycles of UART
+# traffic, hours under coverage, and add functional bins rather than code coverage.
 FAST_DIV ?= 3
 uart-proto: uart-proto-detect uart-proto-infer
 uart-proto-%: fw
 	@mkdir -p dv/build/cov dv/build/fcov
-	$(MAKE) --no-print-directory sim PROG=$*
-	python3 scripts/uart_proto_sim.py $(SIM_DIR)/$*/Vsoc_top --prog $* --suite main \
-		$(if $(filter 1,$(VCOV)),--cov dv/build/cov/proto_$*_main.dat)
+	$(MAKE) --no-print-directory sim PROG=$* VCOV=
+	python3 scripts/uart_proto_sim.py sim/obj/$*/Vsoc_top --prog $* --suite main
 	$(MAKE) --no-print-directory sim PROG=$* UART_DIV=$(FAST_DIV)
 	python3 scripts/uart_proto_sim.py $(SIM_DIR)_div$(FAST_DIV)/$*/Vsoc_top --prog $* --suite overrun \
 		--div $(FAST_DIV) $(if $(filter 1,$(VCOV)),--cov dv/build/cov/proto_$*_overrun.dat)

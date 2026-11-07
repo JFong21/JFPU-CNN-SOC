@@ -4,7 +4,7 @@
 // host program (host/cnn_host.py --port /dev/pts/N) can talk to the simulated board.
 // uart_div must match the UART_DIV the model was built with (the Makefile uses 16).
 // +uart_loop sends every byte the SoC transmits straight back to it (fw/systest.c).
-// A clause 22 PHY model answers MDIO reads (MdioModel).
+// A clause 22 PHY model answers MDIO reads (MdioModel). eth_clk runs at half the clock.
 // +cov=FILE writes Verilator coverage there when the model was built with VCOV=1.
 // Prints the firmware's console output, ends when firmware writes SCRATCH
 // (1 = pass, anything else = fail) or on timeout. Exit code 0 only on pass.
@@ -169,6 +169,12 @@ int main(int argc, char **argv) {
     int result = -1;
     for (; cyc < max_cycles && !ctx->gotFinish(); cyc++) {
         if (cyc == 5) top->rst_n = 1;
+        // the Ethernet clock at half the system clock (50 MHz, as the detector board's MMCM
+        // makes it); the RMII receive pins carry a few preamble-only dibits early on (no SFD,
+        // so no frame), then idle
+        top->eth_clk = (cyc >> 0) & 1;
+        top->rmii_crs_dv = cyc >= 100 && cyc < 120;
+        top->rmii_rxd = (cyc >= 100 && cyc < 120) ? ((cyc & 2) ? 1 : 2) : 0;
         top->clk = 1; top->eval();
 #if VM_TRACE
         if (tfp) tfp->dump(ctx->time());
