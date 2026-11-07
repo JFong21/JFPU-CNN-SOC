@@ -54,7 +54,7 @@ MUTANTS = [
     ('big_act_sel_any_cycle', 'rtl/accel/act_buf.sv',
      "if (stb) a_grp_q <= a_grp;", "a_grp_q <= a_grp;", ['fabric_big']),
     ('big_wbuf_half_any_cycle', 'rtl/accel/accel_top.sv',
-     "if (wbuf_stb) wbuf_hi_q <= adr[2];", "wbuf_hi_q <= adr[2];", ['fabric_big']),
+     'if (wbuf_stb) wbuf_lane_q <= wbuf_lane;', 'wbuf_lane_q <= wbuf_lane;', ['fabric_big']),
     ('big_act_window', 'rtl/soc_pkg.sv',
      "'{12, 12, 16, 16, 18, 20, 11, 8}", "'{12, 12, 15, 16, 18, 20, 11, 8}", ['bus_big', 'fabric_big']),
     ('big_video_window', 'rtl/soc_pkg.sv',
