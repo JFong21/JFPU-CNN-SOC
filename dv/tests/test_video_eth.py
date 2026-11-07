@@ -9,6 +9,14 @@
   test_frames_back_to_back, test_video_edges, test_not_video, test_rx_errors,
   test_reset_mid_frame, test_tx_more, test_regs: the corner cases, one fcov bin each
   (dv/tb/fcov.py, group eth)
+  test_sender_with_chatter, test_long_frame, test_same_id_again: from the design review
+  test_sender_bits, test_big_packets, test_datagram_checks, test_preamble, test_count_wrap,
+  test_status_races, test_reset_every_state, test_fsm_transitions: the last coverage holes
+
+The toplevel is dv/tb/video_eth_tb.sv: video_eth, its clocks, and a PHY model that sends a
+whole frame per await (phy_send). send() uses it when it's there and drives the pins itself
+when it isn't (test_det_soc imports send() for the whole SoC). make video_eth runs the 100 MHz
+bus build, make video_eth_50 the 50 MHz one with eth_clk 3 ns out of phase.
 """
 import random
 import struct
@@ -16,7 +24,8 @@ import zlib
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge, FallingEdge, ReadOnly
+from cocotb.triggers import RisingEdge, FallingEdge, ReadOnly, Timer, Edge
+import cocotb.utils
 
 from common import seed
 from fcov import cov
@@ -25,9 +34,22 @@ BASE, REGS, RXRAM, TXRAM = 0x15000000, 0x15080000, 0x150A0000, 0x150C0000
 FRAME_BYTES = 57600
 
 
-async def setup(dut):
-    cocotb.start_soon(Clock(dut.clk, 10, units='ns').start())
-    cocotb.start_soon(Clock(dut.eth_clk, 20, units='ns').start())
+async def setup(dut, clk_ns=10, eth_phase_ns=0):
+    """clk_ns 10 is the 100 MHz build, 20 the 50 MHz one (build.tcl -clk_mhz 50); eth_clk is
+    always 50 MHz, eth_phase_ns late against clk"""
+    if not fast(dut):                    # video_eth_tb makes its own clocks
+        cocotb.start_soon(Clock(dut.clk, clk_ns, units='ns').start())
+        if eth_phase_ns:
+            await Timer(eth_phase_ns, units='ns')
+        cocotb.start_soon(Clock(dut.eth_clk, 20, units='ns').start())
+    else:
+        dut.phy_go.value = 0
+        dut.phy_reps.value = 1
+        dut.phy_len.value = 0
+        dut.phy_pre.value = 32
+        dut.phy_gap.value = 8
+        dut.phy_toggle_end.value = 0
+        dut._phy_loaded = None
     dut.rst_n.value = 0
     dut.stb.value = 0
     dut.rmii_crs_dv.value = 0
@@ -84,8 +106,34 @@ def video_packet(frame_id, off, px, good=True, port=5005):
     return eth(b'\xaa' * 6, b'\x11\x22\x33\x44\x55\x66', b'\x08\x00', ip, good)
 
 
+def fast(dut):
+    return hasattr(dut, 'phy_go')        # dv/tb/video_eth_tb.sv: the PHY model is there
+
+
+async def phy_send(dut, frame, toggle_end=False, pre=32, reps=1, gap=8):
+    """the same dibits as send(), from the PHY model in video_eth_tb.sv: one await a frame"""
+    if dut._phy_loaded != frame:
+        words = frame + bytes(-len(frame) % 4)
+        for i in range(0, len(words), 4):
+            dut.phy_mem[i // 4].value = int.from_bytes(words[i:i + 4], 'little')
+        dut._phy_loaded = frame
+    dut.phy_len.value = len(frame)
+    dut.phy_pre.value = pre
+    dut.phy_gap.value = gap
+    dut.phy_reps.value = reps
+    dut.phy_toggle_end.value = int(toggle_end)
+    dut.phy_go.value = 1 - dut.phy_go.value.integer
+    await FallingEdge(dut.eth_clk)
+    await FallingEdge(dut.eth_clk)
+    if dut.phy_busy.value == 1:
+        await FallingEdge(dut.phy_busy)
+    await FallingEdge(dut.clk)
+
+
 async def send(dut, frame, toggle_end=False):
     """dibits on the eth_clk falling edge, as the PHY's outputs change away from our sampling edge"""
+    if fast(dut):
+        return await phy_send(dut, frame, toggle_end)
     bits = [1] * 31 + [3]                # preamble and SFD, in dibits
     for b in frame:
         bits += [(b >> s) & 3 for s in (0, 2, 4, 6)]
@@ -165,6 +213,7 @@ async def test_other_frame(dut):
     assert (await rd(dut, REGS)) & 2 == 2
     assert await rd(dut, REGS + 8) == 64
     assert (await rd(dut, RXRAM + 12)) & 0xFFFF == 0x0608
+    hit('eth:not_video:arp')
     # while it is held, another frame doesn't touch the RAM
     await send(dut, eth(b'\xff' * 6, b'\x99' * 6, b'\x08\x06', arp))
     assert (await rd(dut, RXRAM + 4)) >> 16 == 0x2211, 'held frame overwritten'
@@ -563,3 +612,402 @@ async def test_regs(dut):
     await wr(dut, RXRAM + 100, ~before & 0xFFFFFFFF)
     assert await rd(dut, RXRAM + 100) == before
     hit('eth:mem:rx_write_dropped')
+
+
+SRC = REGS + 0x18                        # SRC_MAC, SRC_PORT, SRC_IP of the frame's last packet
+
+
+def udp_packet(sport, dport, payload, src_ip=bytes([192, 168, 7, 1]), dst_ip=bytes([224, 0, 0, 251]),
+               src_mac=b'\x11\x22\x33\x44\x55\x66', dst_mac=b'\x01\x00\x5e\x00\x00\xfb'):
+    udp = struct.pack('>HHHH', sport, dport, 8 + len(payload), 0) + payload
+    ip = bytes([0x45, 0]) + struct.pack('>H', 20 + len(udp)) + bytes(5) + bytes([17]) + bytes(2) + \
+        src_ip + dst_ip + udp
+    return eth(dst_mac, src_mac, b'\x08\x00', ip)
+
+
+async def sender(dut):
+    b = b''
+    for i in range(3):
+        b += (await rd(dut, SRC + 4 * i)).to_bytes(4, 'little')
+    return b[0:6], b[6:8], b[8:12]
+
+
+@cocotb.test()
+async def test_sender_with_chatter(dut):
+    """the reply address of a frame is its video packets' sender, even when other traffic from the
+    PC (mDNS, IPv6, an ARP refresh: a Windows PC on a direct cable sends all of these) arrives
+    in the middle of the frame or after it. The RX RAM can't be trusted for that: a non-video
+    frame takes it over."""
+    rng = seed()
+    await setup(dut)
+    px = bytes(rng.randrange(128) for _ in range(FRAME_BYTES))
+    offs = list(range(0, FRAME_BYTES, 1400))
+    for k, off in enumerate(offs):
+        await send(dut, video_packet(11, off, px[off:off + 1400]))
+        if k == 5:                       # mDNS from the same PC, then firmware handles RX_VALID
+            await send(dut, udp_packet(5353, 5353, bytes(40)))
+            assert (await rd(dut, REGS)) & 2 == 2
+            hit('eth:not_video:mdns')
+            await wr(dut, REGS, 2)
+        if k == 20:                      # an IPv6 multicast, left pending as firmware would
+            await send(dut, eth(b'\x33\x33\x00\x00\x00\x16', b'\x11\x22\x33\x44\x55\x66', b'\x86\xdd',
+                                bytes(range(60))))
+    # and one more after the frame, while firmware is busy with it
+    await send(dut, udp_packet(137, 137, bytes(50), dst_ip=bytes([192, 168, 7, 255])))
+    assert (await rd(dut, REGS)) & 1 == 1, 'frame not ready'
+    mac, port, ip = await sender(dut)
+    assert mac == b'\x11\x22\x33\x44\x55\x66', mac.hex()
+    assert port == struct.pack('>H', 6000), f'sender port {port.hex()}'
+    assert ip == bytes([192, 168, 7, 1]), ip.hex()
+    hit('eth:not_video:ipv6')
+    hit('eth:video:sender_with_chatter')
+
+
+@cocotb.test()
+async def test_long_frame(dut):
+    """a frame past the 12 bit byte counter (a broken sender, or noise with CRS_DV stuck) must not
+    wrap the counter and write over the start of the RX RAM"""
+    await setup(dut)
+    body = bytes((i * 7) & 0xFF for i in range(4200))
+    await send(dut, eth(b'\xff' * 6, b'\x11\x22\x33\x44\x55\x66', b'\x08\x06', body))
+    assert (await rd(dut, RXRAM)) == 0xFFFFFFFF, 'RX RAM start overwritten by bytes past 4096'
+    assert (await rd(dut, RXRAM + 4)) == 0x2211FFFF
+    assert (await rd(dut, REGS + 8)) >= 2048, 'RX_LEN wrapped'
+
+
+@cocotb.test()
+async def test_same_id_again(dut):
+    """after a frame completes, a frame with the same id (a restarted sender, a re-sent frame) is a
+    new frame, not 57600 more bytes of the old one"""
+    rng = seed()
+    await setup(dut)
+    px = bytes(rng.randrange(128) for _ in range(FRAME_BYTES))
+    await send_frame(dut, 3, px)
+    assert (await rd(dut, REGS)) & 1 == 1
+    await wr(dut, REGS, 1)
+    await send_frame(dut, 3, px[::-1])
+    assert (await rd(dut, REGS)) & 1 == 1, 'second frame with the same id never completed'
+    assert (await rd(dut, BASE)) == int.from_bytes(px[::-1][:4], 'little')
+    hit('eth:video:same_id_again')
+
+
+# ---- closing the last holes (fast PHY model, dv/tb/video_eth_tb.sv) ---------------------------
+
+def vpkt(frame_id, off, px, src_mac=b'\x11\x22\x33\x44\x55\x66', src_ip=bytes([192, 168, 7, 1]),
+         sport=6000, ulen=None, frag=b'\0\0', ihl=0x45, tail=b'', good=True):
+    """a video packet with every header field the receiver looks at under the test's control;
+    ulen overrides the UDP length (a lying sender), tail goes after the datagram"""
+    app = b'VF' + struct.pack('<HI', frame_id, off) + px
+    udp = struct.pack('>HHHH', sport, 5005, 8 + len(app) if ulen is None else ulen, 0) + app
+    ip = bytes([ihl, 0]) + struct.pack('>H', (20 + len(udp)) & 0xFFFF) + bytes(2) + frag + bytes([64, 17]) + \
+        bytes(2) + src_ip + bytes([192, 168, 7, 2]) + udp
+    return eth(b'\xaa' * 6, src_mac, b'\x08\x00', ip + tail, good)
+
+
+async def wait_st(dut, mac, state):
+    """to an eth_clk edge where u_dut.<mac>.st == state, then 1 ns into it"""
+    st = getattr(dut.u_dut, mac).st
+    for _ in range(400000):
+        await RisingEdge(dut.eth_clk)
+        await ReadOnly()
+        if st.value.integer == state:
+            await Timer(1, units='ns')
+            return
+    assert False, f'{mac} never reached state {state}'
+
+
+async def pulse_reset(dut):
+    dut.rst_n.value = 0
+    await FallingEdge(dut.clk)
+    await FallingEdge(dut.clk)
+    dut.rst_n.value = 1
+    dut.stb.value = 0
+    await FallingEdge(dut.clk)
+
+
+async def clk_mhz(dut):
+    await RisingEdge(dut.clk)
+    t0 = cocotb.utils.get_sim_time('ns')
+    await RisingEdge(dut.clk)
+    return round(1000 / (cocotb.utils.get_sim_time('ns') - t0))
+
+
+@cocotb.test()
+async def test_sender_bits(dut):
+    """SRC and FRAME_ID with every bit 0 and 1: two whole frames from opposite senders"""
+    await setup(dut)
+    if not fast(dut):
+        return
+    hit(f'eth:clk:{await clk_mhz(dut)}')
+    for mac, ip, port, fid in ((b'\xff' * 6, b'\xff' * 4, 0xFFFF, 0xFFFF), (b'\0' * 6, b'\0' * 4, 0, 0),
+                               (bytes([0xA5, 0x5A, 0xC3, 0x3C, 0x96, 0x69]), bytes([0x0F, 0xF0, 0x55, 0xAA]),
+                                0x1234, 0x8421)):
+        for off in range(0, FRAME_BYTES, 1400):
+            await send(dut, vpkt(fid, off, bytes(min(1400, FRAME_BYTES - off)), src_mac=mac, src_ip=ip,
+                                 sport=port))
+        assert (await status(dut)) & 1 == 1
+        assert await rd(dut, REGS + 4) == fid
+        m, p, i = await sender(dut)
+        assert (m, p, i) == (mac, struct.pack('>H', port), ip), (m.hex(), p.hex(), i.hex())
+        await wr(dut, REGS, 1)
+    hit('eth:reg:src:r')
+
+
+@cocotb.test()
+async def test_big_packets(dut):
+    """one 57600-pixel datagram is a whole frame; past FRAME_BYTES the count sticks until the
+    next id; a datagram past 64 KB (UDP length 0xFFFF, junk after it) still stops at the frame end"""
+    rng = seed()
+    await setup(dut)
+    if not fast(dut):
+        return
+    px = bytes(rng.randrange(128) for _ in range(FRAME_BYTES))
+    await send(dut, vpkt(1, 0, px))
+    assert (await status(dut)) & 1 == 1, 'single-packet frame'
+    assert await read_frame(dut) == px
+    await wr(dut, REGS, 1)
+    hit('eth:video:single_packet_frame')
+    # overshoot: 1400 bytes, then the whole frame again with the same id: 59000 > 57600, never ready,
+    # and a second whole frame on top doesn't wrap the count back to 57600
+    await send(dut, vpkt(2, 0, px[:1400]))
+    await send(dut, vpkt(2, 0, px))
+    await send(dut, vpkt(2, 0, px))
+    await send(dut, vpkt(2, 0, px[:6536]))      # 1400 + 2 * 57600 + 6536 = 57600 + 65536
+    assert (await status(dut)) & 1 == 0, 'overshot frame completed'
+    hit('eth:video:overshoot_sticks')
+    await send(dut, vpkt(3, 0, px[::-1]))
+    assert (await status(dut)) & 1 == 1 and await rd(dut, REGS + 4) == 3
+    await wr(dut, REGS, 1)
+    # UDP length 0xFFFF and 70000 payload bytes on the wire: the payload counter saturates,
+    # pixels stop at FRAME_BYTES, RX RAM untouched by the payload
+    await wr(dut, RXRAM, 0)            # dropped: the RX RAM isn't writable from the bus
+    hit('eth:mem:rx_write_dropped')
+    junk = bytes((i * 13) & 0x7F for i in range(70000 - 8))
+    await send(dut, vpkt(4, 0, junk, ulen=0xFFFF))
+    assert (await status(dut)) & 3 == 1, 'past-64 KB datagram'
+    got = await read_frame(dut)
+    assert got == junk[:FRAME_BYTES]
+    hit('eth:video:over_64k')
+    await wr(dut, REGS, 1)
+
+
+@cocotb.test()
+async def test_datagram_checks(dut):
+    """the IP checks: options, fragments (MF, offset in either byte), DF allowed; and a UDP
+    length longer than what arrived: its pixels land but count nothing"""
+    await setup(dut)
+    await wr(dut, BASE, 0)
+    for name, kw in (('ihl', dict(ihl=0x46)), ('frag_mf', dict(frag=b'\x20\x00')),
+                     ('frag_off_hi', dict(frag=b'\x01\x00')), ('frag_off_lo', dict(frag=b'\x00\x01'))):
+        f = vpkt(1, 0, bytes([0x42] * 16), **kw)
+        await send(dut, f)
+        assert (await status(dut)) & 2 == 2, f'{name}: not an ordinary frame'
+        assert await rd(dut, BASE) == 0, f'{name}: wrote the frame RAM'
+        await wr(dut, REGS, 2)
+        hit(f'eth:not_video:{name}')
+    await send(dut, vpkt(1, 0, bytes([1, 2, 3, 4]) + bytes(FRAME_BYTES - 4), frag=b'\x40\x00'))
+    assert (await status(dut)) & 3 == 1, 'DF set must still be video'
+    assert await rd(dut, BASE) == 0x04030201
+    await wr(dut, REGS, 1)
+    hit('eth:video:df_set')
+    # truncated: UDP says 1400 pixels, 700 arrive (good FCS): written, not counted
+    px = bytes(range(100)) * 14
+    await send(dut, vpkt(5, 0, px[:700], ulen=16 + 1400))
+    for off in range(1400, FRAME_BYTES, 1400):
+        await send(dut, vpkt(5, off, bytes(min(1400, FRAME_BYTES - off))))
+    assert await rd(dut, BASE + 696) == int.from_bytes(px[696:700], 'little')
+    assert (await status(dut)) & 1 == 0, 'a truncated datagram counted'
+    await send(dut, vpkt(5, 0, px))   # sent again whole: now the frame is complete
+    assert (await status(dut)) & 1 == 1
+    await wr(dut, REGS, 1)
+    hit('eth:video:truncated_datagram')
+    # a UDP length under 16 (no room for our header) with another id, mid-frame: ignored,
+    # it doesn't restart the frame
+    for off in range(0, FRAME_BYTES, 1400):
+        await send(dut, vpkt(7, off, bytes(min(1400, FRAME_BYTES - off))))
+        if off == 7000:
+            await send(dut, vpkt(8, 0, bytes(8), ulen=15))
+    assert (await status(dut)) & 3 == 1, 'a short-UDP-length packet restarted the frame'
+    await wr(dut, REGS, 1)
+    hit('eth:video:short_ulen_mid_frame')
+    # a bad-FCS packet in the middle, sent again: the resend completes the frame
+    for off in range(0, FRAME_BYTES, 1400):
+        await send(dut, vpkt(6, off, bytes(min(1400, FRAME_BYTES - off)), good=off != 2800))
+    assert (await status(dut)) & 1 == 0
+    await send(dut, vpkt(6, 2800, bytes(1400)))
+    assert (await status(dut)) & 1 == 1
+    await wr(dut, REGS, 1)
+    hit('eth:video:bad_then_resent')
+
+
+@cocotb.test()
+async def test_preamble(dut):
+    """the receiver needs one dibit of preamble before the SFD's last one (the IDLE state takes the
+    first dibit of CRS_DV; a PHY always gives it 00s or 01s first): 2 dibits, 32, 250; and the gap
+    between frames down to the shortest one that still separates them"""
+    await setup(dut)
+    if not fast(dut):
+        return
+    f = with_fcs(bytes(range(60)))
+    for pre, name in ((2, 'short_preamble'), (32, None), (250, 'long_preamble')):
+        g0, _ = await counts(dut)
+        await phy_send(dut, f, pre=pre)
+        assert (await counts(dut))[0] == g0 + 1, f'preamble {pre}'
+        if name:
+            hit(f'eth:rx:{name}')
+    await wr(dut, REGS, 2)
+    # back to back, 2 copies with g idle dibits between: from the gap that works, each frame counts
+    best = None
+    for g in range(0, 8):
+        await pulse_reset(dut)
+        await phy_send(dut, f, pre=8, reps=2, gap=g)
+        if (await counts(dut))[0] == 2:
+            best = g if best is None else best
+        elif best is not None:
+            assert False, f'gap {g} lost a frame, gap {best} did not'
+    assert best is not None and best <= 4, f'needs {best + 1} idle dibits between frames (Ethernet gives 48)'
+    hit('eth:rx:gap_min')
+
+
+@cocotb.test()
+async def test_count_wrap(dut):
+    """COUNT's two 16-bit halves wrap: 65537 good frames and 65537 bad ones, 2-dibit preamble
+    and the minimum gap so it takes a few seconds"""
+    await setup(dut)
+    if not fast(dut):
+        return
+    good, bad = with_fcs(b''), with_fcs(b'', good=False)
+    await phy_send(dut, good, pre=2, reps=65537, gap=4)
+    assert await counts(dut) == (1, 0), 'good count after 65537'
+    hit('eth:rx:count_wrap_good')
+    await phy_send(dut, bad, pre=2, reps=65537, gap=4)
+    assert await counts(dut) == (1, 1), 'bad count after 65537'
+    hit('eth:rx:count_wrap_bad')
+    assert (await status(dut)) & 2 == 2 and await rd(dut, REGS + 8) == 4    # the first one held
+
+
+async def clear_in_set_cycle(dut, frame, tgl, bit):
+    """send frame and write STATUS = bit at each clk cycle from just before the eth side toggles
+    tgl, until one write lands on the very edge where the bus side picks the toggle up
+    (tgl_q changes on it). Returns STATUS after that one."""
+    q = getattr(dut.u_dut, tgl + '_q')
+    for d in range(8):
+        await wr(dut, REGS, 3)
+        t = cocotb.start_soon(phy_send(dut, frame))
+        await wait_st(dut, 'u_rx_mac', 3)          # DRAIN: the toggle comes on the next eth edge
+        await FallingEdge(dut.clk)
+        for _ in range(d):
+            await FallingEdge(dut.clk)
+        q0 = q.value.integer
+        dut.adr.value, dut.we.value, dut.dat_w.value, dut.sel.value, dut.stb.value = REGS, 1, bit, 0xF, 1
+        await RisingEdge(dut.clk)
+        await ReadOnly()
+        same = q.value.integer != q0
+        await FallingEdge(dut.clk)
+        dut.stb.value = 0
+        await t
+        if same:
+            return await status(dut)
+    assert False, f'never cleared in the cycle {tgl} was seen'
+
+
+@cocotb.test()
+async def test_status_races(dut):
+    """firmware clearing STATUS in the very cycle a new frame sets it: the set wins. And RX_VALID
+    cleared while a frame is arriving: that frame was already shut out, the next one lands"""
+    await setup(dut)
+    if not fast(dut):
+        return
+    arp = eth(b'\xff' * 6, b'\x11' * 6, b'\x08\x06', bytes(28))
+    assert (await clear_in_set_cycle(dut, arp, 'other_tgl', 2)) & 2 == 2, 'clear in the same cycle lost RX_VALID'
+    hit('eth:reg:set_wins_rx')
+    one = vpkt(1, 0, bytes(FRAME_BYTES))
+    assert (await clear_in_set_cycle(dut, one, 'frame_tgl', 1)) & 1 == 1, 'clear in the same cycle lost FRAME_READY'
+    hit('eth:reg:set_wins_frame')
+    await wr(dut, REGS, 3)
+    # held, a frame starts, firmware releases the RX RAM halfway through it
+    await send(dut, arp)
+    assert (await status(dut)) & 2 == 2
+    other = eth(b'\xff' * 6, b'\x99' * 6, b'\x08\x06', bytes(range(200)))
+    t = cocotb.start_soon(phy_send(dut, other))
+    await wait_st(dut, 'u_rx_mac', 2)
+    for _ in range(200):
+        await FallingEdge(dut.clk)
+    await wr(dut, REGS, 2)
+    await t
+    assert (await status(dut)) & 2 == 0, 'the frame that began while held was taken'
+    assert (await rd(dut, RXRAM + 8)) & 0xFFFF == 0x1111
+    await send(dut, other)
+    assert (await status(dut)) & 2 == 2 and (await rd(dut, RXRAM + 8)) & 0xFFFF == 0x9999
+    hit('eth:rx:release_mid_frame')
+
+
+@cocotb.test()
+async def test_reset_every_state(dut):
+    """a reset in each receive and transmit state; afterwards both MACs work"""
+    await setup(dut)
+    if not fast(dut):
+        return
+    f = vpkt(1, 0, bytes(range(100)))
+    for st, name in ((1, 'PRE'), (2, 'DATA'), (3, 'DRAIN')):
+        t = cocotb.start_soon(phy_send(dut, f, pre=200 if st == 1 else 32))
+        await wait_st(dut, 'u_rx_mac', st)
+        await pulse_reset(dut)
+        await t
+        assert await counts(dut) == (0, 0) and await status(dut) == 0, name
+        await send(dut, f)
+        assert await counts(dut) == (1, 0) and await rd(dut, BASE + 96) == 0x63626160, name
+        await pulse_reset(dut)
+        hit(f'eth:rx:reset_in:{name}')
+    for i in range(0, 64, 4):
+        await wr(dut, TXRAM + i, 0x01010101 * i)
+    for st, name in ((1, 'FETCH'), (2, 'PRE'), (3, 'BODY'), (4, 'FCS'), (5, 'GAP')):
+        w = cocotb.start_soon(wait_st(dut, 'u_tx_mac', st))   # FETCH is one cycle: watch from before
+        await wr(dut, REGS + 12, 64)
+        await w
+        await pulse_reset(dut)
+        assert dut.rmii_tx_en.value == 0 and (await status(dut)) & 4 == 0, name
+        c = cocotb.start_soon(capture(dut))
+        await wr(dut, REGS + 12, 64)
+        wire = await c
+        await FallingEdge(dut.clk)
+        assert len(wire) == 76 and struct.unpack('<I', wire[-4:])[0] == zlib.crc32(wire[8:-4]), name
+        while (await status(dut)) & 4:
+            pass
+        hit(f'eth:tx:reset_in:{name}')
+    # the holes between the windows read 0, not a register
+    await wr(dut, REGS + 0x10, 0x17)
+    for adr in (BASE + 0x40000, BASE + 0x7FFFC, BASE + 0xE0000 + 0x10, BASE + 0xFFFFC):
+        assert await xfer(dut, adr) == 0 and await xfer(dut, adr) == 0, hex(adr)
+    hit('eth:reg:hole:r')
+    # PHY register: every bit both ways
+    for v in (0x1F, 0x00, 0x08, 0x00):
+        await wr(dut, REGS + 0x10, v)
+        assert (await rd(dut, REGS + 0x10)) & 0x17 == v & 0x17
+    hit('eth:reg:phy_all_bits')
+
+
+RX_ST = ['IDLE', 'PRE', 'DATA', 'DRAIN']
+TX_ST = ['IDLE', 'FETCH', 'PRE', 'BODY', 'FCS', 'GAP']
+RX_TR = ['IDLE>IDLE', 'IDLE>PRE', 'PRE>PRE', 'PRE>IDLE', 'PRE>DATA', 'DATA>DATA', 'DATA>DRAIN',
+         'DRAIN>IDLE']
+TX_TR = ['IDLE>IDLE', 'IDLE>FETCH', 'FETCH>PRE', 'PRE>PRE', 'PRE>BODY', 'BODY>BODY', 'BODY>FCS',
+         'FCS>FCS', 'FCS>GAP', 'GAP>GAP', 'GAP>IDLE']
+
+
+@cocotb.test()
+async def test_fsm_transitions(dut):
+    """last: every legal transition of both MACs was taken by the tests above, and no other"""
+    await setup(dut)
+    if not fast(dut):
+        return
+    for arr, names, legal, mac in ((dut.rx_tr, RX_ST, RX_TR, 'rx'), (dut.tx_tr, TX_ST, TX_TR, 'tx')):
+        for i in range(64):
+            n = arr[i].value.integer
+            a, b = i >> 3, i & 7
+            if not n:
+                continue
+            assert a < len(names) and b < len(names), f'{mac}: state {a} or {b} out of range'
+            tr = f'{names[a]}>{names[b]}'
+            assert tr in legal, f'{mac}: illegal transition {tr} ({n} times)'
+            hit(f'eth:fsm:{mac}:{tr}')
