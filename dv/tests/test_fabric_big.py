@@ -340,6 +340,12 @@ async def test_map(dut):
         if rng.random() < 0.5:
             await m.flush()
     await m.flush()
+    # the RMII receive pins: preamble dibits with no SFD (no frame starts, so no RAM write)
+    for v in (1, 2, 1, 3, 0):
+        dut.rmii_crs_dv.value = int(v != 0)
+        dut.rmii_rxd.value = v
+        for _ in range(4):
+            await RisingEdge(dut.eth_clk)
     assert m.reads > 2000, f'only {m.reads} reads were checked'
     c.hit('big:random')
     c.save()
