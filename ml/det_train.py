@@ -17,6 +17,7 @@ import torch.nn.functional as F
 import det_netdef as nd
 
 DEV = 'cuda' if torch.cuda.is_available() else 'cpu'
+MIN_W, MIN_H = 5, 10       # smaller people, in input pixels, aren't detection targets
 
 
 def make_model():
@@ -95,7 +96,7 @@ def augment(d, idx):
             c = np.stack((1 - c[:, 2], c[:, 1], 1 - c[:, 0], c[:, 3]), 1)
         cen = (c[:, :2] + c[:, 2:]) / 2
         c = c.clip(0, 1)
-        keep = (cen >= 0).all(1) & (cen < 1).all(1) & (c[:, 2] - c[:, 0] > 6 / nd.IMG_W) & (c[:, 3] - c[:, 1] > 6 / nd.IMG_H)
+        keep = (cen >= 0).all(1) & (cen < 1).all(1) & (c[:, 2] - c[:, 0] > MIN_W / nd.IMG_W) & (c[:, 3] - c[:, 1] > MIN_H / nd.IMG_H)
         out.append(c[keep])
     return u8, out
 
@@ -109,7 +110,7 @@ def giou(cx, cy, w, h, t):
     ex = (torch.max(x1, t[:, 2]) - torch.min(x0, t[:, 0])).clamp(0)
     ey = (torch.max(y1, t[:, 3]) - torch.min(y0, t[:, 1])).clamp(0)
     enc = ex * ey + 1e-7
-    return inter / union - (enc - union) / enc
+    return inter / union - (enc - union) / enc, (inter / union).detach()
 
 
 def loss_fn(p, boxes):
@@ -136,10 +137,10 @@ def loss_fn(p, boxes):
     if ts:
         ims_t, rows_t, cols_t = (torch.tensor(v, device=p.device) for v in (ims, rows, cols))
         t = torch.tensor(ts, device=p.device, dtype=torch.float32)
-        tobj[ims_t, rows_t, cols_t] = 1
-        lobj_w[ims_t, rows_t, cols_t] = 4
-        g = giou(cx[ims_t, rows_t, cols_t], cy[ims_t, rows_t, cols_t], w[ims_t, rows_t, cols_t], h[ims_t, rows_t, cols_t], t)
+        lobj_w[ims_t, rows_t, cols_t] = 2
+        g, iou = giou(cx[ims_t, rows_t, cols_t], cy[ims_t, rows_t, cols_t], w[ims_t, rows_t, cols_t], h[ims_t, rows_t, cols_t], t)
         lbox = (1 - g).mean()
+        tobj[ims_t, rows_t, cols_t] = iou     # objectness learns how good the box is, which ranks detections better
     lobj = F.binary_cross_entropy_with_logits(obj, tobj, weight=lobj_w)
     return lobj + 2.0 * lbox, lobj.item(), float(lbox)
 
@@ -181,7 +182,7 @@ def evaluate(model, d, n=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--cache', default='J:/cnn_soc/det_cache')
-    ap.add_argument('--epochs', type=int, default=120)
+    ap.add_argument('--epochs', type=int, default=200)
     ap.add_argument('--bs', type=int, default=128)
     ap.add_argument('--lr', type=float, default=2e-3)
     ap.add_argument('--out', default='J:/cnn_soc/det_float.pt')

@@ -19,16 +19,16 @@ typedef struct {
 #define GRID_W 10
 
 static const layer_desc_t layers[N_LAYERS] = {
-    {0x0003a078u, 0x00000c33u, 0x1au, 0u, 0u, 49301u, 0x117u},  // c1
-    {0x000c503cu, 0x00001833u, 0x19u, 54u, 16u, 43950u, 0x116u},  // c2
-    {0x0018281eu, 0x00003033u, 0x12u, 378u, 40u, 65234u, 0x116u},  // c3
-    {0x0030281eu, 0x00003033u, 0x19u, 1674u, 88u, 61101u, 0x117u},  // c4
-    {0x0030140fu, 0x00006033u, 0x12u, 4266u, 136u, 44249u, 0x117u},  // c5
-    {0x0060140fu, 0x00006033u, 0x19u, 9450u, 232u, 33379u, 0x117u},  // c6
-    {0x00600a08u, 0x00006033u, 0x12u, 19818u, 328u, 57381u, 0x117u},  // c7
-    {0x00600a08u, 0x00000533u, 0x11u, 30186u, 424u, 38489u, 0x18u},  // head
+    {0x0003a078u, 0x00000c33u, 0x1au, 0u, 0u, 45545u, 0x117u},  // c1
+    {0x000c503cu, 0x00001833u, 0x19u, 54u, 16u, 41877u, 0x116u},  // c2
+    {0x0018281eu, 0x00003033u, 0x12u, 378u, 40u, 39639u, 0x115u},  // c3
+    {0x0030281eu, 0x00003033u, 0x19u, 1674u, 88u, 44061u, 0x117u},  // c4
+    {0x0030140fu, 0x00006033u, 0x12u, 4266u, 136u, 57294u, 0x117u},  // c5
+    {0x0060140fu, 0x00006033u, 0x19u, 9450u, 232u, 37339u, 0x117u},  // c6
+    {0x00600a08u, 0x00006033u, 0x12u, 19818u, 328u, 33554u, 0x116u},  // c7
+    {0x00600a08u, 0x00000533u, 0x11u, 30186u, 424u, 41098u, 0x17u},  // head
 };
 
 // the golden frame: rotl5-xor checksum of each layer output, and each output size
-static const uint32_t golden_ck[N_LAYERS] = {0xabea328eu, 0xac2d3c79u, 0x5e7f9772u, 0xea037a54u, 0xcbb42e8eu, 0x28609a54u, 0xd3de5915u, 0x22f50794u};
+static const uint32_t golden_ck[N_LAYERS] = {0x9d2ca775u, 0xfcb26a23u, 0x37ac19feu, 0x8f6db110u, 0x0cf02269u, 0x174f5fb6u, 0x8699a7c2u, 0x427bf62du};
 static const uint32_t layer_bytes[N_LAYERS] = {57600u, 28800u, 57600u, 14400u, 28800u, 7680u, 7680u, 400u};
