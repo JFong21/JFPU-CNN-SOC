@@ -52,6 +52,7 @@ class Board:
         """pixels: 784 uint8 (raw MNIST 0..255). Returns (pred, scores[10], cycles, layer_cycles[3])."""
         px = np.asarray(pixels, dtype=np.uint8).reshape(-1)
         assert px.size == 784
+        self.s.reset_input_buffer()     # a reply that arrived after an earlier timeout
         self.s.write(b'I' + px.tobytes() + bytes([int(px.sum()) & 0xFF]))
         tag = self.read(1)
         if tag == b'E':

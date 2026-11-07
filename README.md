@@ -38,7 +38,7 @@ for bit, image by image.
 | `golden/` | generated: per-image scores and predictions, per-layer dumps for the first 10 images |
 | `sim/` | Verilator testbench for the whole SoC running real firmware |
 | `dv/` | cocotb block tests (PE, array, act buf, requant, UART, GPIO, ROM, bus, accel), the `soc_fabric` pyuvm integration env, coverage and mutation scripts. Status in `dv/COVERAGE.md` |
-| `host/` | `cnn_host.py`: send images from a PC over the UART and check the scores |
+| `host/` | `draw_digit.py`: draw a digit, the board classifies it. `cnn_host.py`: send images from a PC over the UART and check the scores |
 | `scripts/` | Vivado `build.tcl` and `program.tcl`, `uart_sim.py` |
 
 ## Running it
@@ -110,6 +110,22 @@ extension. With libgcc's `__mulsi3` instead (`-DLIBGCC_MUL`) it's 38.8M cycles.
 On the accelerated path, the firmware's max-pooling over the bus is now about 64k of
 the 74k cycles, so pooling (word-wide reads, or hardware pooling) is the next thing
 to speed up.
+
+## Drawing a digit
+
+```sh
+pip install -r host/requirements.txt
+python host/draw_digit.py          # finds the board's USB serial port, or pass --port COM5
+```
+
+Draw with the mouse. Each time the pen lifts, the app sends the drawing to the board,
+and the prediction appears on the rightmost 7-seg digit, the one-hot LEDs and in the
+window, next to the 28x28 image the CNN actually saw. Add strokes to refine it, and
+press C to start over. Keep SW0 down, since SW0 up shows cycles instead.
+
+The drawing is treated the way MNIST was made: strokes redrawn at a fixed relative
+width, fit to a 20x20 box, then centered by center of mass in 28x28.
+`python host/test_draw_digit.py` checks that against the integer model.
 
 ## Sending images from a PC (iteration 2)
 

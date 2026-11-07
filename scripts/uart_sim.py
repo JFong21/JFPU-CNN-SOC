@@ -15,6 +15,9 @@ port = line.split(':', 1)[1].strip()
 print('SoC model UART on', port, flush=True)
 host_py = os.path.join(root, 'host', 'cnn_host.py')
 st = subprocess.run([sys.executable, host_py, '--port', port, '--timeout', '60', 'selftest'])
+if st.returncode == 0:
+    st = subprocess.run([sys.executable, os.path.join(root, 'host', 'test_draw_digit.py'), '--port', port,
+                         '--timeout', '60'])
 if st.returncode:
     p.kill()
     sys.exit(1)
