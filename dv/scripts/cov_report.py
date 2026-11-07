@@ -6,7 +6,7 @@ rtl/ is left out, since the core repo closes its coverage on its own.
 
     cov_report.py [--waivers dv/coverage_waivers.txt] [--json out.json] [--holes] a.dat b.dat ...
 
-Only points in this repo's rtl/ count; the cocotb toplevel and Verilator's own files are left out.
+Only points in this repo's rtl/ and board/ count; the cocotb toplevel and Verilator's own files are left out.
 A point is identified by (file, line, column, page, comment) so the same RTL line
 seen through different hierarchies (tdp_ram is instanced 20 times) merges into
 one point, hit if any instance hit it.
@@ -42,9 +42,15 @@ def parse(path):
 def load(paths):
     pts = collections.defaultdict(int)
     for p in paths:
+        # board_*.dat run the board tops, where gpio/uart/... are built with the board's real
+        # parameters (a 10 ms debounce counter, 1 Mbaud): different widths, so their points
+        # would not line up with the block tests'. Only their board/ points are taken.
+        only = "/board/" if os.path.basename(p).startswith("board_") else None
         for kv, n in parse(p):
             f = kv.get("f", "")
-            if "/rtl/" not in f and not f.startswith("rtl/"):
+            if only and only not in f:
+                continue
+            if not any(d in f or f.startswith(d[1:]) for d in ("/rtl/", "/board/")):
                 continue
             if "ip/riscv-core/" in f:       # the core closes its own coverage (its dv/)
                 continue

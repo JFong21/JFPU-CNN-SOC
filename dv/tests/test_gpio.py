@@ -100,7 +100,10 @@ class Gpio:
             await RisingEdge(d.clk)
             self.cycle += 1
             clear = 0
-            r = self.req
+            # the model takes (and clears) the request itself: whether this coroutine or
+            # xfer() resumes first after the edge is up to the scheduler, so xfer() must not
+            # clear it (it did, and a write on the very first cycle was lost: SEED=744599230)
+            r, self.req = self.req, None
             if r and r[1]:
                 off, data, sel = r[0], r[2], r[3]
                 self.m.write(off, data, sel)
@@ -133,7 +136,6 @@ class Gpio:
         exp = self.m.read(off, self.sw_hist[1])      # state the edge will read from
         cyc_at = self.cycle
         await RisingEdge(d.clk)
-        self.req = None
         await FallingEdge(d.clk)
         d.stb.value = 0
         assert d.ack.value == 1, f'no ack at {adr:#x}'
