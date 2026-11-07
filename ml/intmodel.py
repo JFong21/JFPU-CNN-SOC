@@ -19,19 +19,20 @@ def wrap32(x):
     return ((x + (1 << 31)) & 0xFFFFFFFF) - (1 << 31)
 
 
-def conv_acc(x, w, b):
+def conv_acc(x, w, b, stride=1, pad=0):
     """x: int8 [C][H][W], w: int8 [Cout][C][KH][KW], b: int32 [Cout] -> int32 [Cout][Ho][Wo].
 
-    acc = bias + sum over (c, r, s) of x * w, in a 32-bit accumulator.
+    acc = bias + sum over (c, r, s) of x * w, in a 32-bit accumulator. pad adds zeros on
+    every side; Ho = (H + 2*pad - KH) // stride + 1, the same for Wo.
     """
+    x = np.pad(x.astype(np.int64), ((0, 0), (pad, pad), (pad, pad)))
     C, H, W = x.shape
     cout, _, KH, KW = w.shape
-    Ho, Wo = H - KH + 1, W - KW + 1
-    x = x.astype(np.int64)
+    Ho, Wo = (H - KH) // stride + 1, (W - KW) // stride + 1
     acc = np.zeros((cout, Ho, Wo), dtype=np.int64) + b.astype(np.int64)[:, None, None]
     for r in range(KH):
         for s in range(KW):
-            patch = x[:, r:r + Ho, s:s + Wo]                    # [C][Ho][Wo]
+            patch = x[:, r:r + (Ho - 1) * stride + 1:stride, s:s + (Wo - 1) * stride + 1:stride]    # [C][Ho][Wo]
             acc += np.einsum('chw,oc->ohw', patch, w[:, :, r, s].astype(np.int64))
     return wrap32(acc)
 

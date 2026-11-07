@@ -9,6 +9,7 @@
 #   make ml                     retrain, quantize and export (needs torch, torchvision)
 #   make export                 just re-export mem/, fw/model_params.h, golden/ from ml/build
 #   make TRACE=1 run PROG=...   also dump soc.fst
+#   make run PROG=detect        the person detector's golden frame through every layer
 #   make run PROG=systest       the SoC system test (fw/systest.c), UART looped back
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
 #                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
@@ -28,8 +29,11 @@ ifeq ($(VCOV),1)
 VFLAGS  += --coverage-line --coverage-toggle --coverage-underscore
 endif
 RUN_ARGS_systest := +uart_loop
-SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/mem/weights.hex"' -GBIAS_INIT='"$(ROOT)/mem/bias.hex"' \
-             -GIMAGE_INIT='"$(ROOT)/mem/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
+# the detector (fw/detect.c) has its own memory images and the BIG configuration
+MEMDIR = $(if $(filter detect,$(PROG)),mem/det,mem)
+SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROOT)/$(MEMDIR)/bias.hex"' \
+             -GIMAGE_INIT='"$(ROOT)/$(MEMDIR)/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
+             $(if $(filter detect,$(PROG)),-GBIG=1) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=16
 
 RTL := $(shell cat rtl/soc.f)
@@ -38,7 +42,7 @@ fw:
 	$(MAKE) -C fw
 
 # one model per program, since the firmware is baked in through a parameter
-$(SIM_DIR)/$(PROG)/Vsoc_top: $(RTL) sim/tb_soc.cpp fw/hex/$(PROG).hex mem/weights.hex
+$(SIM_DIR)/$(PROG)/Vsoc_top: $(RTL) sim/tb_soc.cpp fw/hex/$(PROG).hex $(MEMDIR)/weights.hex
 	@mkdir -p $(SIM_DIR)/$(PROG)
 	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(SIM_DIR)/$(PROG) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(SIM_DIR).$(PROG).log 2>&1 || (tail -40 $(SIM_DIR).$(PROG).log; false)
 
@@ -55,6 +59,7 @@ test: fw
 	$(MAKE) run PROG=memtest
 	$(MAKE) run PROG=systest
 	$(MAKE) run PROG=infer
+	$(MAKE) run PROG=detect
 	$(MAKE) uart-sim
 	$(MAKE) dv
 

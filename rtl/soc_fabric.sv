@@ -8,6 +8,7 @@ module soc_fabric
     parameter        WEIGHT_INIT = "",
     parameter        BIAS_INIT   = "",
     parameter        IMAGE_INIT  = "",
+    parameter bit    BIG         = 0,       // the detector build: see accel_top, video_eth
     parameter int    CLK_HZ      = 100_000_000,
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
     parameter int    REFRESH_CYCLES  = CLK_HZ / 8000,
@@ -33,6 +34,17 @@ module soc_fabric
     output logic [7:0]  an_n,
     input  logic        uart_rxd,
     output logic        uart_txd,
+    // Ethernet, BIG only
+    input  logic        eth_clk,
+    input  logic        rmii_crs_dv,
+    input  logic [1:0]  rmii_rxd,
+    output logic        rmii_tx_en,
+    output logic [1:0]  rmii_txd,
+    output logic        phy_rst_n,
+    output logic        mdc,
+    output logic        mdio_o,
+    output logic        mdio_oe,
+    input  logic        mdio_i,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -44,7 +56,7 @@ module soc_fabric
     logic [N_SLAVES-1:0] s_stb, s_ack;
     logic [31:0]         s_dat [N_SLAVES];
 
-    soc_bus u_bus (
+    soc_bus #(.BIG(BIG)) u_bus (
         .clk     (clk),
         .rst_n   (rst_n),
         .m_cyc   (cyc),
@@ -96,16 +108,32 @@ module soc_fabric
         .txd   (uart_txd)
     );
 
-    image_rom #(.INIT(IMAGE_INIT)) u_rom (
-        .clk   (clk),
-        .rst_n (rst_n),
-        .stb   (s_stb[S_ROM]),
-        .adr   (adr),
-        .ack   (s_ack[S_ROM]),
-        .dat_r (s_dat[S_ROM])
-    );
+    if (BIG) begin : g_video
+        video_eth #(.INIT(IMAGE_INIT)) u_video (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_ROM]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_ROM]), .dat_r (s_dat[S_ROM]),
+            .eth_clk, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
+            .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i
+        );
+    end else begin : g_rom
+        image_rom #(.INIT(IMAGE_INIT)) u_rom (
+            .clk   (clk),
+            .rst_n (rst_n),
+            .stb   (s_stb[S_ROM]),
+            .adr   (adr),
+            .ack   (s_ack[S_ROM]),
+            .dat_r (s_dat[S_ROM])
+        );
+        assign rmii_tx_en = 1'b0;
+        assign rmii_txd   = 2'd0;
+        assign phy_rst_n  = 1'b0;
+        assign mdc        = 1'b0;
+        assign mdio_o     = 1'b0;
+        assign mdio_oe    = 1'b0;
+    end
 
-    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT)) u_accel (
+    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG)) u_accel (
         .clk      (clk),
         .rst_n    (rst_n),
         .we       (we),

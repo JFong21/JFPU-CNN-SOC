@@ -10,16 +10,22 @@
 //   0x08 RUN_CYCLES R   cycles from START to DONE of the last run
 //   0x10 SHAPE_IN   RW  [7:0] H_in, [15:8] W_in, [24:16] C_in
 //   0x14 SHAPE_K    RW  [3:0] KH, [7:4] KW, [15:8] C_out
-//   0x18 MODE       RW  [0] IN_BUF, [1] OUT_BUF, [2] OUT_RAW
-//   0x1C W_BASE     RW  [9:0]
-//   0x20 B_BASE     RW  [5:0]
+//   0x18 MODE       RW  [0] IN_BUF, [1] OUT_BUF, [2] OUT_RAW, BIG only: [3] stride 2, [4] pad 1
+//   0x1C W_BASE     RW  [9:0], BIG [14:0]
+//   0x20 B_BASE     RW  [5:0], BIG [8:0]
 //   0x24 REQ_M      RW  [15:0]
 //   0x28 REQ_CFG    RW  [4:0] S, [8] RELU
 //   0x40-0x7C SCORE R   raw int32 results of an OUT_RAW run, kernel order
 // A rejected config sets ERR together with DONE, so a DONE poll still ends.
+// BIG: bus reads of the four memories come one read late (see act_buf): read twice.
 module accel_top #(
     parameter        WEIGHT_INIT = "",
-    parameter        BIAS_INIT   = ""
+    parameter        BIAS_INIT   = "",
+    parameter bit    BIG         = 0,       // 64 KB act buffers, 256 KB weights, stride + padding
+    localparam int   ACT_AW      = BIG ? 16 : 13,
+    localparam int   WB_AW       = BIG ? 15 : 10,
+    localparam int   B_AW        = BIG ? 9 : 6,
+    localparam int   BANKS       = BIG ? 16 : 8
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -133,15 +139,15 @@ module accel_top #(
 
     // ---- engine -------------------------------------------------------------------
     logic        act_rd_en, act_wr_en, wt_rd_en, bias_rd_en;
-    logic [12:0] act_rd_addr, act_wr_addr;
+    logic [ACT_AW-1:0] act_rd_addr, act_wr_addr;
     logic [7:0]  act_wr_mask;
-    logic [63:0] act_rd_data, act_wr_data, wt_rd_data;
-    logic [9:0]  wt_rd_addr;
-    logic [5:0]  bias_rd_addr;
+    logic [8*BANKS-1:0] act_rd_data, act0_q, act1_q;
+    logic [63:0] act_wr_data, wt_rd_data;
+    logic [WB_AW-1:0] wt_rd_addr;
+    logic [B_AW-1:0]  bias_rd_addr;
     logic [31:0] bias_rd_data;
-    logic [63:0] act0_q, act1_q;
 
-    accel_engine u_engine (
+    accel_engine #(.BIG(BIG)) u_engine (
         .clk          (clk),
         .rst_n        (rst_n),
         .start        (start),
@@ -158,8 +164,10 @@ module accel_top #(
         .cfg_in_buf   (mode[0]),
         .cfg_out_buf  (mode[1]),
         .cfg_raw      (mode[2]),
-        .cfg_w_base   (w_base[9:0]),
-        .cfg_b_base   (b_base[5:0]),
+        .cfg_s2       (BIG && mode[3]),
+        .cfg_pad      (BIG && mode[4]),
+        .cfg_w_base   (w_base[WB_AW-1:0]),
+        .cfg_b_base   (b_base[B_AW-1:0]),
         .cfg_m        (req_m[15:0]),
         .cfg_s        (req_cfg[4:0]),
         .cfg_relu     (req_cfg[8]),
@@ -187,7 +195,7 @@ module accel_top #(
     assign act_rd_data = in_buf_q ? act1_q : act0_q;
 
     logic        b0_en, b1_en;
-    logic [12:0] b0_addr, b1_addr;
+    logic [ACT_AW-1:0] b0_addr, b1_addr;
     logic [7:0]  b0_mask, b1_mask;
     always_comb begin
         b0_en = 1'b0; b0_addr = act_rd_addr; b0_mask = 8'd0;
@@ -202,14 +210,14 @@ module accel_top #(
     end
 
     // ---- memories ---------------------------------------------------------------------
-    act_buf u_act0 (
+    act_buf #(.BANKS(BANKS), .AW(ACT_AW), .RD_REG(BIG)) u_act0 (
         .clk (clk), .rst_n (rst_n),
         .stb (act0_stb), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
         .ack (act0_ack), .dat_r (act0_dat),
         .b_en (b0_en), .b_addr (b0_addr), .b_wmask (b0_mask), .b_wdata (act_wr_data),
         .b_rdata (act0_q)
     );
-    act_buf u_act1 (
+    act_buf #(.BANKS(BANKS), .AW(ACT_AW), .RD_REG(BIG)) u_act1 (
         .clk (clk), .rst_n (rst_n),
         .stb (act1_stb), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
         .ack (act1_ack), .dat_r (act1_dat),
@@ -220,11 +228,11 @@ module accel_top #(
     // weight buffer: 1024 x 64. bus word 2w = bits 31:0 of word w, 2w+1 = bits 63:32
     logic [63:0] wbuf_a_q;
     logic        wbuf_hi_q;
-    tdp_ram #(.WIDTH(64), .DEPTH(1024), .INIT(WEIGHT_INIT)) u_wbuf (
+    tdp_ram #(.WIDTH(64), .DEPTH(1 << WB_AW), .INIT(WEIGHT_INIT)) u_wbuf (
         .clk     (clk),
         .a_en    (wbuf_stb),
         .a_we    (we ? (adr[2] ? {sel, 4'b0} : {4'b0, sel}) : 8'd0),
-        .a_addr  (adr[12:3]),
+        .a_addr  (adr[WB_AW+2:3]),
         .a_wdata ({dat_w, dat_w}),
         .a_rdata (wbuf_a_q),
         .b_en    (wt_rd_en),
@@ -237,16 +245,26 @@ module accel_top #(
         if (!rst_n) begin wbuf_ack <= 1'b0; wbuf_hi_q <= 1'b0; end
         else        begin wbuf_ack <= wbuf_stb; wbuf_hi_q <= adr[2]; end
     end
-    assign wbuf_dat = wbuf_hi_q ? wbuf_a_q[63:32] : wbuf_a_q[31:0];
+    if (BIG) begin : g_wbuf_reg
+        always_ff @(posedge clk) wbuf_dat <= wbuf_hi_q ? wbuf_a_q[63:32] : wbuf_a_q[31:0];
+    end else begin : g_wbuf_comb
+        assign wbuf_dat = wbuf_hi_q ? wbuf_a_q[63:32] : wbuf_a_q[31:0];
+    end
 
     // bias RAM: 64 x int32
-    tdp_ram #(.WIDTH(32), .DEPTH(64), .INIT(BIAS_INIT)) u_bias (
+    logic [31:0] bias_q;
+    if (BIG) begin : g_bias_reg
+        always_ff @(posedge clk) bias_dat <= bias_q;
+    end else begin : g_bias_comb
+        assign bias_dat = bias_q;
+    end
+    tdp_ram #(.WIDTH(32), .DEPTH(1 << B_AW), .INIT(BIAS_INIT)) u_bias (
         .clk     (clk),
         .a_en    (bias_stb),
         .a_we    (we ? sel : 4'd0),
-        .a_addr  (adr[7:2]),
+        .a_addr  (adr[B_AW+1:2]),
         .a_wdata (dat_w),
-        .a_rdata (bias_dat),
+        .a_rdata (bias_q),
         .b_en    (bias_rd_en),
         .b_we    (4'd0),
         .b_addr  (bias_rd_addr),

@@ -11,22 +11,32 @@ set part    xc7a100tcsg324-1
 set prog    infer
 set clk_mhz 100
 set synth_xdc 0
+set top     nexys_a7_top
+set mem     mem
+set effort  default
+set baud    ""
+set tag     ""
 for {set i 0} {$i < [llength $argv]} {incr i 2} {
     switch -- [lindex $argv $i] {
         -prog    { set prog    [lindex $argv [expr {$i + 1}]] }
         -clk_mhz { set clk_mhz [lindex $argv [expr {$i + 1}]] }
         -part    { set part    [lindex $argv [expr {$i + 1}]] }
+        -top     { set top     [lindex $argv [expr {$i + 1}]] }
+        -mem     { set mem     [lindex $argv [expr {$i + 1}]] }
+        -effort  { set effort  [lindex $argv [expr {$i + 1}]] }
+        -baud    { set baud    [lindex $argv [expr {$i + 1}]] }
+        -tag     { set tag     [lindex $argv [expr {$i + 1}]] }
         -synth_xdc { set synth_xdc [lindex $argv [expr {$i + 1}]] }
         default  { puts "ignoring unknown option [lindex $argv $i]" }
     }
 }
 
 set root   [file normalize [file dirname [info script]]/..]
-set outdir $root/build/$prog
+set outdir $root/build/$prog$tag
 file mkdir $outdir
 
 set fw_hex $root/fw/hex/$prog.hex
-foreach f [list $fw_hex $root/mem/weights.hex $root/mem/bias.hex $root/mem/images.hex] {
+foreach f [list $fw_hex $root/$mem/weights.hex $root/$mem/bias.hex $root/$mem/images.hex] {
     if {![file exists $f]} { error "missing $f - run make fw / make export first" }
 }
 
@@ -36,32 +46,43 @@ foreach f [split [string trim [read $fh]] "\n"] {
     if {[string trim $f] ne ""} { read_verilog -sv $root/$f }
 }
 close $fh
-read_verilog -sv $root/board/nexys_a7_top.sv
+read_verilog -sv $root/board/$top.sv
 
 # Vivado 2023.2 crashes (EXCEPTION_ACCESS_VIOLATION after "Finished RTL Optimization
 # Phase 1") when this design is synthesized with a clock constraint, even with only
 # the create_clock line. So by default synthesis runs unconstrained and the XDC is
 # applied before opt/place/route. Timing still closes at 100 MHz (WNS +0.214 ns on
 # 2026-11-05). -synth_xdc 1 brings back timing-driven synthesis, to retry the crash.
-if {$synth_xdc} { read_xdc $root/constraints/nexys_a7.xdc }
+set xdcs [list $root/constraints/nexys_a7.xdc]
+if {$top ne "nexys_a7_top"} { lappend xdcs $root/constraints/nexys_a7_eth.xdc }
+if {$synth_xdc} { read_xdc $xdcs }
 
-synth_design -top nexys_a7_top -part $part \
+synth_design -top $top -part $part \
     -generic "FW_HEX=\"$fw_hex\"" \
-    -generic "WEIGHT_INIT=\"$root/mem/weights.hex\"" \
-    -generic "BIAS_INIT=\"$root/mem/bias.hex\"" \
-    -generic "IMAGE_INIT=\"$root/mem/images.hex\"" \
-    -generic CLK_MHZ=$clk_mhz
+    -generic "WEIGHT_INIT=\"$root/$mem/weights.hex\"" \
+    -generic "BIAS_INIT=\"$root/$mem/bias.hex\"" \
+    -generic "IMAGE_INIT=\"$root/$mem/images.hex\"" \
+    -generic CLK_MHZ=$clk_mhz \
+    {*}[expr {$baud ne "" ? [list -generic UART_BAUD=$baud] : {}}]
 # apply the XDC before writing the checkpoint, so post_synth.dcp opens with its clock
 # and pins (otherwise the GUI reports "no timing constraints")
-if {!$synth_xdc} { read_xdc $root/constraints/nexys_a7.xdc }
+if {!$synth_xdc} { read_xdc $xdcs }
 write_checkpoint -force $outdir/post_synth.dcp
 report_utilization -file $outdir/utilization_synth.rpt
 report_timing_summary -max_paths 10 -file $outdir/timing_synth.rpt
 
-opt_design
-place_design
-phys_opt_design
-route_design
+if {$effort ne "default"} {
+    # -effort <place directive>. No phys_opt after routing: it crashes Vivado 2023.2 on this design
+    opt_design -directive Explore
+    place_design -directive $effort
+    phys_opt_design -directive AggressiveExplore
+    route_design -directive AggressiveExplore
+} else {
+    opt_design
+    place_design
+    phys_opt_design
+    route_design
+}
 write_checkpoint -force $outdir/post_route.dcp
 
 report_utilization -file $outdir/utilization.rpt

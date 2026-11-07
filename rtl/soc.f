@@ -4,6 +4,7 @@ rtl/soc_bus.sv
 rtl/wb_checker.sv
 rtl/gpio.sv
 rtl/image_rom.sv
+rtl/video_eth.sv
 rtl/uart.sv
 rtl/accel/pe.sv
 rtl/accel/pe_array.sv
