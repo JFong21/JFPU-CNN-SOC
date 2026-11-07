@@ -5,7 +5,7 @@
 #   make run PROG=infer         run one firmware program in the SoC model
 #   make test                   count + memtest + infer in the SoC model, UART path, then the cocotb unit tests
 #   make uart-sim UART_N=20     host/cnn_host.py sends MNIST test images to the SoC model over a pty
-#   make uart-proto             every UART command and error reply of detect.c and infer.c (pty)
+#   make uart-proto             every UART command and error reply of detect.c and infer.c (TCP)
 #   make dv                     cocotb unit tests only (dv/)
 #   make ml                     retrain, quantize and export (needs torch, torchvision)
 #   make export                 just re-export mem/, fw/model_params.h, golden/ from ml/build
@@ -77,7 +77,7 @@ uart-sim:
 dv:
 	$(MAKE) -C dv
 
-# every command and error reply of the firmware's UART protocol, PC side, over a pty
+# every command and error reply of the firmware's UART protocol, PC side, over TCP
 # (scripts/uart_proto_sim.py). The overrun suites need a UART faster than the firmware's
 # receive loop, so they use a model built with UART_DIV=$(FAST_DIV). With VCOV=1 only the
 # short overrun suites run on a coverage model: the main suites move ~100M cycles of UART
