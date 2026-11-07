@@ -7,7 +7,8 @@
 #   make -C dv pe | array | act_buf | requant | uart | gpio | rom | bus | accel | fabric
 #   make -C dv accel TESTCASE=test_layers N_IMAGES=10 SEED=3
 #   make -C dv VCOV=1 <blocks> also collect Verilator line/branch/toggle coverage
-#   make -C dv cov-regress     every block + fabric + the firmware SoC runs with coverage,
+#   make -C dv det_soc         the detector SoC on fw/detect.c: RMII, UART frames (~15 min)
+#   make -C dv cov-regress     every block + fabric + det_soc + the firmware SoC runs with coverage,
 #                              then both reports (build/cov/*.json, COVERAGE.md has the numbers)
 #   make -C dv cov-report      just the reports, from what build/ already has
 #
@@ -72,7 +73,7 @@ det_soc:
 
 cov-regress:
 	rm -rf build/cov build/fcov results
-	$(MAKE) --no-print-directory $(BLOCKS) VCOV=1
+	$(MAKE) --no-print-directory $(BLOCKS) det_soc VCOV=1
 	$(MAKE) --no-print-directory -C $(ROOT) soc-cov
 	$(MAKE) --no-print-directory cov-report
 

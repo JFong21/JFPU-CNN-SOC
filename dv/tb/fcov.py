@@ -107,7 +107,42 @@ def _bins():
           'soc:reset_mid_uart', 'soc:fw:byte_lanes', 'soc:fw:half_lanes', 'soc:fw:layer',
           'soc:fw:raw', 'soc:fw:err', 'soc:fw:soft_rst', 'soc:fw:uart_loop', 'soc:fw:default',
           'soc:fw:rom']
+    # ---- big: the detector build's accelerator (test_accel_big) ----
+    b += [f'big:layer:{n}' for n in DET_LAYERS]
+    b += [f'big:mode:st{s}_pad{p}' for s in (0, 1) for p in (0, 1)]
+    b += [f'big:width:{w}' for w in range(1, 9)]
+    b += ['big:in:max', 'big:out:max', 'big:w_end:max', 'big:b_end:max', 'big:pad:1x1_in',
+          'big:h:255', 'big:w:255', 'big:nt:3plus', 'big:back_to_back', 'big:soft_rst_mid_run',
+          'big:mem:act0', 'big:mem:act1', 'big:mem:wbuf', 'big:mem:bias',
+          'big:mem:adr_between_reads']
+    b += [f'big:err:{c}' for c in ('pad_not_3x3', 'kh_gt_h', 'in_big', 'out_big', 'w_end', 'b_end')]
+    # ---- eth: video_eth (test_video_eth) ----
+    b += ['eth:video:frame', 'eth:video:back_to_back_frames', 'eth:video:padded_packet',
+          'eth:video:last_byte', 'eth:video:straddles_end', 'eth:video:past_end',
+          'eth:video:new_id_restarts', 'eth:video:id_0', 'eth:video:id_ffff',
+          'eth:video:duplicate', 'eth:video:while_held', 'eth:video:runt']
+    b += [f'eth:not_video:{w}' for w in ('type_hi', 'type_lo', 'proto', 'port_hi', 'port_lo',
+                                          'magic_v', 'magic_f', 'udp_len')]
+    b += ['eth:rx:other', 'eth:rx:held', 'eth:rx:release', 'eth:rx:bad_fcs_video',
+          'eth:rx:bad_fcs_other', 'eth:rx:tiny', 'eth:rx:false_carrier', 'eth:rx:toggling_dv',
+          'eth:rx:min_gap', 'eth:rx:over_2k', 'eth:rx:over_4k', 'eth:rx:reset_mid_frame']
+    b += ['eth:tx:len0', 'eth:tx:padded', 'eth:tx:60', 'eth:tx:61', 'eth:tx:max',
+          'eth:tx:write_while_busy', 'eth:tx:back_to_back', 'eth:tx:reset_mid_frame',
+          'eth:tx:during_rx', 'eth:tx:loopback']
+    b += [f'eth:reg:{r}:r' for r in ('status', 'frame_id', 'rx_len', 'tx_len', 'phy', 'count',
+                                     'unmapped')]
+    b += ['eth:reg:clear_frame', 'eth:reg:clear_rx', 'eth:reg:phy_bits', 'eth:reg:mdio_in']
+    b += [f'eth:mem:{m}:{p}' for m in ('frame', 'rx', 'tx') for p in ('first', 'last')]
+    b += ['eth:mem:byte_lanes', 'eth:mem:rx_write_dropped', 'eth:mem:adr_between_reads']
+    # ---- det: the detector SoC running fw/detect.c (test_det_soc) ----
+    b += ['det:boot', 'det:arp', 'det:arp_other_ip', 'det:eth_frame', 'det:eth_back_to_back',
+          'det:uart:ping', 'det:uart:frame', 'det:uart:bad_sum', 'det:uart:timeout',
+          'det:uart:unknown', 'det:uart:mdio']
     return b
+
+
+# the detector's layers (ml/det_netdef.py _NET), named here so fcov needs no numpy
+DET_LAYERS = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'head']
 
 
 ALL_BINS = _bins()

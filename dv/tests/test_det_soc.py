@@ -2,7 +2,8 @@
 
 Covers what the board can't show without a cable: ARP, a video frame in UDP packets through the
 MAC, firmware and accelerator, and a UDP reply whose grid must equal the integer model exactly.
-The UART command path gets a ping here; frames over the UART are tested on the board itself.
+test_uart_and_back_to_back adds the UART commands (a frame, a bad checksum, a timeout, MDIO, an
+unknown command) and two Ethernet frames back to back.
 """
 import os
 import random
@@ -130,7 +131,104 @@ async def test_system(dut):
     assert (grid == want).all(), f'{(grid != want).sum()} grid bytes differ from the integer model'
     cyc = struct.unpack('<I', b[43 + nd.GRID_BYTES:47 + nd.GRID_BYTES])[0]
     dut._log.info(f'video frame over RMII: reply bit-exact, {cyc} cycles')
+    from fcov import cov
+    for n in ('boot', 'arp', 'arp_other_ip', 'eth_frame', 'uart:ping'):
+        cov().hit(f'det:{n}')
+    cov().save()
 
 
 async def _recv_n(dut, n):
     return [await uart_recv(dut) for _ in range(n)]
+
+
+# ---- the UART command path and back-to-back Ethernet frames (fcov group det) -------------------
+
+async def uart_send_fast(dut, data):
+    """bits on a timer instead of counting clocks: a whole frame is 576k bit times"""
+    for b in data:
+        for bit in [0] + [(b >> i) & 1 for i in range(8)] + [1]:
+            dut.uart_rxd.value = bit
+            await Timer(10 * DIV, 'ns')
+
+
+def frame_packets(fid, raw, board_mac):
+    out = []
+    for off in range(0, len(raw), 1400):
+        app = b'VF' + struct.pack('<HI', fid, off) + raw[off:off + 1400]
+        udp = struct.pack('>HHHH', 6000, 5005, 8 + len(app), 0) + app
+        ip = bytes([0x45, 0]) + struct.pack('>H', 20 + len(udp)) + bytes(5) + bytes([17]) + bytes(2) + PC_IP + BOARD_IP + udp
+        out.append(eth(board_mac, PC_MAC, b'\x08\x00', ip))
+    return out
+
+
+def reply_grid(b):
+    return np.frombuffer(b[43:43 + nd.GRID_BYTES], dtype=np.int8).reshape(nd.GRID_C, nd.GRID_H, nd.GRID_W)
+
+
+@cocotb.test()
+async def test_uart_and_back_to_back(dut):
+    from fcov import cov
+    c = cov()
+    await boot(dut)
+    c.hit('det:boot')
+    q = de.load_q()
+    rng = np.random.default_rng(2)
+
+    async def cmd(data, n):
+        t = cocotb.start_soon(_recv_n(dut, n))
+        await uart_send_fast(dut, data)
+        return bytes(await t)
+
+    assert await cmd(b'P', 5) == b'pDET1'
+    c.hit('det:uart:ping')
+    assert await cmd(b'Q', 2) == b'E\x04', 'unknown command'
+    c.hit('det:uart:unknown')
+    # MDIO read of register 1: nothing drives MDIO here, so the bits read back as 1s
+    assert await cmd(b'M\x01', 3) == b'm\xff\xff'
+    c.hit('det:uart:mdio')
+
+    # a frame over the UART: 'F', the pixels, their 8-bit sum; 'R', the grid, RUN_CYCLES back
+    frame = rng.integers(0, 128, (nd.IMG_C, nd.IMG_H, nd.IMG_W)).astype(np.int8)
+    raw = frame.astype(np.uint8).tobytes()
+    want = de.run_int(q, frame)[-1]
+    r = await cmd(b'F' + raw + bytes([sum(raw) & 0xFF]), 1 + nd.GRID_BYTES + 4)
+    assert r[0] == ord('R'), r[:4]
+    grid = np.frombuffer(r[1:1 + nd.GRID_BYTES], dtype=np.int8).reshape(want.shape)
+    assert (grid == want).all(), f'{(grid != want).sum()} grid bytes differ over the UART'
+    c.hit('det:uart:frame')
+    # a bad checksum: E1, and no inference
+    assert await cmd(b'F' + raw + bytes([(sum(raw) + 1) & 0xFF]), 2) == b'E\x01'
+    c.hit('det:uart:bad_sum')
+    # a frame that stops short: E2 after the firmware's timeout (10M cycles)
+    t = cocotb.start_soon(_recv_n(dut, 2))
+    await uart_send_fast(dut, b'F' + raw[:50])
+    assert bytes(await t) == b'E\x02'
+    c.hit('det:uart:timeout')
+    c.save()
+
+    # two Ethernet frames back to back: both get a bit-exact reply, in order
+    arp = bytes([0, 1, 8, 0, 6, 4, 0, 1]) + PC_MAC + PC_IP + bytes(6) + BOARD_IP
+    cap = cocotb.start_soon(capture(dut))
+    await send(dut, eth(b'\xff' * 6, PC_MAC, b'\x08\x06', arp))
+    board_mac = check_fcs(await cap)[22:28]
+    await FallingEdge(dut.clk)
+    c.hit('det:arp')
+    frames = [rng.integers(0, 128, (nd.IMG_C, nd.IMG_H, nd.IMG_W)).astype(np.int8) for _ in range(2)]
+    replies = []
+
+    async def collect():
+        for _ in range(2):
+            replies.append(check_fcs(await capture(dut)))
+    col = cocotb.start_soon(collect())
+    for i, f in enumerate(frames):
+        for p in frame_packets(100 + i, f.astype(np.uint8).tobytes(), board_mac):
+            await send(dut, p)
+    await col
+    await FallingEdge(dut.clk)
+    for i, (f, b) in enumerate(zip(frames, replies)):
+        want = de.run_int(q, f)[-1]
+        got = reply_grid(b)
+        assert (got == want).all(), f'frame {i}: {(got != want).sum()} grid bytes differ'
+    c.hit('det:eth_frame')
+    c.hit('det:eth_back_to_back')
+    c.save()
