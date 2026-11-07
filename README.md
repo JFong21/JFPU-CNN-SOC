@@ -134,7 +134,7 @@ any time, at 1 Mbaud 8N1, alongside the button UI:
 
 ```sh
 pip install -r host/requirements.txt
-python host/cnn_host.py --port COM5 ping                 # the higher of the board's two COM ports
+python host/cnn_host.py --port COM5 ping                 # the board's USB serial port (the higher one if it shows two)
 python host/cnn_host.py --port COM5 mnist -n 10000       # all 10k test images, each checked
                                                          # bit-exact against ml/intmodel.py
 python host/cnn_host.py --port COM5 image digit.png      # your own image: grayscale, inverted if

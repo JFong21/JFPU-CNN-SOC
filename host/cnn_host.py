@@ -11,8 +11,8 @@ protocol is in fw/infer.c: 'I' + 784 uint8 pixels + sum8 -> 'R' + pred + 10 int3
 scores + total cycles + 3 layer cycles. In 'mnist' mode every score is compared
 with ml/intmodel.py, so a pass means the board matches the integer model exactly.
 
-Needs pyserial and numpy; Pillow for 'image'. On Windows the port is the higher-
-numbered of the two COM ports the Nexys A7 shows up as.
+Needs pyserial and numpy; Pillow for 'image'. On Windows the port is the Nexys A7's
+USB serial COM port, or the higher-numbered one if it shows up as two.
 """
 import argparse
 import gzip
