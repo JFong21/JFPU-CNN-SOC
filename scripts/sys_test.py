@@ -210,7 +210,7 @@ def detect_tests(a):
     @test('uart: PHY management read')
     def _():
         r = raw_uart(b'M\x02', 3)
-        assert r == b'm\xff\xff', r              # nothing drives MDIO in the model: all ones
+        assert r == b'm' + struct.pack('<H', 0x7C0F ^ 2 * 0x1111), r   # tb_soc.cpp MdioModel::phy_reg(2)
 
     board_mac = [None]
 
