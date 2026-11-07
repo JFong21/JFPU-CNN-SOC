@@ -134,6 +134,23 @@ def _bins():
     b += ['eth:reg:clear_frame', 'eth:reg:clear_rx', 'eth:reg:phy_bits', 'eth:reg:mdio_in']
     b += [f'eth:mem:{m}:{p}' for m in ('frame', 'rx', 'tx') for p in ('first', 'last')]
     b += ['eth:mem:byte_lanes', 'eth:mem:rx_write_dropped', 'eth:mem:adr_between_reads']
+    b += ['eth:video:same_id_again', 'eth:video:sender_with_chatter', 'eth:video:single_packet_frame',
+          'eth:video:overshoot_sticks', 'eth:video:over_64k', 'eth:video:df_set',
+          'eth:video:truncated_datagram', 'eth:video:bad_then_resent',
+          'eth:video:short_ulen_mid_frame']
+    b += [f'eth:not_video:{w}' for w in ('ihl', 'frag_mf', 'frag_off_hi', 'frag_off_lo', 'arp', 'mdns',
+                                          'ipv6')]
+    b += ['eth:rx:short_preamble', 'eth:rx:long_preamble', 'eth:rx:gap_min',
+          'eth:rx:count_wrap_good', 'eth:rx:count_wrap_bad', 'eth:rx:release_mid_frame']
+    b += [f'eth:rx:reset_in:{s}' for s in ('PRE', 'DATA', 'DRAIN')]
+    b += [f'eth:tx:reset_in:{s}' for s in ('FETCH', 'PRE', 'BODY', 'FCS', 'GAP')]
+    b += ['eth:reg:src:r', 'eth:reg:hole:r', 'eth:reg:set_wins_rx', 'eth:reg:set_wins_frame', 'eth:reg:phy_all_bits']
+    b += ['eth:clk:100', 'eth:clk:50']
+    b += [f'eth:fsm:rx:{t}' for t in ('IDLE>IDLE', 'IDLE>PRE', 'PRE>PRE', 'PRE>IDLE', 'PRE>DATA',
+                                       'DATA>DATA', 'DATA>DRAIN', 'DRAIN>IDLE')]
+    b += [f'eth:fsm:tx:{t}' for t in ('IDLE>IDLE', 'IDLE>FETCH', 'FETCH>PRE', 'PRE>PRE', 'PRE>BODY',
+                                       'BODY>BODY', 'BODY>FCS', 'FCS>FCS', 'FCS>GAP', 'GAP>GAP',
+                                       'GAP>IDLE')]
     # ---- det: the detector SoC running fw/detect.c (test_det_soc) ----
     b += ['det:boot', 'det:arp', 'det:arp_other_ip', 'det:eth_frame', 'det:eth_back_to_back',
           'det:uart:ping', 'det:uart:frame', 'det:uart:bad_sum', 'det:uart:timeout',

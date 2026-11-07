@@ -49,3 +49,6 @@ gpio.sv:164          v_line    case      # hex7() case item
 gpio.sv:165          v_line    case      # hex7() case item
 gpio.sv:166          v_line    case      # hex7() case item
 gpio.sv:52           v_branch  if        # merge(): the per-lane if inside the loop
+#
+# --- video_eth ---------------------------------------------------------------------------------
+video_eth.sv:461     v_line    ^case$    # eth_tx's default arm: st only ever holds its 6 enum values (3 bits); kept so an upset state recovers to IDLE

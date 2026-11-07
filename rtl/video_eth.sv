@@ -21,11 +21,13 @@
 //   0xC0000  TX RAM (2 KB), a whole frame starting at the destination MAC
 // Reads of the three RAMs come one read late, like the act buffers (act_buf.sv): read twice.
 //
-// Video packet: IPv4/UDP to port 5005, UDP payload = "VF", frame id (u16 LE), byte offset
-// (u32 LE), pixels. The UDP length says how many pixels there are, so Ethernet's padding of a
-// short packet and the FCS never reach the frame RAM. A packet with a bad FCS writes the RAM but
-// isn't counted, so its frame never completes: FRAME_READY means FRAME_BYTES pixels of that id
-// arrived, in packets with good FCS (a duplicated packet counts twice, so its frame never does).
+// Video packet: IPv4 (20 byte header, not a fragment)/UDP to port 5005, UDP payload = "VF",
+// frame id (u16 LE), byte offset (u32 LE), pixels. Only the pixels are written: not the
+// Ethernet padding of a short packet, not the FCS, not bytes at or past FRAME_BYTES. A packet
+// with a bad FCS writes the RAM but isn't counted, so its frame never completes: FRAME_READY
+// means FRAME_BYTES pixels of that id arrived, in packets with good FCS. Packets of one frame
+// must not overlap: a resent packet counts twice, and that frame then never completes (the
+// next id starts over).
 module video_eth #(
     parameter        INIT        = "",
     parameter int    FRAME_BYTES = 57600
@@ -83,14 +85,14 @@ module video_eth #(
     logic [3:0]  fr_we, rx_we;
     logic [FW-1:0] fr_addr;
     logic [8:0]  rx_addr, tx_addr;
-    logic [7:0]  rx_byte;
+    logic [7:0]  rx_byte, px_byte;
     logic [31:0] tx_word;
 
     tdp_ram2 #(.DEPTH(FRAME_BYTES / 4), .INIT(INIT)) u_frame (
         .a_clk (clk), .a_en (sel_frame), .a_we (we ? sel : 4'd0), .a_addr (adr[FW+1:2]),
         .a_wdata (dat_w), .a_rdata (frame_q),
         .b_clk (eth_clk), .b_en (|fr_we), .b_we (fr_we), .b_addr (fr_addr),
-        .b_wdata ({4{rx_byte}}), .b_rdata ()
+        .b_wdata ({4{px_byte}}), .b_rdata ()
     );
     tdp_ram2 #(.DEPTH(512)) u_rx (
         .a_clk (clk), .a_en (sel_rx), .a_we (4'd0), .a_addr (adr[10:2]),
@@ -116,6 +118,7 @@ module video_eth #(
         .crs_dv (rmii_crs_dv), .rxd (rmii_rxd),
         .hold (rx_valid_st),
         .fr_we (fr_we), .fr_addr (fr_addr), .rx_we (rx_we), .rx_addr (rx_addr), .data (rx_byte),
+        .px (px_byte),
         .frame_tgl (frame_tgl), .other_tgl (other_tgl), .good_tgl (good_tgl), .bad_tgl (bad_tgl),
         .id (id_e), .len (len_e), .src (src_e)
     );
@@ -174,7 +177,8 @@ module video_eth #(
     end
     always_ff @(posedge clk) begin
         if (stb && !we) begin
-            case (adr[7:2])
+            if (!sel_regs) reg_q <= 32'd0;            // the holes between the windows read 0
+            else case (adr[7:2])
                 6'h00:   reg_q <= {29'd0, tx_busy, rx_valid_st, frame_st};
                 6'h01:   reg_q <= {16'd0, id_st};
                 6'h02:   reg_q <= {20'd0, len_st};
@@ -205,7 +209,8 @@ module eth_rx #(
     output logic [FW-1:0] fr_addr,
     output logic [3:0]    rx_we,
     output logic [8:0]    rx_addr,
-    output logic [7:0]    data,
+    output logic [7:0]    data,            // RX RAM byte
+    output logic [7:0]    px,              // frame RAM byte (fr_we)
     output logic          frame_tgl,       // a frame completed
     output logic          other_tgl,       // a good non-video frame is in the RX RAM
     output logic          good_tgl,
@@ -229,18 +234,22 @@ module eth_rx #(
     logic        dv_q;                     // RMII toggles CRS_DV near the end: only two lows end it
     logic [1:0]  dibit;
     logic [7:0]  sh;
-    logic [11:0] n;                        // bytes so far, stops at 4095
+    logic [11:0] n;                        // bytes so far
     logic        byte_v;                   // sh holds a new byte this cycle
     logic [31:0] crc;
     logic        video, hold_q;
     logic [15:0] cur_id, pkt_id;
-    logic [31:0] off;
-    logic [16:0] cnt;                      // bytes of cur_id so far
+    localparam int CW = $clog2(FRAME_BYTES + 2);
+    logic [31:0] off;                      // frame offset of dly[3]; saturates, never wraps to 0
+    logic [7:0]  dly [4];                  // the last 4 bytes: one isn't payload until 4 more follow
+    logic [15:0] ulen;                     // UDP length: header (8) + ours (8) + pixels
+    logic [15:0] pidx;                     // payload bytes so far
+    logic        pay, pix;                 // dly[3] is a payload byte / a pixel to write
+    logic [CW-1:0] cnt;                    // pixels of cur_id so far, FRAME_BYTES + 1 once it overshot
+    logic [CW-1:0] pcnt;                   // pixels written by this packet
+    logic [CW:0]   sum;
     logic        have_id;                  // cur_id/cnt hold a frame in progress
     logic [95:0] hdr;                      // this packet's sender MAC, UDP port, IP
-    logic [15:0] ulen;                     // UDP length: 8 header + 8 ours + pixels
-    logic        in_udp;                   // the byte in sh is inside the UDP datagram
-    assign in_udp = 17'(n) < 17'd34 + 17'(ulen);
 
     function automatic logic [31:0] crc8(logic [31:0] c, logic [7:0] d);
         for (int i = 0; i < 8; i++) c = (c[0] ^ d[i]) ? (c >> 1) ^ 32'hEDB88320 : c >> 1;
@@ -248,20 +257,21 @@ module eth_rx #(
     endfunction
 
     assign data = sh;
+    assign px   = dly[3];
 
-    // routing of the byte in sh
+    // routing: a non-video frame's bytes (and a video packet's headers) go to the RX RAM as they
+    // arrive. Pixels go to the frame RAM 4 bytes late, through dly, so the FCS never does: byte
+    // n - 4 is payload once byte n is here.
+    assign pay = byte_v && video && n >= 12'(HDR + 4);
+    assign pix = pay && {1'b0, pidx} + 17'd16 < {1'b0, ulen} && off < 32'(FRAME_BYTES);
     always_comb begin
-        fr_we = 4'd0; rx_we = 4'd0;
+        rx_we = 4'd0;
         rx_addr = n[10:2];
         fr_addr = off[FW+1:2];
-        if (byte_v) begin
-            if (video && n >= 12'(HDR)) begin
-                if (in_udp && off < 32'(FRAME_BYTES)) fr_we = 4'd1 << off[1:0];
-            end else if (!hold_q && n < 12'd2048) begin
-                rx_we = 4'd1 << n[1:0];
-            end
-        end
+        fr_we = pix ? 4'd1 << off[1:0] : 4'd0;
+        if (byte_v && !(video && n >= 12'(HDR)) && !hold_q && n < 12'd2048) rx_we = 4'd1 << n[1:0];
     end
+    assign sum = (have_id && pkt_id == cur_id ? {1'b0, cnt} : '0) + {1'b0, pcnt};
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -273,12 +283,16 @@ module eth_rx #(
             dv_q   <= dv_i;
             byte_v <= 1'b0;
             if (byte_v) begin                  // consume the byte, whatever state we're in now
-                if (n != 12'hFFF) n <= n + 12'd1;  // an over-long frame mustn't wrap onto the RX RAM again
+                if (n != 12'hFFF) n <= n + 12'd1;   // saturate: a runaway frame can't wrap into the RX RAM
                 if (n >= 12'd6  && n < 12'd12) hdr[8*(n - 12'd6)  +: 8] <= sh;   // source MAC
                 if (n >= 12'd34 && n < 12'd36) hdr[8*(n - 12'd28) +: 8] <= sh;   // source port
                 if (n >= 12'd26 && n < 12'd30) hdr[8*(n - 12'd18) +: 8] <= sh;   // source IP
+                dly[0] <= sh; dly[1] <= dly[0]; dly[2] <= dly[1]; dly[3] <= dly[2];
                 if (n == 12'd12) video <= sh == 8'h08;
                 if (n == 12'd13 && sh != 8'h00) video <= 1'b0;
+                if (n == 12'd14 && sh != 8'h45) video <= 1'b0;     // IPv4, no options
+                if (n == 12'd20 && sh[5:0] != 6'd0) video <= 1'b0; // MF or a fragment offset
+                if (n == 12'd21 && sh != 8'h00) video <= 1'b0;
                 if (n == 12'd23 && sh != 8'd17) video <= 1'b0;
                 if (n == 12'd36 && sh != 8'h13) video <= 1'b0;     // port 5005 = 0x138D
                 if (n == 12'd37 && sh != 8'h8D) video <= 1'b0;
@@ -289,8 +303,11 @@ module eth_rx #(
                 if (n == 12'd44) pkt_id[7:0]  <= sh;
                 if (n == 12'd45) pkt_id[15:8] <= sh;
                 if (n >= 12'd46 && n < 12'd50) off <= {sh, off[31:8]};
-                // stops past the end, so a huge offset can't wrap round onto the frame
-                if (video && n >= 12'(HDR) && off < 32'(FRAME_BYTES)) off <= off + 32'd1;
+                if (pay) begin
+                    if (off != 32'hFFFFFFFF) off <= off + 32'd1;
+                    if (pidx != 16'hFFFF) pidx <= pidx + 16'd1;
+                end
+                if (pix) pcnt <= pcnt + 1'b1;
                 crc <= crc8(crc, sh);
             end
             case (st)
@@ -306,6 +323,8 @@ module eth_rx #(
                         n <= '0;
                         video <= 1'b0;
                         crc <= 32'hFFFFFFFF;
+                        pidx <= '0;
+                        pcnt <= '0;
                     end
                 end
                 DATA: begin
@@ -321,26 +340,19 @@ module eth_rx #(
                     st <= IDLE;
                     if (crc == 32'hDEBB20E3) begin
                         good_tgl <= !good_tgl;
-                        if (video && ulen >= 16'd16 && 17'(n) >= 17'd38 + 17'(ulen)) begin
-                            // the whole datagram and the FCS arrived: ulen - 16 pixels
-                            if (have_id && pkt_id == cur_id) begin
-                                cnt <= cnt + 17'(ulen - 16'd16);
-                                if (cnt + 17'(ulen - 16'd16) == 17'(FRAME_BYTES)) begin
-                                    frame_tgl <= !frame_tgl;
-                                    id <= pkt_id;
-                                    src <= hdr;
-                                    have_id <= 1'b0;
-                                end
-                            end else begin
-                                cur_id <= pkt_id;
-                                cnt <= 17'(ulen - 16'd16);
-                                have_id <= 1'b1;
-                                if (17'(ulen - 16'd16) == 17'(FRAME_BYTES)) begin
-                                    frame_tgl <= !frame_tgl;
-                                    id <= pkt_id;
-                                    src <= hdr;
-                                    have_id <= 1'b0;
-                                end
+                        if (video && n >= 12'(HDR + 4) && ulen >= 16'd16 &&
+                            {1'b0, pidx} + 17'd16 >= {1'b0, ulen}) begin
+                            // the whole datagram arrived (a short or truncated one counts nothing,
+                            // like a bad FCS). Another id starts a new frame. A completed frame closes its id, so
+                            // the same id again is a new frame too. Past FRAME_BYTES (overlapping
+                            // packets) cnt sticks at FRAME_BYTES + 1 until the next id.
+                            cur_id  <= pkt_id;
+                            have_id <= sum != (CW+1)'(FRAME_BYTES);
+                            cnt     <= sum > (CW+1)'(FRAME_BYTES) ? CW'(FRAME_BYTES + 1) : CW'(sum);
+                            if (sum == (CW+1)'(FRAME_BYTES)) begin
+                                frame_tgl <= !frame_tgl;
+                                id <= pkt_id;
+                                src <= hdr;
                             end
                         end else if (!video && !hold_q) begin
                             other_tgl <= !other_tgl;
@@ -374,7 +386,6 @@ module eth_tx (
     logic [10:0] n;                        // byte index in the current section
     logic [1:0]  d;                        // dibit index
     logic [31:0] crc;
-    logic [7:0]  cur;
 
     function automatic logic [31:0] crc8(logic [31:0] c, logic [7:0] b);
         for (int i = 0; i < 8; i++) c = (c[0] ^ b[i]) ? (c >> 1) ^ 32'hEDB88320 : c >> 1;
