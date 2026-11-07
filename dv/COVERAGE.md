@@ -105,6 +105,49 @@ After SOFT_RST, BUSY drops one cycle after the CTRL write. Firmware reads STATUS
 before touching a buffer (`fw/systest.c` does). Writing a buffer in the very next cycle
 would trip `accel_top`'s "bus access while BUSY" check.
 
+## The detector build (BIG): accelerator, buffers, video_eth, detector SoC
+
+Added on top of PR #3, measured with Verilator 5.032 on Joseph's PC (WSL1).
+
+| block | line | branch | toggle | fcov |
+|---|---:|---:|---:|---:|
+| accel_engine, accel_top, act_buf, pe, pe_array, requant (accel + accel_big + block runs merged) | 100% | 100% | 100% | big 44/44 |
+| tdp_ram | 100% | 9/10 (INIT branch; the fabric and SoC runs pass INIT) | 100% | |
+| video_eth | 97.4% | 98.2% | 95.6% (frame counters' top bits, constant read bits) | eth 62/62 |
+| detector SoC (fw/detect.c) | | | | det 11/11 |
+
+Verilator has no FSM coverage: every state and transition is a case arm, so line and branch
+coverage count them, and the fcov bins name the use cases.
+
+New tests: every detector layer at its own W_BASE / B_BASE (`test_det_layers`), read twice
+with the bus address wandering between the loads (`test_mem_reads_random`), SOFT_RST anywhere
+in a BIG run (`test_soft_reset_big`), K at the weight buffer's size, a 255x255 output and
+Cout 255 (`test_big_extremes`); for video_eth, back-to-back frames with padded packets, frame
+edges, each header check, FCS errors, false carrier, oversize frames, resets mid-RX and mid-TX,
+every TX length class; in `det_soc`, a frame over the UART bit-exact, a bad checksum (E1), a
+short frame (E2), MDIO, an unknown command (E4) and two Ethernet frames back to back, both
+replies bit-exact. The accel_big tests read COLS / WB_DEPTH / STRIDE when test_accel_big
+defines them, so they run on the 8x16 build too.
+
+Bugs found and fixed:
+
+1. **BIG bus reads returned the wrong lane.** act_buf's `a_grp_q` and accel_top's `wbuf_hi_q`
+   loaded every cycle, and with RD_REG the read data register keeps reloading from them, so the
+   second read of a pair used whatever address was on the bus the cycle before. The core's
+   address is the ALU result of whatever is in MEM, so an instruction between the two loads
+   broke it; detect.hex only has back-to-back pairs today. Both now load on a request only.
+2. **Short video packets never completed a frame.** Ethernet pads a packet to 60 bytes, and
+   eth_rx counted the padding as pixels. Pixels now come from the UDP length, which also keeps
+   padding and the FCS out of the frame RAM (the old shortcut comment is gone).
+3. **A huge offset wrapped onto the frame.** `off` kept counting past 2^32; it now stops at
+   the end of the frame.
+4. **Frames over 4 KB wrapped the byte count** onto the RX RAM and RX_LEN. It stops at 4095.
+
+Mutation: 24 new mutants (14 BIG accelerator: stride, padding, latency, mask pipeline,
+banking, the read lane; 10 Ethernet: FCS, padding, SFD, CRS_DV, header checks, the three
+eth_rx fixes), and 4 PR #1 mutants whose text PR #3 had changed are current again. The 27
+accelerator mutants are all killed.
+
 ## Mutation check
 
 `python3 dv/scripts/mutate.py` makes 29 one-line bugs, one at a time, in a private copy of
