@@ -1,0 +1,116 @@
+"""accel_top in the BIG configuration (the detector build), intmodel.py as the scoreboard.
+
+  test_random   random legal layers with stride and padding, output and RUN_CYCLES exact
+  test_limits   each memory at its exact limit, and the detector's own biggest layer
+  test_errors   what the new modes reject, including the size limits
+"""
+import os
+
+import numpy as np
+import cocotb
+
+from common import start_clock, seed
+from wb_bfm import WbMaster
+import intmodel as im
+from netdef import pack_weights
+from test_accel import desc_regs, run, load_weights, load_bias, as_bytes, ACT
+
+
+def regs_for(L, in_buf, out_buf, M, S, relu):
+    r = desc_regs(L['H'], L['W'], L['C'], L['KH'], L['KW'], L['Cout'], in_buf, out_buf, 0,
+                  L['w_base'], L['b_base'], M, S, relu)
+    r[0x18] |= L['st2'] << 3 | L['pad'] << 4
+    return r
+
+
+def out_shape(L):
+    st = 2 if L['st2'] else 1
+    return (L['H'] + 2 * L['pad'] - L['KH']) // st + 1, (L['W'] + 2 * L['pad'] - L['KW']) // st + 1
+
+
+def cycles(L):
+    Ho, Wo = out_shape(L)
+    return 11 + (L['Cout'] + 7) // 8 * (9 + Ho * ((Wo + 7) // 8) * (L['C'] * L['KH'] * L['KW'] + 28))
+
+
+async def run_one(bus, dut, rng, nrng, L, tag=''):
+    H, W, C, KH, KW, Cout = L['H'], L['W'], L['C'], L['KH'], L['KW'], L['Cout']
+    in_buf = rng.randrange(2)
+    M, S, relu = rng.randrange(1, 1 << 16), rng.randrange(10, 24), rng.randrange(2)
+    w = nrng.integers(-128, 128, (Cout, C, KH, KW)).astype(np.int8)
+    b = nrng.integers(-5000, 5000, Cout)
+    x = nrng.integers(-128, 128, (C, H, W)).astype(np.int8)
+    n_pad = (Cout + 7) // 8 * 8
+    await load_weights(bus, pack_weights(w, n_pad), L['w_base'])
+    await load_bias(bus, list(b) + [0] * (n_pad - Cout), L['b_base'])
+    await bus.write_bytes(ACT[in_buf], as_bytes(x))
+    st, cyc = await run(bus, dut, regs_for(L, in_buf, 1 - in_buf, M, S, relu), max_cycles=2000000)
+    assert not st & 4, f'{tag}{L}: unexpected ERR'
+    assert cyc == cycles(L), f'{tag}{L}: RUN_CYCLES {cyc}, want {cycles(L)}'
+    acc = im.conv_acc(x, w, b, 2 if L['st2'] else 1, L['pad'])
+    want = as_bytes(im.requant(acc, M, S, bool(relu)))
+    got = await bus.read_bytes(ACT[1 - in_buf], len(want))
+    bad = next((k for k in range(len(want)) if got[k] != want[k]), None)
+    assert bad is None, f'{tag}{L} M={M} S={S}: first bad byte {bad} of {len(want)}'
+    dut._log.info(f'{tag}{L}: exact, {cyc} cycles')
+
+
+def random_layer(rng):
+    pad = rng.randrange(2)
+    KH, KW = (3, 3) if pad else (rng.randrange(1, 6), rng.randrange(1, 6))
+    H, W = rng.randrange(max(1, KH - 2 * pad), 40), rng.randrange(max(1, KW - 2 * pad), 45)
+    C, Cout = rng.randrange(1, 13), rng.randrange(1, 40)
+    n_nt = (Cout + 7) // 8
+    K = C * KH * KW
+    return dict(H=H, W=W, C=C, KH=KH, KW=KW, Cout=Cout, st2=rng.randrange(2), pad=pad,
+                w_base=rng.randrange(0, 32768 - n_nt * K + 1), b_base=rng.randrange(0, 512 - n_nt * 8 + 1))
+
+
+@cocotb.test()
+async def test_random(dut):
+    rng = seed()
+    nrng = np.random.default_rng(rng.randrange(1 << 30))
+    await start_clock(dut)
+    bus = WbMaster(dut)
+    for t in range(int(os.environ.get('N_SHAPES') or 40)):
+        L = random_layer(rng)
+        if t < 8:                                 # every partial tile width, with stride and padding
+            L.update(st2=1, pad=1, KH=3, KW=3, W=2 * (t + 9) - 1 - rng.randrange(2), H=rng.randrange(1, 9), C=2, Cout=4,
+                     w_base=0, b_base=0)
+        await run_one(bus, dut, rng, nrng, L, f'#{t} ')
+
+
+@cocotb.test()
+async def test_limits(dut):
+    rng = seed()
+    nrng = np.random.default_rng(rng.randrange(1 << 30))
+    await start_clock(dut)
+    bus = WbMaster(dut)
+    cases = [
+        dict(H=120, W=160, C=3, KH=3, KW=3, Cout=12, st2=1, pad=1, w_base=32768 - 54, b_base=512 - 16),   # detector c1
+        dict(H=128, W=128, C=4, KH=1, KW=1, Cout=4, st2=0, pad=0, w_base=0, b_base=0),                    # 64 KB in, 64 KB out
+        dict(H=1, W=1, C=3, KH=3, KW=3, Cout=1, st2=1, pad=1, w_base=0, b_base=0),                        # all padding but one pixel
+        dict(H=255, W=4, C=1, KH=3, KW=3, Cout=1, st2=0, pad=1, w_base=0, b_base=0),                      # H = 255 with padding
+        dict(H=3, W=255, C=1, KH=3, KW=3, Cout=1, st2=1, pad=0, w_base=0, b_base=0),                      # W = 255 with stride
+    ]
+    for i, L in enumerate(cases):
+        await run_one(bus, dut, rng, nrng, L, f'limit {i}: ')
+
+
+@cocotb.test()
+async def test_errors(dut):
+    await start_clock(dut)
+    bus = WbMaster(dut)
+    base = dict(H=10, W=10, C=1, KH=3, KW=3, Cout=8, st2=0, pad=1, w_base=0, b_base=0)
+    bad = [
+        dict(base, KH=1, KW=1),                    # padding with anything but 3x3
+        dict(base, KH=3, KW=5),
+        dict(base, pad=0, H=2),                    # kernel over the input, no padding
+        dict(base, H=256 - 1, W=255, C=2),         # input over 64 KB
+        dict(base, H=128, W=128, KH=1, KW=1, pad=0, Cout=5),  # output over 64 KB
+        dict(base, w_base=32768 - 8),              # weights past the end
+        dict(base, b_base=512 - 7),                # bias past the end
+    ]
+    for i, L in enumerate(bad):
+        st, _ = await run(bus, dut, regs_for(L, 0, 1, 1, 1, 0))
+        assert st & 6 == 6, f'case {i} {L}: STATUS {st:#x}'
