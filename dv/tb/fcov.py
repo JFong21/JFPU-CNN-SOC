@@ -29,7 +29,7 @@ import os
 
 SLAVES = ['gpio', 'csr', 'act0', 'act1', 'wbuf', 'rom', 'bias', 'uart']
 WIN_BITS = [12, 12, 13, 13, 13, 17, 8, 8]
-WIN_BITS_BIG = [12, 12, 16, 16, 18, 20, 11, 8]     # the detector build (soc_pkg WIN_BITS_BIG)
+WIN_BITS_BIG = [12, 12, 16, 16, 19, 20, 11, 8]     # the detector build (soc_pkg WIN_BITS_BIG, 8x16: 512 KB weights)
 TARGETS = SLAVES + ['default']
 
 GPIO_REGS = ['leds', 'cycles', 'seg7', 'blank', 'switches', 'buttons', 'scratch', 'console',
