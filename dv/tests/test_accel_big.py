@@ -144,3 +144,26 @@ async def test_errors(dut):
     for i, L in enumerate(bad):
         st, _ = await run(bus, dut, regs_for(L, 0, 1, 1, 1, 0))
         assert st & 6 == 6, f'case {i} {L}: STATUS {st:#x}'
+
+
+@cocotb.test()
+async def test_mem_reads_gap(dut):
+    """read twice with a cycle between the reads in which the address bus moves, as on the real
+    core: its MMIO address is whatever the instruction in MEM computed, load or not. The second
+    read must still return its own word, whatever was on the bus in between."""
+    from cocotb.triggers import RisingEdge, FallingEdge
+    await start_clock(dut)
+    bus = Bus(dut)
+    words = {WBUF + 8 * 7 + 4: 0x55667788, WBUF + 8 * 7: 0x11223344,
+             ACT[0] + 4 * 3: 0x0C0B0A09, ACT[0] + 4 * 0: 0x03020100,
+             ACT[1] + 4 * 1: 0x07060504, ACT[1] + 4 * 2: 0x0B0A0908}
+    for a, v in words.items():
+        await bus.write(a, v)
+    for a, v in words.items():
+        for junk in (0x00000000, 0x0000000C, 0x00000004, 0xFFFFFFF8):
+            await bus.read(a)
+            dut.adr.value = junk                    # an ALU result, no strobe
+            await RisingEdge(dut.clk)
+            await FallingEdge(dut.clk)
+            got = await bus.read(a)
+            assert got == v, f'{a:#x} after bus address {junk:#x} in between: {got:#x}, want {v:#x}'

@@ -12,6 +12,9 @@
 //   0x8000C  TX_LEN   W  send TX_LEN bytes of TX RAM: FCS and padding are added here
 //   0x80010  PHY      RW [0] MDC, [1] MDIO out, [2] MDIO drive, [3] R: MDIO in, [4] PHY reset released
 //   0x80014  COUNT    R  [15:0] frames with a good FCS, [31:16] with a bad one
+//   0x80018  SRC      R  12 bytes, wire order: the sender's MAC (6), UDP port (2), IP (4), taken
+//                        from the packet that completed the frame. Reply here, not to the RX RAM's
+//                        headers: any other frame (mDNS, IPv6, ARP) can be sitting in the RX RAM
 //   0xA0000  RX RAM (2 KB). Every received frame's first bytes land here, so after a video
 //            frame it holds that packet's headers (the sender's MAC and IP). A frame that
 //            isn't video is held until RX_VALID is cleared; while it is set, this RAM is left alone
@@ -105,13 +108,14 @@ module video_eth #(
     logic        frame_tgl, other_tgl, good_tgl, bad_tgl;
     logic [15:0] id_e;
     logic [11:0] len_e;
+    logic [95:0] src_e;
     eth_rx #(.FW(FW), .FRAME_BYTES(FRAME_BYTES)) u_rx_mac (
         .clk (eth_clk), .rst_n (rst_n),
         .crs_dv (rmii_crs_dv), .rxd (rmii_rxd),
         .hold (rx_valid_st),
         .fr_we (fr_we), .fr_addr (fr_addr), .rx_we (rx_we), .rx_addr (rx_addr), .data (rx_byte),
         .frame_tgl (frame_tgl), .other_tgl (other_tgl), .good_tgl (good_tgl), .bad_tgl (bad_tgl),
-        .id (id_e), .len (len_e)
+        .id (id_e), .len (len_e), .src (src_e)
     );
 
     // ---- transmitter ---------------------------------------------------------------
@@ -128,6 +132,7 @@ module video_eth #(
     logic        frame_st, frame_tgl_q, other_tgl_q, good_tgl_q, bad_tgl_q, tx_busy, tx_done_q;
     logic [15:0] id_st, good_cnt, bad_cnt;
     logic [11:0] len_st;
+    logic [95:0] src_st;
     logic [4:0]  phy;
     assign mdc       = phy[0];
     assign mdio_o    = phy[1];
@@ -140,7 +145,7 @@ module video_eth #(
             frame_st <= 1'b0; rx_valid_st <= 1'b0; tx_busy <= 1'b0;
             frame_tgl_q <= 1'b0; other_tgl_q <= 1'b0; good_tgl_q <= 1'b0; bad_tgl_q <= 1'b0;
             tx_tgl <= 1'b0; tx_done_q <= 1'b0; tx_len <= '0;
-            id_st <= '0; len_st <= '0; good_cnt <= '0; bad_cnt <= '0; phy <= '0;
+            id_st <= '0; len_st <= '0; src_st <= '0; good_cnt <= '0; bad_cnt <= '0; phy <= '0;
         end else begin
             frame_tgl_q <= frame_tgl;
             other_tgl_q <= other_tgl;
@@ -152,7 +157,7 @@ module video_eth #(
                 if (dat_w[1]) rx_valid_st <= 1'b0;
             end
             // set wins over a clear in the same cycle: a frame that just arrived isn't lost
-            if (frame_tgl != frame_tgl_q) begin frame_st <= 1'b1; id_st <= id_e; end
+            if (frame_tgl != frame_tgl_q) begin frame_st <= 1'b1; id_st <= id_e; src_st <= src_e; end
             if (other_tgl != other_tgl_q) begin rx_valid_st <= 1'b1; len_st <= len_e; end
             if (good_tgl != good_tgl_q) good_cnt <= good_cnt + 16'd1;
             if (bad_tgl != bad_tgl_q)   bad_cnt  <= bad_cnt + 16'd1;
@@ -174,6 +179,9 @@ module video_eth #(
                 6'h03:   reg_q <= {21'd0, tx_len};
                 6'h04:   reg_q <= {27'd0, phy[4], mdio_i, phy[2:0]};
                 6'h05:   reg_q <= {bad_cnt, good_cnt};
+                6'h06:   reg_q <= src_st[31:0];
+                6'h07:   reg_q <= src_st[63:32];
+                6'h08:   reg_q <= src_st[95:64];
                 default: reg_q <= 32'd0;
             endcase
         end
@@ -201,7 +209,8 @@ module eth_rx #(
     output logic          good_tgl,
     output logic          bad_tgl,
     output logic [15:0]   id,
-    output logic [11:0]   len
+    output logic [11:0]   len,
+    output logic [95:0]   src              // sender MAC, port, IP of the packet that completed it
 );
     localparam int HDR = 50;               // 14 Ethernet + 20 IP + 8 UDP + 8 ours
 
@@ -226,6 +235,8 @@ module eth_rx #(
     logic [31:0] off;
     logic [16:0] cnt;                      // bytes of cur_id so far
     logic [15:0] payload;
+    logic        have_id;                  // cur_id/cnt hold a frame in progress
+    logic [95:0] hdr;                      // this packet's sender MAC, UDP port, IP
 
     function automatic logic [31:0] crc8(logic [31:0] c, logic [7:0] d);
         for (int i = 0; i < 8; i++) c = (c[0] ^ d[i]) ? (c >> 1) ^ 32'hEDB88320 : c >> 1;
@@ -254,12 +265,16 @@ module eth_rx #(
         if (!rst_n) begin
             st <= IDLE; byte_v <= 1'b0; frame_tgl <= 1'b0; other_tgl <= 1'b0;
             good_tgl <= 1'b0; bad_tgl <= 1'b0; dv_q <= 1'b0; cnt <= '0; cur_id <= '0;
-            id <= '0; len <= '0; n <= '0; video <= 1'b0; hold_q <= 1'b0;
+            id <= '0; len <= '0; n <= '0; video <= 1'b0; hold_q <= 1'b0; have_id <= 1'b0;
+            src <= '0;
         end else begin
             dv_q   <= dv_i;
             byte_v <= 1'b0;
             if (byte_v) begin                  // consume the byte, whatever state we're in now
-                n <= n + 12'd1;
+                if (n != 12'hFFF) n <= n + 12'd1;   // saturate: a runaway frame can't wrap into the RX RAM
+                if (n >= 12'd6  && n < 12'd12) hdr[8*(n - 12'd6)  +: 8] <= sh;   // source MAC
+                if (n >= 12'd34 && n < 12'd36) hdr[8*(n - 12'd28) +: 8] <= sh;   // source port
+                if (n >= 12'd26 && n < 12'd30) hdr[8*(n - 12'd18) +: 8] <= sh;   // source IP
                 if (n == 12'd12) video <= sh == 8'h08;
                 if (n == 12'd13 && sh != 8'h00) video <= 1'b0;
                 if (n == 12'd23 && sh != 8'd17) video <= 1'b0;
@@ -303,18 +318,24 @@ module eth_rx #(
                         good_tgl <= !good_tgl;
                         if (video && n >= 12'(HDR + 4)) begin
                             // payload = n - HDR - 4 (FCS)
-                            if (pkt_id == cur_id) begin
+                            // a completed frame closes its id: the same id again is a new frame
+                            if (have_id && pkt_id == cur_id) begin
                                 cnt <= cnt + 17'(n - 12'(HDR + 4));
                                 if (cnt + 17'(n - 12'(HDR + 4)) == 17'(FRAME_BYTES)) begin
                                     frame_tgl <= !frame_tgl;
                                     id <= pkt_id;
+                                    src <= hdr;
+                                    have_id <= 1'b0;
                                 end
                             end else begin
                                 cur_id <= pkt_id;
+                                have_id <= 1'b1;
                                 cnt <= 17'(n - 12'(HDR + 4));
                                 if (17'(n - 12'(HDR + 4)) == 17'(FRAME_BYTES)) begin
                                     frame_tgl <= !frame_tgl;
                                     id <= pkt_id;
+                                    src <= hdr;
+                                    have_id <= 1'b0;
                                 end
                             end
                         end else if (!video && !hold_q) begin
