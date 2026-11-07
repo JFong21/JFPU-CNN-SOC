@@ -203,6 +203,11 @@ under the board's green ones, each log line gets `ref_boxes` and `mismatch_bytes
 the 400 grid bytes differ), and the summary counts frames that differed. Expect 0: the board
 matched on every frame tested so far. It slows the PC side to about 5 fps.
 
+--compare-float runs the float PyTorch model (`--float-model`, default
+`J:/cnn_soc/det_float_v2.pt`) on the GPU on the same frame, drawn thin blue and logged as
+loat_boxes. On COCO val the float model scores AP50 0.316 against the board's 0.308; at
+confidence 0.4, 93% of the float model's boxes have a board box at IoU >= 0.5 (mean IoU 0.89).
+
 `review` steps through a run: space plays or pauses, A/D or the arrow keys step a frame, P jumps
 to the next frame with people, M to the next one that differed from the integer model, Q quits.
 A panel under the frame lists its boxes and timing.

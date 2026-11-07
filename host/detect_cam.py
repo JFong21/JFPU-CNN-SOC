@@ -162,6 +162,13 @@ def cmd_video(a):
     if a.compare:
         import det_export as de
         q = de.load_q()
+    fm = None
+    if a.compare_float:
+        import torch
+        import det_train as dt
+        fm = dt.make_model()
+        fm.load_state_dict(torch.load(a.float_model, map_location='cpu', weights_only=True))
+        fm = fm.to(dt.DEV).eval()
     run = out = log = None
     if a.record:
         run = a.record if a.record != 'auto' else os.path.join(ROOT, 'build', 'runs', time.strftime('%Y%m%d-%H%M%S'))
@@ -192,6 +199,13 @@ def cmd_video(a):
             rec['mismatch_bytes'] = int((grid != want).sum())
             stats['mismatched'] += rec['mismatch_bytes'] > 0
             draw(view, ref, (0, 0, 255), 1, scores=False)       # integer model: thin red
+        if fm is not None:
+            # the float model on the GPU sees the same int8 frame, as the float it stands for
+            with torch.no_grad():
+                p = fm(torch.from_numpy(frame.astype(np.float32) / 128.0)[None].to(dt.DEV))
+            fb = dt.dets_from_head(p, a.conf)[0]
+            rec['float_boxes'] = [[round(v, 4) for v in b] for b in fb]
+            draw(view, fb, (255, 128, 0), 1, scores=False)      # float model: thin blue
         draw(view, boxes, (0, 255, 0), 2)                       # board: green
         now = time.time()
         fps = 0.9 * fps + 0.1 / max(now - t_last, 1e-3)
@@ -246,6 +260,8 @@ def cmd_review(a):
         r = recs[i]
         lines = [f"frame {r['frame']}/{len(recs) - 1}  round trip {r['rtt_ms']} ms  board {r['board_ms']} ms"]
         lines += [f'  person {b[0]:.2f} at ({b[1]:.2f},{b[2]:.2f})-({b[3]:.2f},{b[4]:.2f})' for b in r['boxes'][:5]]
+        if 'float_boxes' in r:
+            lines.append(f"  float model: {len(r['float_boxes'])} boxes (thin blue)")
         if 'mismatch_bytes' in r:
             lines.append(f"  differs from int model in {r['mismatch_bytes']} bytes" if r['mismatch_bytes'] else '  equals int model')
         panel = np.zeros((18 * len(lines) + 8, view.shape[1], 3), np.uint8)
@@ -320,6 +336,9 @@ def main():
                     '(default build/runs/<time>): boxes.mp4, log.jsonl, summary.json')
     ap.add_argument('--compare', action='store_true', help='also run the integer model on every frame: '
                     'its boxes drawn thin red, and any byte the board got differently logged')
+    ap.add_argument('--compare-float', action='store_true', help='also run the float PyTorch model on the GPU '
+                    'on every frame: its boxes drawn thin blue, logged as float_boxes')
+    ap.add_argument('--float-model', default='J:/cnn_soc/det_float_v2.pt')
     ap.add_argument('--keep-frames', action='store_true', help='with --record: also the exact frames sent (frames.bin)')
     ap.add_argument('--no-window', action='store_true')
     ap.add_argument('--fps', type=float, default=10, help='frame rate written into boxes.mp4')
