@@ -7,7 +7,9 @@
 // default slave: ack next cycle, read 0xDEAD_BEEF, writes dropped.
 module soc_bus
     import soc_pkg::*;
-(
+#(
+    parameter bit BIG = 0
+)(
     input  logic        clk,
     input  logic        rst_n,
     // from the core
@@ -29,7 +31,7 @@ module soc_bus
 
     always_comb begin
         for (int i = 0; i < N_SLAVES; i++)
-            hit[i] = (m_adr[27:24] == 4'(i)) && ((m_adr[23:0] >> WIN_BITS[i]) == 24'd0);
+            hit[i] = (m_adr[27:24] == 4'(i)) && ((m_adr[23:0] >> (BIG ? WIN_BITS_BIG[i] : WIN_BITS[i])) == 24'd0);
     end
 
     assign s_stb = {N_SLAVES{req}} & hit;

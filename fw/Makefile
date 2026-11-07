@@ -4,7 +4,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase systest
+PROGS   := count memtest infer swbase systest detect
 CFLAGS  := -march=rv32i -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
            -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I.
 LDFLAGS := -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
@@ -17,7 +17,7 @@ hex/%.hex: $(BUILD)/%.hex
 	@mkdir -p hex
 	cp $< $@
 
-$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h link.ld $(CORE)/sw/crt0.S
+$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h link.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1

@@ -14,7 +14,7 @@
 # Every run writes its functional coverage to build/fcov/<block>.json. SEED replays a
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big video_eth
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
 export FCOV_DIR := $(abspath build/fcov)
@@ -57,8 +57,13 @@ accel:
 	$(call run,accel,accel_top,test_accel,$(ACCEL_SRCS))
 fabric:
 	$(call run,fabric,soc_fabric,test_fabric,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv \
-		rtl/gpio.sv rtl/image_rom.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
+		rtl/gpio.sv rtl/image_rom.sv rtl/video_eth.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
 		-GIMAGE_INIT='\"$(ROOT)/mem/images.hex\"' -GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8 -GUART_DIV=16)
+
+accel_big:
+	$(call run,accel_big,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1)
+video_eth:
+	$(call run,video_eth,video_eth,test_video_eth,rtl/video_eth.sv)
 
 cov-regress:
 	rm -rf build/cov build/fcov results

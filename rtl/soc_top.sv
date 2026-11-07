@@ -8,6 +8,7 @@ module soc_top
     parameter        WEIGHT_INIT = "",
     parameter        BIAS_INIT   = "",
     parameter        IMAGE_INIT  = "",
+    parameter bit    BIG         = 0,
     parameter int    MEM_WORDS   = 4096,       // IMEM and DMEM each; fw/link.ld must match
     parameter int    CLK_HZ      = 100_000_000,
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
@@ -24,6 +25,17 @@ module soc_top
     output logic [7:0]  an_n,
     input  logic        uart_rxd,
     output logic        uart_txd,
+    // Ethernet, BIG only
+    input  logic        eth_clk,
+    input  logic        rmii_crs_dv,
+    input  logic [1:0]  rmii_rxd,
+    output logic        rmii_tx_en,
+    output logic [1:0]  rmii_txd,
+    output logic        phy_rst_n,
+    output logic        mdc,
+    output logic        mdio_o,
+    output logic        mdio_oe,
+    input  logic        mdio_i,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -62,6 +74,7 @@ module soc_top
         .WEIGHT_INIT     (WEIGHT_INIT),
         .BIAS_INIT       (BIAS_INIT),
         .IMAGE_INIT      (IMAGE_INIT),
+        .BIG             (BIG),
         .CLK_HZ          (CLK_HZ),
         .DEBOUNCE_CYCLES (DEBOUNCE_CYCLES),
         .REFRESH_CYCLES  (REFRESH_CYCLES),
@@ -72,6 +85,8 @@ module soc_top
         .ack (ack), .dat_r (dat_r),
         .leds (leds), .sw (sw), .btn (btn), .seg_n (seg_n), .an_n (an_n),
         .uart_rxd (uart_rxd), .uart_txd (uart_txd),
+        .eth_clk, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
+        .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i,
         .scratch_we (scratch_we), .console_we (console_we), .scratch (scratch),
         .console_data (console_data), .accel_busy (accel_busy)
     );

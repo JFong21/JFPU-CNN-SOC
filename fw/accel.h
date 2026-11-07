@@ -1,7 +1,10 @@
 // Run one layer on the accelerator: write the descriptor, START, poll DONE.
 #pragma once
 #include "soc.h"
-#include "model_params.h"
+#ifndef MODEL_PARAMS_H
+#define MODEL_PARAMS_H "model_params.h"
+#endif
+#include MODEL_PARAMS_H
 
 // returns 0 on success, -1 if the accelerator rejected the descriptor
 static inline int run_layer(const layer_desc_t *d) {

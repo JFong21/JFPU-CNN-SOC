@@ -1,0 +1,109 @@
+// Nexys A7-100T top for the person detector: the BIG SoC, its Ethernet pins and clocks.
+// One MMCM makes the 100 MHz system clock, the 50 MHz Ethernet clock, and the PHY's 50 MHz
+// reference, 45 degrees late so the PHY's output timing lands inside our sampling window.
+module nexys_a7_det_top #(
+    parameter     FW_HEX      = "",
+    parameter     WEIGHT_INIT = "",
+    parameter     BIAS_INIT   = "",
+    parameter     IMAGE_INIT  = "",
+    parameter int CLK_MHZ     = 100,
+    parameter int UART_BAUD   = 3_000_000
+)(
+    input  logic        CLK100MHZ,
+    input  logic        CPU_RESETN,
+    input  logic [15:0] SW,
+    input  logic        BTNC, BTNU, BTNL, BTNR, BTND,
+    output logic [15:0] LED,
+    output logic        CA, CB, CC, CD, CE, CF, CG, DP,
+    output logic [7:0]  AN,
+    input  logic        UART_TXD_IN,
+    output logic        UART_RXD_OUT,
+    // LAN8720 RMII
+    output logic        ETH_REFCLK,
+    output logic        ETH_RSTN,
+    input  logic        ETH_CRSDV,
+    input  logic [1:0]  ETH_RXD,
+    output logic        ETH_TXEN,
+    output logic [1:0]  ETH_TXD,
+    output logic        ETH_MDC,
+    inout  wire         ETH_MDIO
+);
+    logic clkfb, clk_m, eth_m, ref_m, clk, eth_clk, locked;
+    MMCME2_BASE #(
+        .CLKIN1_PERIOD    (10.0),
+        .CLKFBOUT_MULT_F  (10.0),
+        .DIVCLK_DIVIDE    (1),
+        .CLKOUT0_DIVIDE_F (10.0),
+        .CLKOUT1_DIVIDE   (20),
+        .CLKOUT2_DIVIDE   (20),
+        .CLKOUT2_PHASE    (45.0)
+    ) u_mmcm (
+        .CLKIN1   (CLK100MHZ),
+        .CLKFBIN  (clkfb),
+        .CLKFBOUT (clkfb),
+        .CLKOUT0  (clk_m),
+        .CLKOUT1  (eth_m),
+        .CLKOUT2  (ref_m),
+        .LOCKED   (locked),
+        .RST      (1'b0),
+        .PWRDWN   (1'b0),
+        .CLKFBOUTB(), .CLKOUT0B(), .CLKOUT1B(), .CLKOUT2B(), .CLKOUT3(), .CLKOUT3B(),
+        .CLKOUT4(), .CLKOUT5(), .CLKOUT6()
+    );
+    BUFG u_bufg_clk (.I(clk_m), .O(clk));
+    BUFG u_bufg_eth (.I(eth_m), .O(eth_clk));
+    logic ref_g;
+    BUFG u_bufg_ref (.I(ref_m), .O(ref_g));
+    ODDR #(.DDR_CLK_EDGE("SAME_EDGE")) u_ref_pin (
+        .C (ref_g), .CE (1'b1), .D1 (1'b1), .D2 (1'b0), .R (1'b0), .S (1'b0), .Q (ETH_REFCLK)
+    );
+
+    // reset synchronizer: async assert, sync release
+    logic [3:0] rst_sr;
+    logic       rst_n;
+    always_ff @(posedge clk or negedge CPU_RESETN or negedge locked) begin
+        if (!CPU_RESETN || !locked) rst_sr <= '0;
+        else                        rst_sr <= {rst_sr[2:0], 1'b1};
+    end
+    assign rst_n = rst_sr[3];
+
+    logic mdio_o, mdio_oe, mdio_i;
+    IOBUF u_mdio (.I (mdio_o), .T (!mdio_oe), .O (mdio_i), .IO (ETH_MDIO));
+
+    logic [7:0] seg_n;
+    soc_top #(
+        .FW_HEX      (FW_HEX),
+        .WEIGHT_INIT (WEIGHT_INIT),
+        .BIAS_INIT   (BIAS_INIT),
+        .IMAGE_INIT  (IMAGE_INIT),
+        .BIG         (1'b1),
+        .CLK_HZ      (CLK_MHZ * 1_000_000),
+        .UART_BAUD   (UART_BAUD)
+    ) u_soc (
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .leds         (LED),
+        .sw           (SW),
+        .btn          ({BTND, BTNR, BTNL, BTNU, BTNC}),
+        .seg_n        (seg_n),
+        .an_n         (AN),
+        .uart_rxd     (UART_TXD_IN),
+        .uart_txd     (UART_RXD_OUT),
+        .eth_clk      (eth_clk),
+        .rmii_crs_dv  (ETH_CRSDV),
+        .rmii_rxd     (ETH_RXD),
+        .rmii_tx_en   (ETH_TXEN),
+        .rmii_txd     (ETH_TXD),
+        .phy_rst_n    (ETH_RSTN),
+        .mdc          (ETH_MDC),
+        .mdio_o       (mdio_o),
+        .mdio_oe      (mdio_oe),
+        .mdio_i       (mdio_i),
+        .scratch_we   (),
+        .console_we   (),
+        .scratch      (),
+        .console_data (),
+        .accel_busy   ()
+    );
+    assign {DP, CG, CF, CE, CD, CC, CB, CA} = seg_n;
+endmodule
