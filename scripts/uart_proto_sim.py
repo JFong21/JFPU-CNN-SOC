@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every use of the firmware's UART protocol against the SoC model, over a pty.
+"""Every use of the firmware's UART protocol against the SoC model, over TCP.
 
     uart_proto_sim.py <Vsoc_top> --prog detect|infer [--div 16] [--suite main|overrun]
                       [--cov FILE] [--run NAME]
@@ -24,12 +24,12 @@ Functional coverage goes to dv/build/fcov/<run>.json (bins proto:* in dv/tb/fcov
 import argparse
 import os
 import select
+import socket
 import struct
 import subprocess
 import sys
 import threading
 import time
-import tty
 
 import numpy as np
 
@@ -45,21 +45,47 @@ def phy_reg(r):
     return (0x7C0F ^ (r * 0x1111)) & 0xFFFF
 
 
+def free_port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
 class Board:
+    """The model with its UART on a TCP socket (tb_soc.cpp +tcp=PORT): works where ptys don't
+    (WSL1 rejects tcsetattr on them), and host code reaches it as socket://127.0.0.1:PORT."""
+
     def __init__(self, sim, div, cov_file, wall):
-        args = [sim, '+pty', '+sw=0', f'+uart_div={div}', '+cycles=20000000000']
+        self.tcp = free_port()
+        args = [sim, f'+tcp={self.tcp}', '+sw=0', f'+uart_div={div}', '+cycles=20000000000']
         if cov_file:
             args.append(f'+cov={cov_file}')
         self.p = subprocess.Popen(args, stdout=subprocess.PIPE, text=True)
         line = self.p.stdout.readline()
-        assert line.startswith('UART pty:'), line
-        self.port = line.split(':', 1)[1].strip()
+        assert line.startswith('UART tcp:'), line
+        self.port = f'socket://127.0.0.1:{self.tcp}'
         self.out = []
         threading.Thread(target=self._drain, daemon=True).start()
-        self.fd = os.open(self.port, os.O_RDWR | os.O_NOCTTY)
-        tty.setraw(self.fd)
         self.wall = wall
         self.buf = bytearray()
+        self.connect()
+
+    def connect(self):
+        end = time.time() + 30
+        while True:
+            try:
+                self.sock = socket.create_connection(('127.0.0.1', self.tcp), timeout=5)
+                break
+            except OSError:
+                if time.time() > end:
+                    raise
+                time.sleep(0.1)
+        self.sock.setblocking(False)
+
+    def disconnect(self):
+        """Let another client (the host's own UartLink) have the model's one connection."""
+        self.sock.close()
+        time.sleep(0.5)                    # the model notices on its next poll
 
     def _drain(self):
         for line in self.p.stdout:
@@ -68,14 +94,19 @@ class Board:
     def send(self, b):
         b = bytes(b)
         while b:
-            n = os.write(self.fd, b[:1024])
-            b = b[n:]
+            _, w, _ = select.select([], [self.sock], [], 1.0)
+            if w:
+                n = self.sock.send(b[:1024])
+                b = b[n:]
             self._pull(0)
 
     def _pull(self, t):
-        r, _, _ = select.select([self.fd], [], [], t)
+        r, _, _ = select.select([self.sock], [], [], t)
         if r:
-            self.buf += os.read(self.fd, 65536)
+            d = self.sock.recv(65536)
+            if not d:
+                raise RuntimeError('model closed the UART connection')
+            self.buf += d
             return True
         return False
 
@@ -197,12 +228,15 @@ def det_main(b, c, rng):
     # the host program's own UART code
     from detect_cam import UartLink
     import serial  # noqa: F401  (UartLink needs pyserial)
+    b.disconnect()
     link = UartLink(b.port, 4_000_000, timeout=600)
     assert link.phy(2) == phy_reg(2)
     f, _ = frame_bytes(8)
     grid, cyc = link.infer(f)
     assert (grid == de.run_int(q, f)[-1]).all(), 'host UartLink: grid differs from the integer model'
     link.s.close()
+    time.sleep(0.5)
+    b.connect()
     c.hit('proto:det:host_link')
 
 
