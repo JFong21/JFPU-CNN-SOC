@@ -13,6 +13,7 @@ set clk_mhz 100
 set synth_xdc 0
 set top     nexys_a7_top
 set mem     mem
+set effort  default
 for {set i 0} {$i < [llength $argv]} {incr i 2} {
     switch -- [lindex $argv $i] {
         -prog    { set prog    [lindex $argv [expr {$i + 1}]] }
@@ -20,6 +21,7 @@ for {set i 0} {$i < [llength $argv]} {incr i 2} {
         -part    { set part    [lindex $argv [expr {$i + 1}]] }
         -top     { set top     [lindex $argv [expr {$i + 1}]] }
         -mem     { set mem     [lindex $argv [expr {$i + 1}]] }
+        -effort  { set effort  [lindex $argv [expr {$i + 1}]] }
         -synth_xdc { set synth_xdc [lindex $argv [expr {$i + 1}]] }
         default  { puts "ignoring unknown option [lindex $argv $i]" }
     }
@@ -64,10 +66,18 @@ write_checkpoint -force $outdir/post_synth.dcp
 report_utilization -file $outdir/utilization_synth.rpt
 report_timing_summary -max_paths 10 -file $outdir/timing_synth.rpt
 
-opt_design
-place_design
-phys_opt_design
-route_design
+if {$effort eq "high"} {
+    opt_design -directive Explore
+    place_design -directive ExtraTimingOpt
+    phys_opt_design -directive AggressiveExplore
+    route_design -directive AggressiveExplore
+    phys_opt_design -directive AggressiveExplore
+} else {
+    opt_design
+    place_design
+    phys_opt_design
+    route_design
+}
 write_checkpoint -force $outdir/post_route.dcp
 
 report_utilization -file $outdir/utilization.rpt

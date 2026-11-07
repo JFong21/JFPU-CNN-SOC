@@ -12,7 +12,6 @@
 import argparse
 import os
 import numpy as np
-import torchvision
 
 import intmodel as im
 from netdef import layout, pack_weights, WBUF_WORDS, BIAS_WORDS, N_IMAGES, IMG_BYTES
@@ -36,6 +35,7 @@ def write_hex(path, values, digits):
 
 
 def main():
+    import torchvision
     ap = argparse.ArgumentParser()
     ap.add_argument('--params', default='build/qparams.npz')
     ap.add_argument('--data', default='data')
