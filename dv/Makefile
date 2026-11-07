@@ -7,14 +7,15 @@
 #   make -C dv pe | array | act_buf | requant | uart | gpio | rom | bus | accel | fabric
 #   make -C dv accel TESTCASE=test_layers N_IMAGES=10 SEED=3
 #   make -C dv VCOV=1 <blocks> also collect Verilator line/branch/toggle coverage
-#   make -C dv cov-regress     every block + fabric + the firmware SoC runs with coverage,
+#   make -C dv det_soc         the detector SoC on fw/detect.c: RMII, UART frames (~15 min)
+#   make -C dv cov-regress     every block + fabric + det_soc + the firmware SoC runs with coverage,
 #                              then both reports (build/cov/*.json, COVERAGE.md has the numbers)
 #   make -C dv cov-report      just the reports, from what build/ already has
 #
 # Every run writes its functional coverage to build/fcov/<block>.json. SEED replays a
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big video_eth
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big video_eth video_eth_50
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
 export FCOV_DIR := $(abspath build/fcov)
@@ -63,7 +64,14 @@ fabric:
 accel_big:
 	$(call run,accel_big,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1)
 video_eth:
-	$(call run,video_eth,video_eth,test_video_eth,rtl/video_eth.sv)
+	$(call run,video_eth,video_eth_tb,test_video_eth,rtl/video_eth.sv dv/tb/video_eth_tb.sv,--timing)
+# the 50 MHz bus build: clk = eth_clk in frequency, eth_clk's edges 3 ns after clk's. It also
+# loads the frame RAM from a file (all zero, so the tests see the same RAM), as the SoC does
+video_eth_50:
+	@mkdir -p build
+	python3 -c "print('00000000\\n' * 14400, end='')" > build/eth_init.hex
+	$(call run,video_eth_50,video_eth_tb,test_video_eth,rtl/video_eth.sv dv/tb/video_eth_tb.sv,\
+		--timing -GCLK_NS=20 -GETH_PHASE_NS=3 -GINIT='\"$(abspath build/eth_init.hex)\"')
 det_soc:
 	$(call run,det_soc,soc_top,test_det_soc,$(shell cat ../rtl/soc.f),\
 		-F $(ROOT)/ip/riscv-core/rv32i_core.f -GBIG=1 -GUART_DIV=16 -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 \
@@ -72,7 +80,7 @@ det_soc:
 
 cov-regress:
 	rm -rf build/cov build/fcov results
-	$(MAKE) --no-print-directory $(BLOCKS) VCOV=1
+	$(MAKE) --no-print-directory $(BLOCKS) det_soc VCOV=1
 	$(MAKE) --no-print-directory -C $(ROOT) soc-cov
 	$(MAKE) --no-print-directory cov-report
 
