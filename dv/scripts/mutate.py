@@ -263,8 +263,10 @@ def main():
                                    stdout=lf, stderr=subprocess.STDOUT,
                                    env=dict(os.environ, N_SHAPES='30', N_ERRORS='200', N_ITEMS='6'))
             if r.returncode != 0:
-                # only a failing test kills a mutant: a mutant that doesn't build tests nothing
-                if os.path.exists(xml) and '<failure' in open(xml).read():
+                # only a failing test or a failing assertion (its $stop ends the sim before the
+                # results are written) kills a mutant: a mutant that doesn't build tests nothing
+                if (os.path.exists(xml) and '<failure' in open(xml).read()) or \
+                        'Assertion failed' in open(log).read():
                     killed_by = t
                 else:
                     killed_by = None
