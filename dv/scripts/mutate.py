@@ -85,15 +85,15 @@ MUTANTS = [
      "vrows    <= min8(9'(wo) - 9'(x0) - 9'd8);", "vrows    <= min8(9'(wo) - 9'(x0) - 9'd7);",
      ['accel']),
     ('accel_b_end_check', 'rtl/accel/accel_engine.sv',
-     "|| w_end > 23'(1 << WB_AW) || b_end > 10'(1 << B_AW)", "|| w_end > 23'(1 << WB_AW) || b_end > 10'(1 << B_AW) + 10'd1", ['accel', 'accel_big']),
+     "|| w_end > 23'(WB_DEPTH) || b_end > 10'(1 << B_AW)", "|| w_end > 23'(WB_DEPTH) || b_end > 10'(1 << B_AW) + 10'd1", ['accel', 'accel_big']),
     ('accel_w_end_check', 'rtl/accel/accel_engine.sv',
-     "|| w_end > 23'(1 << WB_AW) || b_end", "|| w_end > 23'(1 << WB_AW) + 23'd1 || b_end", ['accel', 'accel_big']),
+     "|| w_end > 23'(WB_DEPTH) || b_end", "|| w_end > 23'(WB_DEPTH) + 23'd1 || b_end", ['accel', 'accel_big']),
     ('accel_out_check', 'rtl/accel/accel_engine.sv',
      "out_bytes > 24'(1 << ACT_AW)", "out_bytes >= 24'(1 << ACT_AW)", ['accel']),     # 8193 B is not a reachable size
     ('accel_raw_cout', 'rtl/accel/accel_engine.sv',
      "cfg_cout > 8'd16", "cfg_cout > 8'd17", ['accel']),
     ('accel_flush_short', 'rtl/accel/accel_engine.sv',
-     "if (wcnt == 5'(RQ_LAT + 1)) begin", "if (wcnt == 5'(RQ_LAT - 2)) begin", ['accel']),
+     "if (wcnt == 6'(RQ_LAT + 1)) begin", "if (wcnt == 6'(RQ_LAT - 2)) begin", ['accel']),
     ('accel_abort_drain', 'rtl/accel/accel_engine.sv',
      "end else if (abort) begin\n            for (int t = 0; t < RQ_LAT; t++) sb_we[t] <= 1'b0;",
      "end else if (1'b0) begin\n            for (int t = 0; t < RQ_LAT; t++) sb_we[t] <= 1'b0;",
@@ -105,9 +105,8 @@ MUTANTS = [
      "if (csr_wr && !locked) begin", "if (csr_wr && !busy) begin", ['accel']),
     ('accel_status_gap', 'rtl/accel/accel_top.sv',
      "(done_st || eng_done) && !start", "done_st && !start", ['accel']),
-    ('accel_wbuf_half', 'rtl/accel/accel_top.sv',
-     "assign wbuf_dat = wbuf_hi_q ? wbuf_a_q[63:32] : wbuf_a_q[31:0];",
-     "assign wbuf_dat = wbuf_hi_q ? wbuf_a_q[31:0] : wbuf_a_q[63:32];", ['accel', 'fabric']),
+    ('accel_wbuf_lane', 'rtl/accel/accel_top.sv',
+     "wbuf_a_q[32*wbuf_lane_q +: 32]", "wbuf_a_q[32*(wbuf_lane_q ^ 1'b1) +: 32]", ['accel', 'fabric']),
     ('accel_soft_rst_err', 'rtl/accel/accel_top.sv',
      "            if (soft_rst) begin\n                done_st <= 1'b0;\n                err_st  <= 1'b0;",
      "            if (soft_rst) begin\n                done_st <= 1'b0;", ['accel']),
@@ -256,12 +255,20 @@ def main():
         t0 = time.time()
         for t in targets:
             log = os.path.join(work, 'dv', f'mutant_{name}_{t}.log')
+            xml = os.path.join(work, 'dv', 'results', f'{t}.xml')
+            if os.path.exists(xml):
+                os.remove(xml)
             with open(log, 'w') as lf:
                 r = subprocess.run(['make', '-C', os.path.join(work, 'dv'), t, 'SEED=1'],
                                    stdout=lf, stderr=subprocess.STDOUT,
                                    env=dict(os.environ, N_SHAPES='30', N_ERRORS='200', N_ITEMS='6'))
             if r.returncode != 0:
-                killed_by = t
+                # only a failing test kills a mutant: a mutant that doesn't build tests nothing
+                if os.path.exists(xml) and '<failure' in open(xml).read():
+                    killed_by = t
+                else:
+                    killed_by = None
+                    print(f'{name}: {t} did not build or run (see {log}) - broken mutant', flush=True)
                 break
         open(f, 'w').write(src)
         dt = time.time() - t0
