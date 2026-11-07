@@ -22,8 +22,10 @@
 // Reads of the three RAMs come one read late, like the act buffers (act_buf.sv): read twice.
 //
 // Video packet: IPv4/UDP to port 5005, UDP payload = "VF", frame id (u16 LE), byte offset
-// (u32 LE), pixels. A packet with a bad FCS writes the RAM but isn't counted, so its frame
-// never completes: FRAME_READY means every byte of that id arrived, in packets with good FCS.
+// (u32 LE), pixels. The UDP length says how many pixels there are, so Ethernet's padding of a
+// short packet and the FCS never reach the frame RAM. A packet with a bad FCS writes the RAM but
+// isn't counted, so its frame never completes: FRAME_READY means FRAME_BYTES pixels of that id
+// arrived, in packets with good FCS (a duplicated packet counts twice, so its frame never does).
 module video_eth #(
     parameter        INIT        = "",
     parameter int    FRAME_BYTES = 57600
@@ -227,16 +229,18 @@ module eth_rx #(
     logic        dv_q;                     // RMII toggles CRS_DV near the end: only two lows end it
     logic [1:0]  dibit;
     logic [7:0]  sh;
-    logic [11:0] n;                        // bytes so far
+    logic [11:0] n;                        // bytes so far, stops at 4095
     logic        byte_v;                   // sh holds a new byte this cycle
     logic [31:0] crc;
     logic        video, hold_q;
     logic [15:0] cur_id, pkt_id;
     logic [31:0] off;
     logic [16:0] cnt;                      // bytes of cur_id so far
-    logic [15:0] payload;
     logic        have_id;                  // cur_id/cnt hold a frame in progress
     logic [95:0] hdr;                      // this packet's sender MAC, UDP port, IP
+    logic [15:0] ulen;                     // UDP length: 8 header + 8 ours + pixels
+    logic        in_udp;                   // the byte in sh is inside the UDP datagram
+    assign in_udp = 17'(n) < 17'd34 + 17'(ulen);
 
     function automatic logic [31:0] crc8(logic [31:0] c, logic [7:0] d);
         for (int i = 0; i < 8; i++) c = (c[0] ^ d[i]) ? (c >> 1) ^ 32'hEDB88320 : c >> 1;
@@ -246,15 +250,13 @@ module eth_rx #(
     assign data = sh;
 
     // routing of the byte in sh
-    // shortcut: a packet's 4 FCS bytes land in the RAM just past its payload, harmless while packets
-    // arrive in order (a direct cable); add a 4 byte delay line if frames ever cross a real network
     always_comb begin
         fr_we = 4'd0; rx_we = 4'd0;
         rx_addr = n[10:2];
         fr_addr = off[FW+1:2];
         if (byte_v) begin
             if (video && n >= 12'(HDR)) begin
-                if (off < 32'(FRAME_BYTES)) fr_we = 4'd1 << off[1:0];
+                if (in_udp && off < 32'(FRAME_BYTES)) fr_we = 4'd1 << off[1:0];
             end else if (!hold_q && n < 12'd2048) begin
                 rx_we = 4'd1 << n[1:0];
             end
@@ -271,7 +273,7 @@ module eth_rx #(
             dv_q   <= dv_i;
             byte_v <= 1'b0;
             if (byte_v) begin                  // consume the byte, whatever state we're in now
-                if (n != 12'hFFF) n <= n + 12'd1;   // saturate: a runaway frame can't wrap into the RX RAM
+                if (n != 12'hFFF) n <= n + 12'd1;  // an over-long frame mustn't wrap onto the RX RAM again
                 if (n >= 12'd6  && n < 12'd12) hdr[8*(n - 12'd6)  +: 8] <= sh;   // source MAC
                 if (n >= 12'd34 && n < 12'd36) hdr[8*(n - 12'd28) +: 8] <= sh;   // source port
                 if (n >= 12'd26 && n < 12'd30) hdr[8*(n - 12'd18) +: 8] <= sh;   // source IP
@@ -280,12 +282,15 @@ module eth_rx #(
                 if (n == 12'd23 && sh != 8'd17) video <= 1'b0;
                 if (n == 12'd36 && sh != 8'h13) video <= 1'b0;     // port 5005 = 0x138D
                 if (n == 12'd37 && sh != 8'h8D) video <= 1'b0;
+                if (n == 12'd38) ulen[15:8] <= sh;
+                if (n == 12'd39) ulen[7:0]  <= sh;
                 if (n == 12'd42 && sh != "V")  video <= 1'b0;
                 if (n == 12'd43 && sh != "F")  video <= 1'b0;
                 if (n == 12'd44) pkt_id[7:0]  <= sh;
                 if (n == 12'd45) pkt_id[15:8] <= sh;
                 if (n >= 12'd46 && n < 12'd50) off <= {sh, off[31:8]};
-                if (video && n >= 12'(HDR)) off <= off + 32'd1;
+                // stops past the end, so a huge offset can't wrap round onto the frame
+                if (video && n >= 12'(HDR) && off < 32'(FRAME_BYTES)) off <= off + 32'd1;
                 crc <= crc8(crc, sh);
             end
             case (st)
@@ -316,12 +321,11 @@ module eth_rx #(
                     st <= IDLE;
                     if (crc == 32'hDEBB20E3) begin
                         good_tgl <= !good_tgl;
-                        if (video && n >= 12'(HDR + 4)) begin
-                            // payload = n - HDR - 4 (FCS)
-                            // a completed frame closes its id: the same id again is a new frame
+                        if (video && ulen >= 16'd16 && 17'(n) >= 17'd38 + 17'(ulen)) begin
+                            // the whole datagram and the FCS arrived: ulen - 16 pixels
                             if (have_id && pkt_id == cur_id) begin
-                                cnt <= cnt + 17'(n - 12'(HDR + 4));
-                                if (cnt + 17'(n - 12'(HDR + 4)) == 17'(FRAME_BYTES)) begin
+                                cnt <= cnt + 17'(ulen - 16'd16);
+                                if (cnt + 17'(ulen - 16'd16) == 17'(FRAME_BYTES)) begin
                                     frame_tgl <= !frame_tgl;
                                     id <= pkt_id;
                                     src <= hdr;
@@ -329,9 +333,9 @@ module eth_rx #(
                                 end
                             end else begin
                                 cur_id <= pkt_id;
+                                cnt <= 17'(ulen - 16'd16);
                                 have_id <= 1'b1;
-                                cnt <= 17'(n - 12'(HDR + 4));
-                                if (17'(n - 12'(HDR + 4)) == 17'(FRAME_BYTES)) begin
+                                if (17'(ulen - 16'd16) == 17'(FRAME_BYTES)) begin
                                     frame_tgl <= !frame_tgl;
                                     id <= pkt_id;
                                     src <= hdr;
