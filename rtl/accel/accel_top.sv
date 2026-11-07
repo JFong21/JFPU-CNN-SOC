@@ -249,7 +249,7 @@ module accel_top #(
     );
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin wbuf_ack <= 1'b0; wbuf_lane_q <= '0; end
-        else        begin wbuf_ack <= wbuf_stb; wbuf_lane_q <= wbuf_lane; end
+        else        begin wbuf_ack <= wbuf_stb; if (wbuf_stb) wbuf_lane_q <= wbuf_lane; end
     end
     logic [31:0] wbuf_word;
     assign wbuf_word = (32'(wbuf_lane_q) < COLS / 4) ? wbuf_a_q[32*wbuf_lane_q +: 32] : 32'd0;
