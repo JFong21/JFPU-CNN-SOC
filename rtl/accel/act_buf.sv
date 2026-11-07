@@ -83,7 +83,9 @@ module act_buf #(
             a_grp_q <= '0;
         end else begin
             ack     <= stb;
-            a_grp_q <= a_grp;
+            // only on a strobe: with RD_REG the next read's data comes from this one, and the
+            // address bus holds other things (the core's ALU results) between reads
+            if (stb) a_grp_q <= a_grp;
         end
     end
     logic [31:0] a_mux;

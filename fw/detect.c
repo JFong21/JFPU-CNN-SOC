@@ -26,6 +26,7 @@
 #define ETH_PHY    REG(ETH_REGS + 0x10)
 #define RX_RAM     ((volatile uint8_t *)0x150A0000u)
 #define TX_RAM     ((volatile uint8_t *)0x150C0000u)
+#define ETH_SRC    ((volatile uint8_t *)(ETH_REGS + 0x18))   // sender MAC (6), port (2), IP (4)
 #define ST_FRAME   1u
 #define ST_RX      2u
 #define ST_TX_BUSY 4u
@@ -168,18 +169,19 @@ static void tx_start(uint32_t len) {
     ETH_TX_LEN = len;
 }
 
-// The sender's addresses are at the front of the RX RAM: the last packet's headers.
+// The sender's addresses come from the packet that completed the frame (ETH_SRC), not the RX RAM:
+// any other frame from the PC (mDNS, IPv6, NetBIOS, an ARP refresh) can be sitting there.
 static void reply_frame(void) {
     uint32_t payload = 1 + GRID_BYTES + 4, udp = 8 + payload, ip = 20 + udp;
     while (ETH_STATUS & ST_TX_BUSY) ;
-    tx_copy(0, RX_RAM + 6, 6);                  // to the sender's MAC
+    tx_copy(0, ETH_SRC, 6);                     // to the sender's MAC
     tx_copy(6, my_mac, 6);
     put16(12, 0x0800);
     static const uint8_t iph[12] = {0x45, 0, 0, 0, 0, 0, 0x40, 0, 64, 17, 0, 0};
     tx_copy(14, iph, 12);
     put16(16, ip);
     tx_copy(26, my_ip, 4);
-    tx_copy(30, RX_RAM + 26, 4);                // to the sender's IP
+    tx_copy(30, ETH_SRC + 8, 4);                // to the sender's IP
     // IP header checksum, over the header as written
     uint32_t sum = 0;
     for (int i = 14; i < 34; i += 2) sum += ((uint32_t)rd8(TX_RAM + i) << 8) | rd8(TX_RAM + i + 1);
@@ -187,7 +189,7 @@ static void reply_frame(void) {
     sum = (sum & 0xFFFF) + (sum >> 16);
     put16(24, ~sum & 0xFFFF);
     put16(34, 5005);
-    tx_copy(36, RX_RAM + 34, 2);                // to the sender's port
+    tx_copy(36, ETH_SRC + 6, 2);                // to the sender's port
     put16(38, udp);
     put16(40, 0);                               // UDP checksum optional in IPv4
     TX_RAM[42] = 'R';
