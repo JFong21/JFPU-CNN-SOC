@@ -121,6 +121,11 @@ def _bins():
     for s in SLAVES:
         b += [f'big:map:{s}:first', f'big:map:{s}:last', f'big:map:{s}:hole']
     b += ['big:map:empty_slot', 'big:random']
+    # ---- the board tops: clocking, reset, pins (dv/tests/test_board.py) ----
+    b += [f'board:{k}' for k in ('por_until_lock', 'direct_clock', 'mmcm_clock', 'sync_release',
+                                 'sw_to_led', 'seg7', 'buttons', 'uart_echo', 'btn_reset_async',
+                                 'run_after_reset', 'btn_reset_pulse', 'lock_loss', 'det:refclk',
+                                 'det:phy_pins', 'det:mdio_in', 'det:rmii_tx')]
     # ---- the firmware's UART protocol, PC side (scripts/uart_proto_sim.py) ----
     b += [f'proto:det:{k}' for k in ('ping', 'unknown', 'phy_read', 'frame_ok', 'frame_twice',
                                      'err_cksum', 'after_err', 'err_timeout_frame', 'err_timeout_sum',
