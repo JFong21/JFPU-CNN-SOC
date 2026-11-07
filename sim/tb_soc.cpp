@@ -4,6 +4,7 @@
 // host program (host/cnn_host.py --port /dev/pts/N) can talk to the simulated board.
 // uart_div must match the UART_DIV the model was built with (the Makefile uses 16).
 // +uart_loop sends every byte the SoC transmits straight back to it (fw/systest.c).
+// A clause 22 PHY model answers MDIO reads (MdioModel).
 // +cov=FILE writes Verilator coverage there when the model was built with VCOV=1.
 // Prints the firmware's console output, ends when firmware writes SCRATCH
 // (1 = pass, anything else = fail) or on timeout. Exit code 0 only on pass.
@@ -89,6 +90,43 @@ struct UartModel {
     }
 };
 
+// IEEE 802.3 clause 22 PHY management, read only, at PHY address 1: what fw/detect.c's 'M'
+// command bit-bangs through video_eth's PHY register. Register r reads as phy_reg(r); any other
+// PHY address leaves the line to its pull-up (all ones). Sampled on MDC rising edges.
+struct MdioModel {
+    static uint16_t phy_reg(int r) { return (uint16_t)(0x7C0F ^ (r * 0x1111)); }
+    int last_mdc = 0, ones = 0, hdr_n = -1, out_n = -1;
+    uint32_t hdr = 0;
+    uint16_t data = 0;
+    int line = 1;                                  // towards the SoC
+    void tick(int mdc, int mdio_o, int oe) {
+        if (mdc && !last_mdc) {                    // rising edge
+            if (out_n >= 0) {                      // turnaround, then data MSB first
+                out_n++;
+                if (out_n == 1)       line = 0;
+                else if (out_n <= 17) line = (data >> (17 - out_n)) & 1;
+                else                  { line = 1; out_n = -1; }
+            } else if (oe) {
+                int b = mdio_o & 1;
+                if (hdr_n < 0) {
+                    if (b) ones++;
+                    else if (ones >= 32) { hdr_n = 1; hdr = 0; }   // the start bits' 0
+                    else ones = 0;
+                } else {
+                    hdr = (hdr << 1) | b;
+                    if (++hdr_n == 14) {           // 0 1 | op | phy | reg, the first 0 already in
+                        int st = (hdr >> 12) & 1, op = (hdr >> 10) & 3;
+                        int phy = (hdr >> 5) & 31, reg = hdr & 31;
+                        if (st == 1 && op == 2 && phy == 1) { data = phy_reg(reg); out_n = 0; }
+                        hdr_n = -1; ones = 0;
+                    }
+                }
+            }
+        }
+        last_mdc = mdc;
+    }
+};
+
 int main(int argc, char **argv) {
     auto ctx = std::make_unique<VerilatedContext>();
     ctx->commandArgs(argc, argv);
@@ -99,6 +137,7 @@ int main(int argc, char **argv) {
     bool trace = false;
     const char *cov_file = nullptr;
     UartModel uart;
+    MdioModel mdio;
     for (int i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "+cycles=", 8)) max_cycles = strtoull(argv[i] + 8, nullptr, 0);
         if (!strncmp(argv[i], "+sw=", 4))     sw = strtoul(argv[i] + 4, nullptr, 0);
@@ -121,6 +160,7 @@ int main(int argc, char **argv) {
     top->sw = sw;
     top->uart_rxd = 1;
     top->btn = 0;
+    top->mdio_i = 1;
     top->clk = 0;
     top->rst_n = 0;
     top->eval();
@@ -141,6 +181,8 @@ int main(int argc, char **argv) {
         ctx->timeInc(5);
         uart.tick(top->uart_txd);
         top->uart_rxd = uart.line_to_soc();
+        mdio.tick(top->mdc, top->mdio_o, top->mdio_oe);
+        top->mdio_i = mdio.line;
         if (top->console_we) { putchar(top->console_data); fflush(stdout); }
         if (top->scratch_we) { result = top->scratch; break; }
     }

@@ -121,6 +121,15 @@ def _bins():
     for s in SLAVES:
         b += [f'big:map:{s}:first', f'big:map:{s}:last', f'big:map:{s}:hole']
     b += ['big:map:empty_slot', 'big:random']
+    # ---- the firmware's UART protocol, PC side (scripts/uart_proto_sim.py) ----
+    b += [f'proto:det:{k}' for k in ('ping', 'unknown', 'phy_read', 'frame_ok', 'frame_twice',
+                                     'err_cksum', 'after_err', 'err_timeout_frame', 'err_timeout_sum',
+                                     'err_timeout_m', 'busy_queue', 'overrun_before_frame_ignored',
+                                     'host_link', 'err_overrun', 'after_overrun', 'end')]
+    b += [f'proto:mnist:{k}' for k in ('ping', 'unknown', 'image_ok', 'err_cksum', 'err_timeout_image',
+                                       'err_timeout_sum', 'after_err', 'busy_queue',
+                                       'overrun_before_frame_ignored', 'err_overrun', 'after_overrun',
+                                       'end')]
     return b
 
 
