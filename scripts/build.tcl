@@ -14,6 +14,8 @@ set synth_xdc 0
 set top     nexys_a7_top
 set mem     mem
 set effort  default
+set baud    ""
+set tag     ""
 for {set i 0} {$i < [llength $argv]} {incr i 2} {
     switch -- [lindex $argv $i] {
         -prog    { set prog    [lindex $argv [expr {$i + 1}]] }
@@ -22,13 +24,15 @@ for {set i 0} {$i < [llength $argv]} {incr i 2} {
         -top     { set top     [lindex $argv [expr {$i + 1}]] }
         -mem     { set mem     [lindex $argv [expr {$i + 1}]] }
         -effort  { set effort  [lindex $argv [expr {$i + 1}]] }
+        -baud    { set baud    [lindex $argv [expr {$i + 1}]] }
+        -tag     { set tag     [lindex $argv [expr {$i + 1}]] }
         -synth_xdc { set synth_xdc [lindex $argv [expr {$i + 1}]] }
         default  { puts "ignoring unknown option [lindex $argv $i]" }
     }
 }
 
 set root   [file normalize [file dirname [info script]]/..]
-set outdir $root/build/$prog
+set outdir $root/build/$prog$tag
 file mkdir $outdir
 
 set fw_hex $root/fw/hex/$prog.hex
@@ -58,7 +62,8 @@ synth_design -top $top -part $part \
     -generic "WEIGHT_INIT=\"$root/$mem/weights.hex\"" \
     -generic "BIAS_INIT=\"$root/$mem/bias.hex\"" \
     -generic "IMAGE_INIT=\"$root/$mem/images.hex\"" \
-    -generic CLK_MHZ=$clk_mhz
+    -generic CLK_MHZ=$clk_mhz \
+    {*}[expr {$baud ne "" ? [list -generic UART_BAUD=$baud] : {}}]
 # apply the XDC before writing the checkpoint, so post_synth.dcp opens with its clock
 # and pins (otherwise the GUI reports "no timing constraints")
 if {!$synth_xdc} { read_xdc $xdcs }
@@ -66,12 +71,12 @@ write_checkpoint -force $outdir/post_synth.dcp
 report_utilization -file $outdir/utilization_synth.rpt
 report_timing_summary -max_paths 10 -file $outdir/timing_synth.rpt
 
-if {$effort eq "high"} {
+if {$effort ne "default"} {
+    # -effort <place directive>. No phys_opt after routing: it crashes Vivado 2023.2 on this design
     opt_design -directive Explore
-    place_design -directive ExtraTimingOpt
+    place_design -directive $effort
     phys_opt_design -directive AggressiveExplore
     route_design -directive AggressiveExplore
-    phys_opt_design -directive AggressiveExplore
 } else {
     opt_design
     place_design

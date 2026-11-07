@@ -7,7 +7,7 @@ module nexys_a7_det_top #(
     parameter     BIAS_INIT   = "",
     parameter     IMAGE_INIT  = "",
     parameter int CLK_MHZ     = 100,
-    parameter int UART_BAUD   = 3_000_000
+    parameter int UART_BAUD   = 4_000_000
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,

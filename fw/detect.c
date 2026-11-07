@@ -38,10 +38,14 @@ static const uint8_t my_mac[6] = {0x02, 0x4A, 0x46, 0x50, 0x55, 0x01};
 static uint32_t frames, run_cycles;
 static uint32_t phy_ctl = 0x10;         // PHY out of reset, MDC low
 
+// In this build a bus read of a memory returns what the previous read addressed (act_buf.sv)
+static inline uint32_t rd32(const volatile uint32_t *p) { (void)*p; return *p; }
+static inline uint8_t  rd8(const volatile uint8_t *p)   { (void)*p; return *p; }
+
 static uint32_t cksum(uint32_t base, uint32_t bytes) {
     volatile uint32_t *p = (volatile uint32_t *)base;
     uint32_t h = 0;
-    for (uint32_t i = 0; i < ((bytes + 3) >> 2); i++) h = ((h << 5) | (h >> 27)) ^ p[i];
+    for (uint32_t i = 0; i < ((bytes + 3) >> 2); i++) h = ((h << 5) | (h >> 27)) ^ rd32(p + i);
     return h;
 }
 
@@ -55,7 +59,7 @@ static int infer_frame(uint32_t *ck) {
     int err = 0;
     uint32_t t0 = CYCLES;
     volatile uint32_t *s = (volatile uint32_t *)FRAME_RAM, *d = (volatile uint32_t *)ACT_BUF0;
-    for (uint32_t i = 0; i < FRAME_BYTES / 4; i++) d[i] = s[i];
+    for (uint32_t i = 0; i < FRAME_BYTES / 4; i++) d[i] = rd32(s + i);
     for (int l = 0; l < N_LAYERS; l++) {
         if (run_layer(&layers[l])) err = 1;
         if (ck) {
@@ -70,11 +74,11 @@ static int infer_frame(uint32_t *ck) {
 
 // LEDs and 7-seg from the grid: objectness logit >= 0 means probability >= 0.5
 static void show(uint32_t extra_leds) {
-    volatile int8_t *obj = (volatile int8_t *)ACT_BUF0;       // channel 0 comes first
+    volatile uint8_t *obj = (volatile uint8_t *)ACT_BUF0;     // channel 0 comes first
     uint32_t cols = 0, cells = 0, i = 0;
     for (int y = 0; y < GRID_H; y++)
         for (int x = 0; x < GRID_W; x++, i++)
-            if (obj[i] >= 0) { cols |= 1u << x; cells++; }
+            if (!(rd8(obj + i) & 0x80)) { cols |= 1u << x; cells++; }
     LEDS = (LEDS & 0xC000u) | cols | extra_leds;
     SEG7_BLANK = 0x0E;
     SEG7 = (frames & 0xFFFF) << 16 | (cells & 0xF);
@@ -144,7 +148,7 @@ static void uart_poll(void) {
         frames++;
         uart_putc('R');
         volatile uint8_t *g = (volatile uint8_t *)ACT_BUF0;
-        for (uint32_t i = 0; i < GRID_BYTES; i++) uart_putc(g[i]);
+        for (uint32_t i = 0; i < GRID_BYTES; i++) uart_putc(rd8(g + i));
         uart_put32(run_cycles);
         show(0x1000u);
     } else {
@@ -154,7 +158,7 @@ static void uart_poll(void) {
 
 // ---- Ethernet ----------------------------------------------------------------------------
 static void tx_copy(uint32_t at, const volatile uint8_t *src, uint32_t n) {
-    for (uint32_t i = 0; i < n; i++) TX_RAM[at + i] = src[i];
+    for (uint32_t i = 0; i < n; i++) TX_RAM[at + i] = rd8(src + i);
 }
 
 static void put16(uint32_t at, uint32_t v) { TX_RAM[at] = (uint8_t)(v >> 8); TX_RAM[at + 1] = (uint8_t)v; }
@@ -178,7 +182,7 @@ static void reply_frame(void) {
     tx_copy(30, RX_RAM + 26, 4);                // to the sender's IP
     // IP header checksum, over the header as written
     uint32_t sum = 0;
-    for (int i = 14; i < 34; i += 2) sum += ((uint32_t)TX_RAM[i] << 8) | TX_RAM[i + 1];
+    for (int i = 14; i < 34; i += 2) sum += ((uint32_t)rd8(TX_RAM + i) << 8) | rd8(TX_RAM + i + 1);
     sum = (sum & 0xFFFF) + (sum >> 16);
     sum = (sum & 0xFFFF) + (sum >> 16);
     put16(24, ~sum & 0xFFFF);
@@ -194,8 +198,8 @@ static void reply_frame(void) {
 
 static void reply_arp(void) {
     volatile uint8_t *r = RX_RAM;
-    if (r[12] != 0x08 || r[13] != 0x06 || r[20] != 0 || r[21] != 1) return;
-    for (int i = 0; i < 4; i++) if (r[38 + i] != my_ip[i]) return;
+    if (rd8(r + 12) != 0x08 || rd8(r + 13) != 0x06 || rd8(r + 20) != 0 || rd8(r + 21) != 1) return;
+    for (int i = 0; i < 4; i++) if (rd8(r + 38 + i) != my_ip[i]) return;
     while (ETH_STATUS & ST_TX_BUSY) ;
     tx_copy(0, r + 6, 6);
     tx_copy(6, my_mac, 6);

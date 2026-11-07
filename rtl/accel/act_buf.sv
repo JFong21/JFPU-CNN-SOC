@@ -8,6 +8,8 @@
 //   logical order; writes take 8 consecutive bytes. Logical byte i sits in bank
 //   (a+i)%BANKS; bank b uses row (a/BANKS) + (b < a%BANKS). Read data comes back one cycle
 //   later, two with RD_REG. wmask[i] gates logical byte i.
+// RD_REG also registers port A's read data. The core needs an ack on the next cycle and can't
+// wait, so with RD_REG a bus read returns what the previous read addressed: read twice.
 module act_buf #(
     parameter int BANKS  = 8,
     parameter int AW     = 13,
@@ -84,9 +86,15 @@ module act_buf #(
             a_grp_q <= a_grp;
         end
     end
+    logic [31:0] a_mux;
     always_comb begin
         for (int b = 0; b < 4; b++)
-            dat_r[8*b +: 8] = bank_a_q[{a_grp_q, 2'(b)}];
+            a_mux[8*b +: 8] = bank_a_q[{a_grp_q, 2'(b)}];
+    end
+    if (RD_REG) begin : g_a_reg
+        always_ff @(posedge clk) dat_r <= a_mux;
+    end else begin : g_a_comb
+        assign dat_r = a_mux;
     end
 
     // port B read: rotate the banks back into logical byte order
