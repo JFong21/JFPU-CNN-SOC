@@ -250,29 +250,39 @@ has one box. Quantization costs 0.008 AP50.
 | weight buffer | 8 KB | 256 KB |
 | bias RAM | 64 entries | 512 |
 | conv modes | stride 1, no padding | + MODE[3] stride 2, MODE[4] zero padding of 1 (3x3) |
+| PE array | 8x8 | 8x16 (`COLS`, must match `ml/det_netdef.py COLS`) |
 | image source | 78 KB ROM | 57.6 KB frame RAM + 100 Mbit Ethernet MAC (`rtl/video_eth.sv`) |
 
 Stride 2 is why the act buffers have 16 banks: the 8 output columns of a tile read 16
 consecutive input bytes. Padding is a per-lane mask computed with each read, so padded rows
-and columns feed zeros without being stored. The array is still 8x8, 64 MACs a cycle; it folds
-any layer into tiles, so a bigger model just costs frame rate. Weight memory caps model size.
+and columns feed zeros without being stored. The array is 8 rows (8 output columns of the
+image, fixed by the act buffers) by `COLS` kernels. Wider is like more accelerators that share
+the activation stream and split each layer's output channels, with the same weight storage
+in wider words, so it costs logic, not BRAM. It folds any layer into tiles, so a bigger model
+just costs frame rate. Weight memory caps model size.
 
 The BIG memories also register their bus reads, since the core needs data the cycle after a
 request and the BRAMs are spread across a nearly full device. A bus read there returns what
 the previous read of that memory addressed, so firmware reads twice (`rd32`/`rd8` in
 `fw/detect.c`).
 
-Vivado 2023.2, 100 MHz, `-effort ExtraPostPlacementOpt`: WNS +0.07 ns, WHS +0.04 ns.
-13.7k LUTs, 9.6k FFs, 123 of 135 BRAM tiles, 43 DSPs.
+| Vivado 2023.2, 100 MHz | 8x8 (`-effort ExtraPostPlacementOpt`) | 8x16 (`-effort ExtraTimingOpt`) |
+|---|---|---|
+| WNS / WHS | +0.072 / +0.041 ns | +0.128 / +0.036 ns |
+| LUTs | 13.7k | 20.1k |
+| FFs | 9.6k | 13.1k |
+| BRAM tiles | 123 of 135 | 123 of 135 |
+| DSPs | 43 | 43 (synthesis put the other multipliers in LUTs) |
+| board time per frame (measured) | 11.9 ms | 7.0 ms |
 
 ### Frame rate
 
 | | per frame |
 |---|---|
-| accelerator, all 8 layers | 1.07 M cycles, 10.7 ms |
+| accelerator, all 8 layers | 1.08 M cycles at 8x8, 0.59 M at 8x16 |
 | firmware (copy frame, report) | ~0.1 M cycles |
 | USB-UART at 4 Mbaud, 57.6 KB | 144 ms, so 6 fps measured end to end |
-| Ethernet at 100 Mbit | ~5 ms on the wire, so about 50 fps is possible, compute-bound |
+| Ethernet at 100 Mbit | ~5 ms on the wire; with 8x16 about 140 fps of compute, so the wire limits |
 
 ### Protocols (`fw/detect.c`)
 
