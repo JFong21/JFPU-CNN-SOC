@@ -6,6 +6,7 @@
   test_det_layers        every detector layer at its own W_BASE / B_BASE
   test_mem_reads_random  read twice with the bus address wandering in between
   test_soft_reset_big    SOFT_RST anywhere in a run, then an exact layer
+  test_big_extremes      K at the weight buffer's size, a 255x255 output, Cout 255
 """
 import os
 
@@ -294,4 +295,22 @@ async def test_soft_reset_big(dut):
         assert not mon.late, mon.late[:3]
         await run_cov(bus, dut, rng, nrng, L, f'after SOFT_RST #{t}: ')
     cov().hit('big:soft_rst_mid_run')
+    cov().save()
+
+
+@cocotb.test()
+async def test_big_extremes(dut):
+    """the counters only the BIG memories can stretch: K up to the weight buffer, a 255x255
+    output (offsets past 2^15, the drain address past 2^18), Cout 255 (32 column tiles)"""
+    rng = seed()
+    nrng = np.random.default_rng(rng.randrange(1 << 30))
+    await start_clock(dut)
+    bus = Bus(dut)
+    C = min(145, globals().get('WB_DEPTH', 32768) // 225)
+    cases = [('big:k:max', dict(H=15, W=15, C=C, KH=15, KW=15, Cout=8, st2=0, pad=0, w_base=0, b_base=0)),
+             ('big:out:255x255', dict(H=255, W=255, C=1, KH=1, KW=1, Cout=1, st2=0, pad=0, w_base=0, b_base=0)),
+             ('big:cout:255', dict(H=1, W=1, C=1, KH=1, KW=1, Cout=255, st2=0, pad=0, w_base=0, b_base=0))]
+    for b, L in cases:
+        await run_cov(bus, dut, rng, nrng, L, b + ': ')
+        cov().hit(b)
     cov().save()

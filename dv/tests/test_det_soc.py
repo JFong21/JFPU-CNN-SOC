@@ -2,7 +2,7 @@
 
 Covers what the board can't show without a cable: ARP, a video frame in UDP packets through the
 MAC, firmware and accelerator, and a UDP reply whose grid must equal the integer model exactly.
-test_uart_and_back_to_back adds the UART commands (a frame, a bad checksum, a timeout, MDIO, an
+uart_and_back_to_back (the same boot) adds the UART commands (a frame, a bad checksum, a timeout, MDIO, an
 unknown command) and two Ethernet frames back to back.
 """
 import os
@@ -135,6 +135,8 @@ async def test_system(dut):
     for n in ('boot', 'arp', 'arp_other_ip', 'eth_frame', 'uart:ping'):
         cov().hit(f'det:{n}')
     cov().save()
+    await FallingEdge(dut.clk)
+    await uart_and_back_to_back(dut)
 
 
 async def _recv_n(dut, n):
@@ -197,12 +199,11 @@ def reply_grid(b):
     return np.frombuffer(b[43:43 + nd.GRID_BYTES], dtype=np.int8).reshape(nd.GRID_C, nd.GRID_H, nd.GRID_W)
 
 
-@cocotb.test()
-async def test_uart_and_back_to_back(dut):
+async def uart_and_back_to_back(dut):
+    """after test_system, on the same boot: the golden self-test only passes on the power-up
+    frame RAM, and test_system's frame has overwritten it"""
     from fcov import cov
     c = cov()
-    await boot(dut)
-    c.hit('det:boot')
     q = de.load_q()
     rng = np.random.default_rng(2)
 

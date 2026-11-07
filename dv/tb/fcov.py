@@ -114,7 +114,7 @@ def _bins():
     b += ['big:in:max', 'big:out:max', 'big:w_end:max', 'big:b_end:max', 'big:pad:1x1_in',
           'big:h:255', 'big:w:255', 'big:nt:3plus', 'big:back_to_back', 'big:soft_rst_mid_run',
           'big:mem:act0', 'big:mem:act1', 'big:mem:wbuf', 'big:mem:bias',
-          'big:mem:adr_between_reads']
+          'big:mem:adr_between_reads', 'big:k:max', 'big:out:255x255', 'big:cout:255']
     b += [f'big:err:{c}' for c in ('pad_not_3x3', 'kh_gt_h', 'in_big', 'out_big', 'w_end', 'b_end')]
     # ---- eth: video_eth (test_video_eth) ----
     b += ['eth:video:frame', 'eth:video:back_to_back_frames', 'eth:video:padded_packet',
