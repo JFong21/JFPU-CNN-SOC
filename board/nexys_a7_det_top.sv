@@ -1,8 +1,8 @@
 // Nexys A7-100T top for the person detector: the BIG SoC, its Ethernet pins and clocks.
 // One MMCM makes the 100 MHz system clock, the 50 MHz Ethernet clock, and the PHY's 50 MHz
-// reference, 270 degrees (5 ns early): the pin edge comes out ~8 ns after the MMCM's through
-// BUFG/ODDR/OBUF, so this puts it ~3 ns after eth_clk at the IOB flops. RX is then sampled a
-// cycle later (multicycle in nexys_a7_eth.xdc) and TX lands mid-cycle at the PHY.
+// reference at 306 degrees (3 ns early), which the pin sees ~8 ns late through BUFG/ODDR/OBUF.
+// That balances the RMII windows in nexys_a7_eth.xdc: RX sampled a cycle later, setup +3.2 /
+// hold +1.0 ns, TX setup +12 / hold +0.9 ns (Vivado 2023.2, worst corners, LAN8720A datasheet).
 module nexys_a7_det_top #(
     parameter     FW_HEX      = "",
     parameter     WEIGHT_INIT = "",
@@ -39,7 +39,7 @@ module nexys_a7_det_top #(
         .CLKOUT0_DIVIDE_F (10.0),
         .CLKOUT1_DIVIDE   (20),
         .CLKOUT2_DIVIDE   (20),
-        .CLKOUT2_PHASE    (270.0)
+        .CLKOUT2_PHASE    (306.0)
     ) u_mmcm (
         .CLKIN1   (CLK100MHZ),
         .CLKFBIN  (clkfb),
