@@ -94,6 +94,7 @@ class UdpLink:
         self.addr = (ip, UDP_PORT)
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+        self.s.bind(('', 0))                    # Windows: recvfrom on an unbound socket is WSAEINVAL
         self.timeout = timeout
         self.s.settimeout(timeout)
         self.id = int(time.time()) & 0xFFFF
