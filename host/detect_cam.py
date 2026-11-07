@@ -4,6 +4,7 @@
   python host/detect_cam.py                      # webcam -> board over USB-UART (4 Mbaud)
   python host/detect_cam.py --eth 192.168.7.2    # webcam -> board over Ethernet
   python host/detect_cam.py --video clip.mp4     # a file instead of the webcam
+  python host/detect_cam.py --video clip.mp4 --out boxes.mp4   # write the result, no window
   python host/detect_cam.py check -n 50          # dataset frames, checked bit-exact vs the
                                                  #   integer model, and measures the link
   python host/detect_cam.py phy                  # read the Ethernet chip over its management bus
@@ -127,6 +128,7 @@ def cmd_video(a):
     if not cap.isOpened():
         raise RuntimeError('could not open the video source')
     t_last, fps = time.time(), 0.0
+    out = cv2.VideoWriter(a.out, cv2.VideoWriter_fourcc(*'mp4v'), 10, (640, 480)) if a.out else None
     while True:
         ok, bgr = cap.read()
         if not ok:
@@ -146,9 +148,14 @@ def cmd_video(a):
         fps = 0.9 * fps + 0.1 / max(now - t_last, 1e-3)
         t_last = now
         cv2.putText(view, f'{fps:.1f} fps, {cyc / 1e5:.1f} ms on the board', (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+        if out:
+            out.write(view)
+            continue
         cv2.imshow('person detector (Q quits)', view)
         if cv2.waitKey(1) & 0xFF == ord('q'):
             break
+    if out:
+        out.release()
 
 
 def cmd_check(a):
@@ -193,6 +200,7 @@ def main():
     ap.add_argument('--eth', help="use Ethernet: the board's IP")
     ap.add_argument('--camera', type=int, default=0)
     ap.add_argument('--video', help='a video file instead of the webcam')
+    ap.add_argument('--out', help='write the boxes to this video file instead of showing a window')
     ap.add_argument('--conf', type=float, default=0.5)
     ap.add_argument('-n', type=int, default=20)
     ap.add_argument('--cache', default='J:/cnn_soc/det_cache')
