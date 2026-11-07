@@ -255,7 +255,7 @@ void main(void) {
             LEDS = (uart_pred < 10 ? (1u << uart_pred) : 0) | 0x1000u;   // LED12: UART mode
         }
         uint32_t b = BUTTONS;
-        if (b & BTN_PRESSED(0x1F)) uart_mode = 0;
+        if (b & BTN_PRESSED(0x1F)) { uart_mode = 0; LEDS &= ~0x1000u; }   // LED12 off with it (L/R set no LEDs)
         // L and R have no action, but their sticky bits would hold uart_mode at 0 forever
         if (b & BTN_PRESSED(BTN_L | BTN_R)) BUTTONS = BTN_PRESSED(BTN_L | BTN_R);
         if (b & BTN_PRESSED(BTN_C)) {
