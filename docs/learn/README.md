@@ -1,0 +1,72 @@
+# Learning guides: how the JFPU CNN SoC works
+
+Beginner-friendly guides to everything in this repo, from "what is a convolution" to
+reading the real Vivado timing report. Each guide explains the general idea first, then
+shows exactly how *this* design does it, with file names and real numbers. You can check
+every claim in the code.
+
+**Start with [0. The whole system, end to end](00-the-whole-system.md).** It follows one video
+frame from the webcam through the PC, the wire, the RISC-V CPU and the accelerator, and back to
+boxes on the screen, and links every step to the guide that covers it.
+
+| # | guide | covers |
+|---|---|---|
+| 0 | [The whole system](00-the-whole-system.md) | one frame end to end, time budget, reading path |
+| 1 | [CNN basics](01-cnn-basics.md) | tensors, convolution, stride, padding, ReLU, pooling, FC, both networks |
+| 2 | [int8 quantization](02-int8-quantization.md) | scales, M/S requant, a worked example on the real conv1, bit-exactness, BN folding |
+| 3 | [Convolution on a MAC array](03-conv-on-a-mac-array.md) | im2col, output-stationary tiles, why 8x8 runs 3x3, folding, skew, cycles, utilization |
+| 4 | [The accelerator RTL](04-accelerator-rtl.md) | pe, pe_array, requant, banked act_buf, the engine FSM and AGU, CSRs, BIG mode |
+| 5 | [The RV32I core](05-rv32i-core.md) | 5 stages, forwarding, load-use, branches, memories, Wishbone, startup |
+| 6 | [SoC bus and peripherals](06-soc-bus-and-peripherals.md) | address map, soc_bus, GPIO, UART, Ethernet MAC, clocks, reset |
+| 7 | [Firmware](07-firmware.md) | build, how firmware gets into the bitstream, run_layer, infer.c, detect.c |
+| 8 | [Host tools and protocols](08-host-tools-and-protocols.md) | cnn_host, draw_digit, detect_cam, UART/UDP formats, throughput, record and review |
+| 9 | [The person detector](09-person-detector.md) | grid output, decoding, NMS, IoU, AP50, layer table, memory fit |
+| 10 | [Training and data](10-training-and-data.md) | MNIST, COCO 2017, augmentation, loss, quantize, export |
+| 11 | [Vivado and timing closure](11-vivado-and-timing.md) | flow, build scripts, constraints, reading timing.rpt, the real worst path, fixes |
+| 12 | [Verification](12-verification.md) | golden models, cocotb, BFMs, pyuvm, coverage, mutation testing, bugs found |
+| 13 | [Hands-on labs](13-labs.md) | 12 exercises, Python-only to timing fixes |
+
+## Runnable examples (numpy only)
+
+```sh
+python3 docs/learn/examples/dataflow_demo.py   # a conv computed 3 ways, incl. a cycle-level 8x8 systolic array
+python3 docs/learn/examples/quant_demo.py      # requantization on the real digit model's conv1
+```
+
+Both check themselves against `ml/intmodel.py`, the spec of truth. `examples/worst_path_detect.txt`
+is the detector build's real worst timing path, used in guide 11.
+
+## Glossary
+
+| term | meaning | guide |
+|---|---|---|
+| **activation** | a value flowing between layers (the input image counts too) | 1 |
+| **AGU** | address generation unit: computes which bytes to read each cycle | 3, 4 |
+| **AP50** | average precision with an IoU ≥ 0.5 match rule; 1.0 is perfect | 9 |
+| **BFM** | bus functional model: test code that drives a bus protocol | 12 |
+| **BRAM** | block RAM, a 36 Kbit dual-port memory tile in the FPGA | 4, 11 |
+| **bit-exact** | identical down to every bit, not just close | 2, 12 |
+| **CSR** | control/status register, a memory-mapped register | 4 |
+| **DSP48** | the FPGA's hard multiply-accumulate block | 4, 11 |
+| **FCS** | frame check sequence: the CRC-32 at the end of an Ethernet frame | 6 |
+| **fanout** | how many inputs one signal drives | 11 |
+| **folding** | running a big layer on a small array by looping over tiles | 3 |
+| **forwarding** | sending a result straight to a later instruction before it reaches the register file | 5 |
+| **im2col** | rewriting a convolution as a matrix multiply | 3 |
+| **IoU** | intersection over union: overlap of two boxes, 0..1 | 9 |
+| **K** | the reduction length, C_in × KH × KW, the MACs per output | 1, 3 |
+| **MAC** | multiply-accumulate, `acc += a * b` | 1 |
+| **MMCM** | the FPGA's clock synthesizer | 6, 11 |
+| **MMIO** | memory-mapped I/O: hardware registers accessed like memory | 5, 6 |
+| **NMS** | non-max suppression: removing duplicate boxes | 9 |
+| **output-stationary** | a dataflow where each PE keeps its output sum while inputs stream past | 3 |
+| **PE** | processing element, one MAC cell of the array | 3, 4 |
+| **pblock** | a placement region constraint in Vivado | 11 |
+| **requant** | rescaling an int32 sum to int8 with `(acc·M + round) >> S` and a clamp | 2, 4 |
+| **RMII** | the 2-bit, 50 MHz interface between the Ethernet MAC and PHY | 6 |
+| **scale** | the float a quantized integer is multiplied by to give its real value | 2 |
+| **slack / WNS** | time to spare on a path / the worst one; negative = fails timing | 11 |
+| **systolic array** | a grid of PEs passing data neighbour to neighbour each cycle | 3 |
+| **tile** | the 8 output pixels × 8 output channels the array computes at once | 3 |
+| **UART** | a simple serial line: start bit, 8 data bits, stop bit | 6, 8 |
+| **Wishbone** | the simple on-chip bus between the CPU and the peripherals | 5, 6 |
