@@ -4,7 +4,7 @@
 //
 // Byte offsets inside the slot:
 //   0x00000  FRAME RAM, FRAME_BYTES, planar RGB int8 (pixel >> 1), R plane first. Written by
-//            the bus (the UART path) or by received video packets. A camera would write this
+//            received video packets (or the bus; fw/detect.c's UART path doesn't). A camera would write this
 //            RAM's port B the same way eth_rx does, so the rest of the system doesn't change.
 //   0x80000  STATUS R [0] FRAME_READY, [1] RX_VALID, [2] TX_BUSY; W 1 clears bits 0 and 1
 //   0x80004  FRAME_ID R  id of the last complete frame

@@ -33,7 +33,7 @@ CLK_HZ = 100e6
 
 class Board:
     def __init__(self, port, baud, timeout):
-        self.s = serial.Serial(port, baud, timeout=timeout)
+        self.s = serial.serial_for_url(port, baud, timeout=timeout)    # or socket://host:port (scripts/sys_test.py)
         self.s.reset_input_buffer()
 
     def read(self, n):
