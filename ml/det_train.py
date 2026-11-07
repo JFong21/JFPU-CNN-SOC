@@ -84,17 +84,17 @@ def augment(d, idx):
     x = x * (1 - gray) + x.mean(1, keepdim=True) * gray
     u8 = x.clamp(0, 255).to(torch.uint8)
     out = []
+    fr, x0, y0, fl = frac.cpu().numpy(), cx0.cpu().numpy(), cy0.cpu().numpy(), flip.cpu().numpy()
     for k, i in enumerate(idx.tolist()):
-        b = d.boxes_of(i).to(DEV)
+        b = d.boxes[d.offs[i]:d.offs[i + 1]].numpy()
         if not len(b):
             out.append(b)
             continue
-        c = torch.stack(((b[:, 0] - cx0[k]) / frac[k], (b[:, 1] - cy0[k]) / frac[k],
-                         (b[:, 2] - cx0[k]) / frac[k], (b[:, 3] - cy0[k]) / frac[k]), 1)
-        if flip[k]:
-            c = torch.stack((1 - c[:, 2], c[:, 1], 1 - c[:, 0], c[:, 3]), 1)
+        c = (b - np.array([x0[k], y0[k], x0[k], y0[k]], dtype=np.float32)) / fr[k]
+        if fl[k]:
+            c = np.stack((1 - c[:, 2], c[:, 1], 1 - c[:, 0], c[:, 3]), 1)
         cen = (c[:, :2] + c[:, 2:]) / 2
-        c = c.clamp(0, 1)
+        c = c.clip(0, 1)
         keep = (cen >= 0).all(1) & (cen < 1).all(1) & (c[:, 2] - c[:, 0] > 6 / nd.IMG_W) & (c[:, 3] - c[:, 1] > 6 / nd.IMG_H)
         out.append(c[keep])
     return u8, out
@@ -121,15 +121,12 @@ def loss_fn(p, boxes):
     for k, b in enumerate(boxes):
         if not len(b):
             continue
-        order = ((b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])).argsort(descending=True)
+        order = np.argsort(-(b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1]))
         seen = {}
-        for t in b[order]:
-            gx, gy = (t[0] + t[2]).item() / 2 * nd.GRID_W, (t[1] + t[3]).item() / 2 * nd.GRID_H
+        for t in b[order].tolist():
+            gx, gy = (t[0] + t[2]) / 2 * nd.GRID_W, (t[1] + t[3]) / 2 * nd.GRID_H
             i, j = int(gx), int(gy)
-            cells = [(j, i)]
-            cells.append((j, i - 1 if gx - i < 0.5 else i + 1))
-            cells.append((j - 1 if gy - j < 0.5 else j + 1, i))
-            for r, c in cells:
+            for r, c in ((j, i), (j, i - 1 if gx - i < 0.5 else i + 1), (j - 1 if gy - j < 0.5 else j + 1, i)):
                 if 0 <= r < nd.GRID_H and 0 <= c < nd.GRID_W:
                     seen[(r, c)] = t
         for (r, c), t in seen.items():
@@ -138,7 +135,7 @@ def loss_fn(p, boxes):
     lbox = obj.sum() * 0
     if ts:
         ims_t, rows_t, cols_t = (torch.tensor(v, device=p.device) for v in (ims, rows, cols))
-        t = torch.stack(ts)
+        t = torch.tensor(ts, device=p.device, dtype=torch.float32)
         tobj[ims_t, rows_t, cols_t] = 1
         lobj_w[ims_t, rows_t, cols_t] = 4
         g = giou(cx[ims_t, rows_t, cols_t], cy[ims_t, rows_t, cols_t], w[ims_t, rows_t, cols_t], h[ims_t, rows_t, cols_t], t)
