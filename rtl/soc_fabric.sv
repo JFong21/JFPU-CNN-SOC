@@ -9,6 +9,7 @@ module soc_fabric
     parameter        BIAS_INIT   = "",
     parameter        IMAGE_INIT  = "",
     parameter bit    BIG         = 0,       // the detector build: see accel_top, video_eth
+    parameter int    COLS        = 8,       // accelerator array columns
     parameter int    CLK_HZ      = 100_000_000,
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
     parameter int    REFRESH_CYCLES  = CLK_HZ / 8000,
@@ -133,7 +134,7 @@ module soc_fabric
         assign mdio_oe    = 1'b0;
     end
 
-    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG)) u_accel (
+    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS)) u_accel (
         .clk      (clk),
         .rst_n    (rst_n),
         .we       (we),

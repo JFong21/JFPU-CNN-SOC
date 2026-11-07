@@ -9,6 +9,7 @@ module soc_top
     parameter        BIAS_INIT   = "",
     parameter        IMAGE_INIT  = "",
     parameter bit    BIG         = 0,
+    parameter int    COLS        = 8,
     parameter int    MEM_WORDS   = 4096,       // IMEM and DMEM each; fw/link.ld must match
     parameter int    CLK_HZ      = 100_000_000,
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
@@ -75,6 +76,7 @@ module soc_top
         .BIAS_INIT       (BIAS_INIT),
         .IMAGE_INIT      (IMAGE_INIT),
         .BIG             (BIG),
+        .COLS            (COLS),
         .CLK_HZ          (CLK_HZ),
         .DEBOUNCE_CYCLES (DEBOUNCE_CYCLES),
         .REFRESH_CYCLES  (REFRESH_CYCLES),
