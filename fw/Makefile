@@ -17,7 +17,7 @@ hex/%.hex: $(BUILD)/%.hex
 	@mkdir -p hex
 	cp $< $@
 
-$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h link.ld $(CORE)/sw/crt0.S
+$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h det_boxes.h boxes.h smartcam.h link.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1

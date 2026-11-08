@@ -148,6 +148,26 @@ def _bins():
     b += [f'eth:tx:reset_in:{s}' for s in ('FETCH', 'PRE', 'BODY', 'FCS', 'GAP')]
     b += ['eth:reg:src:r', 'eth:reg:hole:r', 'eth:reg:set_wins_rx', 'eth:reg:set_wins_frame', 'eth:reg:phy_all_bits']
     b += ['eth:clk:100', 'eth:clk:50']
+    # ---- vga: vga_overlay (test_vga_overlay) ----
+    b += ['vga:frame', 'vga:timing', 'vga:frame_change', 'vga:rect:random', 'vga:fetch:stolen',
+          'vga:underrun:set', 'vga:underrun:clear', 'vga:commit:not_shown_before',
+          'vga:commit:applied', 'vga:commit:double', 'vga:reg:lanes', 'vga:reg:rects',
+          'vga:reg:hole', 'vga:reg:status']
+    b += [f'vga:rect:{r}' for r in ('border', 'single_pixel', 'empty_x', 'empty_y', 'fill', 'overlap',
+                                    'clipped', 'disabled', 'full_screen')]
+    b += [f'vga:rect{i}:drawn' for i in range(8)]
+    # ---- cam: cam_dvp (test_cam_dvp) ----
+    b += ['cam:qqvga', 'cam:run:repeat', 'cam:reg:size', 'cam:qvga_decim', 'cam:swap', 'cam:arm',
+          'cam:arm:with_run', 'cam:short:lines', 'cam:short:bytes', 'cam:oversize', 'cam:oversize_decim',
+          'cam:fast:set', 'cam:fast:clear', 'cam:start_mid_frame', 'cam:stop_mid_frame',
+          'cam:reg:ctrl', 'cam:xclk', 'cam:reg:sccb', 'cam:reg:hole', 'cam:saturate:bytes',
+          'cam:saturate:lines', 'cam:short:saturate']
+    b += [f'cam:pclk:{r}' for r in ('12m5', '12m', 'odd', '6m')]
+    # ---- vsys: video_sys (test_video_sys) ----
+    b += [f'vsys:decode:{d}' for d in ('vga', 'cam', 'eth_hole', 'alias')]
+    b += ['vsys:cam:frame_ready', 'vsys:cam:on_screen', 'vsys:own:off', 'vsys:own:on',
+          'vsys:own:cam_counts', 'vsys:vga:cam_writing', 'vsys:vga:eth_writing']
+    b += [f'vga:mode:{m}' for m in ('off', 'bg', 'bars', 'bars_over_frame', 'frame_no_video', 'frame')]
     b += [f'eth:fsm:rx:{t}' for t in ('IDLE>IDLE', 'IDLE>PRE', 'PRE>PRE', 'PRE>IDLE', 'PRE>DATA',
                                        'DATA>DATA', 'DATA>DRAIN', 'DRAIN>IDLE')]
     b += [f'eth:fsm:tx:{t}' for t in ('IDLE>IDLE', 'IDLE>FETCH', 'FETCH>PRE', 'PRE>PRE', 'PRE>BODY',
