@@ -54,7 +54,7 @@ read_verilog -sv $root/board/$top.sv
 # applied before opt/place/route. Timing still closes at 100 MHz (WNS +0.214 ns on
 # 2026-11-05). -synth_xdc 1 brings back timing-driven synthesis, to retry the crash.
 set xdcs [list $root/constraints/nexys_a7.xdc]
-if {$top ne "nexys_a7_top"} { lappend xdcs $root/constraints/nexys_a7_eth.xdc }
+if {$top ne "nexys_a7_top"} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc }
 if {$synth_xdc} { read_xdc $xdcs }
 
 synth_design -top $top -part $part \

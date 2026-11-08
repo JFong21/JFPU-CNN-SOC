@@ -1,5 +1,5 @@
 // Everything in the SoC below the CPU: the Wishbone interconnect and every slave
-// (GPIO/7-seg, UART, image ROM, the CNN accelerator) plus the bus SVAs. soc_top puts
+// (GPIO/7-seg, UART, image ROM or the video subsystem, the CNN accelerator) plus the bus SVAs. soc_top puts
 // the core in front of it. dv/ drives this module directly with a Wishbone master
 // for integration tests that need no firmware.
 module soc_fabric
@@ -46,6 +46,23 @@ module soc_fabric
     output logic        mdio_o,
     output logic        mdio_oe,
     input  logic        mdio_i,
+    // camera and VGA, BIG only (video_sys.sv)
+    input  logic        cam_pclk,
+    input  logic        cam_href,
+    input  logic        cam_vsync,
+    input  logic [7:0]  cam_d,
+    output logic        cam_xclk,
+    output logic        cam_rst_n,
+    output logic        cam_pwdn,
+    output logic        cam_sioc,
+    output logic        cam_siod_oe,
+    input  logic        cam_siod_i,
+    output logic [3:0]  vga_r,
+    output logic [3:0]  vga_g,
+    output logic [3:0]  vga_b,
+    output logic        vga_hs,
+    output logic        vga_vs,
+    output logic        vga_sof,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -110,12 +127,14 @@ module soc_fabric
     );
 
     if (BIG) begin : g_video
-        video_eth #(.INIT(IMAGE_INIT)) u_video (
+        video_sys #(.INIT(IMAGE_INIT)) u_video (
             .clk (clk), .rst_n (rst_n),
             .stb (s_stb[S_ROM]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
             .ack (s_ack[S_ROM]), .dat_r (s_dat[S_ROM]),
             .eth_clk, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
-            .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i
+            .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i,
+        .cam_pclk, .cam_href, .cam_vsync, .cam_d, .cam_xclk, .cam_rst_n, .cam_pwdn, .cam_sioc,
+        .cam_siod_oe, .cam_siod_i, .vga_r, .vga_g, .vga_b, .vga_hs, .vga_vs, .vga_sof
         );
     end else begin : g_rom
         image_rom #(.INIT(IMAGE_INIT)) u_rom (
@@ -132,6 +151,8 @@ module soc_fabric
         assign mdc        = 1'b0;
         assign mdio_o     = 1'b0;
         assign mdio_oe    = 1'b0;
+        assign {cam_xclk, cam_sioc, cam_siod_oe, cam_rst_n, cam_pwdn} = 5'b0_1_0_0_1;
+        assign {vga_r, vga_g, vga_b, vga_hs, vga_vs, vga_sof} = {12'd0, 1'b1, 1'b1, 1'b0};
     end
 
     accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS)) u_accel (

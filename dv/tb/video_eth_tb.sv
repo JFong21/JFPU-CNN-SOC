@@ -98,7 +98,9 @@ module video_eth_tb #(
         .clk, .rst_n, .stb, .we, .adr, .dat_w, .sel, .ack, .dat_r, .eth_clk,
         .rmii_crs_dv (phy_busy ? m_dv  : rmii_crs_dv),
         .rmii_rxd    (phy_busy ? m_rxd : rmii_rxd),
-        .rmii_tx_en, .rmii_txd, .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i
+        .rmii_tx_en, .rmii_txd, .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i,
+        .cam_own (1'b0), .cam_we (4'd0), .cam_addr ('0), .cam_px (8'd0), .cam_frame_tgl (1'b0),
+        .cam_id (16'd0), .disp_req (1'b0), .disp_addr ('0), .disp_gnt (), .disp_data ()
     );
 
     // ---- FSM transition counters ----------------------------------------------------------

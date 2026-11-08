@@ -1,4 +1,6 @@
-// Nexys A7-100T top for the person detector: the BIG SoC, its Ethernet pins and clocks.
+// Nexys A7-100T top for the person detector / smart camera: the BIG SoC, its Ethernet pins and
+// clocks, the VGA port, an OV7670 camera on Pmods JC (data) and JD (control), and the alarm
+// (LED11) on Pmod JB pin 1 for a buzzer or relay. Pins: constraints/nexys_a7_cam.xdc.
 // One MMCM makes the 100 MHz system clock, the 50 MHz Ethernet clock, and the PHY's 50 MHz
 // reference at 306 degrees (3 ns early), which the pin sees ~8 ns late through BUFG/ODDR/OBUF.
 // That balances the RMII windows in nexys_a7_eth.xdc: RX sampled a cycle later, setup +3.2 /
@@ -29,7 +31,25 @@ module nexys_a7_det_top #(
     output logic        ETH_TXEN,
     output logic [1:0]  ETH_TXD,
     output logic        ETH_MDC,
-    inout  wire         ETH_MDIO
+    inout  wire         ETH_MDIO,
+    // VGA
+    output logic [3:0]  VGA_R,
+    output logic [3:0]  VGA_G,
+    output logic [3:0]  VGA_B,
+    output logic        VGA_HS,
+    output logic        VGA_VS,
+    // OV7670 (no FIFO)
+    input  logic [7:0]  CAM_D,
+    input  logic        CAM_PCLK,
+    input  logic        CAM_HREF,
+    input  logic        CAM_VSYNC,
+    output logic        CAM_XCLK,
+    output logic        CAM_SIOC,
+    inout  wire         CAM_SIOD,
+    output logic        CAM_RESET,          // active low on the module
+    output logic        CAM_PWDN,
+    // Pmod JB pin 1
+    output logic        ALARM
 );
     logic clkfb, clk_m, eth_m, ref_m, clk, eth_clk, locked;
     MMCME2_BASE #(
@@ -73,6 +93,9 @@ module nexys_a7_det_top #(
     logic mdio_o, mdio_oe, mdio_i;
     IOBUF u_mdio (.I (mdio_o), .T (!mdio_oe), .O (mdio_i), .IO (ETH_MDIO));
 
+    logic siod_oe, siod_i;
+    IOBUF u_siod (.I (1'b0), .T (!siod_oe), .O (siod_i), .IO (CAM_SIOD));   // open drain
+
     logic [7:0] seg_n;
     soc_top #(
         .FW_HEX      (FW_HEX),
@@ -103,6 +126,22 @@ module nexys_a7_det_top #(
         .mdio_o       (mdio_o),
         .mdio_oe      (mdio_oe),
         .mdio_i       (mdio_i),
+        .cam_pclk     (CAM_PCLK),
+        .cam_href     (CAM_HREF),
+        .cam_vsync    (CAM_VSYNC),
+        .cam_d        (CAM_D),
+        .cam_xclk     (CAM_XCLK),
+        .cam_rst_n    (CAM_RESET),
+        .cam_pwdn     (CAM_PWDN),
+        .cam_sioc     (CAM_SIOC),
+        .cam_siod_oe  (siod_oe),
+        .cam_siod_i   (siod_i),
+        .vga_r        (VGA_R),
+        .vga_g        (VGA_G),
+        .vga_b        (VGA_B),
+        .vga_hs       (VGA_HS),
+        .vga_vs       (VGA_VS),
+        .vga_sof      (),
         .scratch_we   (),
         .console_we   (),
         .scratch      (),
@@ -110,4 +149,5 @@ module nexys_a7_det_top #(
         .accel_busy   ()
     );
     assign {DP, CG, CF, CE, CD, CC, CB, CA} = seg_n;
+    assign ALARM = LED[11];
 endmodule

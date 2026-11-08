@@ -52,3 +52,9 @@ gpio.sv:52           v_branch  if        # merge(): the per-lane if inside the l
 #
 # --- video_eth ---------------------------------------------------------------------------------
 video_eth.sv:461     v_line    ^case$    # eth_tx's default arm: st only ever holds its 6 enum values (3 bits); kept so an upset state recovers to IDLE
+#
+# --- smart camera: cam_dvp, vga_overlay ---------------------------------------------------------
+cam_dvp.sv:*       v_toggle  ^frame_id\[([3-9]|1[0-5])\]$            # frames captured: the block test captures up to ~7 frames; a plain incrementer
+cam_dvp.sv:*       v_toggle  ^dat_r\[(2[6-9]|3[01])\]$               # STATUS[31:26] = frame_id[15:10] (above); SIZE[31:26] is 0
+cam_dvp.sv:*       v_toggle  ^fr_px\[7\]$                            # frame RAM bytes are pixel >> 1: bit 7 is always 0
+vga_overlay.sv:*   v_toggle  ^frames\[([4-9]|1[0-5])\]$              # frames shown: the longest test shows ~14; a plain incrementer

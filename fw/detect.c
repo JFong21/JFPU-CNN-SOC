@@ -16,6 +16,10 @@
 // Board: 7-seg digits 7-4 frames so far, digit 0 cells that saw a person. LEDs 9-0 light for
 // grid columns that saw a person, 12 UART, 13 Ethernet link activity, 15 golden self-test
 // passed at power-up (14 it didn't). SW15: simulation batch mode.
+//
+// Smart camera (fw/smartcam.h): every frame's boxes are decoded here (fw/boxes.h) and drawn on
+// the VGA monitor over the frame RAM. SW1 up runs from the OV7670 camera instead of a PC; then
+// frames get no reply. BTNL/BTNR pick an alarm zone; LED10 camera running, LED11 alarm.
 #define MODEL_PARAMS_H "det_params.h"
 #include "soc.h"
 #include "accel.h"
@@ -38,6 +42,7 @@ static const uint8_t my_ip[4]  = {192, 168, 7, 2};
 static const uint8_t my_mac[6] = {0x02, 0x4A, 0x46, 0x50, 0x55, 0x01};
 
 static uint32_t frames, run_cycles;
+
 static uint32_t phy_ctl = 0x10;         // PHY out of reset, MDC low
 // .data is loaded with the bitstream and a reset doesn't reload it (crt0 only clears .bss)
 static volatile uint32_t cold_boot = 1, selftest_ok = 1;
@@ -45,6 +50,8 @@ static volatile uint32_t cold_boot = 1, selftest_ok = 1;
 // In this build a bus read of a memory returns what the previous read addressed (act_buf.sv)
 static inline uint32_t rd32(const volatile uint32_t *p) { (void)*p; return *p; }
 static inline uint8_t  rd8(const volatile uint8_t *p)   { (void)*p; return *p; }
+
+#include "smartcam.h"
 
 static uint32_t cksum(uint32_t base, uint32_t bytes) {
     volatile uint32_t *p = (volatile uint32_t *)base;
@@ -64,8 +71,10 @@ static int infer_frame(int from_frame_ram, uint32_t *ck) {
     int err = 0;
     uint32_t t0 = CYCLES;
     volatile uint32_t *s = (volatile uint32_t *)FRAME_RAM, *d = (volatile uint32_t *)ACT_BUF0;
-    if (from_frame_ram)
+    if (from_frame_ram) {
         for (uint32_t i = 0; i < FRAME_BYTES / 4; i++) d[i] = rd32(s + i);
+        if (cam_on) CAM_ARM = 1;            // the next frame is captured while this one runs
+    }
     for (int l = 0; l < N_LAYERS; l++) {
         if (run_layer(&layers[l])) err = 1;
         if (ck) {
@@ -85,7 +94,7 @@ static void show(uint32_t extra_leds) {
     for (int y = 0; y < GRID_H; y++)
         for (int x = 0; x < GRID_W; x++, i++)
             if (!(rd8(obj + i) & 0x80)) { cols |= 1u << x; cells++; }
-    LEDS = (LEDS & 0xC000u) | cols | extra_leds;
+    LEDS = (LEDS & 0xC000u) | cols | extra_leds | smartcam_leds();
     SEG7_BLANK = 0x0E;
     SEG7 = (frames & 0xFFFF) << 16 | (cells & 0xF);
 }
@@ -164,6 +173,7 @@ static void uart_poll(void) {
         if ((sum & 0xFF) != c) { uart_err(1); return; }
         infer_frame(0, 0);
         frames++;
+        overlay();
         uart_putc('R');
         volatile uint8_t *g = (volatile uint8_t *)ACT_BUF0;
         for (uint32_t i = 0; i < GRID_BYTES; i++) uart_putc(rd8(g + i));
@@ -240,8 +250,9 @@ static void eth_poll(void) {
         ETH_STATUS = ST_FRAME;
         infer_frame(1, 0);
         frames++;
-        reply_frame();
-        show(0x2000u);
+        overlay();
+        if (!cam_on) reply_frame();             // a camera frame has no sender
+        show(cam_on ? 0 : 0x2000u);
     }
 }
 
@@ -278,8 +289,10 @@ void main(void) {
     ETH_PHY = 0;                                // hold the PHY in reset a moment, then release
     for (volatile int i = 0; i < 100000; i++) ;
     ETH_PHY = phy_ctl;
+    vga_start();
     for (;;) {
         uart_poll();
         eth_poll();
+        smartcam_poll();
     }
 }
