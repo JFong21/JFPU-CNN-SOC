@@ -158,7 +158,7 @@ def _bins():
     b += [f'vga:rect{i}:drawn' for i in range(8)]
     # ---- cam: cam_dvp (test_cam_dvp) ----
     b += ['cam:qqvga', 'cam:run:repeat', 'cam:reg:size', 'cam:qvga_decim', 'cam:swap', 'cam:arm',
-          'cam:arm:with_run', 'cam:short:lines', 'cam:short:bytes', 'cam:oversize', 'cam:oversize_decim',
+          'cam:arm:with_run', 'cam:arm:short_retry', 'cam:short:lines', 'cam:short:bytes', 'cam:oversize', 'cam:oversize_decim',
           'cam:fast:set', 'cam:fast:clear', 'cam:start_mid_frame', 'cam:stop_mid_frame',
           'cam:reg:ctrl', 'cam:xclk', 'cam:reg:sccb', 'cam:reg:hole', 'cam:saturate:bytes',
           'cam:saturate:lines', 'cam:short:saturate']

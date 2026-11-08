@@ -25,6 +25,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 11 | [Vivado and timing closure](11-vivado-and-timing.md) | flow, build scripts, constraints, reading timing.rpt, the real worst path, fixes |
 | 12 | [Verification](12-verification.md) | golden models, cocotb, BFMs, pyuvm, coverage, mutation testing, bugs found |
 | 13 | [Hands-on labs](13-labs.md) | 12 exercises, Python-only to timing fixes |
+| 14 | [The smart camera](14-smart-camera.md) | OV7670 capture by oversampling, VGA timing, boxes without a frame buffer, integer box decoding |
 
 ## Runnable examples (numpy only)
 

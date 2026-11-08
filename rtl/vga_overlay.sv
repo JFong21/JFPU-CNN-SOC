@@ -172,7 +172,6 @@ module vga_overlay #(
         end else begin
             pend <= busy && rd_gnt;
             if (busy && rd_gnt) begin
-                d_pl <= f_pl; d_w <= f_w; d_buf <= f_row[0];
                 f_addr <= f_w == 6'd39 ? f_addr + FW'(PLANE_W - 39) : f_addr + FW'(1);
                 if (f_w == 6'd39) begin
                     f_w <= '0;
@@ -191,6 +190,7 @@ module vga_overlay #(
         end
     end
     always_ff @(posedge vclk) begin
+        if (busy && rd_gnt) begin d_pl <= f_pl; d_w <= f_w; d_buf <= f_row[0]; end
         if (pend) begin
             if (d_pl == 2'd0) lb_r[7'({d_buf, 5'd0}) + 7'({d_buf, 3'd0}) + 7'(d_w)] <= nib;
             if (d_pl == 2'd1) lb_g[7'({d_buf, 5'd0}) + 7'({d_buf, 3'd0}) + 7'(d_w)] <= nib;

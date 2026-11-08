@@ -456,3 +456,34 @@ async def test_short_count(dut):
     assert (await rd(dut, STATUS)) >> 16 == 0
     cov().hit('cam:short:saturate')
     cov().save()
+
+
+@cocotb.test()
+async def test_arm_short(dut):
+    """a single shot that lands on short frames keeps trying, takes the first whole one, then stops"""
+    rng = seed()
+    await setup(dut)
+    img = rgb565_image(rng, W, H)
+    await load(dut, sensor_bytes(img))
+    sensor_size(dut, 2 * W, H - 1)             # a line short
+    await Timer(1, units='us')
+    await FallingEdge(dut.clk)
+    dut.sen_on.value = 1
+    await wr(dut, ARM, 0)
+    assert await wait_frame(dut, 3) is None
+    assert await rd(dut, SHORT) >= 2
+    assert (await rd(dut, STATUS)) & 1, 'gave up after a short shot'
+    cov().hit('cam:arm:short_retry')
+    sensor_size(dut, 2 * W, H)                 # the sensor recovers
+    assert await wait_frame(dut) == 1
+    check(await ram(dut), expected(img, False), 'retried shot')
+    assert (await rd(dut, STATUS)) & 3 == 0, 'still capturing after the whole frame'
+    assert await wait_frame(dut, 3) is None, 'a second frame after one ARM'
+    # RUN turned off during a short frame: no retry, it stops
+    sensor_size(dut, 2 * W, H - 1)
+    await wr(dut, CTRL, RUN)
+    await sensor_frames(dut, 2)
+    await wr(dut, CTRL, 0)
+    await sensor_frames(dut, 2)
+    assert (await rd(dut, STATUS)) & 1 == 0, 'RUN capture retried like a shot'
+    cov().save()

@@ -13,7 +13,7 @@
 #define BOX_FRAME_W 160
 #define BOX_FRAME_H 120
 
-typedef struct { uint8_t score, x0, y0, x1, y1; } box_t;
+typedef struct { uint8_t score, x0, y0, x1, y1; } box_t;   // x1, y1 one past the box (clamped)
 
 static int box_clamp(int v, int hi) { return v < 0 ? 0 : v > hi ? hi : v; }
 // field by field: a struct assignment would call memcpy, which this firmware has no libc for
