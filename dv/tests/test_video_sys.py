@@ -132,8 +132,10 @@ async def test_ownership(dut):
     await FallingEdge(dut.clk)
     await wr(dut, REGS, 1)
     await wr(dut, BASE, 0x5A5A5A5A)
+    before = await frame_ram(dut)
     await send(dut, video_packet(22, 0, bytes(range(100))))
     assert (await rd(dut, BASE)) == 0x5A5A5A5A, 'video packet wrote an owned RAM'
+    check(await frame_ram(dut), before, 'owned RAM after a video packet')   # anywhere, not just its bytes
     await send_frame(dut, 23, bytes(FRAME_BYTES))
     assert (await rd(dut, REGS)) & 1 == 0, 'Ethernet FRAME_READY while the camera owns the RAM'
     arp = eth(b'\xff' * 6, b'\x11\x22\x33\x44\x55\x66', b'\x08\x06', bytes(range(28)))
@@ -155,27 +157,35 @@ async def test_display_while_writing(dut):
     rng = seed()
     await setup(dut)
     await xfer(dut, VGA, 1, 3)
-    # the camera at its fastest legal PCLK, writing through two whole frames on screen
+    # the camera at its fastest legal PCLK, rewriting the same image: the RAM's contents hold
+    # still while it is written every frame, so a frame shown during the writes must be exact
     dut.sen_half_ps.value = 40000
     sensor_size(dut, 320, 120, hgap=4, vs=1, vfp=1, vbp=1)
     img, t0, s0 = await start_camera(dut, rng, RUN | OWN)
-    await vgat.dump(dut)
-    await vgat.dump(dut)
+    await cam_frame(dut, t0, s0)
+    want = expected(img, False, before=bytes(FRAME_BYTES))
+    for _ in range(2):
+        vgat.compare(await vgat.dump(dut), vgat.render(want, 3, 0, vgat.OFF), 'camera writing')
+    assert (await xfer(dut, CAM + 8)) & 1, 'the camera was not writing during the dumps'
     assert (await xfer(dut, VGA + 4)) & 4 == 0, 'UNDERRUN with the camera writing'
-    await xfer(dut, CAM, 1, OWN)
-    await cam_frame(dut, t0, s0, frames=8)
-    await vgat.dump(dut)
-    ram = await frame_ram(dut)
-    vgat.compare(await vgat.dump(dut), vgat.render(ram, 3, 0, vgat.OFF), 'camera')
     cov().hit('vsys:vga:cam_writing')
-    # Ethernet video writing while the monitor reads
     await xfer(dut, CAM, 1, 0)
+    while (await xfer(dut, CAM + 8)) & 1:
+        await Timer(10, units='us')
+    await FallingEdge(dut.clk)
+    # Ethernet video: the same frame twice, the monitor read during the second
     px = bytes(rng.randrange(128) for _ in range(FRAME_BYTES))
-    dut.dump_go.value = 1 - dut.dump_go.value.integer
     await send_frame(dut, 5, px)
+    dut.dump_go.value = 1 - dut.dump_go.value.integer
+    await RisingEdge(dut.active)                   # the dump has started: send inside it
+    await FallingEdge(dut.clk)
+    await send_frame(dut, 6, px)                   # ~5 ms of a 16.8 ms frame
+    assert dut.active.value == 1
     await Edge(dut.dump_done)
     await FallingEdge(dut.clk)
+    with open(vgat.DUMP_HEX) as fh:
+        got = np.array([int(x, 16) for x in fh.read().split()], dtype=np.int64).reshape(525, 800)
+    vgat.compare(got, vgat.render(px, 3, 0, vgat.OFF), 'Ethernet writing')
     assert (await xfer(dut, VGA + 4)) & 4 == 0, 'UNDERRUN with Ethernet writing'
-    vgat.compare(await vgat.dump(dut), vgat.render(px, 3, 0, vgat.OFF), 'Ethernet frame')
     cov().hit('vsys:vga:eth_writing')
     cov().save()

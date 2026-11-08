@@ -115,7 +115,9 @@ static int cam_start(void) {
 
 static void cam_stop(void) {
     CAM_CTRL = CAM_XCLK | CAM_RESET_N;       // stops after the frame in flight; Ethernet video again
+    ETH_STATUS = ST_FRAME;                   // a camera frame left ready is not an Ethernet frame
     cam_on = 0;
+    alarm = 0;                               // it came from the camera's last frame
 }
 
 // ---- overlay and zone ------------------------------------------------------------------------------
@@ -130,9 +132,15 @@ static void vga_start(void) {
 }
 
 static uint32_t smartcam_leds(void) { return (cam_on ? 0x400u : 0) | (alarm ? 0x800u : 0); }
+static void smartcam_show(void) { LEDS = (LEDS & ~0xC00u) | smartcam_leds(); }
+
+// the shadow registers are copied at the vertical blank: wait out a COMMIT not yet taken, or
+// the writes after it would be shown in its place (at most one frame, 16.8 ms)
+static void vga_wait(void) { while (VGA_STATUS & 1) ; }
 
 static void draw_zone(void) {
     const uint8_t *z = zones[zone];
+    vga_wait();
     VGA_POS(ZONE_RECT) = z[0] | (uint32_t)z[1] << 8 | (uint32_t)z[2] << 16 | (uint32_t)z[3] << 24;
     VGA_CFG(ZONE_RECT) = zone ? RECT_EN | (alarm ? COL_ALARM : COL_ZONE) : 0;
     VGA_COMMIT = 1;
@@ -151,9 +159,13 @@ static void overlay(void) {
         int cx = (b[i].x0 + b[i].x1) >> 1, cy = (b[i].y0 + b[i].y1) >> 1;
         if (zone && cx >= z[0] && cx <= z[2] && cy >= z[1] && cy <= z[3]) alarm = 1;
     }
+    vga_wait();
     for (int i = 0; i < N_BOX_RECTS; i++) {
         if (i < n) {
-            VGA_POS(i) = b[i].x0 | (uint32_t)b[i].y0 << 8 | (uint32_t)b[i].x1 << 16 | (uint32_t)b[i].y1 << 24;
+            // decode_boxes' x1, y1 are one past the box; the overlay's edges are inclusive
+            uint32_t x1 = b[i].x1 > b[i].x0 ? b[i].x1 - 1u : b[i].x1;
+            uint32_t y1 = b[i].y1 > b[i].y0 ? b[i].y1 - 1u : b[i].y1;
+            VGA_POS(i) = b[i].x0 | (uint32_t)b[i].y0 << 8 | x1 << 16 | y1 << 24;
             VGA_CFG(i) = RECT_EN | COL_BOX;
         } else VGA_CFG(i) = 0;
     }
@@ -166,9 +178,11 @@ static void smartcam_poll(void) {
     uint32_t bt = BUTTONS, z0 = zone;
     if (bt & BTN_PRESSED(BTN_R)) { BUTTONS = BTN_PRESSED(BTN_R); zone = zone == 4 ? 0 : zone + 1; }
     if (bt & BTN_PRESSED(BTN_L)) { BUTTONS = BTN_PRESSED(BTN_L); zone = zone == 0 ? 4 : zone - 1; }
+    uint32_t was = smartcam_leds();
     if (zone != z0) { alarm = 0; draw_zone(); }
     uint32_t sw1 = (SWITCHES >> 1) & 1;      // act on the edge: a missing camera is tried once
     if (sw1 && !sw1_q) cam_on = (uint32_t)cam_start();
     if (!sw1 && sw1_q && cam_on) cam_stop();
     sw1_q = sw1;
+    if (smartcam_leds() != was) smartcam_show();
 }

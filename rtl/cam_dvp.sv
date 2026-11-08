@@ -114,6 +114,8 @@ module cam_dvp #(
     (* IOB = "TRUE" *) logic pclk_i, href_i, vs_i;
     (* IOB = "TRUE" *) logic [7:0] d_i;
     logic       pclk_q, pclk_qq, href_q, vs_q, vs_qq;
+    logic       pedge, vs_rise, short_level;
+    logic [1:0] since;                     // vclk since the last PCLK rising edge, saturating at 3
     logic [7:0] d_q;
     always_ff @(posedge vclk) begin
         pclk_i <= pclk; href_i <= href; vs_i <= vsync; d_i <= d;
@@ -121,8 +123,6 @@ module cam_dvp #(
         pclk_qq <= pclk_q; vs_qq <= vs_q;
         since   <= pedge ? 2'd0 : since == 2'd3 ? 2'd3 : since + 2'd1;
     end
-    logic pedge, vs_rise, short_level;
-    logic [1:0] since;                     // vclk since the last PCLK rising edge, saturating at 3
     assign short_level = pedge && since < 2'd2;   // rising edges under 3 vclk apart
     assign pedge   = pclk_q && !pclk_qq;
     assign vs_rise = vs_q && !vs_qq;
@@ -136,11 +136,6 @@ module cam_dvp #(
 
     // ---- capture (vclk) ------------------------------------------------------------------------
     logic        arm_q, ovr_clr_q;
-`ifndef SYNTHESIS
-    // the claim above: a pixel never lands on writes in flight
-    always_ff @(posedge vclk) if (rst_n && pedge && href_q && href_d && keep)
-        assert (wr_n == 2'd0) else $error("cam_dvp: pixel while %0d writes left", wr_n);
-`endif
     logic        href_d;                   // HREF at the previous PCLK edge
     logic [10:0] nbytes;                   // bytes in this line
     logic [9:0]  nlines;                   // lines in this frame
@@ -179,9 +174,30 @@ module cam_dvp #(
     logic        row_line;                 // this sensor line is a kept output row
     assign row_line = decim ? (!sy[0] && sy < 10'(2 * H)) : (sy < 10'(H));
 
+`ifndef SYNTHESIS
+    // the claim above: a pixel never lands on writes in flight
+    always_ff @(posedge vclk) if (rst_n && pedge && href_q && href_d && keep)
+        assert (wr_n == 2'd0) else $error("cam_dvp: pixel while %0d writes left", wr_n);
+`endif
+
+    // the pixel's data path: no reset needed, wr_n says when it's valid
+    always_ff @(posedge vclk) if (pedge) begin
+        if (href_q && (!nbytes[0] || !href_d)) hi <= d_q;
+        if (href_q && href_d && keep) begin
+            wr_base <= 15'({oy, 7'd0}) + 15'({oy, 5'd0}) + 15'(ox);   // oy * 160 + ox
+            r7 <= {rgb[15:11], rgb[15:14]};
+            g7 <= {rgb[10:5], rgb[10]};
+            b7 <= {rgb[4:0], rgb[4:3]};
+        end
+    end
+
+    // a single shot (ARM) that ends short tries again on the next frame, until one is whole
+    logic shot, retry;
+    assign retry = shot && capturing && good_rows != 7'(H);
+
     always_ff @(posedge vclk or negedge rst_n) begin
         if (!rst_n) begin
-            arm_q <= 1'b0; ovr_clr_q <= 1'b0; capturing <= 1'b0; armed <= 1'b0; fast <= 1'b0;
+            shot <= 1'b0; arm_q <= 1'b0; ovr_clr_q <= 1'b0; capturing <= 1'b0; armed <= 1'b0; fast <= 1'b0;
             href_d <= 1'b0; nbytes <= '0; nlines <= '0; good_rows <= '0; wr_n <= '0;
             frame_tgl <= 1'b0; frame_id <= '0; last_bytes <= '0; last_lines <= '0; short_cnt <= '0;
         end else begin
@@ -197,7 +213,6 @@ module cam_dvp #(
                 if (href_q) begin
                     if (!href_d) nbytes <= 11'd1;                  // first byte of a line
                     else if (nbytes != 11'h7FF) nbytes <= nbytes + 11'd1;
-                    if (!nbytes[0] || !href_d) hi <= d_q;
                 end else if (href_d) begin                         // line ended
                     if (nlines != 10'h3FF) nlines <= nlines + 10'd1;
                     last_bytes <= nbytes;
@@ -205,13 +220,7 @@ module cam_dvp #(
                 end
                 // nbytes odd: this is byte 2. PCLK edges are at least 2 vclk apart, so pixels are
                 // at least 4: the last pixel's 3 writes are done
-                if (href_q && href_d && keep) begin
-                    wr_n    <= 2'd3;
-                    wr_base <= 15'({oy, 7'd0}) + 15'({oy, 5'd0}) + 15'(ox);   // oy * 160 + ox
-                    r7 <= {rgb[15:11], rgb[15:14]};
-                    g7 <= {rgb[10:5], rgb[10]};
-                    b7 <= {rgb[4:0], rgb[4:3]};
-                end
+                if (href_q && href_d && keep) wr_n <= 2'd3;
             end
 
             if (vs_rise) begin                                     // a frame ends, the next begins
@@ -222,7 +231,8 @@ module cam_dvp #(
                         frame_id  <= frame_id + 16'd1;
                     end else if (short_cnt != 16'hFFFF) short_cnt <= short_cnt + 16'd1;
                 end
-                capturing <= ctrl[0] || armed || (arm_q != arm_tgl);
+                capturing <= ctrl[0] || armed || (arm_q != arm_tgl) || retry;
+                shot      <= !ctrl[0] && (armed || (arm_q != arm_tgl) || retry);
                 armed <= 1'b0;
                 nlines <= '0; good_rows <= '0; href_d <= 1'b0;
             end
