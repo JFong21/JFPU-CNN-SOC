@@ -6,7 +6,7 @@ CORE    := ../ip/riscv-core
 BUILD   := build
 PROGS   := count memtest infer swbase systest detect boardtest
 CFLAGS  := -march=rv32i -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
-           -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I.
+           -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I. $(FW_DEFS)
 LDFLAGS := -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 
 # hex/ is committed, so the Vivado build works on a machine without the RISC-V

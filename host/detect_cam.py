@@ -341,12 +341,18 @@ def cmd_check(a):
 
 def cmd_phy(a):
     link = UartLink(a.port, a.baud)
-    id1, id2, st = link.phy(2), link.phy(3), link.phy(1)
+    id1, id2, _, st = link.phy(2), link.phy(3), link.phy(1), link.phy(1)   # link status latches low: read twice
     print(f'PHY id {id1:04x} {id2:04x} (LAN8720 is 0007 c0fx), status {st:04x}: link {"up" if st & 4 else "down"}')
     spd = (link.phy(31) >> 2) & 7               # LAN8720 special status: 1/5 = 10 Mbit, 2/6 = 100 Mbit
     if st & 4 and spd in (1, 5):
         print('WARNING: link is 10 Mbit; the MAC (video_eth.sv) is 100 Mbit RMII only and will see garbage.'
               ' Use a 100 Mbit port or force 100 Mbit on the PC.')
+    link.s.write(b'C')
+    r = link.s.read(29)                         # older firmware answers 'E' 4 and times out the rest
+    if r[:1] == b'c':
+        cnt, est, rxlen = struct.unpack('<III', r[1:13])
+        print(f'MAC: {cnt & 0xFFFF} good frames, {cnt >> 16} bad FCS, status {est:#x}, last other frame {rxlen} bytes,'
+              f' starts {r[13:].hex(" ")}')
     return id1 == 0x0007 and (id2 & 0xFFF0) == 0xC0F0
 
 

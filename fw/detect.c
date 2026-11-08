@@ -5,6 +5,7 @@
 //   'P'                                    'p' "DET1"
 //   'F' + 57600 pixels + sum8              'R' + 400 grid bytes + cycles (u32 LE), or 'E' code
 //   'M' + reg                              'm' + PHY management register reg (u16 LE)
+//   'C'                                    'c' + MAC COUNT, STATUS, RX_LEN (u32 LE each) + RX RAM[0:16]
 //   'Z'                                    'z', ends a simulation run
 // Pixels are int8 (pixel >> 1), planar: all R, all G, all B. sum8 is their sum mod 256. Errors:
 // 1 bad checksum, 2 timeout (100 ms without a byte), 3 receive overrun (bytes lost because the
@@ -34,7 +35,10 @@
 #define UART_TIMEOUT 10000000u
 
 #define PHY_ADDR 1
-static const uint8_t my_ip[4]  = {192, 168, 7, 2};
+#ifndef BOARD_IP
+#define BOARD_IP 192, 168, 7, 2                // make -C fw FW_DEFS='-DBOARD_IP=10,0,0,250' for another LAN
+#endif
+static const uint8_t my_ip[4]  = {BOARD_IP};
 static const uint8_t my_mac[6] = {0x02, 0x4A, 0x46, 0x50, 0x55, 0x01};
 
 static uint32_t frames, run_cycles;
@@ -150,6 +154,12 @@ static void uart_poll(void) {
         if (getc_to(&c)) { uart_timeout(); return; }
         uint32_t v = phy_read(c & 31);
         uart_putc('m'); uart_putc((uint8_t)v); uart_putc((uint8_t)(v >> 8));
+    } else if (cmd == 'C') {                    // Ethernet bring-up: MAC counters and the last frame
+        uart_putc('c');
+        uart_put32(REG(ETH_REGS + 0x14));       // [15:0] good FCS, [31:16] bad FCS
+        uart_put32(ETH_STATUS);
+        uart_put32(REG(ETH_REGS + 0x08));       // RX_LEN
+        for (int i = 0; i < 16; i++) uart_putc(rd8(RX_RAM + i));
     } else if (cmd == 'F') {
         // straight into ACT_BUF0: video packets may be writing the frame RAM meanwhile
         volatile uint8_t *d = (volatile uint8_t *)ACT_BUF0;
