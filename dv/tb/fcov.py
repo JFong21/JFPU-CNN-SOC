@@ -1,0 +1,311 @@
+"""Functional coverage model for the CNN SoC, as plain-Python covergroups.
+
+Every bin of every block is enumerated up front in ALL_BINS, so a hole is a bin
+with a zero count, never a bin nobody thought to name. Tests call cov().hit(name)
+and cov().save() at the end. Each cocotb run writes build/fcov/<run>.json (the run
+name comes from the FCOV_RUN environment variable that dv/Makefile sets), and
+scripts/func_report.py merges them and scores the union against ALL_BINS.
+
+Groups (the first field of a bin name):
+    bus    interconnect decode: every slave read and write, every window's first and
+           last word, the hole above every window, the 8 empty slots, back-to-back
+           pairs between targets
+    gpio   every register both ways, every write lane set, button press / release /
+           bounce / sticky clear, every 7-seg digit lit and blanked, every glyph
+    uart   RX byte classes, baud error, glitch, framing error, break, FIFO full,
+           overrun set / clear, TX full / drop / idle, every legal STATUS value
+    rom    first / last / past-the-end words, writes dropped
+    csr    accelerator CSRs: every register both ways, writes while BUSY, START while
+           BUSY, SOFT_RST idle / busy / in every engine state, STATUS values
+    accel  layer runs: every rejection cause, modes, directions, partial widths and
+           column tiles, kernel extremes, the legal boundaries of every size check,
+           requant extremes, saturation
+    soc    integration crosses only the fabric and firmware tests can reach
+"""
+
+import collections
+import json
+import os
+
+SLAVES = ['gpio', 'csr', 'act0', 'act1', 'wbuf', 'rom', 'bias', 'uart']
+WIN_BITS = [12, 12, 13, 13, 13, 17, 8, 8]
+WIN_BITS_BIG = [12, 12, 16, 16, 19, 20, 11, 8]     # the detector build (soc_pkg WIN_BITS_BIG, 8x16: 512 KB weights)
+TARGETS = SLAVES + ['default']
+
+GPIO_REGS = ['leds', 'cycles', 'seg7', 'blank', 'switches', 'buttons', 'scratch', 'console',
+             'unmapped']
+CSR_RW = ['shape_in', 'shape_k', 'mode', 'w_base', 'b_base', 'req_m', 'req_cfg']
+ERR_CAUSES = ['kh0', 'kw0', 'c0', 'cout0', 'kh_gt_h', 'kw_gt_w', 'in_big', 'w_end', 'b_end',
+              'same_buf', 'out_big', 'raw_not_1x1', 'raw_cout_gt16']
+LATE_MEMS = ['act0', 'act1', 'wbuf', 'bias', 'video']     # BIG: bus reads one access late
+ENGINE_STATES = ['CFG1', 'CFG2', 'CFG3', 'CHECK', 'BIAS', 'LOAD', 'FEED', 'WAIT', 'DRAIN', 'FLUSH']
+
+
+def _uart_status_bins():
+    out = []
+    for v in range(16):
+        if v & 2 and v & 8:          # TX_FULL and TX_IDLE at once is impossible
+            continue
+        out.append(f'uart:status:{v:x}')
+    return out
+
+
+def _bins():
+    b = []
+    # ---- bus ----
+    for s in SLAVES:
+        b += [f'bus:{s}:r', f'bus:{s}:w', f'bus:{s}:first', f'bus:{s}:last', f'bus:{s}:hole']
+    b += [f'bus:empty_slot:{i:x}' for i in range(8, 16)]
+    b += ['bus:default:r', 'bus:default:w', 'bus:stb_without_cyc']
+    b += [f'bus:b2b:{a}:{c}' for a in TARGETS for c in TARGETS]
+    # ---- gpio ----
+    for r in GPIO_REGS:
+        b += [f'gpio:{r}:r', f'gpio:{r}:w']
+    b += [f'gpio:wsel:{s:x}' for s in range(1, 16)]
+    for i in range(5):
+        b += [f'gpio:btn{i}:press', f'gpio:btn{i}:release', f'gpio:btn{i}:bounce',
+              f'gpio:btn{i}:sticky_clear']
+    b += ['gpio:sticky_clear_wrong_lane']
+    b += [f'gpio:digit{i}:lit' for i in range(8)] + [f'gpio:digit{i}:blank' for i in range(8)]
+    b += [f'gpio:glyph:{h:x}' for h in range(16)]
+    b += ['gpio:sw:all_ones', 'gpio:sw:all_zeros', 'gpio:cycles:monotonic']
+    # ---- uart ----
+    b += ['uart:rx:zero', 'uart:rx:ff', 'uart:rx:other', 'uart:rx:slow', 'uart:rx:fast',
+          'uart:rx:nominal', 'uart:rx:glitch', 'uart:rx:framing', 'uart:rx:break',
+          'uart:rx:back_to_back', 'uart:rx:fifo_full', 'uart:rx:overrun_set',
+          'uart:rx:overrun_clear', 'uart:rx:overrun_keep', 'uart:rx:read_empty',
+          'uart:rx:data_after_overrun', 'uart:rx:unmapped_read',
+          'uart:tx:full', 'uart:tx:drop', 'uart:tx:idle', 'uart:tx:sel0_ignored',
+          'uart:tx:back_to_back', 'uart:txrx:concurrent']
+    b += _uart_status_bins()
+    # ---- rom ----
+    b += ['rom:first', 'rom:last', 'rom:past_end', 'rom:write_dropped', 'rom:img_first',
+          'rom:img_last', 'rom:img_boundary']
+    # ---- csr ----
+    for r in CSR_RW:
+        b += [f'csr:{r}:w', f'csr:{r}:r', f'csr:{r}:w_busy']
+    b += ['csr:status:r', 'csr:run_cycles:r', 'csr:ctrl:start', 'csr:ctrl:soft_rst',
+          'csr:ctrl:start_and_soft_rst', 'csr:ctrl:zero', 'csr:unmapped:r', 'csr:unmapped:w',
+          'csr:start_busy', 'csr:soft_rst_idle', 'csr:soft_rst_after_err']
+    b += [f'csr:score{i}:r' for i in range(16)]
+    b += [f'csr:soft_rst_in:{s}' for s in ENGINE_STATES]
+    b += ['csr:status:idle', 'csr:status:busy', 'csr:status:done', 'csr:status:done_err',
+          'csr:back_to_back_runs']
+    # ---- accel ----
+    b += [f'accel:err:{c}' for c in ERR_CAUSES] + ['accel:err:multi']
+    b += ['accel:mode:raw', 'accel:mode:requant', 'accel:dir:0to1', 'accel:dir:1to0',
+          'accel:raw:buf1']
+    b += [f'accel:width:{w}' for w in range(1, 9)]
+    b += ['accel:nt:1', 'accel:nt:2', 'accel:nt:3plus', 'accel:cout_partial', 'accel:cout_full',
+          'accel:k:1', 'accel:k:ge256', 'accel:kernel:1x1', 'accel:kernel:wide',
+          'accel:kernel:tall', 'accel:kernel:ge8', 'accel:out:1x1', 'accel:out:1row',
+          'accel:in:max', 'accel:out:max', 'accel:w_end:max', 'accel:b_end:max',
+          'accel:raw:cout16', 'accel:relu:0', 'accel:relu:1', 'accel:s:0', 'accel:s:31',
+          'accel:m:0', 'accel:m:max', 'accel:sat:hi', 'accel:sat:lo', 'accel:sat:relu0',
+          'accel:after_abort', 'accel:after_err', 'accel:run_cycles']
+    # ---- soc ----
+    b += ['soc:poll_while_busy', 'soc:uart_during_run', 'soc:gpio_during_run',
+          'soc:rom_during_run', 'soc:default_during_run', 'soc:rom_to_act', 'soc:reset_mid_run',
+          'soc:reset_mid_uart', 'soc:fw:byte_lanes', 'soc:fw:half_lanes', 'soc:fw:layer',
+          'soc:fw:raw', 'soc:fw:err', 'soc:fw:soft_rst', 'soc:fw:uart_loop', 'soc:fw:default',
+          'soc:fw:rom']
+    # ---- big: the detector build's accelerator (test_accel_big) ----
+    b += [f'big:layer:{n}' for n in DET_LAYERS]
+    b += [f'big:mode:st{s}_pad{p}' for s in (0, 1) for p in (0, 1)]
+    b += [f'big:width:{w}' for w in range(1, 9)]
+    b += ['big:in:max', 'big:out:max', 'big:w_end:max', 'big:b_end:max', 'big:pad:1x1_in',
+          'big:h:255', 'big:w:255', 'big:nt:3plus', 'big:back_to_back', 'big:soft_rst_mid_run',
+          'big:mem:act0', 'big:mem:act1', 'big:mem:wbuf', 'big:mem:bias',
+          'big:mem:adr_between_reads', 'big:k:max', 'big:out:255x255', 'big:cout:255']
+    b += [f'big:err:{c}' for c in ('pad_not_3x3', 'kh_gt_h', 'in_big', 'out_big', 'w_end', 'b_end')]
+    # ---- eth: video_eth (test_video_eth) ----
+    b += ['eth:video:frame', 'eth:video:back_to_back_frames', 'eth:video:padded_packet',
+          'eth:video:last_byte', 'eth:video:straddles_end', 'eth:video:past_end',
+          'eth:video:new_id_restarts', 'eth:video:id_0', 'eth:video:id_ffff',
+          'eth:video:duplicate', 'eth:video:while_held', 'eth:video:runt']
+    b += [f'eth:not_video:{w}' for w in ('type_hi', 'type_lo', 'proto', 'port_hi', 'port_lo',
+                                          'magic_v', 'magic_f', 'udp_len')]
+    b += ['eth:rx:other', 'eth:rx:held', 'eth:rx:release', 'eth:rx:bad_fcs_video',
+          'eth:rx:bad_fcs_other', 'eth:rx:tiny', 'eth:rx:false_carrier', 'eth:rx:toggling_dv',
+          'eth:rx:min_gap', 'eth:rx:over_2k', 'eth:rx:over_4k', 'eth:rx:reset_mid_frame']
+    b += ['eth:tx:len0', 'eth:tx:padded', 'eth:tx:60', 'eth:tx:61', 'eth:tx:max',
+          'eth:tx:write_while_busy', 'eth:tx:back_to_back', 'eth:tx:reset_mid_frame',
+          'eth:tx:during_rx', 'eth:tx:loopback']
+    b += [f'eth:reg:{r}:r' for r in ('status', 'frame_id', 'rx_len', 'tx_len', 'phy', 'count',
+                                     'unmapped')]
+    b += ['eth:reg:clear_frame', 'eth:reg:clear_rx', 'eth:reg:phy_bits', 'eth:reg:mdio_in']
+    b += [f'eth:mem:{m}:{p}' for m in ('frame', 'rx', 'tx') for p in ('first', 'last')]
+    b += ['eth:mem:byte_lanes', 'eth:mem:rx_write_dropped', 'eth:mem:adr_between_reads']
+    b += ['eth:video:same_id_again', 'eth:video:sender_with_chatter', 'eth:video:single_packet_frame',
+          'eth:video:overshoot_sticks', 'eth:video:over_64k', 'eth:video:df_set',
+          'eth:video:truncated_datagram', 'eth:video:bad_then_resent',
+          'eth:video:short_ulen_mid_frame']
+    b += [f'eth:not_video:{w}' for w in ('ihl', 'frag_mf', 'frag_off_hi', 'frag_off_lo', 'arp', 'mdns',
+                                          'ipv6')]
+    b += ['eth:rx:short_preamble', 'eth:rx:long_preamble', 'eth:rx:gap_min',
+          'eth:rx:count_wrap_good', 'eth:rx:count_wrap_bad', 'eth:rx:release_mid_frame']
+    b += [f'eth:rx:reset_in:{s}' for s in ('PRE', 'DATA', 'DRAIN')]
+    b += [f'eth:tx:reset_in:{s}' for s in ('FETCH', 'PRE', 'BODY', 'FCS', 'GAP')]
+    b += ['eth:reg:src:r', 'eth:reg:hole:r', 'eth:reg:set_wins_rx', 'eth:reg:set_wins_frame', 'eth:reg:phy_all_bits']
+    b += ['eth:clk:100', 'eth:clk:50']
+    b += [f'eth:fsm:rx:{t}' for t in ('IDLE>IDLE', 'IDLE>PRE', 'PRE>PRE', 'PRE>IDLE', 'PRE>DATA',
+                                       'DATA>DATA', 'DATA>DRAIN', 'DRAIN>IDLE')]
+    b += [f'eth:fsm:tx:{t}' for t in ('IDLE>IDLE', 'IDLE>FETCH', 'FETCH>PRE', 'PRE>PRE', 'PRE>BODY',
+                                       'BODY>BODY', 'BODY>FCS', 'FCS>FCS', 'FCS>GAP', 'GAP>GAP',
+                                       'GAP>IDLE')]
+    # ---- det: the detector SoC running fw/detect.c (test_det_soc) ----
+    b += ['det:boot', 'det:arp', 'det:arp_other_ip', 'det:eth_frame', 'det:eth_back_to_back',
+          'det:uart:ping', 'det:uart:frame', 'det:uart:bad_sum', 'det:uart:timeout',
+          'det:uart:unknown', 'det:uart:mdio']
+    # ---- the detector build (BIG): bus map and the one-access-late memories ----
+    for s in SLAVES:
+        b += [f'bus_big:{s}:r', f'bus_big:{s}:w', f'bus_big:{s}:first', f'bus_big:{s}:last',
+              f'bus_big:{s}:hole']
+    b += ['bus_big:default:r', 'bus_big:default:w']
+    for m in LATE_MEMS:
+        b += [f'big:{m}:{k}' for k in ('b2b', 'gap', 'other', 'after_write', 'byte_write',
+                                        'survives_regs')]
+    b += ['big:video:rx_ram', 'big:imm:csr', 'big:imm:gpio', 'big:imm:uart', 'big:imm:video_regs']
+    for s in SLAVES:
+        b += [f'big:map:{s}:first', f'big:map:{s}:last', f'big:map:{s}:hole']
+    b += ['big:map:empty_slot', 'big:random']
+    # ---- the board tops: clocking, reset, pins (dv/tests/test_board.py) ----
+    b += [f'board:{k}' for k in ('por_until_lock', 'direct_clock', 'mmcm_clock', 'sync_release',
+                                 'sw_to_led', 'seg7', 'buttons', 'uart_echo', 'btn_reset_async',
+                                 'run_after_reset', 'btn_reset_pulse', 'lock_loss', 'det:refclk',
+                                 'det:phy_pins', 'det:mdio_in', 'det:rmii_tx')]
+    # ---- the firmware's UART protocol, PC side (scripts/uart_proto_sim.py) ----
+    b += [f'proto:det:{k}' for k in ('ping', 'unknown', 'phy_read', 'frame_ok', 'frame_twice',
+                                     'err_cksum', 'after_err', 'err_timeout_frame', 'err_timeout_sum',
+                                     'err_timeout_m', 'busy_queue', 'overrun_before_frame_ignored',
+                                     'host_link', 'err_overrun', 'after_overrun', 'end')]
+    b += [f'proto:mnist:{k}' for k in ('ping', 'unknown', 'image_ok', 'err_cksum', 'err_timeout_image',
+                                       'err_timeout_sum', 'after_err', 'busy_queue',
+                                       'overrun_before_frame_ignored', 'err_overrun', 'after_overrun',
+                                       'end')]
+    return b
+
+
+# the detector's layers (ml/det_netdef.py _NET), named here so fcov needs no numpy
+DET_LAYERS = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'head']
+
+
+ALL_BINS = _bins()
+_ALL = set(ALL_BINS)
+assert len(_ALL) == len(ALL_BINS), 'duplicate bin names'
+
+
+class Coverage:
+    def __init__(self, run):
+        self.run = run
+        self.bins = collections.Counter()
+        self.unknown = set()
+
+    def hit(self, name, n=1):
+        if name not in _ALL:
+            self.unknown.add(name)
+            return
+        self.bins[name] += n
+
+    def save(self, path=None):
+        path = path or os.path.join(os.environ.get('FCOV_DIR', 'build/fcov'), f'{self.run}.json')
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        old = {}
+        if os.path.exists(path):          # several tests of one module share the file
+            with open(path) as f:
+                old = json.load(f).get('bins', {})
+        merged = collections.Counter(old)
+        merged.update(self.bins)
+        self.bins.clear()
+        with open(path, 'w') as f:
+            json.dump({'run': self.run, 'bins': dict(merged),
+                       'unknown': sorted(self.unknown)}, f, indent=1, sort_keys=True)
+        assert not self.unknown, f'bins not in fcov.ALL_BINS: {sorted(self.unknown)}'
+
+
+_cov = None
+
+
+def cov():
+    """The run's one Coverage object."""
+    global _cov
+    if _cov is None:
+        _cov = Coverage(os.environ.get('FCOV_RUN', 'adhoc'))
+    return _cov
+
+
+def bus_target(adr, big=False):
+    """The slave name (or 'default') a 32-bit address decodes to, and the
+    position class: 'first', 'last', 'hole', 'empty_slot' or ''. big: the BIG map."""
+    wb = WIN_BITS_BIG if big else WIN_BITS
+    slot = (adr >> 24) & 0xF          # adr[31:28] is 1 by construction: the core only
+    off = adr & 0xFFFFFF              # forwards its IO window, and soc_bus ignores it
+    if slot >= len(SLAVES):
+        return 'default', 'empty_slot'
+    if off >> wb[slot]:
+        return 'default', 'hole'
+    pos = ''
+    if off >> 2 == 0:
+        pos = 'first'
+    elif off >> 2 == (1 << (wb[slot] - 2)) - 1:
+        pos = 'last'
+    return SLAVES[slot], pos
+
+
+def sample_bus(c, adr, we, prev, big=False):
+    """One bus request: decode bins and the back-to-back pair with prev (or None).
+    big: the BIG map, whose bins are bus_big:*"""
+    tgt, pos = bus_target(adr, big)
+    if big:
+        slot = (adr >> 24) & 0xF
+        c.hit(f'bus_big:{tgt}:{"w" if we else "r"}')
+        if pos == 'hole':
+            c.hit(f'bus_big:{SLAVES[slot]}:hole')
+        elif pos in ('first', 'last'):
+            c.hit(f'bus_big:{tgt}:{pos}')
+        return tgt
+    slot = (adr >> 24) & 0xF
+    c.hit(f'bus:{tgt}:{"w" if we else "r"}')
+    if pos == 'empty_slot':
+        c.hit(f'bus:empty_slot:{slot:x}')
+    elif pos == 'hole':
+        c.hit(f'bus:{SLAVES[slot]}:hole')
+    elif pos:
+        c.hit(f'bus:{tgt}:{pos}')
+    if prev is not None:
+        c.hit(f'bus:b2b:{prev}:{tgt}')
+    return tgt
+
+
+def accel_errors(H, W, C, KH, KW, Cout, in_buf, out_buf, raw, w_base, b_base):
+    """Every reason accel_engine's CHECK state rejects a descriptor (spec 6.2 plus
+    the extras in the README). Field widths are applied the way the CSRs truncate."""
+    H, W, C = H & 0xFF, W & 0xFF, C & 0x1FF
+    KH, KW, Cout = KH & 0xF, KW & 0xF, Cout & 0xFF
+    w_base, b_base = w_base & 0x3FF, b_base & 0x3F
+    why = []
+    if KH == 0: why.append('kh0')
+    if KW == 0: why.append('kw0')
+    if C == 0: why.append('c0')
+    if Cout == 0: why.append('cout0')
+    if KH > H: why.append('kh_gt_h')
+    if KW > W: why.append('kw_gt_w')
+    # the engine computes these in fixed widths; mirror them
+    ho, wo = (H - KH + 1) & 0xFF, (W - KW + 1) & 0xFF
+    n_nt = ((Cout + 7) >> 3) & 0x3F
+    k_len = (C * ((KH * KW) & 0xFF)) & 0x1FFFF
+    in_bytes = (C * ((H * W) & 0xFFFF)) & 0xFFFFFF
+    howo = (ho * wo) & 0xFFFF
+    out_bytes = (howo * Cout) & 0xFFFFFF
+    w_end = (w_base + k_len * n_nt) & 0x7FFFFF
+    b_end = (b_base + (n_nt << 3)) & 0x3FF
+    if in_bytes > 8192: why.append('in_big')
+    if w_end > 1024: why.append('w_end')
+    if b_end > 64: why.append('b_end')
+    if not raw:
+        if in_buf == out_buf: why.append('same_buf')
+        if out_bytes > 8192: why.append('out_big')
+    else:
+        if howo != 1: why.append('raw_not_1x1')
+        if Cout > 16: why.append('raw_cout_gt16')
+    return why

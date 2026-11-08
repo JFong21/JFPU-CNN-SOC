@@ -1,0 +1,118 @@
+# CNN accelerator SoC on jfpu_riscv.
+#
+#   make fw                     build firmware (fw/build/*.hex)
+#   make sim                    build the Verilator SoC model
+#   make run PROG=infer         run one firmware program in the SoC model
+#   make test                   count + memtest + infer in the SoC model, UART path, then the cocotb unit tests
+#   make uart-sim UART_N=20     host/cnn_host.py sends MNIST test images to the SoC model over a pty
+#   make uart-proto             every UART command and error reply of detect.c and infer.c (TCP)
+#   make dv                     cocotb unit tests only (dv/)
+#   make ml                     retrain, quantize and export (needs torch, torchvision)
+#   make export                 just re-export mem/, fw/model_params.h, golden/ from ml/build
+#   make TRACE=1 run PROG=...   also dump soc.fst
+#   make run PROG=detect        the person detector's golden frame through every layer
+#   make run PROG=systest       the SoC system test (fw/systest.c), UART looped back
+#   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
+#                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
+ROOT    := $(abspath .)
+CORE    := ip/riscv-core
+PROG    ?= infer
+UART_DIV ?= 16
+SIM_DIR := sim/obj
+ifeq ($(VCOV),1)
+SIM_DIR := sim/obj_cov
+endif
+ifneq ($(UART_DIV),16)
+SIM_DIR := $(SIM_DIR)_div$(UART_DIV)
+endif
+VFLAGS  := --cc --exe --build -j 0 --top-module soc_top --assert -Wno-fatal -Wno-lint -Wno-style \
+           -Wno-MULTIDRIVEN -O3 -CFLAGS -O1
+ifeq ($(TRACE),1)
+VFLAGS  += --trace
+endif
+ifeq ($(VCOV),1)
+VFLAGS  += --coverage-line --coverage-toggle --coverage-underscore
+endif
+RUN_ARGS_systest := +uart_loop
+# the detector (fw/detect.c) has its own memory images and the BIG configuration
+MEMDIR = $(if $(filter detect,$(PROG)),mem/det,mem)
+SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROOT)/$(MEMDIR)/bias.hex"' \
+             -GIMAGE_INIT='"$(ROOT)/$(MEMDIR)/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
+             $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16) \
+             -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
+
+RTL := $(shell cat rtl/soc.f)
+
+fw:
+	$(MAKE) -C fw
+
+# one model per program, since the firmware is baked in through a parameter
+$(SIM_DIR)/$(PROG)/Vsoc_top: $(RTL) sim/tb_soc.cpp fw/hex/$(PROG).hex $(MEMDIR)/weights.hex
+	@mkdir -p $(SIM_DIR)/$(PROG)
+	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(SIM_DIR)/$(PROG) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(SIM_DIR).$(PROG).log 2>&1 || (tail -40 $(SIM_DIR).$(PROG).log; false)
+
+fw/hex/%.hex: fw
+	@true
+
+sim: fw $(SIM_DIR)/$(PROG)/Vsoc_top
+
+run: sim
+	$(SIM_DIR)/$(PROG)/Vsoc_top $(if $(filter 1,$(TRACE)),+trace) $(RUN_ARGS_$(PROG)) $(RUN_ARGS)
+
+test: fw
+	$(MAKE) run PROG=count
+	$(MAKE) run PROG=memtest
+	$(MAKE) run PROG=systest
+	$(MAKE) run PROG=infer
+	$(MAKE) run PROG=detect
+	$(MAKE) uart-sim
+	$(MAKE) dv
+
+# the real host script against the Verilator model over a pseudo-terminal
+UART_N ?= 20
+uart-sim:
+	$(MAKE) sim PROG=infer
+	python3 scripts/uart_sim.py $(SIM_DIR)/infer/Vsoc_top $(UART_N)
+
+dv:
+	$(MAKE) -C dv
+
+# every command and error reply of the firmware's UART protocol, PC side, over TCP
+# (scripts/uart_proto_sim.py). The overrun suites need a UART faster than the firmware's
+# receive loop, so they use a model built with UART_DIV=$(FAST_DIV). With VCOV=1 only the
+# short overrun suites run on a coverage model: the main suites move ~100M cycles of UART
+# traffic, hours under coverage, and add functional bins rather than code coverage.
+FAST_DIV ?= 3
+uart-proto: uart-proto-detect uart-proto-infer
+uart-proto-%: fw
+	@mkdir -p dv/build/cov dv/build/fcov
+	$(MAKE) --no-print-directory sim PROG=$* VCOV=
+	python3 scripts/uart_proto_sim.py sim/obj/$*/Vsoc_top --prog $* --suite main
+	$(MAKE) --no-print-directory sim PROG=$* UART_DIV=$(FAST_DIV)
+	python3 scripts/uart_proto_sim.py $(SIM_DIR)_div$(FAST_DIV)/$*/Vsoc_top --prog $* --suite overrun \
+		--div $(FAST_DIV) $(if $(filter 1,$(VCOV)),--cov dv/build/cov/proto_$*_overrun.dat)
+
+# firmware runs with coverage; each run's "@cov <bin>" console lines become functional
+# coverage (dv/scripts/fw_cov.py)
+SOC_COV_PROGS := systest count memtest infer
+soc-cov: $(SOC_COV_PROGS:%=soc-cov-%)
+
+soc-cov-%: fw
+	@mkdir -p dv/build/cov dv/build/fcov
+	$(MAKE) --no-print-directory sim VCOV=1 PROG=$*
+	sim/obj_cov/$*/Vsoc_top $(RUN_ARGS_$*) +cov=dv/build/cov/soc_$*.dat > sim/obj_cov/$*.out \
+		|| (tail -20 sim/obj_cov/$*.out; false)
+	@tail -1 sim/obj_cov/$*.out
+	python3 dv/scripts/fw_cov.py soc_$* sim/obj_cov/$*.out dv/build/fcov/soc_$*.json
+
+ml:
+	cd ml && python3 train.py && python3 quantize.py && python3 intmodel.py && python3 export.py
+
+export:
+	cd ml && python3 export.py
+
+clean:
+	rm -rf sim/obj sim/obj.*.log fw/build
+	$(MAKE) -C dv clean
+
+.PHONY: fw sim run test uart-sim uart-proto dv soc-cov ml export clean

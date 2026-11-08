@@ -1,0 +1,158 @@
+// Everything in the SoC below the CPU: the Wishbone interconnect and every slave
+// (GPIO/7-seg, UART, image ROM, the CNN accelerator) plus the bus SVAs. soc_top puts
+// the core in front of it. dv/ drives this module directly with a Wishbone master
+// for integration tests that need no firmware.
+module soc_fabric
+    import soc_pkg::*;
+#(
+    parameter        WEIGHT_INIT = "",
+    parameter        BIAS_INIT   = "",
+    parameter        IMAGE_INIT  = "",
+    parameter bit    BIG         = 0,       // the detector build: see accel_top, video_eth
+    parameter int    COLS        = 8,       // accelerator array columns
+    parameter int    CLK_HZ      = 100_000_000,
+    parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
+    parameter int    REFRESH_CYCLES  = CLK_HZ / 8000,
+    parameter int    UART_BAUD       = 1_000_000,
+    parameter int    UART_DIV        = CLK_HZ / UART_BAUD
+)(
+    input  logic        clk,
+    input  logic        rst_n,
+    // Wishbone slave, from the core's MMIO port
+    input  logic        cyc,
+    input  logic        stb,
+    input  logic        we,
+    input  logic [31:0] adr,
+    input  logic [31:0] dat_w,
+    input  logic [3:0]  sel,
+    output logic        ack,
+    output logic [31:0] dat_r,
+    // board
+    output logic [15:0] leds,
+    input  logic [15:0] sw,
+    input  logic [4:0]  btn,
+    output logic [7:0]  seg_n,
+    output logic [7:0]  an_n,
+    input  logic        uart_rxd,
+    output logic        uart_txd,
+    // Ethernet, BIG only
+    input  logic        eth_clk,
+    input  logic        rmii_crs_dv,
+    input  logic [1:0]  rmii_rxd,
+    output logic        rmii_tx_en,
+    output logic [1:0]  rmii_txd,
+    output logic        phy_rst_n,
+    output logic        mdc,
+    output logic        mdio_o,
+    output logic        mdio_oe,
+    input  logic        mdio_i,
+    // testbench hooks
+    output logic        scratch_we,
+    output logic        console_we,
+    output logic [31:0] scratch,
+    output logic [7:0]  console_data,
+    output logic        accel_busy
+);
+
+    logic [N_SLAVES-1:0] s_stb, s_ack;
+    logic [31:0]         s_dat [N_SLAVES];
+
+    soc_bus #(.BIG(BIG)) u_bus (
+        .clk     (clk),
+        .rst_n   (rst_n),
+        .m_cyc   (cyc),
+        .m_stb   (stb),
+        .m_adr   (adr),
+        .m_ack   (ack),
+        .m_dat_r (dat_r),
+        .s_stb   (s_stb),
+        .s_ack   (s_ack),
+        .s_dat_r (s_dat)
+    );
+
+    gpio #(
+        .CLK_HZ          (CLK_HZ),
+        .DEBOUNCE_CYCLES (DEBOUNCE_CYCLES),
+        .REFRESH_CYCLES  (REFRESH_CYCLES)
+    ) u_gpio (
+        .clk        (clk),
+        .rst_n      (rst_n),
+        .stb        (s_stb[S_GPIO]),
+        .we         (we),
+        .adr        (adr),
+        .dat_w      (dat_w),
+        .sel        (sel),
+        .ack        (s_ack[S_GPIO]),
+        .dat_r      (s_dat[S_GPIO]),
+        .leds       (leds),
+        .sw         (sw),
+        .btn        (btn),
+        .seg_n      (seg_n),
+        .an_n       (an_n),
+        .scratch_we (scratch_we),
+        .console_we (console_we),
+        .scratch    (scratch),
+        .console_data (console_data)
+    );
+
+    uart #(.DIV(UART_DIV)) u_uart (
+        .clk   (clk),
+        .rst_n (rst_n),
+        .stb   (s_stb[S_UART]),
+        .we    (we),
+        .adr   (adr),
+        .dat_w (dat_w),
+        .sel   (sel),
+        .ack   (s_ack[S_UART]),
+        .dat_r (s_dat[S_UART]),
+        .rxd   (uart_rxd),
+        .txd   (uart_txd)
+    );
+
+    if (BIG) begin : g_video
+        video_eth #(.INIT(IMAGE_INIT)) u_video (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_ROM]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_ROM]), .dat_r (s_dat[S_ROM]),
+            .eth_clk, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
+            .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i
+        );
+    end else begin : g_rom
+        image_rom #(.INIT(IMAGE_INIT)) u_rom (
+            .clk   (clk),
+            .rst_n (rst_n),
+            .stb   (s_stb[S_ROM]),
+            .adr   (adr),
+            .ack   (s_ack[S_ROM]),
+            .dat_r (s_dat[S_ROM])
+        );
+        assign rmii_tx_en = 1'b0;
+        assign rmii_txd   = 2'd0;
+        assign phy_rst_n  = 1'b0;
+        assign mdc        = 1'b0;
+        assign mdio_o     = 1'b0;
+        assign mdio_oe    = 1'b0;
+    end
+
+    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS)) u_accel (
+        .clk      (clk),
+        .rst_n    (rst_n),
+        .we       (we),
+        .adr      (adr),
+        .dat_w    (dat_w),
+        .sel      (sel),
+        .csr_stb  (s_stb[S_CSR]),  .csr_ack  (s_ack[S_CSR]),  .csr_dat  (s_dat[S_CSR]),
+        .act0_stb (s_stb[S_ACT0]), .act0_ack (s_ack[S_ACT0]), .act0_dat (s_dat[S_ACT0]),
+        .act1_stb (s_stb[S_ACT1]), .act1_ack (s_ack[S_ACT1]), .act1_dat (s_dat[S_ACT1]),
+        .wbuf_stb (s_stb[S_WBUF]), .wbuf_ack (s_ack[S_WBUF]), .wbuf_dat (s_dat[S_WBUF]),
+        .bias_stb (s_stb[S_BIAS]), .bias_ack (s_ack[S_BIAS]), .bias_dat (s_dat[S_BIAS]),
+        .busy     (accel_busy)
+    );
+
+`ifndef SYNTHESIS
+    wb_checker u_wb_chk (
+        .clk (clk), .rst_n (rst_n),
+        .cyc (cyc), .stb (stb), .ack (ack), .s_stb (s_stb), .s_ack (s_ack)
+    );
+`endif
+endmodule
