@@ -12,10 +12,6 @@ output-stationary systolic array, reading and writing its own on-chip buffers.
 Hardware, RTL simulation and the Python integer model (`ml/intmodel.py`) agree bit
 for bit, image by image.
 
-New to any of this? [`docs/learn/`](docs/learn/README.md) has beginner guides to the whole
-system, from CNN basics and int8 quantization through the RV32I core, the SoC, firmware,
-host tools, training, Vivado timing closure and verification, plus hands-on labs.
-
 ```
  jfpu_riscv ──Wishbone──┬── GPIO / 7-seg / cycle counter     0x1000_0000
                         ├── accel CSRs ─► sequencer + AGU    0x1100_0000
