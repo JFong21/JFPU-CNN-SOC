@@ -34,10 +34,14 @@ class FakeBoard(threading.Thread):
         self.seq += 1
         return json.dumps(m, separators=(',', ':')).encode()
 
-    def status(self):
-        return self.msg('status', up=12, frames=100, fps_x10=144, people=1, tracks=1, **{'in': self.n_in},
-                        out=self.n_out, occ=max(self.n_in - self.n_out, 0), src='cam', line=self.line,
-                        zone=0, alarm=False, selftest=True)
+    def status(self, re=None):
+        st = dict(up=12, frames=100, fps_x10=144, people=1, tracks=1, **{'in': self.n_in}, out=self.n_out,
+                  occ=max(self.n_in - self.n_out, 0), src='cam', line=self.line, zone=0, alarm=False, selftest=True)
+        if re:                                        # a reply: tagged, and doesn't advance seq
+            m = self.msg('status', re=re, **st)
+            self.seq -= 1
+            return m
+        return self.msg('status', **st)
 
     def run(self):
         while True:
@@ -59,7 +63,7 @@ class FakeBoard(threading.Thread):
             elif c not in (b'Q', b'H'):
                 self.s.sendto(self.msg('error', code=1), addr)
                 continue
-            self.s.sendto(self.status(), addr)
+            self.s.sendto(self.status(re=b[:2].decode()), addr)
 
     def push(self, to, b):
         self.s.sendto(b, to)
@@ -110,8 +114,10 @@ def main():
     e, _ = board.command(b'X')
     check(e['t'] == 'error' and e['code'] == 1, 'unknown command -> error 1')
     fb.push(me, fb.msg('cross', frame=5, id=2, dir='in', **{'in': 1}, out=0, occ=1))
+    fb.push(me, fb.status())                          # a periodic status: not the reply
     st, seen = board.command(cl.cmd_status())
-    check(len(seen) == 1 and seen[0]['t'] == 'cross', 'a report arriving before the reply is kept, in order')
+    check([m['t'] for m in seen] == ['cross', 'status'] and st.get('re') == 'CQ',
+          'the reply is the status tagged "re", not a periodic one; reports before it kept in order')
     fb.seq += 3                                       # three messages that never arrive
     fb.push(me, fb.msg('cross', frame=6, id=2, dir='out', **{'in': 1}, out=1, occ=0))
     board.recv()
@@ -160,11 +166,18 @@ def main():
         check(p.returncode == 0 and [m['t'] for m in lines] == ['cross', 'status'], 'listen logs every report')
         check('went IN' in out and 'status:' in out, 'listen prints them readably')
         # a command through the CLI
+        # a command while a listener holds the report port: it must still work, and not take the port
+        lp = subprocess.Popen([sys.executable, os.path.join(HERE, 'counter_listen.py'), '--port', str(port),
+                               'listen', '--seconds', '6'], stdout=subprocess.PIPE, text=True)
+        time.sleep(1.5)
         r = subprocess.run([sys.executable, os.path.join(HERE, 'counter_listen.py'), '--board', '127.0.0.1',
-                            '--board-port', str(fb.port), '--port', '0', 'line', '0', '60', '159', '60'],
+                            '--board-port', str(fb.port), '--port', str(port), 'line', '0', '60', '159', '60'],
                            capture_output=True, text=True, timeout=20)
         check(r.returncode == 0 and fb.line == [0, 60, 159, 60] and 'line (0,60)->(159,60)' in r.stdout,
               'line command from the CLI')
+        fb.push(('127.0.0.1', port), fb.msg('cross', frame=9, id=5, dir='out', **{'in': 2}, out=1, occ=1))
+        out, _ = lp.communicate(timeout=20)
+        check('went OUT' in out, 'a running listener still gets reports while a command runs')
     print('all passed')
 
 

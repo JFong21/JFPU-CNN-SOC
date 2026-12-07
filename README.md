@@ -410,7 +410,7 @@ Every frame's boxes (`fw/boxes.h`, from any source: camera, Ethernet or UART) go
 tracker: each box centre is matched to the nearest live track, closest pair first, within 24
 pixels; a track unmatched for more than 4 frames is dropped, and a leftover box starts a new
 track. A track whose centre goes from one side of the line to the other is one crossing. A dead
-band of 3 pixels either side of the line stops a person standing on it from counting over and
+band of 6 pixels either side of the line stops a person standing on it from counting over and
 over, and moving the line never counts anyone. A line drawn top to bottom counts left-to-right
 walkers as "in"; drawn left to right, bottom-to-top walkers. Swap the end points to flip it.
 Occupancy is in minus out, never below 0.
@@ -418,16 +418,20 @@ Occupancy is in minus out, never below 0.
 ### What it reports
 
 One JSON object per UDP datagram, from the board's port 5006 to the report host (192.168.7.1:5006
-until a `CH` command moves it). Until it has heard from the report host, it sends to the broadcast
-MAC with the report host's IP.
+until a `CH` command moves it, back to that at reset). The board learns the report host's MAC from
+any ARP or IPv4 packet it sends; until then it sends an ARP request (at most one a second, only
+when there's a report to send) and the report itself to the broadcast MAC with the report host's
+IP, so nothing is held back.
 
 ```json
 {"v":1,"dev":"jfcam-5501","t":"cross","seq":41,"frame":1207,"id":19,"dir":"in","in":12,"out":9,"occ":3}
 {"v":1,"dev":"jfcam-5501","t":"status","seq":42,"up":3600,"frames":52011,"fps_x10":144,"people":2,"tracks":2,"in":12,"out":9,"occ":3,"src":"cam","line":[80,0,80,119],"zone":0,"alarm":false,"selftest":true}
 ```
 
-`status` goes out every 5 s (`CP` changes it) and answers every command. `seq` counts every
-message, so a receiver can see lost datagrams; `fps_x10` is the frames of the last 10 s.
+`status` goes out every 5 s (`CP` changes it) and answers every command. A reply goes to whoever
+sent the command, tagged `"re":"CL"` (the command), and doesn't advance `seq`, so a gap in a report
+host's `seq` means lost reports. `fps_x10` is the frames of the last 10 s. Uptime and the period
+assume a 100 MHz clock: build the firmware with `-DCLK_HZ=50000000` for `-clk_mhz 50`.
 
 | command (UDP to port 5006) | |
 |---|---|
@@ -437,8 +441,12 @@ message, so a receiver can see lost datagrams; `fps_x10` is the frames of the la
 | `CH` port (u16 LE) | the sender becomes the report host, at port (0: the sender's own) |
 | `CP` ms (u32 LE) | status period, 0 = off, at most an hour |
 
-A bad command gets `{"t":"error","code":1}` (unknown) or `2` (too short). The MQTT side is a
-bridge on the PC (`counter_listen.py`) because a TCP stack doesn't fit in the core's 16 KB.
+A bad command gets `{"t":"error","code":1}` (unknown) or `2` (too short). There's no
+authentication: anything on the LAN can send these. The MQTT side is a bridge on the PC
+(`counter_listen.py`) because a TCP stack doesn't fit in the core's 16 KB. Only `listen` binds
+the report port, so commands from the same PC don't take reports away from a running bridge.
+The VGA overlay now draws up to 6 people's boxes (rect 6 is the line, 7 the zone); counting uses
+all 8 that the decode keeps.
 
 ### Verification
 
@@ -451,8 +459,10 @@ bridge on the PC (`counter_listen.py`) because a TCP stack doesn't fit in the co
 - `python3 scripts/sys_test.py detect -k count` (after `make sim PROG=detect`): the real firmware
   in the SoC model. The golden frame's two people are rolled across the frame 10 px per frame, over
   Ethernet; the crossings the board reports must equal the model's run on the integer model's
-  boxes, message for message, both ways. Also every command and error reply, the report host
-  moving (frame headers, IP checksum, ports checked), periodic status, BTNU/BTND, the SW2 display
+  boxes, message for message, both ways. Also the broadcast MAC and one ARP request before the PC
+  is known, the ARP reply learned (`sim/tb_soc.cpp` only delivers UDP addressed to the PC's MAC),
+  every command and error reply, the report host moving (frame headers, IP checksum, ports
+  checked), periodic status, BTNU/BTND, the SW2 display
 - `python3 host/test_counter_listen.py`: the command encodings, a fake board, the MQTT topics and
   Home Assistant discovery, the CLI
 

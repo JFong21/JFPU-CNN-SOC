@@ -15,6 +15,9 @@ The board (fw/people.h) sends one JSON object per UDP datagram to its report hos
     python host/counter_listen.py period 1000                # status every 1000 ms (0 = off)
     python host/counter_listen.py here [--port 5006]         # make this PC the report host
 
+Only `listen` binds the report port. The other commands use a port of their own (the board
+replies to whoever asked, tagged "re"), so they never take reports away from a running listener.
+
 Line direction (fw/counter.h): a line drawn top to bottom (80 0 80 119) counts left-to-right
 walkers as "in"; one drawn left to right (0 60 159 60) counts bottom-to-top walkers as "in". Swap
 A and B to flip it.
@@ -69,9 +72,9 @@ def cmd_period(ms):
 class Board:
     """A socket on the report port: commands out, the board's replies and reports in."""
     def __init__(self, board=BOARD, port=PORT, bind='0.0.0.0', timeout=2.0):
+        """port: the report port to listen on, or 0 for just sending commands"""
         self.board = board
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.s.bind((bind, port))
         self.s.settimeout(timeout)
         self.last_seq = {}
@@ -90,7 +93,8 @@ class Board:
         except ValueError:
             return {'t': 'garbled', 'raw': b.hex()}
         dev, seq = m.get('dev'), m.get('seq')
-        if dev is not None and isinstance(seq, int):
+        # replies to commands (ours or anyone's) carry "re" and don't advance seq
+        if dev is not None and isinstance(seq, int) and 're' not in m and m.get('t') != 'error':
             last = self.last_seq.get(dev)
             if last is not None and seq > last + 1:
                 self.lost += seq - last - 1
@@ -98,8 +102,9 @@ class Board:
         return m
 
     def command(self, payload, tries=3):
-        """send a command; the board's status (or error) reply. Reports that arrive meanwhile
-        are returned too, in order, ahead of it"""
+        """send a command; the board's reply to it (a status tagged "re", or an error). Anything
+        else that arrives meanwhile is returned too, in order, ahead of it"""
+        re = payload[:2].decode('latin-1')
         seen = []
         for _ in range(tries):
             self.s.sendto(payload, self.board)
@@ -108,9 +113,9 @@ class Board:
                 m = self.recv()
                 if m is None:
                     break
+                if m.get('t') == 'error' or (m.get('t') == 'status' and m.get('re') == re):
+                    return m, seen
                 seen.append(m)
-                if m.get('t') in ('status', 'error'):
-                    return m, seen[:-1]
         raise TimeoutError(f'no reply from {self.board[0]}:{self.board[1]}')
 
     def close(self):
@@ -266,10 +271,10 @@ def main(argv=None):
     p = sub.add_parser('period', help='status period in ms, 0 = off')
     p.add_argument('ms', type=int)
     p = sub.add_parser('here', help='make this PC the report host')
-    p.add_argument('--to-port', type=int, default=0, help='report port (default: --port)')
+    p.add_argument('--to-port', type=int, default=0, help='report port (default: --port, 5006)')
     a = ap.parse_args(argv)
 
-    board = Board((a.board, a.board_port), a.port, timeout=a.timeout)
+    board = Board((a.board, a.board_port), a.port if a.cmd == 'listen' else 0, timeout=a.timeout)
     try:
         if a.cmd == 'listen':
             listen(a, board)
@@ -288,7 +293,7 @@ def main(argv=None):
         elif a.cmd == 'period':
             payload = cmd_period(a.ms)
         else:
-            payload = cmd_host(a.to_port)
+            payload = cmd_host(a.to_port or a.port)
         reply, _ = board.command(payload)
         print(describe(reply))
         return 0 if reply.get('t') == 'status' else 1

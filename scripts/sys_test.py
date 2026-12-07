@@ -208,15 +208,64 @@ def detect_tests(a):
                     raise AssertionError(f'no {until} message; got {out}')
                 return out
             assert m['v'] == 1 and m['dev'] == 'jfcam-5501', m
-            seqs.append(m['seq'])
+            if 're' not in m and m['t'] != 'error':
+                seqs.append(m['seq'])
             out.append(m)
             if until and m['t'] == until:
                 return out
 
     def ask(payload):
+        """a command from the PC; (its reply, any reports that came first)"""
         board_cmd(payload)
-        ms = reports(until='status' if payload[:1] == b'C' and len(payload) >= 2 else 'error')
-        return ms[-1], ms[:-1]
+        want = 'status' if payload[:1] == b'C' and len(payload) >= 2 else 'error'
+        ms = []
+        while True:
+            ms += reports(until=want)
+            if want == 'error' or ms[-1].get('re') == payload[:2].decode():
+                return ms[-1], ms[:-1]
+
+    def raw_frames(n, timeout=T):
+        """the next n frames the board sent that the testbench didn't deliver as UDP to the PC"""
+        out = []
+        while len(out) < n:
+            r = sim.recv(timeout)
+            if r[:4] == b'RAW!':
+                out.append(r[4:])
+        return out
+
+    def udp_json(b):
+        assert b[12:14] == b'\x08\x00' and b[23] == 17, b[:24].hex()
+        ulen = struct.unpack('>H', b[38:40])[0]
+        return struct.unpack('>HH', b[34:38]), json.loads(b[42:34 + ulen])
+
+    @test('count: reports before the PC is known: broadcast MAC plus one ARP request; ARP reply learned')
+    def _():
+        other_mac, other_ip = bytes.fromhex('020000000077'), bytes([192, 168, 7, 77])
+        # from another host, so the board learns nothing about 192.168.7.1: status every 20 ms
+        board_cmd(cl.cmd_period(20), src_mac=other_mac, src_ip=other_ip, sport=4000)
+        got = raw_frames(4)
+        replies = [b for b in got if b[:6] == other_mac]
+        arps = [b for b in got if b[12:14] == b'\x08\x06']
+        bcast = [b for b in got if b[:6] == b'\xff' * 6 and b[12:14] == b'\x08\x00']
+        assert replies and udp_json(replies[0])[0] == (5006, 4000) and udp_json(replies[0])[1]['re'] == 'CP', replies
+        assert len(arps) == 1, f'{len(arps)} ARP requests in {len(got)} frames (at most one a second)'
+        a = arps[0]
+        assert a[:6] == b'\xff' * 6 and a[6:12] == BOARD_MAC and a[14:22] == bytes([0, 1, 8, 0, 6, 4, 0, 1]), a.hex()
+        assert a[22:28] == BOARD_MAC and a[28:32] == BOARD_IP and a[38:42] == PC_IP, a.hex()
+        assert bcast, 'no report to the broadcast MAC'
+        ports, st = udp_json(bcast[0])
+        assert ports == (5006, 5006) and bcast[0][30:34] == PC_IP and st['t'] == 'status' and 're' not in st, st
+        arp_reply = bytes([0, 1, 8, 0, 6, 4, 0, 2]) + PC_MAC + PC_IP + BOARD_MAC + BOARD_IP
+        sim.send(b'RAW!' + eth_frame(BOARD_MAC, PC_MAC, b'\x08\x06', arp_reply))
+        st = reports(until='status')[-1]        # now addressed to the PC's MAC: delivered as UDP
+        assert st['t'] == 'status' and 're' not in st, st
+        board_cmd(cl.cmd_period(0), src_mac=other_mac, src_ip=other_ip, sport=4000)
+        while True:
+            try:
+                sim.recv(3)
+            except socket.timeout:
+                break
+        reports(timeout=1)
 
     def walk(dxs):
         """frames rolled by each dx through the board over Ethernet; (board crossings, model's)"""
@@ -346,13 +395,15 @@ def detect_tests(a):
                 sim.recv(2)
             except socket.timeout:
                 break
-        assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs), 'seq must count up, one per message'
+        assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs), f'report seq must count up, one per report: {seqs}'
 
     @test('count: line off again, nothing more reported')
     def _():
         st, _ = ask(cl.cmd_line_off())
         assert st['line'] == [0, 0, 0, 0], st
-        walk([0, 10])
+        model.set_line(0, 0, 0, 0)
+        got, want = walk([-60, 0, 40])
+        assert got == want == [], (got, want)
         rep.close()
 
     @test('uart: frames bit-exact, 7-seg counts frames, LED12')

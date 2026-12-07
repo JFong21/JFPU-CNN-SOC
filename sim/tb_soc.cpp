@@ -19,6 +19,7 @@
 #include <cstring>
 #include <memory>
 #include <deque>
+#include <algorithm>
 #include <fcntl.h>
 #include <unistd.h>
 #include <termios.h>
@@ -128,7 +129,9 @@ static uint32_t crc32(const uint8_t *p, size_t n) {
 
 // A PC on the RMII side, bridged to UDP on 127.0.0.1. A datagram from a host program becomes
 // an IPv4/UDP packet from 192.168.7.1:<its port> to the board's port 5005; the board's UDP
-// replies to 192.168.7.1 go back to 127.0.0.1:<their port>. Datagrams starting with a 4 byte
+// replies to 192.168.7.1 go back to 127.0.0.1:<their port>, if they're sent to the PC's MAC
+// (11:22:33:44:55:66); to any other MAC they come to the controller as RAW!, so a test can see
+// where a frame was addressed. Datagrams starting with a 4 byte
 // tag instead control the testbench and come back to the last controller:
 //   RAW! frame    send a raw Ethernet frame (destination MAC on, no FCS: it's added here)
 //   BAD! frame    the same with a broken FCS
@@ -224,8 +227,10 @@ struct EthModel {
         uint32_t c = crc32(f.data(), f.size());
         uint32_t got = b[b.size() - 4] | b[b.size() - 3] << 8 | b[b.size() - 2] << 16 | (uint32_t)b[b.size() - 1] << 24;
         if (c != got) { printf("ETH TX bad FCS\n"); reply("ERR!fcs"); return; }
-        // IPv4 UDP to the PC: deliver the payload to that port on this machine
-        if (f[12] == 8 && f[13] == 0 && f[23] == 17 && f[30] == 192 && f[31] == 168 && f[32] == 7 && f[33] == 1) {
+        // IPv4 UDP to the PC, at its MAC: deliver the payload to that port on this machine
+        static const uint8_t pc_mac[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
+        if (std::equal(pc_mac, pc_mac + 6, f.begin()) &&
+            f[12] == 8 && f[13] == 0 && f[23] == 17 && f[30] == 192 && f[31] == 168 && f[32] == 7 && f[33] == 1) {
             size_t ul = f[38] << 8 | f[39];
             sockaddr_in to{};
             to.sin_family = AF_INET; to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
