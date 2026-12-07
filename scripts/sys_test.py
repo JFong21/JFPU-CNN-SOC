@@ -243,12 +243,13 @@ def detect_tests(a):
         other_mac, other_ip = bytes.fromhex('020000000077'), bytes([192, 168, 7, 77])
         # from another host, so the board learns nothing about 192.168.7.1: status every 20 ms
         board_cmd(cl.cmd_period(20), src_mac=other_mac, src_ip=other_ip, sport=4000)
-        got = raw_frames(4)
+        got = raw_frames(3)                     # the reply, the ARP request, the first status
         replies = [b for b in got if b[:6] == other_mac]
         arps = [b for b in got if b[12:14] == b'\x08\x06']
         bcast = [b for b in got if b[:6] == b'\xff' * 6 and b[12:14] == b'\x08\x00']
         assert replies and udp_json(replies[0])[0] == (5006, 4000) and udp_json(replies[0])[1]['re'] == 'CP', replies
-        assert len(arps) == 1, f'{len(arps)} ARP requests in {len(got)} frames (at most one a second)'
+        assert len(arps) == 1 and got.index(arps[0]) < got.index(bcast[0]) if bcast else False, \
+            f'{len(arps)} ARP requests in {len(got)} frames, the first report must come after one'
         a = arps[0]
         assert a[:6] == b'\xff' * 6 and a[6:12] == BOARD_MAC and a[14:22] == bytes([0, 1, 8, 0, 6, 4, 0, 1]), a.hex()
         assert a[22:28] == BOARD_MAC and a[28:32] == BOARD_IP and a[38:42] == PC_IP, a.hex()

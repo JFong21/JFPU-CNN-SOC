@@ -293,7 +293,10 @@ def main(argv=None):
         elif a.cmd == 'period':
             payload = cmd_period(a.ms)
         else:
-            payload = cmd_host(a.to_port or a.port)
+            port = a.to_port or a.port
+            if not port:
+                ap.error('here needs a fixed report port (--to-port or --port), not 0')
+            payload = cmd_host(port)
         reply, _ = board.command(payload)
         print(describe(reply))
         return 0 if reply.get('t') == 'status' else 1
