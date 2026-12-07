@@ -1,12 +1,14 @@
 # Firmware for the CNN SoC. Builds against the core's crt0.S and a local link.ld
 # whose LENGTH matches the SoC's MEM_WORDS (4096 words = 16 KiB).
 #   make -C fw            all programs -> build/<prog>.hex
+#   make -C fw clean all CLK_MHZ=50   for a -clk_mhz 50 build (fw/people.h's uptime and periods)
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
 PROGS   := count memtest infer swbase systest detect boardtest
+CLK_MHZ ?= 100
 CFLAGS  := -march=rv32i -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
-           -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I.
+           -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I. -DCLK_HZ=$(CLK_MHZ)000000u
 LDFLAGS := -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 
 # hex/ is committed, so the Vivado build works on a machine without the RISC-V

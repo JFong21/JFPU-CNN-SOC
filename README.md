@@ -431,7 +431,7 @@ IP, so nothing is held back.
 `status` goes out every 5 s (`CP` changes it) and answers every command. A reply goes to whoever
 sent the command, tagged `"re":"CL"` (the command), and doesn't advance `seq`, so a gap in a report
 host's `seq` means lost reports. `fps_x10` is the frames of the last 10 s. Uptime and the period
-assume a 100 MHz clock: build the firmware with `-DCLK_HZ=50000000` for `-clk_mhz 50`.
+assume a 100 MHz clock: for `-clk_mhz 50`, rebuild the firmware with `make -C fw clean all CLK_MHZ=50`.
 
 | command (UDP to port 5006) | |
 |---|---|
