@@ -20,7 +20,7 @@
 #define CNT_TRACKS 8                     // at least BOX_MAX, so every box can have a track
 #define CNT_GATE   24                    // pixels a centre may move between frames
 #define CNT_MISS   4                     // frames a track survives without a box
-#define CNT_BAND   3                     // dead band either side of the line, pixels
+#define CNT_BAND   6                     // dead band either side of the line, pixels (box jitter)
 #define CNT_EV_MAX CNT_TRACKS            // crossings one frame can produce
 
 #define CNT_IN  1

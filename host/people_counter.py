@@ -16,7 +16,7 @@ FRAME_W, FRAME_H = 160, 120
 TRACKS = 8              # CNT_TRACKS
 GATE = 24               # CNT_GATE, pixels a centre may move between frames
 MISS = 4                # CNT_MISS, frames a track survives without a box
-BAND = 3                # CNT_BAND, dead band either side of the line, pixels
+BAND = 6                # CNT_BAND, dead band either side of the line, pixels
 BOX_MAX = 8             # fw/det_boxes.h BOX_MAX
 
 

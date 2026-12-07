@@ -6,12 +6,18 @@
 // (default 192.168.7.1:5006). Never pixels. Every message has
 //   "v":1  "dev":"jfcam-XXXX" (last two MAC bytes)  "t": type  "seq": per message, from 0
 //   cross   a track crossed the line: "frame", "id", "dir":"in"|"out", "in", "out", "occ"
-//   status  every STATUS_MS (default 5 s) and in reply to every command: "up" (s), "frames",
-//           "fps_x10" (frames in the last 10 s), "people", "tracks", "in", "out", "occ",
-//           "src":"cam"|"eth"|"uart"|"none", "line":[ax,ay,bx,by], "zone", "alarm", "selftest"
+//   status  every 5 s (the 'CP' period) to the report host, and in reply to every command:
+//           "up" (s), "frames", "fps_x10" (frames in the last 10 s), "people", "tracks", "in",
+//           "out", "occ", "src":"cam"|"eth"|"uart"|"none", "line":[ax,ay,bx,by], "zone",
+//           "alarm", "selftest"
 //   error   a command it couldn't use: "code" 1 unknown, 2 too short
-// Until the report host's MAC is known the frames go to the broadcast MAC (still unicast IP,
-// which a PC accepts). The MAC is learned from any ARP or IPv4 packet the report host sends.
+// A reply to a command goes to the command's sender and carries "re": the command ("CQ", "CL",
+// ...). Replies don't advance "seq", so a gap in a report host's seq always means lost reports.
+// The report host's MAC is learned from any ARP or IPv4 packet it sends. Until then the board
+// sends an ARP request for it (at most once a second, only when it has something to report),
+// and sends the report itself to the broadcast MAC, unicast IP, so nothing is held back.
+// Anyone on the LAN can send these commands: there's no authentication.
+// Everything here goes back to its default at reset (people_start): .data isn't reloaded.
 //
 // Commands: UDP to the board's port 5006, payload (multi-byte fields little-endian):
 //   'C' 'Q'                     status, now
@@ -23,14 +29,16 @@
 #pragma once
 
 #define CNT_PORT  5006
-#define CLK_HZ    100000000u
+#ifndef CLK_HZ
+#define CLK_HZ    100000000u                   // the build's clock (scripts/build.tcl -clk_mhz)
+#endif
 #define CLK_PER_MS (CLK_HZ / 1000u)
 
-static uint8_t  rep_ip[4] = {192, 168, 7, 1};
-static uint8_t  rep_mac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-static uint16_t rep_port = CNT_PORT;
+static uint8_t  rep_ip[4], rep_mac[6];
+static uint16_t rep_port;
+static uint32_t rep_mac_ok, arp_at;           // arp_at: up_s + 1 of the last ARP request, 0 = none
 static uint32_t msg_seq, up_s, ms_acc, ms_in_s, last_cyc, fps_x10, fps_frames, fps_s;
-static uint32_t status_ms = 5000, status_elapsed;
+static uint32_t status_ms, status_elapsed;
 
 // ---- UDP out ---------------------------------------------------------------------------------
 // The IPv4/UDP headers in front of a payload already in TX_RAM[42..], then send. The caller has
@@ -73,12 +81,14 @@ static void jnum(const char *k, uint32_t v) { jkey(k); jd(v); }
 static void jstr(const char *k, const char *v) { jkey(k); jc('"'); js(v); jc('"'); }
 static void jbool(const char *k, uint32_t v) { jkey(k); js(v ? "true" : "false"); }
 
-static void msg_begin(const char *type) {
+// re: the command this replies to, or 0 for a report (which advances seq)
+static void msg_begin(const char *type, const char *re) {
     while (ETH_STATUS & ST_TX_BUSY) ;           // TX RAM is being sent from
     jp = 42;
     js("{\"v\":1,\"dev\":\"jfcam-"); jhex(my_mac[4]); jhex(my_mac[5]); jc('"');
     jstr("t", type);
-    jnum("seq", msg_seq++);
+    jnum("seq", re ? msg_seq : msg_seq++);
+    if (re && *re) jstr("re", re);
 }
 static void msg_end(const uint8_t *mac, const uint8_t *ip, uint32_t port) {
     jc('}');
@@ -89,8 +99,8 @@ static void counts(void) {
     jnum("in", cnt.n_in); jnum("out", cnt.n_out); jnum("occ", counter_occupancy(&cnt));
 }
 
-static void send_status(const uint8_t *mac, const uint8_t *ip, uint32_t port) {
-    msg_begin("status");
+static void send_status(const uint8_t *mac, const uint8_t *ip, uint32_t port, const char *re) {
+    msg_begin("status", re);
     jnum("up", up_s); jnum("frames", frames); jnum("fps_x10", fps_x10);
     jnum("people", n_people); jnum("tracks", counter_tracks(&cnt));
     counts();
@@ -101,16 +111,32 @@ static void send_status(const uint8_t *mac, const uint8_t *ip, uint32_t port) {
 }
 
 static void send_error(const uint8_t *mac, const uint8_t *ip, uint32_t port, uint32_t code) {
-    msg_begin("error");
+    msg_begin("error", "");
     jnum("code", code);
     msg_end(mac, ip, port);
+}
+
+// Before a report: if the report host's MAC isn't known, ask for it (once a second at most)
+static void report_arp(void) {
+    if (rep_mac_ok || arp_at == up_s + 1) return;
+    arp_at = up_s + 1;
+    uint8_t h[42];
+    static const uint8_t arp[8] = {0, 1, 8, 0, 6, 4, 0, 1};    // Ethernet, IPv4, request
+    for (int i = 0; i < 6; i++) { h[i] = 0xFF; h[6 + i] = my_mac[i]; h[22 + i] = my_mac[i]; h[32 + i] = 0; }
+    h[12] = 0x08; h[13] = 0x06;
+    for (int i = 0; i < 8; i++) h[14 + i] = arp[i];
+    for (int i = 0; i < 4; i++) { h[28 + i] = my_ip[i]; h[38 + i] = rep_ip[i]; }
+    while (ETH_STATUS & ST_TX_BUSY) ;
+    for (int i = 0; i < 42; i++) TX_RAM[i] = h[i];
+    tx_start(42);
 }
 
 // smartcam.h's overlay() calls this with every frame's boxes
 static void people_frame(const box_t *b, int n) {
     counter_update(&cnt, b, n);
     for (uint32_t i = 0; i < cnt.n_ev; i++) {
-        msg_begin("cross");
+        report_arp();
+        msg_begin("cross", 0);
         jnum("frame", frames); jnum("id", cnt.ev[i].id);
         jstr("dir", cnt.ev[i].dir == CNT_IN ? "in" : "out");
         counts();
@@ -123,7 +149,10 @@ static int ip_is(const volatile uint8_t *p, const uint8_t *ip) {
     for (int i = 0; i < 4; i++) if (rd8(p + i) != ip[i]) return 0;
     return 1;
 }
-static void learn_mac(const volatile uint8_t *mac) { for (int i = 0; i < 6; i++) rep_mac[i] = rd8(mac + i); }
+static void learn_mac(const volatile uint8_t *mac) {
+    for (int i = 0; i < 6; i++) rep_mac[i] = rd8(mac + i);
+    rep_mac_ok = 1;
+}
 
 // the source addresses of a video frame (ETH_SRC: MAC, port, IP)
 static void people_saw_frame_from(const volatile uint8_t *src) {
@@ -164,6 +193,7 @@ static void people_rx(void) {
         uint32_t port = rd8(p + 2) | (uint32_t)rd8(p + 3) << 8;
         for (int i = 0; i < 4; i++) rep_ip[i] = sip[i];
         for (int i = 0; i < 6; i++) rep_mac[i] = smac[i];
+        rep_mac_ok = 1;
         rep_port = (uint16_t)(port ? port : sport);
     } else if (c1 == 'P') {
         if (n < 6) { send_error(smac, sip, sport, 2); return; }
@@ -174,7 +204,8 @@ static void people_rx(void) {
         send_error(smac, sip, sport, 1);
         return;
     }
-    send_status(smac, sip, sport);
+    char re[3] = {'C', (char)c1, 0};
+    send_status(smac, sip, sport, re);
 }
 
 // ---- time --------------------------------------------------------------------------------------
@@ -193,10 +224,18 @@ static void people_poll(void) {
         }
         if (status_ms && ++status_elapsed >= status_ms) { status_elapsed = 0; due = 1; }
     }
-    if (due) send_status(rep_mac, rep_ip, rep_port);
+    if (due) { report_arp(); send_status(rep_mac, rep_ip, rep_port, 0); }
 }
 
 static void people_start(void) {
+    static const uint8_t ip0[4] = {192, 168, 7, 1};
+    for (int i = 0; i < 4; i++) rep_ip[i] = ip0[i];
+    for (int i = 0; i < 6; i++) rep_mac[i] = 0xFF;
+    rep_mac_ok = arp_at = 0;
+    rep_port = CNT_PORT;
+    status_ms = 5000;
+    msg_seq = up_s = ms_acc = ms_in_s = status_elapsed = fps_x10 = fps_frames = fps_s = 0;
+    frame_src = "none";
     counter_init(&cnt);
     last_cyc = CYCLES;
 }

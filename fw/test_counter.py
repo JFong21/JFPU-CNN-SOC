@@ -160,15 +160,15 @@ def known(exe):
     def jitter(p):
         p.line(80, 0, 80, 119)
         walk(p, 20, 60, 79, 60, 6)
-        for k in range(30):                       # standing on the line, +-2 px (inside the band)
-            p.frame([box(80 + (2 if k % 2 else -2), 60)])
+        for k in range(30):                       # standing on the line, +-4 px (inside the band)
+            p.frame([box(80 + (4 if k % 2 else -4), 60)])
         walk(p, 80, 60, 140, 60, 6)
     scene('standing on the line counts once', jitter, 1, 0)
 
     def jitter_wide(p):                           # wobbling right across the band: counts both ways
         p.line(80, 0, 80, 119)
         for k in range(10):
-            p.frame([box(80 + (6 if k % 2 else -6), 60)])
+            p.frame([box(80 + (10 if k % 2 else -10), 60)])
     scene('wobbling across the band counts each crossing', jitter_wide, 5, 4)
 
     def dropout(p):
