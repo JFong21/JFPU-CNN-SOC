@@ -63,12 +63,15 @@ module nexys_a7_net_top #(
         .C (ref_g), .CE (1'b1), .D1 (1'b1), .D2 (1'b0), .R (1'b0), .S (1'b0), .Q (ETH_REFCLK)
     );
 
-    // reset: assert at once, release on the clock
+    // reset: the MMCM losing lock clears it at once (locked comes straight from a flip-flop
+    // inside the MMCM, so it can't glitch); the button is sampled on the clock, which keeps a
+    // gate (that could glitch) off the asynchronous clear. Released 4 clocks after both are up.
     logic [3:0] rst_sr;
     logic       rst_n;
-    always_ff @(posedge eth_clk or negedge CPU_RESETN or negedge locked) begin
-        if (!CPU_RESETN || !locked) rst_sr <= '0;
-        else                        rst_sr <= {rst_sr[2:0], 1'b1};
+    always_ff @(posedge eth_clk or negedge locked) begin
+        if (!locked)          rst_sr <= '0;
+        else if (!CPU_RESETN) rst_sr <= '0;
+        else                  rst_sr <= {rst_sr[2:0], 1'b1};
     end
     assign rst_n = rst_sr[3];
 
