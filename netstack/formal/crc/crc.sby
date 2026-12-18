@@ -1,0 +1,19 @@
+# Ethernet CRC-32: the receiver's residue holds for every CRC register value (unbounded,
+# the check is combinational), and the check value of "123456789" is right.
+[tasks]
+prove
+
+[options]
+prove: mode prove
+prove: depth 1
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL net_pkg.sv crc_formal.sv --top crc_formal
+prep -top crc_formal
+
+[files]
+../../rtl/net_pkg.sv
+crc_formal.sv
