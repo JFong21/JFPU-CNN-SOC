@@ -75,9 +75,12 @@ def fir_coeffs():
     sample, and above ~20 kHz is exactly where the PDM modulator dumps its noise."""
     from scipy.signal import remez
     h = remez(FIR_TAPS, [0, 5000, 20000, F_CIC / 2], [1, 0], weight=[1, 10], fs=F_CIC)
+    h = (h + h[::-1]) / 2                       # exactly symmetric: linear phase
     q = np.round(h / h.sum() * 32768).astype(np.int64)
-    q[FIR_TAPS // 2] += 32768 - q.sum()        # make the DC gain exactly 1
-    assert q.sum() == 32768 and np.abs(q).max() < 32768
+    r = 32768 - q.sum()                         # even, since q is symmetric
+    q[FIR_TAPS // 2 - 1] += r // 2              # make the DC gain exactly 1
+    q[FIR_TAPS // 2] += r // 2
+    assert q.sum() == 32768 and (q == q[::-1]).all() and np.abs(q).max() < 32768
     return q
 
 

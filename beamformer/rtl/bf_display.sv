@@ -35,12 +35,12 @@ module bf_display #(
     always_comb begin
         neg  = beam < 6'd18;
         mag  = neg ? 7'(90 - 5 * int'(beam)) : 7'(5 * int'(beam) - 90);
-        tens = 4'(mag / 10);
-        ones = 4'(mag % 10);
+        tens = 4'(int'(mag) / 10);
+        ones = 4'(int'(mag) % 10);
         lg   = '0;
         for (int i = 0; i < 32; i++) if (pow[i]) lg = 5'(i);
-        ptens = 4'(lg / 10);
-        pones = 4'(lg % 10);
+        ptens = 4'(int'(lg) / 10);
+        pones = 4'(int'(lg) % 10);
     end
 
     logic [6:0] pat [8];
