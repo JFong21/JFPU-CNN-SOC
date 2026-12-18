@@ -37,6 +37,23 @@ module soc_top
     output logic        mdio_o,
     output logic        mdio_oe,
     input  logic        mdio_i,
+    // camera and VGA, BIG only (video_sys.sv)
+    input  logic        cam_pclk,
+    input  logic        cam_href,
+    input  logic        cam_vsync,
+    input  logic [7:0]  cam_d,
+    output logic        cam_xclk,
+    output logic        cam_rst_n,
+    output logic        cam_pwdn,
+    output logic        cam_sioc,
+    output logic        cam_siod_oe,
+    input  logic        cam_siod_i,
+    output logic [3:0]  vga_r,
+    output logic [3:0]  vga_g,
+    output logic [3:0]  vga_b,
+    output logic        vga_hs,
+    output logic        vga_vs,
+    output logic        vga_sof,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -89,6 +106,8 @@ module soc_top
         .uart_rxd (uart_rxd), .uart_txd (uart_txd),
         .eth_clk, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
         .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i,
+        .cam_pclk, .cam_href, .cam_vsync, .cam_d, .cam_xclk, .cam_rst_n, .cam_pwdn, .cam_sioc,
+        .cam_siod_oe, .cam_siod_i, .vga_r, .vga_g, .vga_b, .vga_hs, .vga_vs, .vga_sof,
         .scratch_we (scratch_we), .console_we (console_we), .scratch (scratch),
         .console_data (console_data), .accel_busy (accel_busy)
     );

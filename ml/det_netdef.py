@@ -122,3 +122,63 @@ if __name__ == '__main__':
     assert ap50([[(0.9, 0, 0, .1, .1)]], [[(.5, .5, 1, 1)]]) == 0.0
     g = np.zeros((5, 8, 10)); g[0] = -100; g[0, 3, 4] = 100
     assert len(decode(g, 0.1)) == 1
+
+
+# ---- on-board decoding (fw/boxes.h): integer, table-driven, in frame pixels ------------------
+BOX_CONF = 0.4             # the host app's default confidence
+BOX_IOU_PCT = 45           # NMS: drop a box whose IoU with a kept one is >= 45%
+BOX_MAX = 8
+
+
+def box_tables(s_out, conf=BOX_CONF):
+    """The tables fw/det_boxes.h carries, indexed by the int8 grid value + 128:
+    SCORE  objectness probability * 255
+    DX, DY the box centre's offset in its cell, in pixels: (2 sigmoid - 0.5) * 16 or * 15
+    BW, BH box size in pixels: sigmoid^2 * 160 or * 120
+    and OBJ_Q, the smallest int8 objectness with probability >= conf."""
+    q = np.arange(-128, 128)
+    s = sigmoid(q * s_out)
+    cw, ch = IMG_W // GRID_W, IMG_H // GRID_H          # 16, 15
+    t = dict(SCORE=np.round(s * 255), DX=np.round((2 * s - 0.5) * cw), DY=np.round((2 * s - 0.5) * ch),
+             BW=np.round(s * s * IMG_W), BH=np.round(s * s * IMG_H))
+    t = {k: v.astype(np.int64) for k, v in t.items()}
+    t['OBJ_Q'] = int(q[np.flatnonzero(s >= conf)[0]])
+    return t
+
+
+def decode_int(grid, t, iou_pct=BOX_IOU_PCT, max_boxes=BOX_MAX):
+    """The firmware's decode, bit for bit: int8 [5][8][10] -> [(score, x0, y0, x1, y1)] in frame
+    pixels, clamped to the frame (x0 <= x1 < 160, y0 <= y1 < 120), best first, at most max_boxes.
+    Ties in score keep grid order."""
+    g = np.asarray(grid, dtype=np.int64).reshape(GRID_C, GRID_H, GRID_W)
+    cw, ch = IMG_W // GRID_W, IMG_H // GRID_H
+    cand = []
+    for y in range(GRID_H):
+        for x in range(GRID_W):
+            if g[0, y, x] < t['OBJ_Q']:
+                continue
+            i = lambda c: int(g[c, y, x]) + 128
+            cx, cy = x * cw + int(t['DX'][i(1)]), y * ch + int(t['DY'][i(2)])
+            w, h = int(t['BW'][i(3)]), int(t['BH'][i(4)])
+            x0, y0 = cx - (w >> 1), cy - (h >> 1)
+            x1, y1 = x0 + w, y0 + h
+            clamp = lambda v, hi: max(0, min(hi, v))
+            cand.append((int(t['SCORE'][i(0)]), clamp(x0, IMG_W - 1), clamp(y0, IMG_H - 1),
+                         clamp(x1, IMG_W - 1), clamp(y1, IMG_H - 1)))
+    cand.sort(key=lambda b: -b[0])                   # stable: ties keep grid order
+    out = []
+    for b in cand:
+        ok = True
+        for k in out:
+            iw = min(b[3], k[3]) - max(b[1], k[1])
+            ih = min(b[4], k[4]) - max(b[2], k[2])
+            inter = iw * ih if iw > 0 and ih > 0 else 0
+            union = (b[3] - b[1]) * (b[4] - b[2]) + (k[3] - k[1]) * (k[4] - k[2]) - inter
+            if union > 0 and inter * 100 >= iou_pct * union:
+                ok = False
+                break
+        if ok:
+            out.append(b)
+            if len(out) == max_boxes:
+                break
+    return out

@@ -52,7 +52,21 @@ module video_eth #(
     output logic        mdc,
     output logic        mdio_o,
     output logic        mdio_oe,
-    input  logic        mdio_i
+    input  logic        mdio_i,
+    // a camera (cam_dvp) on the frame RAM's port B, eth_clk. With cam_own (bus clock) its writes
+    // and frames replace video packets': those still go to the RX RAM's headers, not the frame RAM
+    input  logic        cam_own,
+    input  logic [3:0]  cam_we,
+    input  logic [$clog2(FRAME_BYTES / 4)-1:0] cam_addr,
+    input  logic [7:0]  cam_px,
+    input  logic        cam_frame_tgl,
+    input  logic [15:0] cam_id,
+    // the display (vga_overlay) reads port B, eth_clk: granted when nothing writes this cycle,
+    // the word comes the cycle after the grant
+    input  logic        disp_req,
+    input  logic [$clog2(FRAME_BYTES / 4)-1:0] disp_addr,
+    output logic        disp_gnt,
+    output logic [31:0] disp_data
 );
     localparam int FW = $clog2(FRAME_BYTES / 4);
 
@@ -87,13 +101,25 @@ module video_eth #(
     logic [8:0]  rx_addr, tx_addr;
     logic [7:0]  rx_byte, px_byte;
     logic [31:0] tx_word;
+    // port B's writer: the camera when it owns the frame RAM, else received video packets
+    logic          own_v;                  // cam_own, registered on eth_clk
+    logic [3:0]    w_we;
+    logic [FW-1:0] w_addr;
+    logic [7:0]    w_px;
+    always_ff @(posedge eth_clk or negedge rst_n)
+        if (!rst_n) own_v <= 1'b0;
+        else        own_v <= cam_own;
+    assign w_we   = own_v ? cam_we   : fr_we;
+    assign w_addr = own_v ? cam_addr : fr_addr;
+    assign w_px   = own_v ? cam_px   : px_byte;
 
     tdp_ram2 #(.DEPTH(FRAME_BYTES / 4), .INIT(INIT)) u_frame (
         .a_clk (clk), .a_en (sel_frame), .a_we (we ? sel : 4'd0), .a_addr (adr[FW+1:2]),
         .a_wdata (dat_w), .a_rdata (frame_q),
-        .b_clk (eth_clk), .b_en (|fr_we), .b_we (fr_we), .b_addr (fr_addr),
-        .b_wdata ({4{px_byte}}), .b_rdata ()
+        .b_clk (eth_clk), .b_en (|w_we || disp_req), .b_we (w_we), .b_addr (|w_we ? w_addr : disp_addr),
+        .b_wdata ({4{w_px}}), .b_rdata (disp_data)
     );
+    assign disp_gnt = disp_req && !(|w_we);
     tdp_ram2 #(.DEPTH(512)) u_rx (
         .a_clk (clk), .a_en (sel_rx), .a_we (4'd0), .a_addr (adr[10:2]),
         .a_wdata (32'd0), .a_rdata (rx_q),
@@ -134,6 +160,7 @@ module video_eth #(
     );
 
     // ---- registers ----------------------------------------------------------------------
+    logic        cam_tgl_q;
     logic        frame_st, frame_tgl_q, other_tgl_q, good_tgl_q, bad_tgl_q, tx_busy, tx_done_q;
     logic [15:0] id_st, good_cnt, bad_cnt;
     logic [11:0] len_st;
@@ -148,11 +175,12 @@ module video_eth #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             frame_st <= 1'b0; rx_valid_st <= 1'b0; tx_busy <= 1'b0;
-            frame_tgl_q <= 1'b0; other_tgl_q <= 1'b0; good_tgl_q <= 1'b0; bad_tgl_q <= 1'b0;
+            frame_tgl_q <= 1'b0; cam_tgl_q <= 1'b0; other_tgl_q <= 1'b0; good_tgl_q <= 1'b0; bad_tgl_q <= 1'b0;
             tx_tgl <= 1'b0; tx_done_q <= 1'b0; tx_len <= '0;
             id_st <= '0; len_st <= '0; src_st <= '0; good_cnt <= '0; bad_cnt <= '0; phy <= '0;
         end else begin
             frame_tgl_q <= frame_tgl;
+            cam_tgl_q   <= cam_frame_tgl;
             other_tgl_q <= other_tgl;
             good_tgl_q  <= good_tgl;
             bad_tgl_q   <= bad_tgl;
@@ -162,7 +190,8 @@ module video_eth #(
                 if (dat_w[1]) rx_valid_st <= 1'b0;
             end
             // set wins over a clear in the same cycle: a frame that just arrived isn't lost
-            if (frame_tgl != frame_tgl_q) begin frame_st <= 1'b1; id_st <= id_e; src_st <= src_e; end
+            if (frame_tgl != frame_tgl_q && !cam_own) begin frame_st <= 1'b1; id_st <= id_e; src_st <= src_e; end
+            if (cam_frame_tgl != cam_tgl_q && cam_own) begin frame_st <= 1'b1; id_st <= cam_id; end
             if (other_tgl != other_tgl_q) begin rx_valid_st <= 1'b1; len_st <= len_e; end
             if (good_tgl != good_tgl_q) good_cnt <= good_cnt + 16'd1;
             if (bad_tgl != bad_tgl_q)   bad_cnt  <= bad_cnt + 16'd1;
