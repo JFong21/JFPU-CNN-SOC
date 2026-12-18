@@ -1,0 +1,21 @@
+# requant: round/shift/clamp/ReLU match ml/intmodel.py requant() for every input
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 8
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL requant.sv requant_formal.sv --top requant_formal
+prep -top requant_formal
+
+[files]
+../../rtl/accel/requant.sv
+requant_formal.sv

@@ -139,7 +139,7 @@ tests can load anything, and so firmware *could* swap models.
 
 | offset | name | | bits |
 |---|---|---|---|
-| 0x00 | CTRL | W | [0] START, [1] SOFT_RST (write 1 to pulse) |
+| 0x00 | CTRL | W | [0] START, [1] SOFT_RST (write 1 to pulse). Both at once: SOFT_RST only |
 | 0x04 | STATUS | R | [0] BUSY, [1] DONE (sticky, cleared by START), [2] ERR |
 | 0x08 | RUN_CYCLES | R | cycles from START to DONE of the last run |
 | 0x10 | SHAPE_IN | RW | [7:0] H, [15:8] W, [24:16] C |
@@ -261,6 +261,12 @@ last writes to leave the pipeline before DONE.
 
 **SOFT_RST** (`abort`) returns to IDLE at once and also clears `sb_we`, so no late
 write lands after BUSY drops. That was one of the bugs the DV found.
+
+The array itself has no reset, so after an abort (or a reset) bytes from the interrupted
+run can still be travelling through its skew registers. CHECK therefore waits until
+`quiet_cnt`, the cycles since the last read, plus the COLS+1 read-free cycles of BIAS, cover
+the read pipeline and the array, before the first LOAD. In a normal run it has long saturated and costs nothing. Formal verification
+found this one ([guide 15.7](15-formal.md)).
 
 ## 4.9 The digit build and the BIG build
 

@@ -37,6 +37,7 @@ for bit, image by image.
 | `mem/` | generated: `weights.hex`, `bias.hex`, `images.hex`, `labels.hex` |
 | `golden/` | generated: per-image scores and predictions, per-layer dumps for the first 10 images |
 | `sim/` | Verilator testbench for the whole SoC running real firmware |
+| `formal/` | formal proofs with SymbiYosys: the systolic array computes a matmul, requant matches the Python model, the engine and CSRs keep their contracts, the bus can never hang the CPU, UART frames. See `docs/learn/15-formal.md` |
 | `dv/` | cocotb block tests (PE, array, act buf, requant, UART, GPIO, ROM, bus, accel), the `soc_fabric` pyuvm integration env, coverage and mutation scripts. Status in `dv/COVERAGE.md` |
 | `host/` | `draw_digit.py`: draw a digit, the board classifies it. `cnn_host.py`: send images from a PC over the UART and check the scores |
 | `scripts/` | Vivado `build.tcl` and `program.tcl`, `uart_sim.py` |
@@ -55,6 +56,7 @@ make -C dv accel N_IMAGES=10 N_SHAPES=100 SEED=1
 make -C dv fabric            # integration: interconnect + every slave under the pyuvm scoreboard
 make -C dv cov-regress       # every test with coverage, then the reports (dv/COVERAGE.md)
 python3 dv/scripts/mutate.py # inject 29 known bugs, check every one is caught
+formal/setup.sh && make -C formal   # every formal proof (SymbiYosys + Yices), about 5 minutes
 make ml                      # retrain, requantize, re-export (rewrites mem/, golden/, fw/*.h)
 ```
 

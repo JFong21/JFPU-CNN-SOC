@@ -5,7 +5,7 @@
 // CSRs (word access only):
 //   0x00 CTRL       W   [0] START, [1] SOFT_RST (write 1 to pulse). START is ignored
 //                       while BUSY, and so is a config write; BUSY includes the cycle
-//                       a START is in flight
+//                       a START is in flight. Both bits at once: SOFT_RST only
 //   0x04 STATUS     R   [0] BUSY, [1] DONE (sticky, cleared by START), [2] ERR
 //   0x08 RUN_CYCLES R   cycles from START to DONE of the last run
 //   0x10 SHAPE_IN   RW  [7:0] H_in, [15:8] W_in, [24:16] C_in
@@ -77,7 +77,10 @@ module accel_top #(
             csr_ack  <= csr_stb;
             // locked = busy || start: the cycle a START is in flight the engine is
             // still IDLE, but it is already committed to the config it is reading
-            start    <= csr_wr && off == 6'h00 && dat_w[0] && !locked;
+            // a write with both bits set is a SOFT_RST only: the engine would drop the
+            // START anyway (abort wins), and STATUS would then read neither BUSY nor DONE,
+            // so a poll for DONE would never end (found by formal/accel_top)
+            start    <= csr_wr && off == 6'h00 && dat_w[0] && !dat_w[1] && !locked;
             soft_rst <= csr_wr && off == 6'h00 && dat_w[1];
             if (csr_wr && !locked) begin
                 case (off)
