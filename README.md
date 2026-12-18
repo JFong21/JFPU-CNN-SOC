@@ -376,6 +376,94 @@ Not tried on hardware yet: the camera (none on hand) and the monitor. If the pic
 are off, try `CAM_CTRL` bit 3 (SWAP); `CAM_SIZE` reads what the sensor actually sends (expect 640
 bytes x 240 lines).
 
+## People counter (the BIG build, standalone)
+
+The smart camera also counts people crossing a line, and reports only counts and events over
+Ethernet, never pictures. It's the first feature of the product plan: a privacy-first occupancy
+sensor. Same bitstream and firmware as above (`fw/counter.h`, `fw/people.h`).
+
+| | |
+|---|---|
+| BTNU | step the counting line: none, vertical through the middle, horizontal through the middle |
+| BTND | zero the in/out totals |
+| SW2 up | 7-seg: people in (digits 7-4) and out (digits 3-0), decimal |
+| VGA | the counting line in cyan (vertical or horizontal lines only; any line still counts) |
+
+```sh
+python host/counter_listen.py listen                       # every report, readable
+python host/counter_listen.py listen --log counts.jsonl --mqtt localhost --ha   # + MQTT, Home Assistant
+python host/counter_listen.py line 80 0 80 119             # the counting line, A -> B in frame pixels
+python host/counter_listen.py status | reset | period 1000 | here
+```
+
+Give the PC's adapter 192.168.7.1, as for `detect_cam.py --eth`. `--mqtt` needs `paho-mqtt`;
+with `--ha` the occupancy, in, out, people-in-view and uptime sensors appear in Home Assistant
+by MQTT discovery.
+
+### How it counts
+
+Every frame's boxes (`fw/boxes.h`, from any source: camera, Ethernet or UART) go to a small
+tracker: each box centre is matched to the nearest live track, closest pair first, within 24
+pixels; a track unmatched for more than 4 frames is dropped, and a leftover box starts a new
+track. A track whose centre goes from one side of the line to the other is one crossing. A dead
+band of 6 pixels either side of the line stops a person standing on it from counting over and
+over, and moving the line never counts anyone. A line drawn top to bottom counts left-to-right
+walkers as "in"; drawn left to right, bottom-to-top walkers. Swap the end points to flip it.
+Occupancy is in minus out, never below 0.
+
+### What it reports
+
+One JSON object per UDP datagram, from the board's port 5006 to the report host (192.168.7.1:5006
+until a `CH` command moves it, back to that at reset). The board learns the report host's MAC from
+any ARP or IPv4 packet it sends; until then it sends an ARP request (at most one a second, only
+when there's a report to send) and the report itself to the broadcast MAC with the report host's
+IP, so nothing is held back.
+
+```json
+{"v":1,"dev":"jfcam-5501","t":"cross","seq":41,"frame":1207,"id":19,"dir":"in","in":12,"out":9,"occ":3}
+{"v":1,"dev":"jfcam-5501","t":"status","seq":42,"up":3600,"frames":52011,"fps_x10":144,"people":2,"tracks":2,"in":12,"out":9,"occ":3,"src":"cam","line":[80,0,80,119],"zone":0,"alarm":false,"selftest":true}
+```
+
+`status` goes out every 5 s (`CP` changes it) and answers every command. A reply goes to whoever
+sent the command, tagged `"re":"CL"` (the command), and doesn't advance `seq`, so a gap in a report
+host's `seq` means lost reports. `fps_x10` is the frames of the last 10 s. Uptime and the period
+assume a 100 MHz clock: for `-clk_mhz 50`, rebuild the firmware with `make -C fw clean all CLK_MHZ=50`.
+
+| command (UDP to port 5006) | |
+|---|---|
+| `CQ` | status now |
+| `CL` ax ay bx by | the counting line (4 bytes, frame pixels 160x120); A == B turns it off |
+| `CR` | zero the totals |
+| `CH` port (u16 LE) | the sender becomes the report host, at port (0: the sender's own) |
+| `CP` ms (u32 LE) | status period, 0 = off, at most an hour |
+
+A bad command gets `{"t":"error","code":1}` (unknown) or `2` (too short). There's no
+authentication: anything on the LAN can send these. The MQTT side is a bridge on the PC
+(`counter_listen.py`) because a TCP stack doesn't fit in the core's 16 KB. Only `listen` binds
+the report port, so commands from the same PC don't take reports away from a running bridge.
+The VGA overlay now draws up to 6 people's boxes (rect 6 is the line, 7 the zone); counting uses
+all 8 that the decode keeps.
+
+### Verification
+
+- `python3 fw/test_counter.py`: `fw/counter.h` compiled for the PC against the reference model
+  `host/people_counter.py`, track for track after every frame, on 18 scenes with a known answer
+  (both directions across vertical, horizontal and diagonal lines, standing and wobbling on the
+  line, missed detections, a lost track, two people crossing at once, turning back, moving the
+  line, id wrap, more boxes than the limit, resets) and 3000 random scenes with noise, dropouts,
+  false detections and random lines
+- `python3 scripts/sys_test.py detect -k count` (after `make sim PROG=detect`): the real firmware
+  in the SoC model. The golden frame's two people are rolled across the frame 10 px per frame, over
+  Ethernet; the crossings the board reports must equal the model's run on the integer model's
+  boxes, message for message, both ways. Also the broadcast MAC and one ARP request before the PC
+  is known, the ARP reply learned (`sim/tb_soc.cpp` only delivers UDP addressed to the PC's MAC),
+  every command and error reply, the report host moving (frame headers, IP checksum, ports
+  checked), periodic status, BTNU/BTND, the SW2 display
+- `python3 host/test_counter_listen.py`: the command encodings, a fake board, the MQTT topics and
+  Home Assistant discovery, the CLI
+
+Not measured yet: counting accuracy on real people in front of a real camera.
+
 ## Differences from the spec
 
 - GPIO has two extra registers: `0x18 SCRATCH` (the simulation testbench ends the run
