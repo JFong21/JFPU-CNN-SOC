@@ -40,6 +40,7 @@ for bit, image by image.
 | `dv/` | cocotb block tests (PE, array, act buf, requant, UART, GPIO, ROM, bus, accel), the `soc_fabric` pyuvm integration env, coverage and mutation scripts. Status in `dv/COVERAGE.md` |
 | `host/` | `draw_digit.py`: draw a digit, the board classifies it. `cnn_host.py`: send images from a PC over the UART and check the scores |
 | `scripts/` | Vivado `build.tcl` and `program.tcl`, `uart_sim.py` |
+| `rtl/video_sys.sv`, `cam_dvp.sv`, `vga_overlay.sv` | the smart camera's video subsystem (BIG build): camera in, VGA out, see below |
 
 ## Running it
 
@@ -334,11 +335,46 @@ The RMII pins go through IOB flops and aren't constrained against the forwarded 
 (`constraints/nexys_a7_eth.xdc`). If frames show up as bad FCS (`COUNT` register), that's the
 first place to look.
 
-### A camera later
+## Smart camera (the BIG build, standalone)
 
-The frame RAM's write port is the only thing the video source touches. A Pmod camera (e.g.
-OV7670) would be a module that writes RGB565 converted to `>> 1` planar bytes into that port
-and pulses the same FRAME_READY, with no other change to the firmware, accelerator or host app.
+The detector board also works with no PC: an OV7670 camera on two Pmods feeds it, a VGA monitor
+shows the picture with a box around each person, and a zone alarm drives an LED and a Pmod pin.
+Same bitstream as above (`nexys_a7_det_top`); the camera and the monitor are optional.
+
+| | |
+|---|---|
+| SW1 up | camera mode: frames from the OV7670 instead of Ethernet/UART (no replies are sent) |
+| BTNL / BTNR | step the alarm zone: none, left third, middle third, right third, whole frame |
+| LED10 | the camera answered on SCCB (product id 0x76) and is capturing |
+| LED11, Pmod JB pin 1 | alarm: a person's box centre is inside the zone (buzzer or relay here) |
+| VGA port | 640x480 at 60 Hz: the frame RAM scaled 4x, boxes in green, the zone yellow (red in alarm) |
+
+The monitor shows the frame RAM in every mode, so Ethernet frames from `host/detect_cam.py` show up
+on it too, with the board's own boxes. Wiring (Pmod pin numbers, all 3.3 V): JC 1-4, 7-10 = D0..D7;
+JD 1 PCLK, 2 HREF, 3 VSYNC, 4 XCLK, 7 SIOC, 8 SIOD, 9 RESET, 10 PWDN; power from the Pmod's 3.3 V
+and GND. Pins are in `constraints/nexys_a7_cam.xdc`.
+
+### How it works
+
+| block | |
+|---|---|
+| `rtl/cam_dvp.sv` (0x150F_0000) | OV7670 DVP, RGB565. Its pins are sampled on eth_clk (50 MHz), not clocked by PCLK, so PCLK must stay at or under 12.5 MHz (the firmware sets 6.25 MHz, QVGA ~15 fps). Keeps every other pixel and line of QVGA (or takes QQVGA as is), converts to the frame RAM's planar `>> 1` bytes, and raises the same FRAME_READY as an Ethernet frame. ARM captures exactly one whole frame, so the firmware re-arms right after copying a frame out and the next one is captured while the accelerator runs. SCCB is bit-banged through a register, like the PHY's MDIO |
+| `rtl/vga_overlay.sv` (0x150E_0000) | 640x480 at 59.5 Hz from eth_clk / 2. No frame buffer of its own: it reads the frame RAM a line ahead (120 words per line, in cycles nobody is writing) into a two-line buffer. 8 rectangles (border or filled), double-buffered and swapped at the vertical blank by COMMIT |
+| `rtl/video_sys.sv` | video_eth + the two above in the video slot. The frame RAM's second port is shared: the camera (when it owns the RAM, `CTRL.OWN`) or Ethernet writes, the display reads in the other cycles |
+| `fw/boxes.h` | the grid decoded to boxes on the board: table-driven integer sigmoid/size (`fw/det_boxes.h`, made by `ml/det_fw_tables.py`), NMS at IoU 45%, up to 8 boxes. Bit-exact with `ml/det_netdef.py decode_int` (`python3 fw/test_boxes.py`: 20k grids); within 1.5 px of the float decode for 99.4% of boxes on realistic grids |
+| `fw/smartcam.h` | OV7670 setup (QVGA RGB565, Linux driver values; colour tuning left at the sensor's auto defaults), the overlay, the zone alarm |
+
+Verification: `make -C dv vga` (whole frames compared with a Python model at every pixel clock,
+both syncs, borders, fills, overlap order, commit timing, the frame RAM's writers taking 90% of
+the cycles, underrun), `make -C dv cam` (a DVP sensor model on its own PCLK: QQVGA, decimated QVGA,
+byte swap, single shot, short and oversize frames, PCLK rates and phases, counters saturating,
+SCCB), `make -C dv video_sys` (camera, VGA and Ethernet on one frame RAM: ownership, FRAME_READY,
+the monitor exact while the camera or Ethernet writes). Line and branch coverage of both new
+blocks is 100%. 14 more injected bugs in `dv/scripts/mutate.py`.
+
+Not tried on hardware yet: the camera (none on hand) and the monitor. If the picture's colours
+are off, try `CAM_CTRL` bit 3 (SWAP); `CAM_SIZE` reads what the sensor actually sends (expect 640
+bytes x 240 lines).
 
 ## Differences from the spec
 

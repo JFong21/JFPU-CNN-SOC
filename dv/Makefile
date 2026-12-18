@@ -6,6 +6,8 @@
 #   make -C dv                 every block below, then the fabric
 #   make -C dv pe | array | act_buf | requant | uart | gpio | rom | bus | accel | fabric
 #   make -C dv accel_big | video_eth | bus_big | fabric_big     the detector (BIG) build
+#   make -C dv vga | cam | video_sys   the smart camera's VGA output, camera input, and both on
+#                              the frame RAM with Ethernet
 #   make -C dv board            the Nexys A7 tops' clocking / reset / pins (board_base,
 #                               board_mmcm, board_det), Xilinx primitives stubbed
 #   make -C dv accel TESTCASE=test_layers N_IMAGES=10 SEED=3
@@ -20,7 +22,7 @@
 # Every run writes its functional coverage to build/fcov/<block>.json. SEED replays a
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big video_eth video_eth_50 \
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big video_eth video_eth_50 vga cam video_sys \
           bus_big fabric_big board_base board_mmcm board_det
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
@@ -37,6 +39,7 @@ define run
 	@! grep -q "<failure" results/$(1).xml
 endef
 
+VIDEO_SRCS := rtl/video_eth.sv rtl/cam_dvp.sv rtl/vga_overlay.sv rtl/video_sys.sv
 ACCEL_SRCS := rtl/tdp_ram.sv rtl/accel/pe.sv rtl/accel/pe_array.sv rtl/accel/requant.sv \
               rtl/accel/act_buf.sv rtl/accel/accel_engine.sv rtl/accel/accel_top.sv
 
@@ -64,7 +67,7 @@ accel:
 	$(call run,accel,accel_top,test_accel,$(ACCEL_SRCS))
 fabric:
 	$(call run,fabric,soc_fabric,test_fabric,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv \
-		rtl/gpio.sv rtl/image_rom.sv rtl/video_eth.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
+		rtl/gpio.sv rtl/image_rom.sv $(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
 		-GIMAGE_INIT='\"$(ROOT)/mem/images.hex\"' -GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8 -GUART_DIV=16)
 
 # the detector's array width; ml/det_netdef.py COLS and board/nexys_a7_det_top.sv must agree
@@ -73,12 +76,12 @@ export COLS
 # the detector build's map and its one-access-late memories, at the bus level
 fabric_big:
 	$(call run,fabric_big,soc_fabric,test_fabric_big,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv \
-		rtl/gpio.sv rtl/image_rom.sv rtl/video_eth.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
+		rtl/gpio.sv rtl/image_rom.sv $(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
 		-GBIG=1 -GCOLS=$(COLS) -GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8 -GUART_DIV=16)
 # the board tops with stand-ins for the Xilinx primitives, running fw/boardtest.c:
 # board_base (direct 100 MHz), board_mmcm (the CLK_MHZ=50 MMCM fallback), board_det
 BOARD_SRCS = rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv rtl/gpio.sv rtl/image_rom.sv \
-	rtl/video_eth.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv rtl/soc_top.sv dv/tb/xilinx_stubs.sv
+	$(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv rtl/soc_top.sv dv/tb/xilinx_stubs.sv
 BOARD_FW = -F $(ROOT)/ip/riscv-core/rv32i_core.f -GFW_HEX='\"$(ROOT)/fw/hex/boardtest.hex\"'
 board: board_base board_mmcm board_det
 board_base:
@@ -90,6 +93,22 @@ board_mmcm:
 board_det:
 	$(call run,board_det,board_det_tb,test_board,$(BOARD_SRCS) board/nexys_a7_top.sv \
 		board/nexys_a7_det_top.sv dv/tb/board_tb.sv,$(BOARD_FW) -GCLK_MHZ=100 +define+MMCM_UNLOCK=board_det_tb.mmcm_unlock,BOARD_DET=1 BOARD_CLK_MHZ=100)
+
+# VGA output on its own, against a model of every pixel clock (frames via files in build/vga)
+vga:
+	@mkdir -p build/vga
+	$(call run,vga,vga_overlay_tb,test_vga_overlay,rtl/vga_overlay.sv dv/tb/vga_overlay_tb.sv,--timing,\
+		VGA_DIR=$(abspath build/vga) PLUSARGS="+FRAME=$(abspath build/vga/frame.hex) +DUMP=$(abspath build/vga/dump.hex)")
+# camera input on its own, against a DVP sensor model (images and RAM dumps via build/cam)
+cam:
+	@mkdir -p build/cam
+	$(call run,cam,cam_dvp_tb,test_cam_dvp,rtl/cam_dvp.sv dv/tb/cam_dvp_tb.sv,--timing,\
+		CAM_DIR=$(abspath build/cam) PLUSARGS="+IMAGE=$(abspath build/cam/image.hex) +MEM=$(abspath build/cam/mem.hex)")
+# the three on one frame RAM: video_eth's PHY model, the sensor model and the VGA dump together
+video_sys:
+	@mkdir -p build/vsys
+	$(call run,video_sys,video_sys_tb,test_video_sys,$(VIDEO_SRCS) dv/tb/video_sys_tb.sv,--timing,\
+		VSYS_DIR=$(abspath build/vsys) PLUSARGS="+IMAGE=$(abspath build/vsys/image.hex) +DUMP=$(abspath build/vsys/dump.hex)")
 
 bus_big:
 	$(call run,bus_big,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv,-GBIG=1)
