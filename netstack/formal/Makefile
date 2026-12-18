@@ -5,7 +5,7 @@
 #   make -C netstack/formal slow       the long ones: bmc depths for the mutants, and the
 #                                      TX-to-RX loopback with a symbolic frame (~30 min)
 #   make -C netstack/formal rmii       one directory's quick tasks
-#   python3 netstack/formal/mutate.py  inject 16 known bugs, check each is caught (~15 min)
+#   python3 netstack/formal/mutate.py  inject 17 known bugs, check each is caught (~15 min)
 #
 # Each directory has <name>.sby (the tasks) and <name>_formal.sv (the harness, with the
 # properties and what each one means at the top).

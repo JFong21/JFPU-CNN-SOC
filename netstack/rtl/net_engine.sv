@@ -15,10 +15,12 @@
 // serving received frames while it waits; after ARP_TRIES requests with no answer the
 // datagram is dropped.
 //
-// Order: received ARP first (its own descriptor, see net_rx). A datagram from the app goes
-// before a received UDP datagram, so an app that sends and receives on one buffer (udp_echo)
-// can't deadlock against the stack; but after each app datagram a waiting ARP or ping goes
-// first, so an app that sends nonstop can't starve them. Otherwise frames go in arrival order.
+// Order: the app and the received frames take turns. Among received frames, ARP goes first
+// (it has its own descriptor, see net_rx), then the rest in arrival order. A datagram from
+// the app goes before a received UDP datagram, so an app that sends and receives on one
+// buffer (udp_echo) can't deadlock against the stack; after each app datagram a waiting ARP
+// or ping goes first (prio_rx), so an app that sends nonstop can't starve them. A waiting ARP
+// packet also goes before a new ARP request or a give-up: it may be the answer.
 // The app contract: take m_* whenever you can (the stack never delivers while s_tvalid is up,
 // so an app that waits to send is never handed a datagram), and keep s_* steady once valid.
 //
@@ -116,9 +118,11 @@ module net_engine #(
     logic [47:0] l_mac;
     logic        l_found, l_ok;
     logic [EW-1:0] l_idx;
-    // never learn an address no single host can own: 0.0.0.0 (an ARP probe), broadcast,
-    // multicast (224..239.x.x.x), or our own (someone else claiming it)
-    assign l_ok = l_ip != 32'd0 && l_ip != 32'hFFFF_FFFF && l_ip[31:28] != 4'hE && l_ip != my_ip;
+    // never learn an address no single host can own: IP 0.0.0.0 (an ARP probe), broadcast,
+    // multicast or reserved (224.0.0.0 and up), or our own (someone else claiming it); nor a
+    // MAC that isn't one host's: zero, broadcast or multicast (group bit), or our own
+    assign l_ok = l_ip != 32'd0 && l_ip[31:29] != 3'b111 && l_ip != my_ip &&
+                  l_mac != 48'd0 && !l_mac[40] && l_mac != my_mac;
     always_comb begin
         l_found = 1'b0;
         l_idx   = c_rr;
@@ -238,8 +242,11 @@ module net_engine #(
     always_comb begin
         // fairness: after an app datagram, a waiting ARP or ping goes before the next one
         app_send = s_tvalid && hit && !(prio_rx && cand_v);
-        app_drop = s_tvalid && !hit && arp_wait && arp_tmr == '0 && arp_try == 3'(ARP_TRIES);
-        app_arp  = s_tvalid && !hit && (!arp_wait || arp_tmr == '0) && !app_drop;
+        // a received ARP packet waiting may be the answer: learn it before asking again or
+        // giving up
+        app_drop = s_tvalid && !hit && !arp_pend && arp_wait && arp_tmr == '0 &&
+                   arp_try == 3'(ARP_TRIES);
+        app_arp  = s_tvalid && !hit && !arp_pend && (!arp_wait || arp_tmr == '0) && !app_drop;
         rx_go    = !app_send && !app_arp && !app_drop && cand_v;
         learn    = st == IDLE && rx_go && (cd.kind == K_ARP_REQ || cd.kind == K_ARP_REP);
         l_ip     = cd.sip;

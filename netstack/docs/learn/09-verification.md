@@ -28,7 +28,7 @@ reference was written by other people from the RFCs.
 
 | suite | toplevel | tests |
 |---|---|---|
-| `test_net.py` | `net_echo` (stack + echo app) | ARP (broadcast, unicast, other hosts, not-for-us, malformed); ping with 0..1472 data bytes; UDP echo 1..1472 bytes with and without checksum; a UDP checksum that computes to 0 (sent as FFFF); ARP resolution when the board doesn't know the sender; an ARP request still answered while both receive buffers hold UDP; ARP replies to other hosts or from unusable addresses (0.0.0.0, broadcast, multicast, the board's own) never enter the cache; ARP timeout (3 tries, drop, recover); 17 kinds of frame that must be ignored, each followed by a good ping; UDP to a port with no echo; PHY variants (lead-in, short preamble, CRS_DV toggling); line rate with equal-size replies (nothing dropped); bursts with mixed sizes (drops counted, replies in order except that ARP replies may overtake); random mixed traffic from 6 hosts against a Python model of the ARP cache |
+| `test_net.py` | `net_echo` (stack + echo app) | ARP (broadcast, unicast, other hosts, not-for-us, malformed); ping with 0..1472 data bytes; UDP echo 1..1472 bytes with and without checksum; a UDP checksum that computes to 0 (sent as FFFF); ARP resolution when the board doesn't know the sender; an ARP request still answered while both receive buffers hold UDP; ARP replies to other hosts or from unusable addresses (IP 0.0.0.0, broadcast, multicast, the board's own; MAC broadcast, multicast, zero, the board's own) never enter the cache; ARP timeout (3 tries, drop, recover); 17 kinds of frame that must be ignored, each followed by a good ping; UDP to a port with no echo; PHY variants (lead-in, short preamble, CRS_DV toggling); line rate with equal-size replies (nothing dropped); bursts with mixed sizes (drops counted, replies in order except that ARP replies may overtake); random mixed traffic from 6 hosts against a Python model of the ARP cache |
 | `test_stack.py` | `net_stack`, app streams driven directly | send to broadcast; ARP then cached; a payload over 1472 bytes is cut; a slow app (tready random) gets every datagram whole and the stream obeys AXI-Stream; sending while receiving; an app that sends nonstop can't starve ping and ARP |
 | `test_board.py` | the Nexys A7 top, Xilinx primitives stubbed | MMCM clock, PHY reset pulse, ping and echo through the pins, LEDs, display counter selection, address switches |
 
@@ -38,7 +38,7 @@ reference was written by other people from the RFCs.
 formal/setup.sh                    # once, from the repo root: Yosys + slang, sby, Yices (docs/learn/15-formal.md)
 make -C netstack/formal            # the proofs, ~2 minutes
 make -C netstack/formal slow       # deep bounded checks and the loopback, ~30 minutes
-python3 netstack/formal/mutate.py  # 16 injected bugs, each must be caught
+python3 netstack/formal/mutate.py  # 17 injected bugs, each must be caught
 ```
 
 A simulation checks the cases you thought of. A formal tool checks **all** of them: it turns
@@ -55,7 +55,7 @@ state relates to the model, or the solver will start from a nonsense state and c
 | `rmii` (free inputs) | TX: TX_EN only after a start, exactly 4 x (8 + max(len, MIN_LEN) + 4) clocks (proven with MIN_LEN = 4 to keep it fast; the logic doesn't depend on the value, and the simulations use 60), 31 x `01` then `11`, at least 48 idle clocks before the next. RX: bytes numbered 0, 1, 2 ... from each SFD, `bv`/`eof` only inside a frame, the reported length is the byte count |
 | `rmii` loopback (bounded, from reset through a whole frame) | TX wired to RX, a frame of up to 4 **symbolic** bytes (any values): RX reports a good FCS, the right length, and every byte it delivers is the byte that was sent (0 for padding). The CRC end to end |
 | `engine` | `tx_start` only when rmii_tx is idle; no write into the TX half being sent; a slot released only while it holds a frame, by the job that took it; the ARP descriptor released only when it was pending and taken; the app stream holds still while waiting for tready; a delivered datagram has exactly `len` bytes, and each is the right RX buffer byte; tx lengths |
-| `netrx` | the receive buffer bookkeeping: bytes are written only into a free slot, a frame is accepted at most once and into the slot it was written to, `older` always names the slot that filled first, ARP never takes a slot (it has its own descriptor) |
+| `netrx` | the receive buffer bookkeeping: bytes are written only into a free slot, a frame is accepted only into the free slot it was written to, `older` always names a pending slot, ARP never takes a slot (it has its own descriptor), and a pending ARP packet is never overwritten before the engine takes it |
 | `echo` | the echo is the datagram byte for byte (one byte, picked anywhere by the solver, is followed through), back to the sender's IP and port, with the right length; s_* holds still while waiting |
 
 **Mutation testing** checks the checkers: `mutate.py` copies the RTL, makes one small edit

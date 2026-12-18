@@ -52,12 +52,16 @@ async def test_board(dut):
     # the flashes end (FLASH_CYCLES = 5000 in this build)
     await ClockCycles(dut.eth_clk, 5100)
     assert int(dut.LED.value) & 3 == 0
-    # display: SW15..14 = 00 shows pings | echoes, 01 frames ok | bad
+    # display: SW15..14 = 00 shows pings answered | UDP sent, 01 frames ok | bad,
+    # 11 UDP received | UDP dropped
     await ClockCycles(dut.eth_clk, 4)
     assert int(dut.shown.value) == (1 << 16) | 1, hex(int(dut.shown.value))
     dut.SW.value = 0x4000
     await ClockCycles(dut.eth_clk, 6)
     assert int(dut.shown.value) == (3 << 16) | 0, hex(int(dut.shown.value))
+    dut.SW.value = 0xC000
+    await ClockCycles(dut.eth_clk, 6)
+    assert int(dut.shown.value) == (1 << 16) | 0, hex(int(dut.shown.value))
     mon.check()
 
 
