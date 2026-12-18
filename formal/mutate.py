@@ -2,7 +2,7 @@
 """Inject known bugs into a private copy of the RTL and check the formal proofs catch them.
 
 Each mutant names the sby task that must fail. A mutant that passes means a proof has a blind
-spot (often an assumption that is too strong). Two of these are the real bugs formal found;
+spot (often an assumption that is too strong). Three of these are real bugs formal found;
 the rest are the kind of slip a one-character edit makes.
 
     python3 formal/mutate.py [jobs [mutant ...]]
@@ -59,6 +59,32 @@ MUTANTS = {
         "assign tx_full  = (tx_wp - tx_rp) == (AW+1)'(FIFO_DEPTH);",
         "assign tx_full  = (tx_wp - tx_rp) == (AW+1)'(FIFO_DEPTH + 1);",
         "uart/uart.sby:bmc"),
+    "sa_os_short_wait": ("systolic/gemm_os.sv",
+        "localparam int WAIT_CYC = LAT + 1;", "localparam int WAIT_CYC = LAT;",
+        "systolic/gemm.sby:os_333"),
+    "sa_pipe_early_capture": ("systolic/os_pipe_array.sv",
+        "                if (f_d) begin", "                if (f_h[i][j]) begin",
+        "systolic/gemm.sby:pipe_333"),
+    "sa_pipe_early_drain": ("systolic/gemm_os.sv",
+        "localparam int TRIG = R + 2;", "localparam int TRIG = R + 1;",
+        "systolic/gemm.sby:pipe_333"),
+    "sa_ws_late_swap": ("systolic/ws_array.sv",
+        "p_v[i+1][j] <= p_v[i][j] + 32'(a_h[i][j] * w_use);", "p_v[i+1][j] <= p_v[i][j] + 32'(a_h[i][j] * w_act);",
+        "systolic/gemm.sby:ws_333"),
+    "sa_ws_late_weights": ("systolic/gemm_ws.sv",
+        "|| (st == RUN && pc == 16'(C - 2) && !last_tile);", "|| (st == RUN && pc == 16'(C - 1) && !last_tile);",
+        "systolic/gemm.sby:ws_k1"),
+    "sa_ws_no_bypass": ("systolic/gemm_ws.sv",
+        "assign old = byp ? byp_data : o_q;", "assign old = o_q;",
+        "systolic/gemm.sby:ws_m1"),
+    "sa_pipe_period_no_r": ("systolic/gemm_os.sv",
+        "period <= (cfg_k > 12'(R) && cfg_k > 12'(C)) ? cfg_k : (R > C ? 12'(R) : 12'(C));",
+        "period <= (cfg_k > 12'(C)) ? cfg_k : 12'(C);",
+        "systolic/gemm.sby:pipe_r4c2_k3"),
+    "sa_ws_period_no_r": ("systolic/gemm_ws.sv",
+        "period <= (cfg_m > 16'(R) && cfg_m > 16'(C)) ? cfg_m : (R > C ? 16'(R) : 16'(C));",
+        "period <= (cfg_m > 16'(C)) ? cfg_m : 16'(C);",
+        "systolic/gemm.sby:ws_r4c2_m3"),
 }
 
 
