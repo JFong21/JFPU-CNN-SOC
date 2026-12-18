@@ -1,0 +1,32 @@
+| network | dataflow | array | cycles / inference | MAC utilization |
+|---|---|---|---:|---:|
+| mnist | os | 4x4 | 19,689 | 61.0% |
+| mnist | os | 8x8 | 6,972 | 43.0% |
+| mnist | os | 8x16 | 6,610 | 22.7% |
+| mnist | os | 16x16 | 3,972 | 18.9% |
+| mnist | os | 32x32 | 3,541 | 5.3% |
+| mnist | os_pipe | 4x4 | 13,212 | 90.9% |
+| mnist | os_pipe | 8x8 | 3,935 | 76.3% |
+| mnist | os_pipe | 8x16 | 3,002 | 50.0% |
+| mnist | os_pipe | 16x16 | 1,778 | 42.2% |
+| mnist | os_pipe | 32x32 | 1,602 | 11.7% |
+| mnist | ws | 4x4 | 14,022 | 85.6% |
+| mnist | ws | 8x8 | 4,420 | 67.9% |
+| mnist | ws | 8x16 | 3,355 | 44.7% |
+| mnist | ws | 16x16 | 1,843 | 40.7% |
+| mnist | ws | 32x32 | 1,761 | 10.7% |
+| detector | os | 4x4 | 3,277,424 | 94.2% |
+| detector | os | 8x8 | 877,496 | 87.9% |
+| detector | os | 8x16 | 482,412 | 80.0% |
+| detector | os | 16x16 | 248,506 | 77.6% |
+| detector | os | 32x32 | 97,168 | 49.6% |
+| detector | os_pipe | 4x4 | 3,099,712 | 99.6% |
+| detector | os_pipe | 8x8 | 787,064 | 98.0% |
+| detector | os_pipe | 8x16 | 406,104 | 95.0% |
+| detector | os_pipe | 16x16 | 203,236 | 94.9% |
+| detector | os_pipe | 32x32 | 65,624 | 73.5% |
+| detector | ws | 4x4 | 3,103,344 | 99.5% |
+| detector | ws | 8x8 | 791,040 | 97.6% |
+| detector | ws | 8x16 | 408,424 | 94.5% |
+| detector | ws | 16x16 | 206,292 | 93.5% |
+| detector | ws | 32x32 | 63,336 | 76.1% |

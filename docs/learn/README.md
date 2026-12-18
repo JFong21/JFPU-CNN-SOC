@@ -27,6 +27,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 13 | [Hands-on labs](13-labs.md) | 12 exercises, Python-only to timing fixes |
 | 14 | [The smart camera](14-smart-camera.md) | OV7670 capture by oversampling, VGA timing, boxes without a frame buffer, integer box decoding |
 | 15 | [Formal verification](15-formal.md) | assert/assume/cover, BMC, k-induction, SymbiYosys, proofs of the array, engine, bus, UART, an ISA check of the core, two bugs found |
+| 16 | [Systolic array tradeoffs](16-systolic-tradeoffs.md) | output- vs weight-stationary, pipelined tiles, 4x4 to 32x32, cycles, utilization, LUT/DSP/BRAM and timing, which to pick |
 
 ## Runnable examples (numpy only)
 
@@ -51,7 +52,8 @@ is the detector build's real worst timing path, used in guide 11.
 | **bit-exact** | identical down to every bit, not just close | 2, 12 |
 | **counterexample** | the input trace a formal tool returns when a property can fail | 15 |
 | **CSR** | control/status register, a memory-mapped register | 4 |
-| **DSP48** | the FPGA's hard multiply-accumulate block | 4, 11 |
+| **DSP48** | the FPGA's hard multiply-accumulate block | 4, 11, 16 |
+| **dataflow** | which operand stays inside the PEs of a systolic array: outputs, weights or inputs | 16 |
 | **FCS** | frame check sequence: the CRC-32 at the end of an Ethernet frame | 6 |
 | **fanout** | how many inputs one signal drives | 11 |
 | **folding** | running a big layer on a small array by looping over tiles | 3 |
@@ -64,7 +66,8 @@ is the detector build's real worst timing path, used in guide 11.
 | **MMCM** | the FPGA's clock synthesizer | 6, 11 |
 | **MMIO** | memory-mapped I/O: hardware registers accessed like memory | 5, 6 |
 | **NMS** | non-max suppression: removing duplicate boxes | 9 |
-| **output-stationary** | a dataflow where each PE keeps its output sum while inputs stream past | 3 |
+| **output-stationary** | a dataflow where each PE keeps its output sum while inputs stream past | 3, 16 |
+| **weight-stationary** | a dataflow where each PE holds one weight and partial sums flow through the array | 16 |
 | **PE** | processing element, one MAC cell of the array | 3, 4 |
 | **pblock** | a placement region constraint in Vivado | 11 |
 | **requant** | rescaling an int32 sum to int8 with `(acc·M + round) >> S` and a clamp | 2, 4 |
