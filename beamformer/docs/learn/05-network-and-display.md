@@ -24,8 +24,8 @@ Payload (little-endian, `rtl/bf_pkt.sv` and `host/bf_listen.py: parse()`):
 | 8 | u32 | blocks completed so far (0 = no estimate yet) |
 | 12 | u8 | direction: index of the loudest beam |
 | 13 | i8 | its angle, degrees |
-| 14 | u8 | flags: bit 0 quiet, bit 1 manual steering |
-| 15 | u8 | beam the audio comes from |
+| 14 | u8 | flags: bit 0 quiet, bit 1 manual steering, bit 2 raw mic audio |
+| 15 | u8 | beam the audio comes from, or 0x80 + mic number in raw mode |
 | 16 | 37 x u32 | mean power of every beam over the last block |
 | 164 | 256 x i16 | audio of that beam, 48828 Hz |
 
@@ -78,3 +78,5 @@ UDP 5006 through the firewall (Windows asks the first time python listens).
   **SW4..0** a few counts above what the display shows in a quiet room, and it blanks
   until something louder speaks up. `P-` (a dash) marks manual steering.
 - **SW15** on: audio, LEDs and display follow beam **SW13..8** (clamped to 36) instead.
+- **SW14** on (wiring check): the packets' audio is one raw microphone, **SW10..8**, right after
+  its filters, instead of a beam. Direction finding carries on as usual.

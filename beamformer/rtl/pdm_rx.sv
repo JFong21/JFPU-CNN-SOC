@@ -7,8 +7,8 @@
 //
 //   pdm_clk  ___/‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾\_______________/‾‾‾‾
 //   cnt       0 1 ...        15 16 ...        31 0
-//   capture                      ^ mic 2p (pin as of cnt 14)
-//                                                ^ mic 2p+1 (pin as of cnt 30), frame out
+//   capture                      ^ mic 2p (pin as of the cnt 14/15 edge, ~150 ns in)
+//                                                ^ mic 2p+1 (pin as of cnt 30/31), frame out
 //
 // The data pins are asynchronous to us (they answer a clock we sent out and that came back
 // through two pads and the mic), so they go through a 2-flop synchronizer first. Its 2 cycles

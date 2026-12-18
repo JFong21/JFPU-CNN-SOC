@@ -35,7 +35,7 @@ multiplier per tap would be 384 DSP slices; time-sharing one costs a counter and
 Makes `pdm_clk` = `!cnt[4]` straight from a flip-flop (a clean clock out, no glitches) and
 captures each data line twice per period: the mic that drives during the high phase is sampled
 at count 16, the low-phase mic at count 0, both from a 2-flop synchronizer (the data comes back
-from outside, asynchronous to our clock). Sampling 140 ns into each 160 ns half gives the mic
+from outside, asynchronous to our clock). Sampling ~150 ns into each 160 ns half gives the mic
 the most time to drive the line. The counter starts in the low phase, so the first rising edge
 after reset is a clean one and frame 0 is the first full period.
 
@@ -43,8 +43,10 @@ after reset is a clean one and frame 0 is the first full period.
 
 Eight copies, all updated on the same strobe. The four integrators are a combinational chain
 (the new value of stage 1 feeds stage 2 in the same clock), which matches the model's
-`cumsum` exactly and is easily fast enough (it only has to settle once per 32 clocks, but it
-also meets the full 10 ns). Every 16th strobe the combs run, also as a chain.
+`cumsum` exactly. Every 16th strobe the combs run one clock later, from the last integrator's
+register, also as a chain. Splitting them keeps every path at 4 adders; the first version ran
+integrators and combs in one clock, 8 adders of 18 bits in a row, which the review flagged as
+too close to 10 ns.
 
 ## fir_dc
 

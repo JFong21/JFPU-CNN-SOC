@@ -244,3 +244,19 @@ def test_board_top():
     assert rtl["led"][-1] == led_for(rtl["doa"][-1])
     assert rtl["disp"] == disp_for(rtl["doa"][-1], rtl["doa_pow"][-1]), rtl["disp"]
     assert rtl["disp"].endswith("-60o")
+
+
+def test_raw_mic_wiring_check():
+    """SW14 + SW10..8 = 3: the packets carry mic 3's own filtered signal (flag bit 2, source
+    0x83). Only mic 3 gets a loud tone here, so its channel is the loud one."""
+    L = 8
+    sw = (1 << 14) | (3 << 8)
+    n = frames(2 * (1 << L) + 40)
+    bits = A.pdm(np.zeros((n, M.NMIC)) + 0.05 * np.random.default_rng(3).standard_normal((n, M.NMIC))
+                 + np.outer(np.sin(2 * np.pi * 1500 * np.arange(n) / M.F_PDM), np.eye(M.NMIC)[3]))
+    rtl = simulate("raw", bits, L, sw=sw)
+    ref, pkts = check_bitexact(bits, rtl, L, sw=sw)
+    assert (rtl["audio_beam"] == 0x83).all()
+    assert all(p[14] & 4 and p[15] == 0x83 for p in pkts)
+    rms = np.sqrt((ref["dc"][200:].astype(float) ** 2).mean(axis=0))
+    assert rms.argmax() == 3 and rms[3] > 5 * np.delete(rms, 3).max()

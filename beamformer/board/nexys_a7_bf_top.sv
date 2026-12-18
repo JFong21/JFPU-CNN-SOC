@@ -71,12 +71,18 @@ module nexys_a7_bf_top #(
 
     // the LAN8720A wants a reset pulse of at least 100 us; with its pins strapped for
     // auto-negotiation it then needs no MDIO setup at all
+    // (the PHY's mode straps are its RX pins, read as reset releases: the XDC keeps Vivado's
+    // default pull-down off unused pins so they stay at the board's auto-negotiate setting)
     logic [$clog2(PHY_RST_CYCLES + 1)-1:0] phy_cnt;
     always_ff @(posedge clk or negedge rst_sr[3]) begin
-        if (!rst_sr[3])                     phy_cnt <= '0;
-        else if (phy_cnt != PHY_RST_CYCLES) phy_cnt <= phy_cnt + 1'b1;
+        if (!rst_sr[3]) begin
+            phy_cnt  <= '0;
+            ETH_RSTN <= 1'b0;
+        end else begin
+            if (phy_cnt != PHY_RST_CYCLES) phy_cnt <= phy_cnt + 1'b1;
+            ETH_RSTN <= phy_cnt == PHY_RST_CYCLES;
+        end
     end
-    assign ETH_RSTN = phy_cnt == PHY_RST_CYCLES;
     assign ETH_MDC  = 1'b0;
 
     logic       pdm_clk;

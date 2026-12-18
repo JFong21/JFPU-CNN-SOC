@@ -31,7 +31,7 @@ or Adafruit's JST version, product 4346) as long as it takes a 3.125 MHz clock.
 **SEL (L/R)**: within each pair, one mic drives the shared data line while the clock is high
 and the other while it is low; the SEL pin picks which. The design expects the **even** mic
 (0, 2, 4, 6) during the **high** phase. Strap even mics' SEL one way and odd mics' the other.
-Datasheets word this differently, so check it with the one-mic test below rather than trusting
+Datasheets word this differently, so check it with the pair test below (step 3) rather than trusting
 a guess: if a pair is swapped, its two mics trade places and the directions come out wrong.
 
 **Geometry**: a straight line, **25.4 mm (1 inch) between mic ports** (the sound hole),
@@ -54,10 +54,13 @@ Outputs `build/nexys_a7_bf.bit`, `build/timing_summary.txt`, `build/utilization.
    CIC sees a steady -1 that the DC blocker removes.
 2. **Ethernet.** Cable to the PC, give the PC's port 192.168.1.10/24, run
    `python3 host/bf_listen.py`. Packets should arrive at ~191/s with `lost 0`.
-3. **One mic, pair check.** Plug in only mic 0. Hold SW15 on and set SW13..8 to 18 (0 deg),
-   record `--wav one.wav` while talking: you should hear yourself (quietly: 1/8 of the beam).
-   Now move the same mic to the odd position of the pair (or flip its SEL). If the audio
-   disappears in one SEL setting at mic 0's position, that setting is "low phase".
+3. **Pair check (SW14).** Plug in mics 0 and 1. Turn SW14 on and set SW10..8 to 0: the
+   packets now carry mic channel 0 alone (`bf_listen.py` shows `audio: raw mic 0`). Record
+   `--wav ch0.wav` while scratching mic 0's port with a fingernail, then mic 1's. Channel 0
+   must be loud for mic 0 and quiet for mic 1; set SW10..8 to 1 and the reverse must hold.
+   If it's the other way round, the two SEL straps are swapped: flip both. Repeat for each
+   pair (channels 2/3, 4/5, 6/7). (Test with both mics of a pair in place: with one mic alone,
+   the idle half of the shared line can keep the last bit and look like a copy.)
 4. **All mics.** Snap your fingers in front (0 deg), then off each end: the LED should follow,
    and the display should read near 0, -90, +90.
 5. **Threshold.** In a quiet room read the `P` number, set SW4..0 two or three above it.

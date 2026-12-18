@@ -29,7 +29,7 @@ Two separate questions, two kinds of check:
 
 `dv/test_bf.py` writes the PDM file, runs the Verilator binary, and compares all of it with
 the model. Keeping the per-clock work in SystemVerilog instead of Python is what makes it fast:
-the seven tests simulate about 20 million clocks in ~30 s.
+the eight tests simulate about 22 million clocks in ~30 s.
 
 With `+define+BOARD`, the same bench instantiates the real board top on the Xilinx primitive
 stand-ins in `dv/tb/xilinx_stubs.sv` (MMCM, BUFG, ODDR), so clocks, resets, the PHY reset
@@ -45,6 +45,7 @@ counter and the pin wiring are under the same bit-exact checks.
 | `test_manual_steer_and_quiet` | SW15 + beam 5, threshold 2^31 | audio from beam 5 only, flags = quiet+manual, display shows `P-` and -65 deg |
 | `test_quiet_room` | mic noise only, threshold 2^20 | quiet flag, LEDs off, display `----` |
 | `test_full_block_size` | voice from -35 deg, the board's real 2048-sample block | bit-exact at the real configuration |
+| `test_raw_mic_wiring_check` | a tone on mic 3 only, SW14 + mic 3 | packets carry mic 3's own filtered samples, flagged raw |
 | `test_board_top` | noise from -60 deg, whole board top | bit-exact through the MMCM/reset wrapper; frames on the RMII pins |
 
 The other tests use 256-sample blocks so they run 8x faster; the block size is a parameter, and
@@ -59,6 +60,19 @@ The other tests use 256-sample blocks so they run 8x faster; the block size is a
 - **FIR coefficients not symmetric**: `test_fir_coeffs` found the DC-gain correction was put
   on one middle tap, making a 48-tap (even-length) filter slightly non-linear-phase. Fixed by
   splitting it over the two middle taps.
+
+## What the AI design review found
+
+A separate review (another Claude session reading the code cold) found no datapath bugs but
+these, all fixed before merge:
+
+- **PHY straps**: the LAN8720A reads its mode from its RX pins when reset releases; this design
+  doesn't use them, and Vivado pulls unused pins down by default, which could force 10 Mbit
+  half duplex. The XDC now sets unused pins to no pull.
+- **CIC path length**: integrators and combs in one clock were 8 adders deep; now 4.
+- **No way to check mic pairs**: added the SW14 raw-mic mode and rewrote bring-up step 3.
+- **A size cast** in the squarer that one reading of the standard would truncate to 16 bits.
+- Wrong numbers in the docs (beam width, FIR stopband) and in lab 7.
 
 ## What isn't covered
 

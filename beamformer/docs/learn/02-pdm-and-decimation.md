@@ -66,7 +66,7 @@ same way (`bfmodel.wrap`). `test_extremes_bitexact` drives full-scale input to p
 
 After the CIC the signal is at 195.3 kHz. A 48-tap FIR low-pass (`fir_coeffs()`, designed with
 the Parks-McClellan/remez method) passes 0-5 kHz and stops everything above 20 kHz by at
-least 70 dB (orange curve). Together (black curve) the worst leak into the band from anything
+least 67 dB (orange curve; 16-bit coefficients cost a few dB against the ideal design). Together (black curve) the worst leak into the band from anything
 that could fold is **-71 dB** (`make eval` prints it).
 
 Decimating by 4 afterward means we only need **every 4th output** of the FIR. So the hardware
