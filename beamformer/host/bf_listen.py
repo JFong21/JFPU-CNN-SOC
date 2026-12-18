@@ -5,9 +5,9 @@
   python3 host/bf_listen.py --wav beam.wav  # also record the steered audio
   python3 host/bf_listen.py --count 50      # stop after 50 packets
 
-The board broadcasts UDP to port 5006 (255.255.255.255) from 192.168.1.50, so any PC on the
-same wired link sees it without setup. Give the PC's Ethernet port an address in
-192.168.1.x (or any address: broadcast still arrives) and allow UDP 5006 through the firewall.
+The board broadcasts UDP to port 5006 (255.255.255.255) from 192.168.1.50. Give the PC's
+Ethernet port an address in 192.168.1.0/24 (e.g. 192.168.1.10; Linux may drop packets from a
+subnet it has no route to) and allow UDP 5006 through the firewall.
 
 Packet layout: see rtl/bf_pkt.sv (and parse() below).
 """
@@ -33,7 +33,8 @@ def parse(p):
     powers = list(struct.unpack_from("<%dI" % nbeam, p, 16))
     audio = list(struct.unpack_from("<%dh" % AUDIO_N, p, 16 + 4 * nbeam))
     return dict(seq=seq, blocks=blocks, doa=doa, angle=ang, quiet=bool(flags & 1),
-                manual=bool(flags & 2), audio_beam=abeam, powers=powers, audio=audio)
+                manual=bool(flags & 2), raw=bool(flags & 4), audio_beam=abeam,
+                powers=powers, audio=audio)
 
 
 def radar(pkt, width=37):
@@ -44,8 +45,10 @@ def radar(pkt, width=37):
     for b, pw in enumerate(pkt["powers"]):
         bar += "^" if (b == pkt["doa"] and not pkt["quiet"]) else shades[min(9, pw * 9 // top)]
     where = "quiet" if pkt["quiet"] else "%+3d deg" % pkt["angle"]
-    return "-90 [%s] +90  %s%s  blk %d" % (bar, where, " (manual)" if pkt["manual"] else "",
-                                          pkt["blocks"])
+    mode = " (manual)" if pkt["manual"] else ""
+    if pkt["raw"]:
+        mode += " (audio: raw mic %d)" % (pkt["audio_beam"] & 7)
+    return "-90 [%s] +90  %s%s  blk %d" % (bar, where, mode, pkt["blocks"])
 
 
 def main():

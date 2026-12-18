@@ -9,8 +9,9 @@
 //    8  u32  completed blocks (0 = no direction estimate yet)
 //   12  u8   direction: beam index of the last block's loudest beam
 //   13  i8   that beam's angle in degrees
-//   14  u8   flags: [0] quiet (loudest beam below the threshold), [1] manual steering
-//   15  u8   beam the audio below was taken from
+//   14  u8   flags: [0] quiet (loudest beam below the threshold), [1] manual steering,
+//            [2] raw microphone audio (wiring check)
+//   15  u8   beam the audio below was taken from, or 0x80 + mic number for raw audio
 //   16  u32 x 37  mean power of every beam over the last block
 //  164  i16 x 256 audio of the selected beam, 48.828 kHz
 //
@@ -23,12 +24,13 @@ module bf_pkt import bf_pkg::*; #(
     input  logic                rst_n,
     input  logic                audio_v,
     input  logic signed [15:0]  audio_y,
-    input  logic [5:0]          audio_beam,
+    input  logic [7:0]          audio_src,
     input  logic                pass_done,
     input  logic                block_done,
     input  logic [5:0]          doa,
     input  logic                quiet,
     input  logic                manual,
+    input  logic                raw,
     output logic [5:0]          pow_idx,
     input  logic [31:0]         pow_q,
     // to udp_tx
@@ -106,7 +108,7 @@ module bf_pkt import bf_pkg::*; #(
                 apend_a <= {half, AW'(A0 + 2 * aidx + 1)};
                 apend_d <= audio_y[15:8];
                 aidx    <= aidx + 1'b1;
-                h_beam  <= {2'b0, audio_beam};
+                h_beam  <= audio_src;
                 if (&aidx) full <= 1'b1;
             end else if (apend) begin
                 we    <= 1'b1;
@@ -130,7 +132,7 @@ module bf_pkt import bf_pkg::*; #(
                 h_blocks <= blocks;
                 h_doa    <= {2'b0, doa};
                 h_ang    <= 8'(BF_ANG0 + BF_ANG_STEP * int'(doa));
-                h_flags  <= {6'b0, manual, quiet};
+                h_flags  <= {5'b0, raw, manual, quiet};
             end else if (copy && !audio_v && !apend) begin
                 cv     <= 1'b1;
                 cidx_d <= cidx;

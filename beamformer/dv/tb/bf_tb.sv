@@ -135,7 +135,7 @@ module bf_tb;
         end
         if (`CORE.u_fir.out_v)  $fwrite(f_dc, "%0d %0d\n", `CORE.u_fir.out_ch, `CORE.u_fir.out_y);
         if (`CORE.u_bf.beam_v)  $fwrite(f_beam, "%0d %0d\n", `CORE.u_bf.beam_b, `CORE.u_bf.beam_y);
-        if (`CORE.u_bf.audio_v) $fwrite(f_aud, "%0d %0d\n", `CORE.u_bf.audio_beam, `CORE.u_bf.audio_y);
+        if (`CORE.pk_v) $fwrite(f_aud, "%0d %0d\n", `CORE.pk_src, `CORE.pk_y);
     end
     // block results: the cycle after block_done the pres array and doa are settled
     logic blk_d = 1'b0;

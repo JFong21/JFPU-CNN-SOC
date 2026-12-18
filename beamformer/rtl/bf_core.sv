@@ -5,7 +5,8 @@
 //
 // Switches: SW4..0 quiet threshold, the display blanks when the loudest beam's mean power is
 // below 2**SW[4:0]. SW15 steers the audio by hand to beam SW13..8 (0..36, clamped) instead of
-// following the direction estimate.
+// following the direction estimate. SW14 (wiring check) replaces the audio with one raw
+// microphone, SW10..8, straight after its filters: tap a mic and only its channel should jump.
 module bf_core import bf_pkg::*; #(
     parameter              COEF_INIT    = "fir_coef.hex",
     parameter              DELAY_INIT   = "delay_tab.hex",
@@ -27,7 +28,7 @@ module bf_core import bf_pkg::*; #(
     output logic [1:0]            rmii_txd
 );
     /* verilator lint_off UNUSEDSIGNAL */
-    logic [15:0] sw1, sw2;              // SW14 and SW7..5 are spare
+    logic [15:0] sw1, sw2;              // SW7..5 are spare
     /* verilator lint_on UNUSEDSIGNAL */
     always_ff @(posedge clk) begin
         sw1 <= sw;
@@ -64,12 +65,23 @@ module bf_core import bf_pkg::*; #(
         .audio_sel, .audio_v, .audio_y, .audio_beam, .pass_done, .block_done, .doa, .doa_pow,
         .pow_idx, .pow_q, .beam_v (), .beam_b (), .beam_y ());
 
+    // packet audio: the steered beam, or one raw mic (SW14) to check the wiring
+    logic               raw, pk_v;
+    logic [2:0]         raw_ch;
+    logic signed [15:0] pk_y;
+    logic [7:0]         pk_src;
+    assign raw    = sw2[14];
+    assign raw_ch = sw2[10:8];
+    assign pk_v   = raw ? (dc_v && dc_ch == raw_ch) : audio_v;
+    assign pk_y   = raw ? dc_y : audio_y;
+    assign pk_src = raw ? {5'b10000, raw_ch} : {2'b00, audio_beam};
+
     logic        start_tgl, tx_half;
     logic [10:0] rd_addr;
     logic [7:0]  rd_data;
     bf_pkt u_pkt (
-        .clk, .rst_n, .audio_v, .audio_y, .audio_beam, .pass_done, .block_done, .doa, .quiet,
-        .manual, .pow_idx, .pow_q, .start_tgl, .tx_half, .eth_clk, .rd_addr, .rd_data);
+        .clk, .rst_n, .audio_v (pk_v), .audio_y (pk_y), .audio_src (pk_src), .pass_done,
+        .block_done, .doa, .quiet, .manual, .raw, .pow_idx, .pow_q, .start_tgl, .tx_half, .eth_clk, .rd_addr, .rd_data);
 
     udp_tx #(.SRC_IP (SRC_IP), .PAY_LEN (16 + 4 * BF_NBEAM + 2 * BF_AUDIO_N)) u_tx (
         .eth_clk, .rst_n (eth_rst_n), .start_tgl, .half (tx_half), .rd_addr, .rd_data,

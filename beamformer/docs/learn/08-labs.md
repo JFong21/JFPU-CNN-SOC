@@ -29,8 +29,10 @@ From Python-only to new hardware. Each lab says what to change and how to check 
 
 7. **A 2D array** (design). Put 8 mics on a circle of radius 4 cm. Now delays depend on
    azimuth over a full 360 deg: no front/back confusion. Rewrite `delay_table()` for
-   positions (x, y); everything else, RTL included, stays as it is. 72 beams at 5 deg fit the
-   clock budget (72 x 8 = 576 of 2048 clocks).
+   positions (x, y). The datapath stays the same, but beam numbers are 6 bits everywhere
+   (`ib`, `doa`, `audio_sel`, `pow_idx`, the 512-entry delay ROM, the packet), so 72 beams at
+   5 deg means widening those to 7 bits and the ROM to 1024 entries. The clock budget is fine
+   (72 x 8 = 576 of 2048 clocks).
 
 8. **Add the RV32I** (RTL). Put the JFPU core (from the repo root SoC) next to the beamformer,
    expose `pres[]`, `doa` and the switches as memory-mapped registers, and move the quiet

@@ -65,7 +65,7 @@ set_property -dict { PACKAGE_PIN E18 IOSTANDARD LVCMOS33 } [get_ports {PDM_DAT[1
 set_property -dict { PACKAGE_PIN D17 IOSTANDARD LVCMOS33 } [get_ports PDM_CLK1]
 set_property -dict { PACKAGE_PIN E17 IOSTANDARD LVCMOS33 } [get_ports {PDM_DAT[2]}]
 set_property -dict { PACKAGE_PIN F18 IOSTANDARD LVCMOS33 } [get_ports {PDM_DAT[3]}]
-## The mic pins are slow (3.125 MHz) and the data is sampled 140 ns into each 160 ns half
+## The mic pins are slow (3.125 MHz) and the data is sampled ~150 ns into each 160 ns half
 ## period through a 2-flop synchronizer (rtl/pdm_rx.sv), so they are not timed against clk.
 ## Pull-downs keep a line with no mic at a steady 0 instead of floating.
 set_property PULLDOWN TRUE [get_ports {PDM_DAT[*]}]
@@ -85,3 +85,7 @@ create_generated_clock -name eth_refclk_pin -source [get_pins u_ref_pin/C] -mult
 set_output_delay -clock eth_refclk_pin -max  4.0 [get_ports {ETH_TXEN ETH_TXD[*]}]
 set_output_delay -clock eth_refclk_pin -min -1.5 [get_ports {ETH_TXEN ETH_TXD[*]}]
 set_false_path -to [get_ports {ETH_MDC ETH_RSTN}]
+## The LAN8720A reads its mode and address straps from RXD0/RXD1/CRS_DV/RXER when ETH_RSTN
+## rises. This design doesn't use those pins, and Vivado would otherwise pull every unused
+## pin down, which can override the straps (10 Mbit half duplex, no auto-negotiation).
+set_property BITSTREAM.CONFIG.UNUSEDPIN PULLNONE [current_design]

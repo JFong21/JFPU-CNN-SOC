@@ -207,12 +207,15 @@ def audio_and_packets(r, sw=0, block_log2=None):
     """Audio samples and UDP payloads the RTL produces for run_chain() result r.
 
     The audio follows the direction found in the last completed block (beam 18, 0 deg, before
-    the first), or the beam on SW13..8 when SW15 is up. Packet k closes after audio sample
-    256k+255 and carries the newest block's powers."""
+    the first), or the beam on SW13..8 when SW15 is up, or with SW14 up raw mic SW10..8
+    (after the FIR and DC blocker). Packet k closes after audio sample 256k+255 and carries
+    the newest block's powers."""
     L = BLOCK_LOG2 if block_log2 is None else block_log2
     manual = (sw >> 15) & 1
     man = min((sw >> 8) & 0x3F, NBEAM - 1)
     thr = sw & 0x1F
+    raw = (sw >> 14) & 1
+    raw_ch = (sw >> 8) & 7
     beams, powers, doas = r["beams"], r["powers"], r["doa"]
     n = beams.shape[0]
     sel = np.empty(n, dtype=np.int64)
@@ -220,6 +223,10 @@ def audio_and_packets(r, sw=0, block_log2=None):
         done = (t >> L)                      # blocks completed before frame t
         sel[t] = man if manual else (doas[done - 1] if done else NBEAM // 2)
     audio = beams[np.arange(n), sel]
+    src = sel.copy()
+    if raw:
+        audio = r["dc"][:n, raw_ch]
+        src[:] = 0x80 | raw_ch
     pkts = []
     for k in range(n // AUDIO_N):
         last = AUDIO_N * (k + 1) - 1
@@ -229,12 +236,13 @@ def audio_and_packets(r, sw=0, block_log2=None):
         quiet = int(pw[doa] < (1 << thr)) if nb else int(0 < (1 << thr))
         hdr = bytes([0x42, 0x46, 1, NBEAM]) + int(k).to_bytes(4, "little") + \
             int(nb).to_bytes(4, "little") + bytes([doa, (ANG0 + ANG_STEP * doa) & 0xFF,
-                                                    quiet | (manual << 1), sel[last]])
+                                                    quiet | (manual << 1) | (raw << 2),
+                                                    src[last]])
         body = b"".join(int(v).to_bytes(4, "little") for v in pw)
         aud = b"".join(int(v & 0xFFFF).to_bytes(2, "little")
                        for v in audio[AUDIO_N * k:AUDIO_N * (k + 1)])
         pkts.append(hdr + body + aud)
-    return sel, audio, pkts
+    return src, audio, pkts
 
 
 def ip_checksum(h):

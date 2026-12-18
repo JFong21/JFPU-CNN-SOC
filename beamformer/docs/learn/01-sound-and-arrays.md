@@ -57,7 +57,7 @@ it picks up from every direction at 1, 2 and 4 kHz. Three things to notice:
 
 1. **Higher frequency = narrower beam.** The beam width is roughly lambda / (array length).
    At 1 kHz the wavelength (34 cm) is twice the array, so the 0 deg beam is only 5.6 dB
-   quieter at +-90 deg than straight ahead; at 4 kHz it is about 15 deg wide at half power,
+   quieter at +-90 deg than straight ahead; at 4 kHz it is about 22 deg wide at half power,
    with its first nulls at +-25 deg. Speech and noise with energy at 1-4 kHz work well; a pure 300 Hz hum
    barely has a direction at all for this array. That's why the design has a **high-pass
    filter near 500 Hz** (guide 3): low frequencies add power to every beam equally and only

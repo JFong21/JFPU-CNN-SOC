@@ -25,7 +25,7 @@ budget, and [lab 8](docs/learn/08-labs.md) for adding the CPU back).
 |---|---|
 | Python model (bit-exact) | done: `model/bfmodel.py` |
 | RTL | done: `rtl/`, `board/nexys_a7_bf_top.sv` |
-| Simulation | 16 tests pass: every stage bit-exact against the model, incl. the board top and the Ethernet frames |
+| Simulation | 17 tests pass: every stage bit-exact against the model, incl. the board top and the Ethernet frames |
 | Direction accuracy (model) | 27 directions, voice and noise sources: max error 5 deg (one beam step), rms 1.7 deg |
 | Vivado 100 MHz | see "Vivado results" below |
 | Hardware | not built yet: parts list in [docs/learn/07](docs/learn/07-parts-and-build.md) |
@@ -35,7 +35,7 @@ budget, and [lab 8](docs/learn/08-labs.md) for adding the CPU back).
 ```sh
 cd beamformer
 pip install numpy scipy matplotlib pytest     # and Verilator 5.x on PATH
-make test        # 16 tests, ~30 s: RTL bit-exact against the model
+make test        # 17 tests, ~35 s: RTL bit-exact against the model
 make eval        # accuracy sweep and the plots in docs/learn/img/
 make bit         # Vivado 2023.2 bitstream -> build/nexys_a7_bf.bit
 make listen      # on the PC, with the board on the Ethernet port
@@ -43,7 +43,8 @@ make listen      # on the PC, with the board on the Ethernet port
 
 Switches: **SW4..0** quiet threshold (display blanks when the loudest beam's power is below
 2^SW). **SW15** steers the audio by hand to beam **SW13..8** (0 = -90 deg, 18 = 0 deg,
-36 = +90 deg). **CPU_RESET** resets.
+36 = +90 deg). **SW14** (wiring check) sends one raw mic, **SW10..8**, as the audio instead.
+**CPU_RESET** resets.
 
 ## Learn it
 

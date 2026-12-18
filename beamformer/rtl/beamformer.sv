@@ -171,7 +171,7 @@ module beamformer import bf_pkg::*; #(
         end else begin
             sv      <= bv;
             sb      <= bb;
-            sq      <= 32'(by * by);
+            sq      <= 32'(by) * 32'(by);        // sign-extend first, then square
             audio_v <= bv && bb == audio_sel;
             if (bv && bb == audio_sel) begin
                 audio_y    <= by;
