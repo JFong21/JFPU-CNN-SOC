@@ -377,8 +377,17 @@ checks.
 
 All four memory configurations (IMEM_SYNC × DMEM_SYNC) are checked, because DMEM_SYNC=1
 changes the hazard rules (a consumer two behind a load also waits) and is exactly the kind of
-change that breaks forwarding. All 20 checks pass at a depth of 12 cycles from reset (about
-19 minutes on 4 cores): no bugs in the pipeline. To be sure that means something,
+change that breaks forwarding. All 20 checks pass, at a depth of 12 cycles from reset (20
+for the register checks): no bugs in the pipeline.
+
+The register checks taught a lesson about solvers. With yices (an SMT solver, which reasons
+about 32-bit words) they sat at step 8 for over an hour. ABC's `bmc3` turns the same
+problem into plain bits (an AIG) and a SAT solver, and finished all four configs at depth 20
+in about a minute. Neither kind of engine always wins: try another engine before you give up
+on a check. The catch is that this Yosys build can't turn an ABC counterexample into a VCD,
+so a failing register check says "returned FAIL" without a trace; switch that task's engine
+back to `smtbmc yices` to see the waveform (finding a bug is fast, it's proving there is
+none that's slow). To be sure that means something,
 `formal/mutate.py` there injects six classic pipeline bugs (forwarding priority swapped, no
 flush after a taken branch, the DMEM_SYNC load stall removed, SRA as SRL, a load-use stall
 that ignores rs2, JALR not clearing bit 0) and every one is caught, most within 8 cycles.
