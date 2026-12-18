@@ -1,0 +1,8 @@
+# running in gemm_pipe_333/src/
+read_slang -j 1 -D FORMAL pe.sv pe_array.sv sa_ram.sv os_pipe_array.sv ws_array.sv gemm_os.sv gemm_ws.sv sa_gemm.sv gemm_formal.sv --top gemm_formal -G DF=1 -G R=2 -G C=2 -G M=3 -G K=3 -G N=3
+prep -top gemm_formal
+
+hierarchy -smtcheck
+rename -witness
+write_jny -no-connections ../model/design.json
+write_rtlil ../model/design.il

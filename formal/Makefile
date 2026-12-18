@@ -31,7 +31,25 @@ TASKS := \
 	uart/uart.sby:prove \
 	uart/uart.sby:bmc \
 	uart/uart.sby:cover \
-	uart/uart.sby:loopback
+	uart/uart.sby:loopback \
+	systolic/gemm.sby:os_333 \
+	systolic/gemm.sby:cover_os_333 \
+	systolic/gemm.sby:pipe_333 \
+	systolic/gemm.sby:cover_pipe_333 \
+	systolic/gemm.sby:ws_333 \
+	systolic/gemm.sby:cover_ws_333 \
+	systolic/gemm.sby:os_k1 \
+	systolic/gemm.sby:cover_os_k1 \
+	systolic/gemm.sby:pipe_k1 \
+	systolic/gemm.sby:cover_pipe_k1 \
+	systolic/gemm.sby:ws_k1 \
+	systolic/gemm.sby:cover_ws_k1 \
+	systolic/gemm.sby:os_m1 \
+	systolic/gemm.sby:cover_os_m1 \
+	systolic/gemm.sby:pipe_m1 \
+	systolic/gemm.sby:cover_pipe_m1 \
+	systolic/gemm.sby:ws_m1 \
+	systolic/gemm.sby:cover_ws_m1
 
 DIRS := $(sort $(foreach t,$(TASKS),$(firstword $(subst /, ,$(t)))))
 
@@ -43,4 +61,4 @@ $(DIRS):
 	@python3 run.py $(filter $@/%,$(TASKS))
 
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric pe_array/pe_array requant/requant uart/uart results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric pe_array/pe_array requant/requant uart/uart systolic/gemm_* results.txt

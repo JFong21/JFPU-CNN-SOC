@@ -173,10 +173,20 @@ module gemm_ws #(
         if (!rst_n) o_we <= 1'b0;
         else        o_we <= dl_v[OL-1];
     end
+    // When the tile period is 2 (a 2x2 array and M <= 2) the next k tile reads a sum in
+    // the same cycle this one writes it, and the RAM returns the old value. Forward the
+    // write instead (found by formal/systolic ws_m1).
+    logic            byp;
+    logic [32*C-1:0] byp_data, old;
+    always_ff @(posedge clk) begin
+        byp      <= o_we && o_waddr == o_raddr;
+        byp_data <= o_data;
+    end
+    assign old = byp ? byp_data : o_q;
     always_ff @(posedge clk) begin
         o_waddr <= dl_a[OL-1];
         for (int j = 0; j < C; j++)
-            o_data[32*j +: 32] <= dl_k0[OL-1] ? out[j] : o_q[32*j +: 32] + out[j];
+            o_data[32*j +: 32] <= dl_k0[OL-1] ? out[j] : old[32*j +: 32] + out[j];
     end
 
     // ---- control -------------------------------------------------------------------------

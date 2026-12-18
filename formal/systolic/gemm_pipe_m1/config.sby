@@ -1,0 +1,27 @@
+# The systolic study engines (rtl/systolic) end to end: load, run, done on time, result.
+# One task per dataflow and shape; R x C, M x K x N in the [script] lines.
+#   *_333  2x2 array, 3x3x3: every dimension spills into a second, partial tile
+#   *_k1   2x4 array, K=1: the pipelined engines' tile period is set by R and C, not K
+#   *_m1   2x2 array, M=1 (a fully connected layer): weight-stationary at its worst
+#   cover_* a trace of a real result, to look at
+[options]
+mode bmc
+depth 59
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL pe.sv pe_array.sv sa_ram.sv os_pipe_array.sv ws_array.sv gemm_os.sv gemm_ws.sv sa_gemm.sv gemm_formal.sv --top gemm_formal -G DF=1 -G R=2 -G C=2 -G M=1 -G K=5 -G N=3
+prep -top gemm_formal
+
+[files]
+../../rtl/accel/pe.sv
+../../rtl/accel/pe_array.sv
+../../rtl/systolic/sa_ram.sv
+../../rtl/systolic/os_pipe_array.sv
+../../rtl/systolic/ws_array.sv
+../../rtl/systolic/gemm_os.sv
+../../rtl/systolic/gemm_ws.sv
+../../rtl/systolic/sa_gemm.sv
+gemm_formal.sv
