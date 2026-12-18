@@ -205,6 +205,42 @@ async def test_arp_timeout(dut):
 
 
 @cocotb.test()
+async def test_arp_reply_buffers_full(dut):
+    """found in review: the board doesn't know the PC, and three datagrams arrive before the
+    PC answers the board's ARP request. The 2nd and 3rd fill both receive buffers (they can't
+    go to the app while it waits to send the 1st). The ARP reply must still get in: ARP has
+    its own descriptor. All three are echoed, in order."""
+    phy, mon = await setup(dut)
+    pays = [b"first", b"second", b"third"]
+    for k, p in enumerate(pays):
+        await phy.send(B.wire(B.udp(p, sport=6000 + k)))
+    got = await mon.get()
+    assert got == B.want_arp_request(B.PC_IP), got.hex()
+    await phy.send(B.wire(B.arp_reply_to_board()))
+    for k, p in enumerate(pays):
+        got = await mon.get()
+        assert got is not None, f"echo {k} missing"
+        assert got == B.want_udp(p, B.PC_IP, 6000 + k, 7, B.ip_id_of(got)), f"echo {k}: {got.hex()}"
+    s = B.stats(dut)
+    assert s["rx_drop"] == 0 and s["udp_tx"] == 3 and s["arp_tx"] == 1, s
+    mon.check()
+
+
+@cocotb.test()
+async def test_arp_poison(dut):
+    """ARP packets claiming broadcast, multicast or the board's own IP aren't learned: the
+    board still answers them (they ask for its IP) but its cache is unchanged"""
+    phy, mon = await setup(dut)
+    evil = "66:66:66:66:66:66"
+    for ip in ["255.255.255.255", "224.0.0.251", B.MY_IP, "0.0.0.0"]:
+        await phy.send(B.wire(B.arp_request(src_mac=evil, src_ip=ip)))
+        got = await mon.get()
+        assert got == B.want_arp_reply(evil, ip), got.hex()
+    assert int(dut.u_stack.u_engine.c_v.value) == 0
+    mon.check()
+
+
+@cocotb.test()
 async def test_drops(dut):
     """frames the stack must ignore: each is followed by a good ping, which must be the
     only reply"""
@@ -342,6 +378,22 @@ def want_for(t, r, got):
     return B.want_arp_reply()
 
 
+def check_order(reqs, replies):
+    """ARP is answered first (it has its own descriptor), so ARP replies may overtake. Every
+    other reply answers a later request than the one before it; every ARP reply answers an
+    ARP request."""
+    arp = [g for g in replies if g[12:14] == b"\x08\x06"]
+    assert all(g == B.want_arp_reply() for g in arp)
+    assert len(arp) <= sum(t == "arp" for t, _ in reqs)
+    k = 0
+    others = [(t, r) for t, r in reqs if t != "arp"]
+    for got in (g for g in replies if g[12:14] != b"\x08\x06"):
+        while k < len(others) and got != want_for(others[k][0], others[k][1], got):
+            k += 1
+        assert k < len(others), f"reply {got.hex()} answers no remaining request"
+        k += 1
+
+
 async def blast(phy, reqs):
     for _, r in reqs:
         await phy.send(B.wire(r), gap=48)       # the minimum gap: 12 byte times
@@ -351,7 +403,7 @@ async def blast(phy, reqs):
 async def test_line_rate(dut):
     """requests at full line rate (12-byte gaps), each answered by a reply of its own size:
     the TX buffer's two halves let replies go out back to back, so nothing is dropped and
-    the replies come in order"""
+    the replies come in order (ARP replies may overtake: ARP goes first)"""
     phy, mon = await setup(dut)
     rng = random.Random(SEED + 2)
     await learn_pc(phy, mon)
@@ -359,11 +411,12 @@ async def test_line_rate(dut):
         reqs = [(t, make_req(rng, t, n, k)) for k, t in enumerate(rng.choice(types) for _ in range(20))]
         before = B.stats(dut)
         cocotb.start_soon(blast(phy, reqs))
-        for k, (t, r) in enumerate(reqs):
+        replies = []
+        for k in range(len(reqs)):
             got = await mon.get(timeout_us=500)
-            assert got is not None, f"{n} bytes: request {k} ({t}) not answered"
-            want = want_for(t, r, got)
-            assert got == want, f"{n} bytes: request {k} ({t})\n got  {got.hex()}\n want {want.hex()}"
+            assert got is not None, f"{n} bytes: only {k} of {len(reqs)} answered"
+            replies.append(got)
+        check_order(reqs, replies)
         assert B.stats(dut)["rx_drop"] == before["rx_drop"], n
     mon.check()
 
@@ -372,7 +425,8 @@ async def test_line_rate(dut):
 async def test_burst(dut):
     """mixed sizes at line rate: a big reply takes longer than the small requests behind it,
     so with two receive buffers some requests are dropped (counted in rx_drop). The replies
-    must still be exactly the answers to the requests that were kept, in order."""
+    must still be exactly the answers to the requests that were kept, in order (except that
+    ARP, which has its own descriptor and goes first, may overtake)."""
     phy, mon = await setup(dut)
     rng = random.Random(SEED + 4)
     await learn_pc(phy, mon)
@@ -388,12 +442,7 @@ async def test_burst(dut):
         if got is None:
             break
         replies.append(got)
-    k = 0
-    for got in replies:                         # each reply answers a later request than the last
-        while k < len(reqs) and got != want_for(reqs[k][0], reqs[k][1], got):
-            k += 1
-        assert k < len(reqs), f"reply {got.hex()} answers no remaining request"
-        k += 1
+    check_order(reqs, replies)
     dropped = B.stats(dut)["rx_drop"] - before["rx_drop"]
     dut._log.info(f"{len(replies)} of {len(reqs)} answered, {dropped} dropped for lack of a buffer")
     assert len(replies) + dropped == len(reqs)

@@ -22,7 +22,7 @@ def main():
     ap.add_argument("--port", type=int, default=7)
     ap.add_argument("--count", type=int, default=200, help="datagrams to send")
     ap.add_argument("--size", type=int, default=0,
-                    help="payload bytes (default: cycle through 1..1472)")
+                    help="payload bytes (default: cycle through 12 sizes from 1 to 1472)")
     ap.add_argument("--timeout", type=float, default=0.5)
     a = ap.parse_args()
 
@@ -30,17 +30,23 @@ def main():
     s.settimeout(a.timeout)
     s.bind(("", 0))
     sizes = [1, 2, 3, 17, 18, 64, 100, 511, 512, 1000, 1471, 1472]
-    rtts, lost, bad = [], 0, 0
+    rtts, lost, bad, late = [], 0, 0, 0
+    sent = set()                     # earlier payloads, to recognize an echo that came late
     for k in range(a.count):
         n = a.size or sizes[k % len(sizes)]
         msg = os.urandom(n)
         t0 = time.perf_counter()
         s.sendto(msg, (a.board, a.port))
+        sent.add(msg)
         try:
             while True:
                 data, src = s.recvfrom(2048)
-                if src[0] == a.board:
-                    break
+                if src[0] != a.board:
+                    continue
+                if data != msg and data in sent:   # (sent holds msg too, so check != first)
+                    late += 1        # the echo of an earlier datagram we gave up on
+                    continue
+                break
         except socket.timeout:
             lost += 1
             print(f"#{k}: {n} bytes, no echo")
@@ -50,7 +56,7 @@ def main():
             bad += 1
             print(f"#{k}: {n} bytes, echo differs ({len(data)} bytes back)")
     if rtts:
-        print(f"{len(rtts)}/{a.count} echoed, {bad} wrong, {lost} lost; round trip "
+        print(f"{len(rtts)}/{a.count} echoed, {bad} wrong, {lost} lost ({late} came late); round trip "
               f"min {min(rtts):.0f} us, median {statistics.median(rtts):.0f} us, "
               f"max {max(rtts):.0f} us")
     else:

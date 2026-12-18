@@ -1,0 +1,26 @@
+# net_rx: the two receive slots and the ARP descriptor never lose or overwrite a pending
+# frame (k-induction), and both slots full + an ARP packet accepted is reachable.
+[tasks]
+prove
+cover
+bmc
+
+[options]
+prove: mode prove
+prove: depth 3
+cover: mode cover
+cover: depth 140
+bmc: mode bmc
+bmc: depth 100
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL net_pkg.sv net_rx.sv netrx_formal.sv --top netrx_formal
+prep -top netrx_formal
+
+[files]
+../../rtl/net_pkg.sv
+../../rtl/net_rx.sv
+netrx_formal.sv

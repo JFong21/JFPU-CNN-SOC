@@ -80,15 +80,22 @@ goes back to patch them. That's easy because the frame sits in RAM. (A design th
 straight to the wire can't do that, which is why streaming UDP senders often send checksum 0,
 or compute the checksum in advance from a precomputed payload sum.)
 
-**Choosing a job** (`IDLE`): the app's outgoing datagram first; then received frames oldest
-first, but skipping a received UDP datagram while the app is waiting to send. That rule is
+**Choosing a job** (`IDLE`): a received ARP packet first (it has its own descriptor, so an ARP
+request is answered even when both RX slots are full of UDP waiting for a slow app); then the
+app's outgoing datagram; then received frames oldest first, but skipping a received UDP
+datagram while the app is waiting to send. After each app datagram, a waiting received frame
+goes first once (`prio_rx`), so an app that sends nonstop can't starve ping. The UDP rule is
 what lets `udp_echo` (which can only hold one datagram) never deadlock: if the engine handed it
 a second datagram while it was trying to send the first, each would wait for the other forever.
 `formal/engine` proves related safety rules (only the owner releases a slot, the streams obey
-AXI-Stream); the deadlock freedom is checked by the simulations.
+AXI-Stream); the deadlock freedom itself is a liveness property, which these proofs don't
+cover: the simulations check it (`test_arp_reply_buffers_full`, `test_app_cannot_starve_rx`).
 
 **The ARP cache** is 4 registers of {valid, IP, MAC}, searched in parallel every clock (four
-32-bit compares). The `learn` signal writes the sender of every ARP packet addressed to us.
+32-bit compares). The `learn` signal writes the sender of every ARP packet addressed to us, unless its IP is
+0.0.0.0, broadcast, multicast (224.0.0.0/4) or our own: a forged reply can't make the board
+send to a broadcast MAC or to itself. A datagram to 255.255.255.255 always goes to the
+broadcast MAC, whatever the cache holds.
 
 **Two TX halves.** Like the RX side, the 4 KB TX buffer is two halves: while rmii_tx sends
 one, the engine builds the next reply in the other. Without that, the engine would sit idle
@@ -125,6 +132,6 @@ proves the echo is the datagram, byte for byte.
 
 ## Size
 
-Roughly (Vivado, Artix-7): see chapter 08 for the numbers from the real build. The two 4 KB
+Roughly (Vivado, Artix-7; `netstack/README.md` has the numbers from a real build). The two 4 KB
 buffers are two block RAMs each, the echo buffer one; the logic is a few hundred flip-flops
 (most of them captured header fields) and under a thousand LUTs.

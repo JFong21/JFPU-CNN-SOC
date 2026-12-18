@@ -1,7 +1,7 @@
 // Formal harness for net_engine, the stack's state machine.
 //
-// The solver plays everything around it: net_rx (frames arrive in free slots, each with a
-// descriptor that stays put until the engine releases the slot), rmii_tx (busy after a
+// The solver plays everything around it: net_rx (ICMP/UDP frames arrive in free slots, ARP in
+// its own descriptor, each staying put until the engine releases it), rmii_tx (busy after a
 // start, for as long as the solver likes), the RX buffer (a fixed function of the address,
 // one clock late, like the block RAM), and the app (any datagrams on s_*, obeying
 // AXI-Stream; tready on m_* whenever it likes).
@@ -10,6 +10,7 @@
 //   p_start     tx_start only while rmii_tx is idle
 //   p_half      no write ever lands in the TX buffer half rmii_tx is sending
 //   p_rel       a slot is only released while it holds a frame, by the job that took it
+//   p_arp_rel   the ARP descriptor is only released while it holds a packet
 //   p_m_hold    m_tvalid holds until m_tready, with m_tdata/m_tlast/m_tuser unchanged
 //   p_m_len     a datagram given to the app has exactly m_tuser.len bytes, and that is the
 //               length in its descriptor
@@ -21,6 +22,7 @@ module engine_formal (
     input logic        clk,
     input logic        rst_n,
     input logic [1:0]  arrive,           // a frame completes in slot k (if it's free)
+    input logic        arrive_arp,       // an ARP packet completes (if its descriptor is free)
     input net_pkg::desc_t d_in,
     input logic        tx_fin,           // rmii_tx finishes now (if busy)
     input logic        m_tready,
@@ -42,13 +44,25 @@ module engine_formal (
     logic        older;
     desc_t [1:0] desc;
     logic        rel, rel_slot;
+    logic        arp_pend, arp_rel;
+    desc_t       arp_desc;
+    always_ff @(posedge clk) begin
+        if (!rst_n) arp_pend <= 1'b0;
+        else begin
+            if (arp_rel) arp_pend <= 1'b0;
+            if (arrive_arp && (!arp_pend || arp_rel) && d_in.kind inside {K_ARP_REQ, K_ARP_REP}) begin
+                arp_pend <= 1'b1;
+                arp_desc <= d_in;
+            end
+        end
+    end
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             pend <= '0; older <= 1'b0;
         end else begin
             for (int k = 0; k < 2; k++) begin
                 if (rel && rel_slot == k) pend[k] <= 1'b0;
-                if (arrive[k] && !pend[k] && !(arrive[1-k] && !pend[1-k] && k == 1)) begin
+                if (arrive[k] && !pend[k] && d_in.kind inside {K_ICMP, K_UDP} && !(arrive[1-k] && !pend[1-k] && k == 1)) begin
                     pend[k] <= 1'b1;
                     desc[k] <= d_in;
                     if (!pend[1-k] || (rel && rel_slot == 1-k)) older <= 1'(k);
@@ -108,6 +122,7 @@ module engine_formal (
     logic [15:0] arp_tx, icmp_tx, udp_rx, udp_tx, udp_drop;
     net_engine #(.ARP_TIMEOUT (3), .ARP_TRIES (2), .ARP_ENTRIES (2)) dut (
         .clk, .rst_n, .my_mac, .my_ip, .pend, .older, .desc, .rel, .rel_slot,
+        .arp_pend, .arp_desc, .arp_rel,
         .rb_addr, .rb_data, .tb_we, .tb_addr, .tb_data, .tx_start, .tx_len, .tx_busy,
         .m_tvalid, .m_tready, .m_tdata, .m_tlast, .m_tuser,
         .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser,
@@ -132,6 +147,7 @@ module engine_formal (
     always @(*) if (!init && rst_n) begin
         p_start:  assert (!tx_start || !tx_busy);
         p_half:   assert (!(tb_we && tx_busy) || tb_addr[11] != snd_half);
+        p_arp_rel: assert (!arp_rel || (arp_pend && dut.st == 4'd0));
         p_rel:    assert (!rel || (pend[rel_slot] && (dut.st == 4'd0 || rel_slot == dut.j_slot)));
         p_m_hold: assert (!m_wait || (m_tvalid && m_tdata == m_d && m_tlast == m_l && m_tuser == m_u));
         p_m_len:  assert (!(m_tvalid && m_tlast) || m_n == m_tuser.len - 11'd1);
@@ -153,8 +169,9 @@ module engine_formal (
                          (pend[dut.j_slot] && desc[dut.j_slot].len == dut.j_len));
         h_copy:  assert (!(dut.st == 4'd2) || (dut.jk == 2'd2 && dut.i <= 11'(L4) + dut.j_len &&
                          dut.i >= 11'(L4) && (!dut.cv || dut.ca + 11'd1 == dut.i)));
-        h_desc0: assert (!pend[0] || ok_desc(desc[0]));
-        h_desc1: assert (!pend[1] || ok_desc(desc[1]));
+        h_desc0: assert (!pend[0] || (ok_desc(desc[0]) && desc[0].kind inside {K_ICMP, K_UDP}));
+        h_desc1: assert (!pend[1] || (ok_desc(desc[1]) && desc[1].kind inside {K_ICMP, K_UDP}));
+        h_desca: assert (!arp_pend || arp_desc.kind inside {K_ARP_REQ, K_ARP_REP});
         h_cv:    assert (dut.st == 4'd2 || !dut.cv);
         h_copy2: assert (!(dut.st == 4'd2 && dut.i == 11'(L4)) || !dut.cv);
         h_kind:  assert (!(dut.st inside {4'd6, 4'd7}) || desc[dut.j_slot].kind == K_UDP);

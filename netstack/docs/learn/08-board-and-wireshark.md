@@ -67,11 +67,11 @@ python3 netstack/host/udp_echo_test.py
 ```
 
 ```
-200/200 echoed, 0 wrong, 0 lost; round trip min 96 us, median 140 us, max 512 us
+200/200 echoed, 0 wrong, 0 lost (0 came late); round trip min 96 us, median 140 us, max 512 us
 ```
 
 Most of that time is the PC's network stack, not the board: the board turns a small datagram
-around in a few microseconds. The right four digits of the display count datagrams echoed.
+around in a few microseconds. The right four digits of the display count UDP datagrams sent (with SW15..14 = 00).
 
 Or by hand, with netcat (`ncat` on Windows, from the Nmap installer):
 
@@ -104,8 +104,9 @@ Things to look for:
 3. **Every field of the echo reply.** Expand *Internet Protocol Version 4*: version 4, header
    length 20, total length, identification counting up by one per packet the board sends,
    flags "Don't fragment", TTL 64, protocol ICMP, the header checksum, the addresses.
-4. **Checksums.** Wireshark doesn't check them by default. Turn it on: Edit, Preferences,
-   Protocols, IPv4, "Validate the IPv4 checksum if possible"; the same under UDP and ICMP. Now
+4. **Checksums.** Wireshark always checks the ICMP checksum, but not the IPv4 and UDP ones by
+   default. Turn those on: Edit, Preferences, Protocols, IPv4, "Validate the IPv4 checksum if
+   possible"; the same under UDP. Now
    every reply from the board shows `[Checksum Status: Good]`. (Packets the *PC* sends may show
    "unverified" or even bad: most network cards compute checksums in hardware after Wireshark
    has captured the packet. That's "checksum offload", and it's the PC side, not the board.)
@@ -130,7 +131,7 @@ With SW15..14 = 10 the display's left four digits count frames ignored (`rx_drop
 | control | effect |
 |---|---|
 | SW7..0 | the IP's last octet, when not 0 (default 10). The MAC's last byte follows it, so two boards on one network don't clash |
-| SW15..14 | which counters the display shows: `00` pings / echoes, `01` good frames / bad FCS, `10` ignored frames / ARP sent, `11` UDP sent / UDP dropped |
+| SW15..14 | which counters the display shows: `00` pings answered / UDP sent, `01` good frames / bad FCS, `10` ignored frames / ARP sent, `11` UDP received / UDP dropped |
 | LED0 / LED1 | a 50 ms flash per frame received with a good FCS / sent |
 | LED15..8 | the IP's last octet |
 | CPU_RESET button | resets the stack and the PHY |

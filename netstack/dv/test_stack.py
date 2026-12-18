@@ -201,3 +201,36 @@ async def test_send_while_receiving(dut):
     dut._log.info(f"{len(got)} of {len(ins)} received datagrams kept")
     assert not app.errors, app.errors[:5]
     mon.check()
+
+
+@cocotb.test()
+async def test_app_cannot_starve_rx(dut):
+    """an app that sends nonstop (tvalid never drops between datagrams) still lets ARP and
+    ping through: after each app datagram, a waiting received frame goes first"""
+    phy, mon, app = await setup(dut)
+    stop = False
+
+    async def flood():
+        k = 0
+        while not stop:
+            await app.send("255.255.255.255", 9, 9, bytes([k & 0xFF]) * 200)
+            k += 1
+    cocotb.start_soon(flood())
+    req = B.ping(b"are you there")
+    await phy.send(B.wire(req))
+    await phy.send(B.wire(B.arp_request()))
+    seen = set()
+    for _ in range(20):
+        got = await mon.get()
+        assert got is not None
+        if got[12:14] == b"\x08\x06":
+            assert got == B.want_arp_reply()
+            seen.add("arp")
+        elif got[23] == 1:
+            assert got == B.want_ping_reply(req, B.ip_id_of(got))
+            seen.add("ping")
+        if len(seen) == 2:
+            break
+    stop = True
+    assert seen == {"arp", "ping"}, seen
+    mon.check()

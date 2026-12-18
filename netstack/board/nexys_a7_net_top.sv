@@ -6,12 +6,12 @@
 //   LED0      flashes for every frame received with a good FCS, LED1 for every frame sent
 //   LED15..8  the IP's last octet
 //   7-segment eight hex digits, a pair of 16-bit counters picked by SW[15:14]:
-//             00 pings answered | UDP echoed     01 frames OK | frames with a bad FCS
-//             10 frames ignored | ARP sent       11 UDP sent  | UDP dropped (no ARP answer)
+//             00 pings answered | UDP sent       01 frames OK | frames with a bad FCS
+//             10 frames ignored | ARP sent       11 UDP received | UDP dropped (no ARP answer)
 //
 // Clocking is the detector SoC's (board/nexys_a7_det_top.sv in the repo root): one MMCM makes
 // the 50 MHz RMII clock and the PHY's 50 MHz REF_CLK at 306 degrees (3 ns early), forwarded
-// through an ODDR. Everything here runs on the 50 MHz clock. See docs/learn/08-board.md.
+// through an ODDR. Everything here runs on the 50 MHz clock. See docs/learn/08-board-and-wireshark.md.
 module nexys_a7_net_top #(
     parameter int PHY_RST_CYCLES = 50_000,       // 1 ms of PHY reset (the LAN8720A needs 100 us)
     parameter int ARP_TIMEOUT    = 5_000_000,    // 100 ms between ARP requests
@@ -107,7 +107,7 @@ module nexys_a7_net_top #(
 
     // ---- the stack and the echo app -----------------------------------------------------------
     /* verilator lint_off UNUSEDSIGNAL */
-    stats_t      stats;                  // udp_rx isn't shown: echoed is (other = udp_rx - echoed)
+    stats_t      stats;                  // the app's own counters aren't shown
     logic [15:0] echoed, other;
     /* verilator lint_on UNUSEDSIGNAL */
     net_echo #(.ARP_TIMEOUT (ARP_TIMEOUT)) u_net (
@@ -138,10 +138,10 @@ module nexys_a7_net_top #(
     logic [31:0] shown;
     always_ff @(posedge eth_clk) begin
         case (sw_s[15:14])
-            2'd0: shown <= {stats.icmp_tx, echoed};
+            2'd0: shown <= {stats.icmp_tx, stats.udp_tx};
             2'd1: shown <= {stats.rx_ok, stats.rx_bad};
             2'd2: shown <= {stats.rx_drop, stats.arp_tx};
-            default: shown <= {stats.udp_tx, stats.udp_drop};
+            default: shown <= {stats.udp_rx, stats.udp_drop};
         endcase
     end
     logic [18:0] scan;                   // a digit every 2^16 clocks: ~95 Hz for all eight

@@ -23,7 +23,7 @@ Wireshark, the verification, and ten labs.
 |---|---|
 | RTL | done: `rtl/` (`net.f` lists the files), `board/nexys_a7_net_top.sv`, `constraints/nexys_a7_net.xdc`. Verilator `-Wall` clean |
 | Simulation | 19 cocotb tests, every reply compared byte for byte with scapy: `make -C netstack/dv` |
-| Formal | 9 SymbiYosys tasks prove the CRC residue, the checksum adder, the RMII framing, the engine's buffer/stream rules and the echo; a TX-to-RX loopback with a symbolic frame; 14/14 injected bugs caught: `make -C netstack/formal` |
+| Formal | SymbiYosys proves the CRC residue, the checksum adder, the RMII framing, the receive buffer bookkeeping, the engine's buffer/stream rules and the echo; a TX-to-RX loopback with a symbolic frame; 16/16 injected bugs caught: `make -C netstack/formal` |
 | Vivado | see "Build" below |
 | Board | not yet run on hardware |
 
@@ -44,7 +44,7 @@ python3 netstack/host/udp_echo_test.py      # with the board on 192.168.7.10
 | MAC | 02:4a:46:50:00:<last octet> |
 | LED0 / LED1 | frame received / sent |
 | LED15..8 | the IP's last octet |
-| 7-segment | two counters, picked by SW15..14: pings / echoes, good / bad FCS, ignored / ARP sent, UDP sent / dropped |
+| 7-segment | two counters, picked by SW15..14: pings / UDP sent, good / bad FCS, ignored / ARP sent, UDP received / dropped |
 
 ## Limits
 
