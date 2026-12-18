@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Inject known bugs into a private copy of the RTL and check the formal proofs catch them.
+
+Each mutant names the sby task that must fail. A mutant that passes means a proof has a blind
+spot (often an assumption that is too strong). Two of these are the real bugs formal found;
+the rest are the kind of slip a one-character edit makes.
+
+    python3 formal/mutate.py [jobs [mutant ...]]
+"""
+import concurrent.futures as cf
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+# name: (rtl file, old, new, "dir/file.sby:task" that must fail)
+MUTANTS = {
+    "array_skew_short": ("accel/pe_array.sv",
+        "for (int t = 1; t < d; t++) a_sr[t] <= a_sr[t-1];",
+        "for (int t = 1; t < d; t++) a_sr[t] <= (t == 2) ? a_sr[t] : a_sr[t-1];",
+        "pe_array/pe_array.sby:prove_4x4"),
+    "pe_no_load": ("accel/pe.sv",
+        "acc   <= load ? bias : acc + 32'(prod);", "acc   <= load ? bias + 32'(prod) : acc + 32'(prod);",
+        "pe_array/pe_array.sby:prove_2x3"),
+    "requant_logical_shift": ("accel/requant.sv",
+        "(prod2 + (48'sd1 <<< (s - 5'd1))) >>> s", "(prod2 + (48'sd1 <<< (s - 5'd1))) >> s",
+        "requant/requant.sby:prove"),
+    "requant_no_round": ("accel/requant.sv",
+        "(prod2 + (48'sd1 <<< (s - 5'd1))) >>> s", "prod2 >>> s",
+        "requant/requant.sby:prove"),
+    "engine_short_wait": ("accel/accel_engine.sv",
+        "localparam int WAIT_CYC  = RD_LAT + ARRAY_LAT - 1;", "localparam int WAIT_CYC  = RD_LAT + ARRAY_LAT - 3;",
+        "accel_engine/accel_engine.sby:prove_small"),
+    "engine_no_quiet_wait": ("accel/accel_engine.sv",
+        "assign array_quiet = quiet_cnt >= 6'(WAIT_CYC);", "assign array_quiet = 1'b1;",
+        "accel_engine/accel_engine.sby:bmc_small"),
+    "engine_no_abort_flush": ("accel/accel_engine.sv",
+        "        end else if (abort) begin\n            for (int t = 0; t < RQ_LAT; t++) sb_we[t] <= 1'b0;\n",
+        "        end else if (1'b0) begin\n",
+        "accel_engine/accel_engine.sby:bmc_small"),
+    "top_start_and_rst": ("accel/accel_top.sv",
+        "dat_w[0] && !dat_w[1] && !locked;", "dat_w[0] && !locked;",
+        "accel_top/accel_top.sby:prove"),
+    "top_unlocked_cfg": ("accel/accel_top.sv",
+        "assign locked = busy || start;", "assign locked = busy;",
+        "accel_top/accel_top.sby:prove"),
+    "bus_default_always": ("soc_bus.sv",
+        "else        def_ack <= req && (hit == '0);", "else        def_ack <= req;",
+        "bus/fabric.sby:prove"),
+    "uart_short_bit": ("uart.sv",
+        "                tx_cnt <= CW'(DIV - 1);", "                tx_cnt <= CW'(DIV - 2);",
+        "uart/uart.sby:prove"),
+    "uart_full_off_by_one": ("uart.sv",
+        "assign tx_full  = (tx_wp - tx_rp) == (AW+1)'(FIFO_DEPTH);",
+        "assign tx_full  = (tx_wp - tx_rp) == (AW+1)'(FIFO_DEPTH + 1);",
+        "uart/uart.sby:bmc"),
+}
+
+
+def run(name):
+    f, old, new, spec = MUTANTS[name]
+    sby, task = spec.split(":")
+    tmp = tempfile.mkdtemp(prefix=f"mut_{name}_")
+    shutil.copytree(os.path.join(ROOT, "rtl"), os.path.join(tmp, "rtl"))
+    shutil.copytree(HERE, os.path.join(tmp, "formal"),
+                    ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*"))
+    p = os.path.join(tmp, "rtl", f)
+    s = open(p).read()
+    assert old in s, f"{name}: pattern not found in {f}"
+    open(p, "w").write(s.replace(old, new, 1))
+    d, fn = os.path.split(os.path.join(tmp, "formal", sby))
+    r = subprocess.run(["sby", "-f", fn, task], cwd=d, capture_output=True, text=True)
+    m = re.findall(r"DONE \((\w+)", r.stdout)
+    fails = re.findall(r"failed assertion \S+\.(\S+) at", r.stdout)
+    shutil.rmtree(tmp)
+    st = m[-1] if m else "ERROR"
+    return name, spec, st, (fails[0] if fails else "")
+
+
+jobs = int(sys.argv[1]) if len(sys.argv) > 1 else 4
+only = sys.argv[2:]
+names = [n for n in MUTANTS if not only or n in only]
+missed = 0
+with cf.ThreadPoolExecutor(jobs) as ex:
+    for name, spec, st, what in ex.map(run, names):
+        ok = st == "FAIL"
+        missed += not ok
+        print(f"{'caught' if ok else 'MISSED(' + st + ')'}  {name:24s} {spec:45s} {what}", flush=True)
+print(f"\n{len(names) - missed}/{len(names)} mutants caught")
+sys.exit(1 if missed else 0)
