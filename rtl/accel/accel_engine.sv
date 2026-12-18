@@ -141,6 +141,25 @@ module accel_engine #(
         if (!rst_n) feed_sr <= '0;
         else        feed_sr <= (RD_LAT-1)'({feed_sr, feed});
     end
+
+    // Cycles since the last read, saturating. pe_array needs zeros on its inputs for
+    // ARRAY_LAT-2 cycles before a LOAD, or a product still travelling through the skew
+    // registers lands on top of the new bias. Inside a run WAIT and DRAIN give that time,
+    // but a SOFT_RST in the middle of FEED followed straight away by a START used to reach
+    // LOAD one cycle too early, corrupting PE(7,7) of the new run's first tile (found by
+    // formal/accel_engine). CHECK now waits until the read pipeline and the array have
+    // emptied. Outside that case the counter has long saturated and costs no cycles.
+    // Reset counts as a feed: the array has no reset, so whatever a run interrupted by
+    // reset left in it is still in flight (and at power-up it holds whatever it holds).
+    localparam int QUIET_MAX = 63;
+    logic [5:0] quiet_cnt;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)                 quiet_cnt <= '0;
+        else if (feed)              quiet_cnt <= '0;
+        else if (quiet_cnt != 6'(QUIET_MAX)) quiet_cnt <= quiet_cnt + 6'd1;
+    end
+    logic array_quiet;
+    assign array_quiet = quiet_cnt >= 6'(WAIT_CYC);
     always_ff @(posedge clk) begin
         edge_act <= feed_sr[RD_LAT-2] ? lane_act : 64'd0;
         edge_wt  <= feed_sr[RD_LAT-2] ? lane_wt  : '0;
@@ -345,7 +364,7 @@ module accel_engine #(
                     err  <= 1'b1;
                     done <= 1'b1;
                     st   <= IDLE;
-                end else begin
+                end else if (array_quiet) begin   // else wait here, see quiet_cnt
                     nt      <= '0;
                     wt_tile <= cfg_w_base;
                     nt_out  <= '0;

@@ -1,0 +1,39 @@
+# soc_fabric, both builds: every bus request is acked the next cycle, by exactly one responder
+[tasks]
+prove small
+prove_big prove big
+cover small
+
+[options]
+prove: mode prove
+prove: depth 3
+cover: mode cover
+cover: depth 4
+
+[engines]
+smtbmc yices
+
+[script]
+small: read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=0
+big:   read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=1
+prep -top fabric_formal
+
+[files]
+../../rtl/soc_pkg.sv
+../../rtl/tdp_ram.sv
+../../rtl/soc_bus.sv
+../../rtl/gpio.sv
+../../rtl/image_rom.sv
+../../rtl/uart.sv
+../../rtl/accel/pe.sv
+../../rtl/accel/pe_array.sv
+../../rtl/accel/requant.sv
+../../rtl/accel/act_buf.sv
+../../rtl/accel/accel_engine.sv
+../../rtl/accel/accel_top.sv
+../../rtl/video_eth.sv
+../../rtl/cam_dvp.sv
+../../rtl/vga_overlay.sv
+../../rtl/video_sys.sv
+../../rtl/soc_fabric.sv
+fabric_formal.sv

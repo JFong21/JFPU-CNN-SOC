@@ -1,0 +1,32 @@
+# uart: bytes leave in order as correct 8N1 frames; loopback returns what was sent
+#   prove     FIFO, ordering and frame properties, any length of run (DIV=4, 4-byte FIFOs)
+#   bmc       the same, from reset, 20 cycles (finds a broken design with a readable trace)
+#   cover     a whole frame of 0x5A on the wire
+#   loopback  txd wired to rxd, from reset (bounded: one full frame and then some)
+[tasks]
+prove
+bmc
+cover
+loopback
+
+[options]
+prove: mode prove
+prove: depth 6
+bmc: mode bmc
+bmc: depth 20
+cover: mode cover
+cover: depth 50
+loopback: mode bmc
+loopback: depth 60
+
+[engines]
+smtbmc yices
+
+[script]
+~loopback: read_slang -j 1 -D FORMAL uart.sv uart_formal.sv --top uart_formal
+loopback: read_slang -j 1 -D FORMAL uart.sv uart_formal.sv --top uart_formal -G LOOP=1
+prep -top uart_formal
+
+[files]
+../../rtl/uart.sv
+uart_formal.sv

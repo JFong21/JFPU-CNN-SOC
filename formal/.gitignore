@@ -1,0 +1,12 @@
+# sby work directories: <name>_<task>/, and <name>/ which holds sby's status database
+*_prove*/
+*_cover*/
+*_bmc*/
+*_loopback/
+accel_engine/accel_engine/
+accel_top/accel_top/
+bus/fabric/
+pe_array/pe_array/
+requant/requant/
+uart/uart/
+results.txt
