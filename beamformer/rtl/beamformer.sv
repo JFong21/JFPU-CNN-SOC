@@ -126,8 +126,10 @@ module beamformer import bf_pkg::*; #(
     // ---- c2: (x1 - x0) * f -----------------------------------------------------------
     logic signed [16+BF_DLY_FRAC+1:0] p3;
     logic signed [15:0]               x0_3;
+    logic signed [16:0]               dx;
+    assign dx = {x1_q[15], x1_q} - {x0_q[15], x0_q};
     always_ff @(posedge clk) begin
-        p3   <= (17'(x1_q) - 17'(x0_q)) * $signed({1'b0, f2});
+        p3   <= dx * $signed({1'b0, f2});
         x0_3 <= x0_q;
     end
 

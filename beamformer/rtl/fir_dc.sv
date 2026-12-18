@@ -173,7 +173,7 @@ module fir_dc import bf_pkg::*; #(
                 yq[fir_ch]    <= yn;
                 out_v  <= 1'b1;
                 out_ch <= fir_ch;
-                out_y  <= sat16(AW'(yn >>> BF_DC_FRAC));
+                out_y  <= sat16(AW'(YW'(yn >>> BF_DC_FRAC)));
             end
         end
     end

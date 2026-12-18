@@ -82,7 +82,7 @@ module bf_pkt import bf_pkg::*; #(
     endfunction
 
     // synthesis translate_off
-    always_ff @(posedge clk) if (rst_n && audio_v && (cv || copy))
+    always_ff @(posedge clk) if (audio_v && (cv || copy))
         $error("bf_pkt: audio sample arrived during a header copy");
     // synthesis translate_on
 

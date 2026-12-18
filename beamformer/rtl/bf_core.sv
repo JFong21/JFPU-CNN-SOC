@@ -26,7 +26,9 @@ module bf_core import bf_pkg::*; #(
     output logic                  rmii_tx_en,
     output logic [1:0]            rmii_txd
 );
-    logic [15:0] sw1, sw2;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [15:0] sw1, sw2;              // SW14 and SW7..5 are spare
+    /* verilator lint_on UNUSEDSIGNAL */
     always_ff @(posedge clk) begin
         sw1 <= sw;
         sw2 <= sw1;

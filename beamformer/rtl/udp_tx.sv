@@ -104,12 +104,14 @@ module udp_tx #(
         rd_addr = {hq, AW'(nxt)};
     end
 
+    int b;
+    assign b = int'(bi);
     always_comb begin
-        if (bi < PRE - 1)      cur = 8'h55;
-        else if (bi == PRE - 1) cur = 8'hD5;
-        else if (bi < P0)      cur = HDR_BYTES[bi - PRE];
-        else if (bi < F0)      cur = pay_q;
-        else                   cur = ~crc[8 * (bi - F0) +: 8];
+        if (b < PRE - 1)       cur = 8'h55;
+        else if (b == PRE - 1) cur = 8'hD5;
+        else if (b < P0)       cur = HDR_BYTES[b - PRE];
+        else if (b < F0)       cur = pay_q;
+        else                   cur = ~crc[8 * (b - F0) +: 8];
     end
 
     always_ff @(posedge eth_clk or negedge rst_n) begin
@@ -129,11 +131,11 @@ module udp_tx #(
                 d = cur[2 * di +: 2];
                 tx_en <= 1'b1;
                 txd   <= d;
-                if (bi >= PRE && bi < F0) crc <= crc_dibit(crc, d);
+                if (b >= PRE && b < F0) crc <= crc_dibit(crc, d);
                 di <= di + 1'b1;
                 if (di == 2'd3) begin
                     pay_q <= rd_data;
-                    if (bi == TOTAL - 1) busy <= 1'b0;
+                    if (b == TOTAL - 1) busy <= 1'b0;
                     else                 bi   <= bi + 1'b1;
                 end
             end
