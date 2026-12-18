@@ -26,6 +26,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 12 | [Verification](12-verification.md) | golden models, cocotb, BFMs, pyuvm, coverage, mutation testing, bugs found |
 | 13 | [Hands-on labs](13-labs.md) | 12 exercises, Python-only to timing fixes |
 | 14 | [The smart camera](14-smart-camera.md) | OV7670 capture by oversampling, VGA timing, boxes without a frame buffer, integer box decoding |
+| 15 | [Formal verification](15-formal.md) | assert/assume/cover, BMC, k-induction, SymbiYosys, proofs of the array, engine, bus, UART, an ISA check of the core, two bugs found |
 
 ## Runnable examples (numpy only)
 
@@ -44,15 +45,18 @@ is the detector build's real worst timing path, used in guide 11.
 | **activation** | a value flowing between layers (the input image counts too) | 1 |
 | **AGU** | address generation unit: computes which bytes to read each cycle | 3, 4 |
 | **AP50** | average precision with an IoU ≥ 0.5 match rule; 1.0 is perfect | 9 |
+| **BMC** | bounded model checking: a solver checks every input sequence up to k cycles from reset | 15 |
 | **BFM** | bus functional model: test code that drives a bus protocol | 12 |
 | **BRAM** | block RAM, a 36 Kbit dual-port memory tile in the FPGA | 4, 11 |
 | **bit-exact** | identical down to every bit, not just close | 2, 12 |
+| **counterexample** | the input trace a formal tool returns when a property can fail | 15 |
 | **CSR** | control/status register, a memory-mapped register | 4 |
 | **DSP48** | the FPGA's hard multiply-accumulate block | 4, 11 |
 | **FCS** | frame check sequence: the CRC-32 at the end of an Ethernet frame | 6 |
 | **fanout** | how many inputs one signal drives | 11 |
 | **folding** | running a big layer on a small array by looping over tiles | 3 |
 | **forwarding** | sending a result straight to a later instruction before it reaches the register file | 5 |
+| **induction (k-)** | a formal proof that a property holds forever: k good cycles always lead to a good next one | 15 |
 | **im2col** | rewriting a convolution as a matrix multiply | 3 |
 | **IoU** | intersection over union: overlap of two boxes, 0..1 | 9 |
 | **K** | the reduction length, C_in × KH × KW, the MACs per output | 1, 3 |

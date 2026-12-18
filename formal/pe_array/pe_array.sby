@@ -1,0 +1,35 @@
+# pe_array: the systolic array computes bias + sum(act*wt) in every PE.
+#   prove_NxM  k-induction: the dataflow and the accumulation are right for runs of any length
+#   bmc_matmul the corner PE against a plain, untimed matmul, bounded, bytes -2..2 (see p_matmul)
+#   cover      a trace of a real nonzero result, to open in a waveform viewer
+[tasks]
+prove_2x3 prove p23
+prove_3x2 prove p32
+prove_4x4 prove p44
+prove_8x8 prove p88
+bmc_matmul bmc mm
+cover cover p23
+
+[options]
+prove: mode prove
+prove: depth 2
+bmc: mode bmc
+bmc: depth 10
+cover: mode cover
+cover: depth 10
+
+[engines]
+smtbmc yices
+
+[script]
+mm: read_slang -j 1 -D FORMAL -D MATMUL pe.sv pe_array.sv pe_array_formal.sv --top pe_array_formal -G N=2 -G M=3
+p23: read_slang -j 1 -D FORMAL pe.sv pe_array.sv pe_array_formal.sv --top pe_array_formal -G N=2 -G M=3
+p32: read_slang -j 1 -D FORMAL pe.sv pe_array.sv pe_array_formal.sv --top pe_array_formal -G N=3 -G M=2
+p44: read_slang -j 1 -D FORMAL pe.sv pe_array.sv pe_array_formal.sv --top pe_array_formal -G N=4 -G M=4
+p88: read_slang -j 1 -D FORMAL pe.sv pe_array.sv pe_array_formal.sv --top pe_array_formal -G N=8 -G M=8
+prep -top pe_array_formal
+
+[files]
+../../rtl/accel/pe.sv
+../../rtl/accel/pe_array.sv
+pe_array_formal.sv

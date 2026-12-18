@@ -1,0 +1,46 @@
+# Formal verification of the SoC with SymbiYosys. See docs/learn/15-formal.md.
+#
+#   ./setup.sh                 install the tools (once)
+#   make -C formal             every proof and cover below, then a summary
+#   make -C formal pe_array    one directory's tasks
+#   make -C formal clean
+#   python3 formal/mutate.py   inject 12 known bugs into a copy of the RTL, check each proof catches its own
+#
+# Each directory has <name>.sby (the tasks) and <name>_formal.sv (the harness).
+# A task passes when sby prints DONE (PASS). The slow ones are marked; the rest take seconds.
+
+TASKS := \
+	pe_array/pe_array.sby:prove_2x3 \
+	pe_array/pe_array.sby:prove_3x2 \
+	pe_array/pe_array.sby:prove_4x4 \
+	pe_array/pe_array.sby:prove_8x8 \
+	pe_array/pe_array.sby:bmc_matmul \
+	pe_array/pe_array.sby:cover \
+	requant/requant.sby:prove \
+	requant/requant.sby:cover \
+	accel_engine/accel_engine.sby:prove_small \
+	accel_engine/accel_engine.sby:prove_big \
+	accel_engine/accel_engine.sby:bmc_small \
+	accel_engine/accel_engine.sby:cover_small \
+	accel_engine/accel_engine.sby:cover_big \
+	accel_top/accel_top.sby:prove \
+	accel_top/accel_top.sby:cover \
+	bus/fabric.sby:prove \
+	bus/fabric.sby:prove_big \
+	bus/fabric.sby:cover \
+	uart/uart.sby:prove \
+	uart/uart.sby:bmc \
+	uart/uart.sby:cover \
+	uart/uart.sby:loopback
+
+DIRS := $(sort $(foreach t,$(TASKS),$(firstword $(subst /, ,$(t)))))
+
+.PHONY: all clean $(DIRS)
+all:
+	@python3 run.py $(TASKS)
+
+$(DIRS):
+	@python3 run.py $(filter $@/%,$(TASKS))
+
+clean:
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric pe_array/pe_array requant/requant uart/uart results.txt

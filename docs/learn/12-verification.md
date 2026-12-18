@@ -165,6 +165,11 @@ earlier test, firmware run and board test had missed:
 All three are timing corner cases a few cycles wide. That's the kind of bug random,
 cycle-accurate checking against a model finds, and directed tests almost never do.
 
+Formal verification ([guide 15](15-formal.md)) later found two more of the same kind that
+all of this had missed: a SOFT_RST followed within two cycles by a START could leave one
+stray product in PE(7,7), and a CTRL write with START and SOFT_RST together left STATUS
+reading 0 forever.
+
 ## 12.9 The core's DV, briefly (`ip/riscv-core/dv`)
 
 The core is checked against an **ISS** (instruction set simulator, `dv/tb/iss.py`), a Python

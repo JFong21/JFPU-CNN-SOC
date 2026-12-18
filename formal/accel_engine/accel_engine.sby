@@ -1,0 +1,33 @@
+# accel_engine: the sequencer keeps the contracts of pe_array and of the bus
+#   prove_small  the MNIST build (BIG=0, COLS=8)
+#   prove_big    the detector build (BIG=1, COLS=16)
+#   cover_small  a complete run, to look at
+#   cover_big    the detector build reaches DRAIN (so prove_big is not vacuous)
+[tasks]
+prove_small prove small
+prove_big prove big
+cover_small cover small
+cover_big cover big
+bmc_small bmc small
+
+[options]
+prove: mode prove
+prove: depth 24
+cover: mode cover
+cover_small: depth 72
+cover_big: depth 80
+bmc: mode bmc
+bmc: depth 60
+
+[engines]
+smtbmc yices
+
+[script]
+small: read_slang -j 1 -D FORMAL stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=0 -G COLS=8
+big:   read_slang -j 1 -D FORMAL -D COVER_DRAIN_ONLY stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=1 -G COLS=16
+prep -top accel_engine_formal
+
+[files]
+../../rtl/accel/accel_engine.sv
+stubs.sv
+accel_engine_formal.sv
