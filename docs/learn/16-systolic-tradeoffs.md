@@ -17,7 +17,7 @@ bug that the simulations had missed.
 | `rtl/systolic/gemm_os.sv` | output-stationary engine; `PIPE=0` is the scheme of `rtl/accel` (it reuses the same `pe_array`), `PIPE=1` runs tiles back to back |
 | `rtl/systolic/os_pipe_array.sv` | the array behind `PIPE=1`: a "first" flag rides the wavefront, shadow registers hold finished sums |
 | `rtl/systolic/gemm_ws.sv`, `ws_array.sv` | weight-stationary engine and array (the dataflow of Google's TPU v1) |
-| `rtl/systolic/sa_gemm.sv` | the top: `DF` 0, 1, 2 picks the engine, `R` x `C` the array |
+| `rtl/systolic/sa_gemm.sv` | the top: `DF` 0, 1, 2 picks the engine, `R` x `C` the array (powers of two, at least 2) |
 | `study/systolic/sweep.py` | builds 15 Verilator models, runs 165 layer GEMMs, checks results and the cycle formulas |
 | `study/systolic/ooc.tcl` | Vivado out-of-context place and route of one variant at 100 MHz |
 | `study/systolic/charts.py` | the charts in this guide |
@@ -27,7 +27,7 @@ bug that the simulations had missed.
 make -C study/systolic smoke        # quick: a few random GEMMs on 11 variants
 python3 study/systolic/sweep.py     # the whole study, about 4 minutes
 python3 study/systolic/charts.py    # redraw docs/learn/img/systolic_*.svg
-make -C formal systolic             # the formal checks, about 10 minutes
+make -C formal systolic             # the formal checks, about 25 minutes
 vivado -mode batch -source study/systolic/ooc.tcl -tclargs 1 16 16   # one variant's resources and WNS
 ```
 
@@ -232,7 +232,7 @@ Per cycle, at full speed:
 | W read | C bytes | C bytes, but only R cycles per tile |
 | partial sums | stay in the PEs | **C int32 read and C int32 written to the output memory every cycle** |
 | results out | C cycles of R int32 per tile | (already in the output memory) |
-| storage per PE | 32-bit sum (+32-bit shadow for os_pipe) | two 8-bit weights |
+| registers per PE | 8-bit a and w pipeline, 16-bit product, 32-bit sum (+32-bit shadow for os_pipe) | 8-bit a pipeline, two 8-bit weights, 32-bit partial sum on its way down |
 | extra | | deskew lines on the C outputs: 32 x C(C-1)/2 flip-flops |
 | maps to a DSP48 as | multiply-accumulate (P feeds back to itself) | multiply-add with the sum from the PE above (the PCIN cascade) |
 
@@ -245,7 +245,34 @@ Nexys A7's XC7A100T, 10 ns clock) are in the next section.
 
 ## 16.5 Resources and timing at 100 MHz
 
-RESOURCES_PLACEHOLDER
+`study/systolic/ooc.tcl` implements one variant on its own (out of context) for the Nexys
+A7's XC7A100T against a 10 ns clock, and appends a line to `study/systolic/results/ooc.csv`
+(LUTs, flip-flops, block RAM tiles, DSP slices, worst negative slack). The memories are
+`sa_gemm`'s defaults, the same for every variant: A 16 KB, W 16 KB, OUT 8K int32 (32 KB),
+each as wide as the array edge it feeds. (The simulations used much bigger memories so
+the detector's largest layer fits in one go; those would not fit on this part.)
+
+What to expect, and to check in the results:
+
+- **DSP slices.** The part has 240. One multiplier per PE means 4x4 and 8x8 fit easily,
+  16x16 (256 multipliers) just overflows, and 32x32 (1024) mostly cannot use DSPs at all.
+  Multipliers that do not get a DSP are built from LUTs, roughly 60 to 100 LUTs each for
+  int8 x int8, which is why 32x32 may not fit the part's 63,400 LUTs.
+- **Block RAM.** Wider arrays need wider RAMs. The weight-stationary output RAM is read and
+  written every cycle and is C x 32 bits wide; output-stationary's is R x 32 bits but only
+  written during drains.
+- **Timing.** Every path inside the array is one PE long, so the array itself should close
+  100 MHz at any size. The risky paths are the ones that grow with the array: the drain
+  multiplexer that picks one of C columns (os), the deskew lines and the 32-bit adder in front
+  of the output RAM (ws), and the fanout of the control signals to every PE.
+
+The measured numbers go here when `ooc.tcl` has been run on the PC with Vivado (it was not
+reachable when this guide was written):
+
+```
+vivado -mode batch -source study/systolic/ooc.tcl -tclargs <DF> <R> <C>     # one line per run
+python3 study/systolic/charts.py        # then draws docs/learn/img/systolic_resources.svg
+```
 
 ## 16.6 Formal verification of the engines
 
@@ -261,19 +288,25 @@ keep the multipliers cheap for the solver; guide 15.9 explains why), starts a GE
   them a depth that is one cycle too short passes `p_result` without ever checking it. That
   happened while writing these checks, and the covers caught it, the same lesson as in 15.
 
-Each dataflow is checked on three shapes (2x2 or 2x4 arrays): 3x3x3, where every dimension
-spills into a partial second tile; K = 1, where the pipelined tile period is set by R and C;
-and M = 1, an FC layer.
+Each dataflow is checked on four shapes: 3x3x3 on 2x2, where every dimension spills into a
+partial second tile; K = 1 on 2x4, where the pipelined tile period is set by C; M = 1 on 2x2,
+an FC layer; and a 4x2 array whose tile period equals R, the tightest case for the shadow
+registers (os_pipe) and for back-to-back weight loads (ws). That last one was added after the
+AI review showed that a mutant dropping R from the period computation passed every other
+task.
 
 **The bug it found.** `ws_m1` (2x2 array, M = 1, K = 5) failed: the second k tile read a
 partial sum from the output memory in the same cycle the first k tile wrote it, and got the
 old value. The tile period is max(M, R, C) = 2 there, and the read-add-write loop needs 3. The
 simulation sweep never saw it, because its smallest array was 4x4, where the period is at
 least 4. The fix is a bypass: when the address being read is the one being written, use the
-value being written (`byp` in `gemm_ws.sv`). Six mutants in `formal/mutate.py` (wrong WAIT,
-early capture, early drain, late swap, late weights, no bypass) are each caught.
+value being written (`byp` in `gemm_ws.sv`). Eight mutants in `formal/mutate.py` (wrong WAIT,
+early capture, early drain, late swap, late weights, no bypass, and the tile period ignoring R
+in either engine) are each caught.
 
-These checks are bounded (BMC) on small arrays. The `pe_array` proofs in guide 15 are
+These checks are bounded (BMC) on small arrays, one GEMM per trace, with the result read
+right after done. A second GEMM after the first, or a stray write after done, is not covered;
+the simulation sweep runs many GEMMs back to back on one model. The `pe_array` proofs in guide 15 are
 unbounded (k-induction); writing similar invariants for `os_pipe_array` and `ws_array` is lab 5
 below.
 
@@ -288,8 +321,9 @@ For **this** project (Artix-7 100T, small CNNs, batch 1):
 - `ws` is as fast on big layers and maps most naturally onto the DSP48 cascade, but needs
   the wide read-modify-write accumulator memory, and its weight tiles want R | K (K = 27 on a
   16-row array wastes 5 of 32 rows).
-- Bigger than 16x16 does not pay for these networks at batch 1, and 32x32 does not fit the
-  part's 240 DSP slices anyway (section 16.5).
+- Bigger than 16x16 does not pay for these networks at batch 1. Note that even 16x16 needs
+  256 multipliers and the part has 240 DSP slices, so some PEs become LUT multipliers; at
+  32x32 (1024 multipliers) that is most of them (section 16.5).
 
 For **other** workloads the answer changes: large batches favour WS (big M), very deep
 reductions with few output positions favour OS (big K, small M), and depthwise convolutions

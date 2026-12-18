@@ -49,7 +49,13 @@ TASKS := \
 	systolic/gemm.sby:pipe_m1 \
 	systolic/gemm.sby:cover_pipe_m1 \
 	systolic/gemm.sby:ws_m1 \
-	systolic/gemm.sby:cover_ws_m1
+	systolic/gemm.sby:cover_ws_m1 \
+	systolic/gemm.sby:os_r4c2_k3 \
+	systolic/gemm.sby:cover_os_r4c2_k3 \
+	systolic/gemm.sby:pipe_r4c2_k3 \
+	systolic/gemm.sby:cover_pipe_r4c2_k3 \
+	systolic/gemm.sby:ws_r4c2_m3 \
+	systolic/gemm.sby:cover_ws_r4c2_m3
 
 DIRS := $(sort $(foreach t,$(TASKS),$(firstword $(subst /, ,$(t)))))
 

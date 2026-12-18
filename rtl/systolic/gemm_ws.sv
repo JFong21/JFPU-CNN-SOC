@@ -12,7 +12,7 @@
 // Tiles run back to back with period P = max(M, R, C): M cycles to stream the
 // positions, and the next tile's weights load into the shadow registers in the
 // background (R rows, one per cycle, starting C-1 cycles into the tile). Per GEMM:
-// KT*NT*P + R (first weights) + R + C + 5 (pipeline drain).
+// KT*NT*P + 2R + C + 6 (the first weights, the pipeline, start and done).
 //
 // Memory layouts:
 //   A    word m*KT + kt,           lane i = A[m][kt*R+i]          (R bytes, zero padded)
@@ -197,7 +197,9 @@ module gemm_ws #(
         end else begin
             done <= 1'b0;
             case (st)
-            IDLE: if (start) begin
+            IDLE: if (start && (cfg_m == '0 || cfg_k == '0 || cfg_n == '0)) begin
+                done <= 1'b1;              // nothing to do
+            end else if (start) begin
                 m_len  <= cfg_m;
                 kt_n   <= 12'((13'(cfg_k) + 13'(R - 1)) >> LR);
                 nt_n   <= 12'((13'(cfg_n) + 13'(C - 1)) >> LC);

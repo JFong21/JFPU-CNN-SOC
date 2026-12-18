@@ -80,7 +80,8 @@ int main(int argc, char **argv) {
         bool ok = top->done;
         tick();
         int bad = 0;
-        for (int m = 0; m < M && ok; m++) for (int n = 0; n < N; n++) {
+        // a GEMM with a zero dimension finishes at once and writes nothing: nothing to read
+        for (int m = 0; m < M && ok && K > 0; m++) for (int n = 0; n < N; n++) {
             int32_t ref = 0;
             for (int k = 0; k < K; k++) ref += (int32_t)Aat(m, k) * Wat(k, n);
             int32_t got = (DF != 2) ? rd(n * MT + m / RR, m % RR)
