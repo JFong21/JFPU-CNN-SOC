@@ -179,15 +179,245 @@ def detect_tests(a):
     def _():
         assert leds & 0xC000 == 0x8000, f'LEDs {leds:#x}'
 
+    # ---- people counting (fw/counter.h, fw/people.h): first, while the board has no tracks ----
+    # The golden frame has two people; rolled sideways a few pixels per frame they walk across the
+    # line. The board's crossings must equal host/people_counter.py run on the integer model's
+    # boxes for the same frames, message for message.
+    import json
+    import people_counter as pcm
+    import counter_listen as cl
+    tables = nd.box_tables(json.load(open(os.path.join(ROOT, 'mem', 'det', 'meta.json')))['s_out'])
+    golden = np.load(os.path.join(ROOT, 'golden', 'det_golden.npz'))['frame']
+    rep = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    rep.bind(('127.0.0.1', 5006))           # the board reports to 192.168.7.1:5006
+    model = pcm.Counter()
+    seqs = []
+
+    def board_cmd(payload, src_mac=PC_MAC, src_ip=PC_IP, sport=5006):
+        sim.send(b'RAW!' + eth_frame(BOARD_MAC, src_mac, b'\x08\x00', ipv4_udp(sport, 5006, payload, src=src_ip)))
+
+    def reports(timeout=0.5, until=None):
+        """JSON messages that reached 192.168.7.1:5006, until one of type `until` (or silence)"""
+        out = []
+        while True:
+            rep.settimeout(T if until and not any(m['t'] == until for m in out) else timeout)
+            try:
+                m = json.loads(rep.recv(4096))
+            except socket.timeout:
+                if until and not any(m['t'] == until for m in out):
+                    raise AssertionError(f'no {until} message; got {out}')
+                return out
+            assert m['v'] == 1 and m['dev'] == 'jfcam-5501', m
+            if 're' not in m and m['t'] != 'error':
+                seqs.append(m['seq'])
+            out.append(m)
+            if until and m['t'] == until:
+                return out
+
+    def ask(payload):
+        """a command from the PC; (its reply, any reports that came first)"""
+        board_cmd(payload)
+        want = 'status' if payload[:1] == b'C' and len(payload) >= 2 else 'error'
+        ms = []
+        while True:
+            ms += reports(until=want)
+            if want == 'error' or ms[-1].get('re') == payload[:2].decode():
+                return ms[-1], ms[:-1]
+
+    def raw_frames(n, timeout=T):
+        """the next n frames the board sent that the testbench didn't deliver as UDP to the PC"""
+        out = []
+        while len(out) < n:
+            r = sim.recv(timeout)
+            if r[:4] == b'RAW!':
+                out.append(r[4:])
+        return out
+
+    def udp_json(b):
+        assert b[12:14] == b'\x08\x00' and b[23] == 17, b[:24].hex()
+        ulen = struct.unpack('>H', b[38:40])[0]
+        return struct.unpack('>HH', b[34:38]), json.loads(b[42:34 + ulen])
+
+    @test('count: reports before the PC is known: broadcast MAC plus one ARP request; ARP reply learned')
+    def _():
+        other_mac, other_ip = bytes.fromhex('020000000077'), bytes([192, 168, 7, 77])
+        # from another host, so the board learns nothing about 192.168.7.1: status every 20 ms
+        board_cmd(cl.cmd_period(20), src_mac=other_mac, src_ip=other_ip, sport=4000)
+        got = raw_frames(3)                     # the reply, the ARP request, the first status
+        replies = [b for b in got if b[:6] == other_mac]
+        arps = [b for b in got if b[12:14] == b'\x08\x06']
+        bcast = [b for b in got if b[:6] == b'\xff' * 6 and b[12:14] == b'\x08\x00']
+        assert replies and udp_json(replies[0])[0] == (5006, 4000) and udp_json(replies[0])[1]['re'] == 'CP', replies
+        assert len(arps) == 1 and got.index(arps[0]) < got.index(bcast[0]) if bcast else False, \
+            f'{len(arps)} ARP requests in {len(got)} frames, the first report must come after one'
+        a = arps[0]
+        assert a[:6] == b'\xff' * 6 and a[6:12] == BOARD_MAC and a[14:22] == bytes([0, 1, 8, 0, 6, 4, 0, 1]), a.hex()
+        assert a[22:28] == BOARD_MAC and a[28:32] == BOARD_IP and a[38:42] == PC_IP, a.hex()
+        assert bcast, 'no report to the broadcast MAC'
+        ports, st = udp_json(bcast[0])
+        assert ports == (5006, 5006) and bcast[0][30:34] == PC_IP and st['t'] == 'status' and 're' not in st, st
+        arp_reply = bytes([0, 1, 8, 0, 6, 4, 0, 2]) + PC_MAC + PC_IP + BOARD_MAC + BOARD_IP
+        sim.send(b'RAW!' + eth_frame(BOARD_MAC, PC_MAC, b'\x08\x06', arp_reply))
+        st = reports(until='status')[-1]        # now addressed to the PC's MAC: delivered as UDP
+        assert st['t'] == 'status' and 're' not in st, st
+        board_cmd(cl.cmd_period(0), src_mac=other_mac, src_ip=other_ip, sport=4000)
+        while True:
+            try:
+                sim.recv(3)
+            except socket.timeout:
+                break
+        reports(timeout=1)
+
+    def walk(dxs):
+        """frames rolled by each dx through the board over Ethernet; (board crossings, model's)"""
+        got, want = [], []
+        for dx in dxs:
+            f = np.roll(golden, dx, axis=2)
+            grid = udp.infer(f)[0]
+            check(grid, f, f'counting frame dx={dx}')
+            for tid, d in model.update(nd.decode_int(de.run_int(q, f)[-1], tables)):
+                want.append((tid, d, model.n_in, model.n_out, model.occupancy()))
+            for m in reports():
+                assert m['t'] == 'cross', m
+                got.append((m['id'], m['dir'], m['in'], m['out'], m['occ']))
+        return got, want
+
+    @test('count: status on request, periodic status off, line set')
+    def _():
+        st, _ = ask(cl.cmd_status())
+        assert st['t'] == 'status' and st['tracks'] == 0 and st['in'] == st['out'] == st['occ'] == 0, st
+        assert st['line'] == [0, 0, 0, 0] and st['src'] == 'none' and st['selftest'] is True, st
+        st, _ = ask(cl.cmd_period(0))
+        st, _ = ask(cl.cmd_line(80, 0, 80, 119))
+        assert st['line'] == [80, 0, 80, 119], st
+        model.set_line(80, 0, 80, 119)
+
+    @test('count: two people walk left to right: crossings match the model, "in"')
+    def _():
+        got, want = walk(range(-60, 41, 10))
+        print(f'  board {got}')
+        assert got == want, f'board {got}, model {want}'
+        assert model.n_in >= 1 and model.n_out == 0, (model.n_in, model.n_out)
+        st, _ = ask(cl.cmd_status())
+        assert (st['in'], st['out'], st['tracks'], st['src']) == (model.n_in, model.n_out, model.tracks(), 'eth'), st
+
+    @test('count: and back right to left: "out", occupancy back to 0')
+    def _():
+        got, want = walk(range(40, -61, -10))
+        print(f'  board {got}')
+        assert got == want, f'board {got}, model {want}'
+        assert model.n_out >= 1, model.n_out
+        st, _ = ask(cl.cmd_status())
+        assert (st['in'], st['out'], st['occ']) == (model.n_in, model.n_out, model.occupancy()), st
+
+    @test('count: SW2 shows in and out on the 7-seg, decimal')
+    def _():
+        sim.send(b'SW!!' + struct.pack('<H', 0x4))
+        walk([-60])                         # the display is refreshed with each frame
+        d = sim.state()[1]
+        sim.send(b'SW!!' + struct.pack('<H', 0))
+        n_in, n_out = (min(v, 9999) for v in (model.n_in, model.n_out))
+        assert d == [int(c) for c in f'{n_in:04d}{n_out:04d}'], f'7-seg {d}, in {n_in} out {n_out}'
+
+    @test('count: CR zeroes the totals, BTND too, BTNU steps the line presets')
+    def _():
+        st, _ = ask(cl.cmd_reset())
+        assert (st['in'], st['out'], st['occ']) == (0, 0, 0), st
+        model.reset_counts()
+        for want in ([80, 0, 80, 119], [0, 60, 159, 60], [0, 0, 0, 0]):  # BTNU: vertical, horizontal, off
+            sim.send(b'BTN!' + bytes([0x02]) + struct.pack('<I', 2000))
+            sim.wait_cycles(20000)
+            st, _ = ask(cl.cmd_status())
+            assert st['line'] == want, (st, want)
+        board_cmd(cl.cmd_line(80, 0, 80, 119))
+        reports(until='status')
+        model.set_line(80, 0, 80, 119)
+        walk(range(-60, 41, 10))
+        assert ask(cl.cmd_status())[0]['in'] == model.n_in > 0
+        sim.send(b'BTN!' + bytes([0x10]) + struct.pack('<I', 2000))     # BTND
+        sim.wait_cycles(20000)
+        st, _ = ask(cl.cmd_status())
+        assert (st['in'], st['out']) == (0, 0), st
+        model.reset_counts()
+
+    @test('count: bad commands get error replies')
+    def _():
+        e, _ = ask(b'X')
+        assert (e['t'], e['code']) == ('error', 1), e
+        e, _ = ask(b'C')
+        assert (e['t'], e['code']) == ('error', 2), e
+        board_cmd(b'CZ')
+        e = reports(until='error')[-1]
+        assert e['code'] == 1, e
+        board_cmd(b'CL' + bytes([1, 2]))
+        e = reports(until='error')[-1]
+        assert e['code'] == 2, e
+        board_cmd(b'CP' + bytes([1]))
+        assert reports(until='error')[-1]['code'] == 2
+
+    @test('count: CH moves the report host, frames are well-formed, periodic status arrives')
+    def _():
+        host_mac, host_ip = bytes.fromhex('020000000050'), bytes([192, 168, 7, 50])
+        while True:                          # anything stale on the control channel
+            try:
+                sim.recv(0.5)
+            except socket.timeout:
+                break
+        board_cmd(cl.cmd_host(6000), src_mac=host_mac, src_ip=host_ip, sport=4321)
+
+        def frame_to_host():
+            r = sim.recv()
+            assert r[:4] == b'RAW!', r[:20]
+            b = r[4:]
+            assert b[:6] == host_mac and b[6:12] == BOARD_MAC and b[12:14] == b'\x08\x00', b[:14].hex()
+            ip = b[14:34]
+            assert ip[0] == 0x45 and ip[9] == 17 and ip[12:16] == BOARD_IP and ip[16:20] == host_ip, ip.hex()
+            s16 = sum(struct.unpack('>10H', ip))
+            while s16 >> 16:
+                s16 = (s16 & 0xFFFF) + (s16 >> 16)
+            assert s16 == 0xFFFF, 'IP header checksum'
+            ilen, sport, dport, ulen = struct.unpack('>H', ip[2:4])[0], *struct.unpack('>HHH', b[34:40])
+            assert ilen == 20 + ulen and sport == 5006, (ilen, ulen, sport)
+            return dport, json.loads(b[42:34 + ulen])
+        dport, st = frame_to_host()          # the reply goes to the sender's own port
+        assert dport == 4321 and st['t'] == 'status', (dport, st)
+        board_cmd(cl.cmd_period(20))                        # every 20 ms = 2 M cycles
+        reports(until='status')                                         # that reply comes back here
+        dport, st = frame_to_host()
+        assert dport == 6000 and st['t'] == 'status', (dport, st)
+        dport, st2 = frame_to_host()
+        assert dport == 6000 and st2['seq'] > st['seq'] and st2['up'] >= st['up'], (st, st2)
+        board_cmd(cl.cmd_period(0))
+        reports(until='status')
+        board_cmd(cl.cmd_host(0))                         # back to 192.168.7.1:5006
+        st = reports(until='status')[-1]
+        while True:                          # a periodic status sent before CP 0 took effect
+            try:
+                sim.recv(2)
+            except socket.timeout:
+                break
+        assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs), f'report seq must count up, one per report: {seqs}'
+
+    @test('count: line off again, nothing more reported')
+    def _():
+        st, _ = ask(cl.cmd_line_off())
+        assert st['line'] == [0, 0, 0, 0], st
+        model.set_line(0, 0, 0, 0)
+        got, want = walk([-60, 0, 40])
+        assert got == want == [], (got, want)
+        rep.close()
+
     @test('uart: frames bit-exact, 7-seg counts frames, LED12')
     def _():
         fs = frames(a.n_uart)
+        d0 = sim.state()[1]
+        n0 = int(''.join(f'{v:x}' for v in d0[0:4]), 16) if None not in d0[0:4] else 0   # the counting tests ran frames
         for i, f in enumerate(fs):
             grid, cyc = uart.infer(f)
             check(grid, f, f'uart frame {i}')
         l, d, _ = sim.state()
         assert l & 0x1000, f'LED12 off: {l:#x}'
-        assert d[0:4] == [0, 0, 0, len(fs)], f'7-seg frame count {d}'
+        assert d[0:4] == [int(c, 16) for c in f'{n0 + len(fs):04x}'], f'7-seg frame count {d}, {n0} before'
 
     @test('uart: unknown command -> E4, ping still works')
     def _():

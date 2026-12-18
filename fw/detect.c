@@ -20,6 +20,11 @@
 // Smart camera (fw/smartcam.h): every frame's boxes are decoded here (fw/boxes.h) and drawn on
 // the VGA monitor over the frame RAM. SW1 up runs from the OV7670 camera instead of a PC; then
 // frames get no reply. BTNL/BTNR pick an alarm zone; LED10 camera running, LED11 alarm.
+//
+// People counting (fw/counter.h, fw/people.h): every frame's boxes are tracked, and a track that
+// crosses the counting line (BTNU presets, or the 'CL' command) is counted in or out. Crossings
+// and a periodic status go out as JSON over UDP to the report host (192.168.7.1:5006 unless a
+// 'CH' command moved it); commands arrive on UDP port 5006. SW2 up: 7-seg shows in / out.
 #define MODEL_PARAMS_H "det_params.h"
 #include "soc.h"
 #include "accel.h"
@@ -87,6 +92,13 @@ static int infer_frame(int from_frame_ram, uint32_t *ck) {
     return err;
 }
 
+static uint32_t bcd4(uint32_t v) {
+    if (v > 9999) v = 9999;
+    uint32_t r = 0;
+    for (int i = 0; i < 4; i++) { r |= (v % 10u) << (4 * i); v /= 10u; }
+    return r;
+}
+
 // LEDs and 7-seg from the grid: objectness logit >= 0 means probability >= 0.5
 static void show(uint32_t extra_leds) {
     volatile uint8_t *obj = (volatile uint8_t *)ACT_BUF0;     // channel 0 comes first
@@ -95,8 +107,13 @@ static void show(uint32_t extra_leds) {
         for (int x = 0; x < GRID_W; x++, i++)
             if (!(rd8(obj + i) & 0x80)) { cols |= 1u << x; cells++; }
     LEDS = (LEDS & 0xC000u) | cols | extra_leds | smartcam_leds();
-    SEG7_BLANK = 0x0E;
-    SEG7 = (frames & 0xFFFF) << 16 | (cells & 0xF);
+    if ((SWITCHES >> 2) & 1) {                  // people in / out, decimal, 9999 at most
+        SEG7_BLANK = 0;
+        SEG7 = bcd4(cnt.n_in) << 16 | bcd4(cnt.n_out);
+    } else {
+        SEG7_BLANK = 0x0E;
+        SEG7 = (frames & 0xFFFF) << 16 | (cells & 0xF);
+    }
 }
 
 // ---- UART --------------------------------------------------------------------------------
@@ -173,6 +190,7 @@ static void uart_poll(void) {
         if ((sum & 0xFF) != c) { uart_err(1); return; }
         infer_frame(0, 0);
         frames++;
+        frame_src = "uart";
         overlay();
         uart_putc('R');
         volatile uint8_t *g = (volatile uint8_t *)ACT_BUF0;
@@ -196,33 +214,20 @@ static void tx_start(uint32_t len) {
     ETH_TX_LEN = len;
 }
 
+#include "people.h"
+
 // The sender's addresses come from the packet that completed the frame (ETH_SRC), not the RX RAM:
 // any other frame from the PC (mDNS, IPv6, NetBIOS, an ARP refresh) can be sitting there.
 static void reply_frame(void) {
-    uint32_t payload = 1 + GRID_BYTES + 4, udp = 8 + payload, ip = 20 + udp;
+    uint8_t mac[6], ip[4];
+    for (int i = 0; i < 6; i++) mac[i] = rd8(ETH_SRC + i);
+    for (int i = 0; i < 4; i++) ip[i] = rd8(ETH_SRC + 8 + i);
+    uint32_t port = (uint32_t)rd8(ETH_SRC + 6) << 8 | rd8(ETH_SRC + 7);
     while (ETH_STATUS & ST_TX_BUSY) ;
-    tx_copy(0, ETH_SRC, 6);                     // to the sender's MAC
-    tx_copy(6, my_mac, 6);
-    put16(12, 0x0800);
-    static const uint8_t iph[12] = {0x45, 0, 0, 0, 0, 0, 0x40, 0, 64, 17, 0, 0};
-    tx_copy(14, iph, 12);
-    put16(16, ip);
-    tx_copy(26, my_ip, 4);
-    tx_copy(30, ETH_SRC + 8, 4);                // to the sender's IP
-    // IP header checksum, over the header as written
-    uint32_t sum = 0;
-    for (int i = 14; i < 34; i += 2) sum += ((uint32_t)rd8(TX_RAM + i) << 8) | rd8(TX_RAM + i + 1);
-    sum = (sum & 0xFFFF) + (sum >> 16);
-    sum = (sum & 0xFFFF) + (sum >> 16);
-    put16(24, ~sum & 0xFFFF);
-    put16(34, 5005);
-    tx_copy(36, ETH_SRC + 6, 2);                // to the sender's port
-    put16(38, udp);
-    put16(40, 0);                               // UDP checksum optional in IPv4
     TX_RAM[42] = 'R';
     tx_copy(43, (volatile uint8_t *)ACT_BUF0, GRID_BYTES);
     for (int i = 0; i < 4; i++) TX_RAM[43 + GRID_BYTES + i] = (uint8_t)(run_cycles >> (8 * i));
-    tx_start(14 + ip);
+    udp_send(mac, ip, 5005, port, 1 + GRID_BYTES + 4);
 }
 
 static void reply_arp(void) {
@@ -244,12 +249,15 @@ static void eth_poll(void) {
     uint32_t st = ETH_STATUS;
     if (st & ST_RX) {
         reply_arp();
+        people_rx();
         ETH_STATUS = ST_RX;
     }
     if (st & ST_FRAME) {
         ETH_STATUS = ST_FRAME;
+        if (!cam_on) people_saw_frame_from(ETH_SRC);   // before the copy: the next frame's packets may land
         infer_frame(1, 0);
         frames++;
+        frame_src = cam_on ? "cam" : "eth";
         overlay();
         if (!cam_on) reply_frame();             // a camera frame has no sender
         show(cam_on ? 0 : 0x2000u);
@@ -289,10 +297,12 @@ void main(void) {
     ETH_PHY = 0;                                // hold the PHY in reset a moment, then release
     for (volatile int i = 0; i < 100000; i++) ;
     ETH_PHY = phy_ctl;
+    people_start();
     vga_start();
     for (;;) {
         uart_poll();
         eth_poll();
         smartcam_poll();
+        people_poll();
     }
 }
