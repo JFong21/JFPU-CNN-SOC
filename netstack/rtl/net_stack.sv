@@ -46,7 +46,8 @@ module net_stack #(
         .sof, .bv, .bd, .bn, .eof, .fcs_ok, .len (rlen)
     );
 
-    logic        rb_we, rel, rel_slot, older;
+    logic        rb_we, rel, rel_slot, older, arp_pend, arp_rel;
+    desc_t       arp_desc;
     logic [11:0] rb_waddr, rb_raddr;
     logic [7:0]  rb_wdata, rb_rdata;
     logic [1:0]  pend;
@@ -55,7 +56,7 @@ module net_stack #(
         .clk, .rst_n, .my_mac, .my_ip,
         .sof, .bv, .bd, .bn, .eof, .fcs_ok, .len (rlen),
         .buf_we (rb_we), .buf_waddr (rb_waddr), .buf_wdata (rb_wdata),
-        .pend, .older, .desc, .rel, .rel_slot,
+        .pend, .older, .desc, .rel, .rel_slot, .arp_pend, .arp_desc, .arp_rel,
         .rx_ok (stats.rx_ok), .rx_bad (stats.rx_bad), .rx_drop (stats.rx_drop)
     );
     net_ram #(.DEPTH (4096)) u_rx_buf (
@@ -69,7 +70,7 @@ module net_stack #(
     logic [7:0]  tb_wdata, tb_rdata;
     net_engine #(.ARP_TIMEOUT (ARP_TIMEOUT), .ARP_TRIES (ARP_TRIES)) u_engine (
         .clk, .rst_n, .my_mac, .my_ip,
-        .pend, .older, .desc, .rel, .rel_slot,
+        .pend, .older, .desc, .rel, .rel_slot, .arp_pend, .arp_desc, .arp_rel,
         .rb_addr (rb_raddr), .rb_data (rb_rdata),
         .tb_we, .tb_addr (tb_waddr), .tb_data (tb_wdata),
         .tx_start, .tx_len, .tx_busy,

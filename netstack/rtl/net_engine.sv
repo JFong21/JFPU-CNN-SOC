@@ -15,9 +15,12 @@
 // serving received frames while it waits; after ARP_TRIES requests with no answer the
 // datagram is dropped.
 //
-// Order: a datagram from the app goes before a received UDP datagram, so an app that sends
-// and receives on one buffer (udp_echo) can't deadlock against the stack. Otherwise received
-// frames go in arrival order.
+// Order: received ARP first (its own descriptor, see net_rx). A datagram from the app goes
+// before a received UDP datagram, so an app that sends and receives on one buffer (udp_echo)
+// can't deadlock against the stack; but after each app datagram a waiting ARP or ping goes
+// first, so an app that sends nonstop can't starve them. Otherwise frames go in arrival order.
+// The app contract: take m_* whenever you can (the stack never delivers while s_tvalid is up,
+// so an app that waits to send is never handed a datagram), and keep s_* steady once valid.
 //
 // The TX buffer has two halves: the engine builds the next frame in one while rmii_tx sends
 // the other, so replies can go out back to back at line rate. A finished frame waits in
@@ -37,6 +40,9 @@ module net_engine #(
     input  net_pkg::desc_t [1:0]    desc,
     output logic                    rel,
     output logic                    rel_slot,
+    input  logic                    arp_pend,
+    input  net_pkg::desc_t          arp_desc,
+    output logic                    arp_rel,
     // the RX buffer's read port (one clock latency)
     output logic [11:0]             rb_addr,
     input  logic [7:0]              rb_data,
@@ -96,16 +102,23 @@ module net_engine #(
     logic         hit;
     logic [47:0]  hit_mac;
     always_comb begin
-        hit     = s_tuser.dip == 32'hFFFF_FFFF;
+        hit     = 1'b0;
         hit_mac = 48'hFFFF_FFFF_FFFF;
         for (int e = 0; e < ARP_ENTRIES; e++)
             if (c_v[e] && c_ip[e] == s_tuser.dip) begin hit = 1'b1; hit_mac = c_mac[e]; end
+        if (s_tuser.dip == 32'hFFFF_FFFF) begin       // broadcast wins over any cache entry
+            hit     = 1'b1;
+            hit_mac = 48'hFFFF_FFFF_FFFF;
+        end
     end
     logic        learn;
     logic [31:0] l_ip;
     logic [47:0] l_mac;
-    logic        l_found;
+    logic        l_found, l_ok;
     logic [EW-1:0] l_idx;
+    // never learn an address no single host can own: 0.0.0.0 (an ARP probe), broadcast,
+    // multicast (224..239.x.x.x), or our own (someone else claiming it)
+    assign l_ok = l_ip != 32'd0 && l_ip != 32'hFFFF_FFFF && l_ip[31:28] != 4'hE && l_ip != my_ip;
     always_comb begin
         l_found = 1'b0;
         l_idx   = c_rr;
@@ -115,7 +128,7 @@ module net_engine #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             c_v <= '0; c_rr <= '0;
-        end else if (learn && l_ip != 32'd0) begin
+        end else if (learn && l_ok) begin
             c_v[l_idx]   <= 1'b1;
             c_ip[l_idx]  <= l_ip;
             c_mac[l_idx] <= l_mac;
@@ -124,19 +137,24 @@ module net_engine #(
     end
 
     // ---- which received frame is next -----------------------------------------------------
-    // the older pending slot, unless it's a UDP datagram and the app is waiting to send
-    logic  cand_v, cand_s;
+    // ARP first (it has its own descriptor and is quick); then the older pending slot, unless
+    // it's a UDP datagram and the app is waiting to send
+    logic  cand_v, cand_s, cand_arp;
     desc_t cd;
     always_comb begin
-        cand_v = 1'b0;
-        cand_s = older;
-        if (pend[older] && !(desc[older].kind == K_UDP && s_tvalid)) begin
+        cand_v   = 1'b0;
+        cand_s   = older;
+        cand_arp = 1'b0;
+        if (arp_pend) begin
+            cand_v   = 1'b1;
+            cand_arp = 1'b1;
+        end else if (pend[older] && !(desc[older].kind == K_UDP && s_tvalid)) begin
             cand_v = 1'b1;
         end else if (pend[!older] && !(desc[!older].kind == K_UDP && s_tvalid)) begin
             cand_v = 1'b1;
             cand_s = !older;
         end
-        cd = desc[cand_s];
+        cd = cand_arp ? arp_desc : desc[cand_s];
     end
 
     // ---- ARP resolution for the app's datagram ---------------------------------------------
@@ -216,8 +234,10 @@ module net_engine #(
 
     // ---- IDLE's decisions, as signals so the FSM below stays readable ----------------------
     logic app_send, app_arp, app_drop, rx_go;
+    logic prio_rx;                       // the app went last: received frames go next
     always_comb begin
-        app_send = s_tvalid && hit;
+        // fairness: after an app datagram, a waiting ARP or ping goes before the next one
+        app_send = s_tvalid && hit && !(prio_rx && cand_v);
         app_drop = s_tvalid && !hit && arp_wait && arp_tmr == '0 && arp_try == 3'(ARP_TRIES);
         app_arp  = s_tvalid && !hit && (!arp_wait || arp_tmr == '0) && !app_drop;
         rx_go    = !app_send && !app_arp && !app_drop && cand_v;
@@ -226,10 +246,7 @@ module net_engine #(
         l_mac    = cd.smac;
         rel      = 1'b0;
         rel_slot = j_slot;
-        if (st == IDLE && rx_go && cd.kind != K_ICMP && cd.kind != K_UDP) begin
-            rel = 1'b1;                  // ARP needs nothing from the buffer
-            rel_slot = cand_s;
-        end
+        arp_rel  = st == IDLE && rx_go && cand_arp;
         if (st == COPY && !cv && i == 11'(L4) + j_len)      rel = 1'b1;
         if (st == DELIV_V && m_tready && m_tlast)          rel = 1'b1;
     end
@@ -239,7 +256,7 @@ module net_engine #(
             st <= IDLE; jk <= TX_ARP_REP; j_slot <= 1'b0; j_mac <= '0; j_ip <= '0;
             j_sport <= '0; j_dport <= '0; j_len <= '0; i <= '0; cv <= 1'b0; ca <= '0; p <= '0;
             ip_acc <= '0; l4_acc <= '0; ip_id <= '0; tx_len <= '0; m_tuser <= '0; tb_half <= 1'b0;
-            arp_wait <= 1'b0; arp_tmr <= '0; arp_try <= '0;
+            arp_wait <= 1'b0; arp_tmr <= '0; arp_try <= '0; prio_rx <= 1'b0;
             arp_tx <= '0; icmp_tx <= '0; udp_rx <= '0; udp_tx <= '0; udp_drop <= '0;
         end else begin
             if (arp_wait && arp_tmr != '0) arp_tmr <= arp_tmr - 1'b1;
@@ -247,6 +264,8 @@ module net_engine #(
                 IDLE: begin
                     i <= '0; p <= '0; cv <= 1'b0;
                     ip_acc <= '0; l4_acc <= '0;
+                    if (app_send) prio_rx <= 1'b1;
+                    else if (rx_go) prio_rx <= 1'b0;
                     if (app_send) begin
                         jk <= TX_UDP; j_mac <= hit_mac; j_ip <= s_tuser.dip;
                         j_sport <= s_tuser.sport; j_dport <= s_tuser.dport; j_len <= '0;

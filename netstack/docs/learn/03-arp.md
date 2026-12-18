@@ -59,7 +59,9 @@ unicast requests to check a cache entry is still good).
 do exactly this: if someone is asking for you, you'll probably talk to them next. The cache in
 `net_engine` has 4 entries; a new host replaces the oldest one (round robin). A sender IP of
 0.0.0.0 (an "ARP probe", RFC 5227, a host checking nobody else has the address it wants) is
-answered but not learned.
+answered but not learned, and neither are 255.255.255.255, multicast addresses or the
+board's own IP. ARP packets have their own one-entry buffer, so a request is answered even
+when both receive buffers hold UDP waiting for the app.
 
 **Asks** when the app wants to send a UDP datagram to an IP it has no entry for: it broadcasts
 its own request, keeps serving other traffic, and sends the datagram when the reply arrives. If

@@ -141,7 +141,7 @@ still data. Two lows in a row do. That's this line in `rmii_rx.sv`:
 if (!dv_i && !dv_q) begin   // two lows in a row: the frame is over
 ```
 
-`test_phy_variants` sends frames with CRS_DV toggling over the last 1 to 24 bytes.
+`test_phy_variants` sends frames with CRS_DV toggling over the last 2 to 48 dibits (half a byte to 12 bytes).
 
 ## The inter-packet gap
 

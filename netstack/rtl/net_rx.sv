@@ -9,7 +9,7 @@
 //
 // Accepted (anything else is counted in rx_drop):
 //   ARP request or reply, Ethernet/IPv4 sizes, target protocol address = my_ip, sent to our
-//     MAC or broadcast
+//     MAC or broadcast. It goes to the ARP descriptor (arp_pend), not a slot, if that's free
 //   IPv4 to my_ip and our MAC, header without options (IHL 5), not a fragment, header
 //     checksum right, total length inside the frame, and then
 //     ICMP echo request (type 8, code 0) with a right ICMP checksum, or
@@ -37,6 +37,11 @@ module net_rx (
     output net_pkg::desc_t [1:0]    desc,
     input  logic                    rel,         // pulse: the engine is done with rel_slot
     input  logic                    rel_slot,
+    // ARP needs nothing from the buffer, so it doesn't take a slot: one descriptor of its own.
+    // An ARP reply the engine is waiting for then gets in even when both slots hold datagrams
+    output logic                    arp_pend,
+    output net_pkg::desc_t          arp_desc,
+    input  logic                    arp_rel,
     output logic [15:0]             rx_ok,
     output logic [15:0]             rx_bad,
     output logic [15:0]             rx_drop
@@ -168,9 +173,11 @@ module net_rx (
     end
 
     // ---- slots ------------------------------------------------------------------------------
-    logic       acc;
+    logic       acc, acc_arp, arp_kind;
     logic [1:0] pend_n;
-    assign acc = eof && fcs_ok && wok && kind != K_NONE;
+    assign arp_kind = kind == K_ARP_REQ || kind == K_ARP_REP;
+    assign acc      = eof && fcs_ok && wok && kind != K_NONE && !arp_kind;
+    assign acc_arp  = eof && fcs_ok && arp_kind && (!arp_pend || arp_rel);
     always_comb begin
         pend_n = pend;
         if (rel) pend_n[rel_slot] = 1'b0;
@@ -179,7 +186,7 @@ module net_rx (
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            wslot <= 1'b0; wok <= 1'b0; pend <= '0; older <= 1'b0;
+            wslot <= 1'b0; wok <= 1'b0; pend <= '0; older <= 1'b0; arp_pend <= 1'b0;
             rx_ok <= '0; rx_bad <= '0; rx_drop <= '0;
         end else begin
             if (sof) begin                   // take a free slot, if there is one
@@ -188,14 +195,19 @@ module net_rx (
             end
             if (eof) wok <= 1'b0;
             pend <= pend_n;
+            if (arp_rel) arp_pend <= 1'b0;
+            if (acc_arp) arp_pend <= 1'b1;
             if (acc && !pend_n[!wslot])           older <= wslot;
             else if (rel && pend_n[!rel_slot])    older <= !rel_slot;
             if (eof) begin
                 if (!fcs_ok)    rx_bad  <= rx_bad + 16'd1;
                 else            rx_ok   <= rx_ok + 16'd1;
-                if (fcs_ok && !acc) rx_drop <= rx_drop + 16'd1;
+                if (fcs_ok && !acc && !acc_arp) rx_drop <= rx_drop + 16'd1;
             end
         end
     end
-    always_ff @(posedge clk) if (acc) desc[wslot] <= d_new;
+    always_ff @(posedge clk) begin
+        if (acc)     desc[wslot] <= d_new;
+        if (acc_arp) arp_desc    <= d_new;
+    end
 endmodule
