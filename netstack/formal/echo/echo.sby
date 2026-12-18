@@ -1,0 +1,26 @@
+# udp_echo: the echo is the datagram, byte for byte, back to its sender, and s_* obeys
+# AXI-Stream (k-induction: any number of datagrams; 8-byte buffer)
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 24
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 16
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL net_pkg.sv udp_echo.sv echo_formal.sv --top echo_formal
+prep -top echo_formal
+
+[files]
+../../rtl/net_pkg.sv
+../../rtl/udp_echo.sv
+echo_formal.sv

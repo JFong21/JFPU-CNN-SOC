@@ -42,6 +42,7 @@ for bit, image by image.
 | `dv/` | cocotb block tests (PE, array, act buf, requant, UART, GPIO, ROM, bus, accel), the `soc_fabric` pyuvm integration env, coverage and mutation scripts. Status in `dv/COVERAGE.md` |
 | `host/` | `draw_digit.py`: draw a digit, the board classifies it. `cnn_host.py`: send images from a PC over the UART and check the scores |
 | `scripts/` | Vivado `build.tcl` and `program.tcl`, `uart_sim.py` |
+| `netstack/` | a UDP/IP stack in pure RTL (RMII MAC, ARP, IPv4, ping, UDP) with its own board top, cocotb/scapy tests, formal proofs and a beginner's guide to the protocols. See `netstack/README.md` |
 | `rtl/video_sys.sv`, `cam_dvp.sv`, `vga_overlay.sv` | the smart camera's video subsystem (BIG build): camera in, VGA out, see below |
 
 ## Running it

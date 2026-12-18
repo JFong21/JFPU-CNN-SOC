@@ -1,0 +1,25 @@
+# Internet checksum: the end-around-carry adder equals the folded wide sum, for any number
+# of words (k-induction), and is zero only for all-zero input.
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 5
+prove: mode prove
+prove: depth 2
+cover: mode cover
+cover: depth 6
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL net_pkg.sv csum_formal.sv --top csum_formal
+prep -top csum_formal
+
+[files]
+../../rtl/net_pkg.sv
+csum_formal.sv
