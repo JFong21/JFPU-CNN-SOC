@@ -158,8 +158,12 @@ module accel_engine #(
         else if (feed)              quiet_cnt <= '0;
         else if (quiet_cnt != 6'(QUIET_MAX)) quiet_cnt <= quiet_cnt + 6'd1;
     end
+    // BIAS spends COLS+1 more feed-free cycles before LOAD, so CHECK only needs the
+    // rest of WAIT_CYC. A START soon after SOFT_RST (or reset) can add up to QUIET_MIN
+    // cycles to RUN_CYCLES; any other START costs nothing.
+    localparam int QUIET_MIN = (WAIT_CYC > COLS + 1) ? WAIT_CYC - COLS - 1 : 0;
     logic array_quiet;
-    assign array_quiet = quiet_cnt >= 6'(WAIT_CYC);
+    assign array_quiet = quiet_cnt >= 6'(QUIET_MIN);
     always_ff @(posedge clk) begin
         edge_act <= feed_sr[RD_LAT-2] ? lane_act : 64'd0;
         edge_wt  <= feed_sr[RD_LAT-2] ? lane_wt  : '0;

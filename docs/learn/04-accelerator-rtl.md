@@ -264,8 +264,8 @@ write lands after BUSY drops. That was one of the bugs the DV found.
 
 The array itself has no reset, so after an abort (or a reset) bytes from the interrupted
 run can still be travelling through its skew registers. CHECK therefore waits until
-`quiet_cnt`, the cycles since the last read, covers the read pipeline and the array, before
-the first LOAD. In a normal run it has long saturated and costs nothing. Formal verification
+`quiet_cnt`, the cycles since the last read, plus the COLS+1 read-free cycles of BIAS, cover
+the read pipeline and the array, before the first LOAD. In a normal run it has long saturated and costs nothing. Formal verification
 found this one ([guide 15.7](15-formal.md)).
 
 ## 4.9 The digit build and the BIG build
