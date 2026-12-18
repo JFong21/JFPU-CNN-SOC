@@ -137,11 +137,12 @@ module bf_tb;
         if (`CORE.u_bf.beam_v)  $fwrite(f_beam, "%0d %0d\n", `CORE.u_bf.beam_b, `CORE.u_bf.beam_y);
         if (`CORE.pk_v) $fwrite(f_aud, "%0d %0d\n", `CORE.pk_src, `CORE.pk_y);
     end
-    // block results: the cycle after block_done the pres array and doa are settled
-    logic blk_d = 1'b0;
+    // block results, logged 8 clocks after block_done: the powers and direction settle at
+    // once, the LEDs a few registers later (the next block is thousands of clocks away)
+    logic [7:0] blk_d = '0;
     always @(posedge clk) begin
-        blk_d <= `CORE.u_bf.block_done;
-        if (blk_d) begin
+        blk_d <= {blk_d[6:0], `CORE.u_bf.block_done};
+        if (blk_d[7]) begin
             $fwrite(f_blk, "%0d %0d %0d %0d %h", `CORE.u_bf.doa, `CORE.u_bf.doa_pow, `CORE.quiet,
                     `CORE.manual, led);
             for (int b = 0; b < 37; b++) $fwrite(f_blk, " %0d", `CORE.u_bf.pres[b]);
