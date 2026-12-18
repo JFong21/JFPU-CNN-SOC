@@ -10,3 +10,5 @@ pe_array/pe_array/
 requant/requant/
 uart/uart/
 results.txt
+systolic/gemm/
+systolic/gemm_*/
