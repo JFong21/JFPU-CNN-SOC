@@ -135,6 +135,8 @@ proves the echo is the datagram, byte for byte.
 
 ## Size
 
-Roughly (Vivado, Artix-7; `netstack/README.md` has the numbers from a real build). The two 4 KB
+From the real build (Vivado 2023.2, Artix-7 100T): 1687 LUTs and 2069 flip-flops, about 2% of
+the chip, and 2.5 block RAM tiles. Timing closes at 50 MHz with 3.2 ns to spare; the tightest
+path is an RMII input pin into its IOB flip-flop, not the logic. The two 4 KB
 buffers are two block RAMs each, the echo buffer one; the logic is a few hundred flip-flops
 (most of them captured header fields) and under a thousand LUTs.

@@ -80,6 +80,7 @@ set_output_delay -clock eth_refclk_pin -max  4.0 [get_ports {ETH_TXEN ETH_TXD[*]
 set_output_delay -clock eth_refclk_pin -min -1.5 [get_ports {ETH_TXEN ETH_TXD[*]}]
 ## RX launched on REF_CLK at 17 ns is captured at 40 ns, not the eth_clk edge 3 ns after launch.
 ## Hold stays on that 20 ns edge (no -hold 1): the next REF_CLK's data must not reach it.
+## (Vivado's methodology check XDCH-1 flags the missing -hold 1; that is on purpose.)
 set_multicycle_path -setup 2 -from [get_ports {ETH_CRSDV ETH_RXD[*]}]
 ## MDIO is released, MDC held low, and the PHY reset is a 1 ms pulse: none of them are timed
 set_false_path -from [get_ports ETH_MDIO]
