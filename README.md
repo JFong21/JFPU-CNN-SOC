@@ -57,7 +57,7 @@ make -C dv accel N_IMAGES=10 N_SHAPES=100 SEED=1
 make -C dv fabric            # integration: interconnect + every slave under the pyuvm scoreboard
 make -C dv cov-regress       # every test with coverage, then the reports (dv/COVERAGE.md)
 python3 dv/scripts/mutate.py # inject 29 known bugs, check every one is caught
-formal/setup.sh && make -C formal   # every formal proof (SymbiYosys + Yices), about 15 minutes
+formal/setup.sh && make -C formal   # every formal proof (SymbiYosys + Yices), about 12 minutes
 python3 study/systolic/sweep.py     # systolic array study: 15 array variants x both networks
 make ml                      # retrain, requantize, re-export (rewrites mem/, golden/, fw/*.h)
 ```
