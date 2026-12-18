@@ -2,7 +2,12 @@
 //   DF 0  os       output-stationary, tile by tile (the scheme of rtl/accel)
 //   DF 1  os_pipe  output-stationary, tiles back to back
 //   DF 2  ws       weight-stationary, double-buffered weights
-// R x C is the array: R rows, C columns, both powers of two. See study/systolic/README.md.
+// R x C is the array: R rows, C columns, both powers of two and at least 2.
+// See docs/learn/16-systolic-tradeoffs.md.
+//
+// A dimension of 0 finishes at once (done the next cycle, nothing written). The memories
+// are not range-checked: the operands and the result must fit A_BYTES, W_BYTES, O_WORDS
+// in the engine's layout, or addresses wrap.
 module sa_gemm #(
     parameter int DF      = 0,
     parameter int R       = 8,
@@ -28,6 +33,9 @@ module sa_gemm #(
     input  logic [7:0]  rd_lane,
     output logic [31:0] rd_data
 );
+    if (R < 2 || C < 2 || (R & (R - 1)) != 0 || (C & (C - 1)) != 0) begin : g_bad_size
+        $fatal(1, "sa_gemm: R and C must be powers of two, at least 2");
+    end
     if (DF == 2) begin : g_ws
         gemm_ws #(.R(R), .C(C), .A_BYTES(A_BYTES), .W_BYTES(W_BYTES), .O_WORDS(O_WORDS)) u_eng (.*);
     end else begin : g_os

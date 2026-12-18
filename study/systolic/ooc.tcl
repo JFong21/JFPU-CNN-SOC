@@ -6,9 +6,12 @@
 # places and routes it against a 10 ns clock, and appends one line to
 # study/systolic/results/ooc.csv:
 #   df,R,C,part,lut,ff,bram,dsp,wns_ns,status
-# Reports go to build/systolic/df<DF>_<R>x<C>/. PART defaults to the Nexys A7's
+# Reports go to build/systolic/df<DF>_<R>x<C>_<PART>/. PART defaults to the Nexys A7's
 # xc7a100tcsg324-1. A variant that does not fit says so in status (no_fit) instead
 # of failing the batch.
+#
+# Memories are sa_gemm's defaults: A 16 KB, W 16 KB, OUT 8K int32 (32 KB), each RAM as wide
+# as the array edge it feeds. The test ports (ld_*, rd_*) are left as top-level I/O.
 #
 # Like scripts/build.tcl, the clock constraint is applied after synthesis (Vivado 2023.2
 # crashed in timing-driven synthesis of the SoC); placement and routing are still
@@ -30,10 +33,6 @@ read_verilog -sv $srcs
 proc result {status} {
     global csv DF R C PART out
     set lut 0; set ff 0; set bram 0; set dsp 0; set wns NA
-    catch {
-        set lut  [llength [get_cells -hier -filter {PRIMITIVE_GROUP == LUT}]]
-        set lut  [get_property USED [get_report_configs]]
-    }
     catch { report_utilization -file $out/utilization.rpt }
     if {[file exists $out/utilization.rpt]} {
         set fh [open $out/utilization.rpt]; set txt [read $fh]; close $fh

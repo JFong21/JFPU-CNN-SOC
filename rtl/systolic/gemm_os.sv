@@ -9,9 +9,9 @@
 //
 // PIPE = 0  the scheme of rtl/accel/accel_engine, using the same pe_array:
 //           LOAD 1, FEED K, WAIT R+C+1 (until the last products reach the far
-//           corner), DRAIN C. Per tile: K + R + 2C + 2 cycles.
+//           corner), DRAIN C. Per tile: K + R + 2C + 2 cycles, plus 3 once.
 // PIPE = 1  os_pipe_array: tiles back to back, the drain of tile t overlaps the feed
-//           of tile t+1. Per tile: max(K, R, C) cycles, plus R + C + 5 once at the end.
+//           of tile t+1. Per tile: max(K, R, C) cycles, plus R + C + 6 once.
 //
 // Memory layouts (what the loader writes where; the test bench does the packing):
 //   A    word mt*K + k,          lane i = A[mt*R+i][k]     (R bytes, zero padded)
@@ -143,7 +143,9 @@ module gemm_os #(
             end else begin
                 done <= 1'b0;
                 case (st)
-                IDLE: if (start) begin
+                IDLE: if (start && (cfg_m == '0 || cfg_k == '0 || cfg_n == '0)) begin
+                    done <= 1'b1;          // nothing to do
+                end else if (start) begin
                     mt_n  <= 16'((17'(cfg_m) + 17'(R - 1)) >> LR);
                     nt_n  <= 12'((13'(cfg_n) + 13'(C - 1)) >> LC);
                     k_len <= cfg_k;
@@ -271,7 +273,9 @@ module gemm_os #(
             end else begin
                 done <= 1'b0;
                 case (st)
-                IDLE: if (start) begin
+                IDLE: if (start && (cfg_m == '0 || cfg_k == '0 || cfg_n == '0)) begin
+                    done <= 1'b1;          // nothing to do
+                end else if (start) begin
                     mt_n   <= 16'((17'(cfg_m) + 17'(R - 1)) >> LR);
                     nt_n   <= 12'((13'(cfg_n) + 13'(C - 1)) >> LC);
                     k_len  <= cfg_k;

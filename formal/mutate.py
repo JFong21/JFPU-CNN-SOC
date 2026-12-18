@@ -77,6 +77,14 @@ MUTANTS = {
     "sa_ws_no_bypass": ("systolic/gemm_ws.sv",
         "assign old = byp ? byp_data : o_q;", "assign old = o_q;",
         "systolic/gemm.sby:ws_m1"),
+    "sa_pipe_period_no_r": ("systolic/gemm_os.sv",
+        "period <= (cfg_k > 12'(R) && cfg_k > 12'(C)) ? cfg_k : (R > C ? 12'(R) : 12'(C));",
+        "period <= (cfg_k > 12'(C)) ? cfg_k : 12'(C);",
+        "systolic/gemm.sby:pipe_r4c2_k3"),
+    "sa_ws_period_no_r": ("systolic/gemm_ws.sv",
+        "period <= (cfg_m > 16'(R) && cfg_m > 16'(C)) ? cfg_m : (R > C ? 16'(R) : 16'(C));",
+        "period <= (cfg_m > 16'(C)) ? cfg_m : 16'(C);",
+        "systolic/gemm.sby:ws_r4c2_m3"),
 }
 
 

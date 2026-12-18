@@ -3,6 +3,8 @@
 #   *_333  2x2 array, 3x3x3: every dimension spills into a second, partial tile
 #   *_k1   2x4 array, K=1: the pipelined engines' tile period is set by R and C, not K
 #   *_m1   2x2 array, M=1 (a fully connected layer): weight-stationary at its worst
+#   *_r4c2_* 4x2 array, tile period = R > C: the tightest case for the shadow registers
+#          (os_pipe) and for back-to-back weight loads (ws)
 #   cover_* the same run reaches its end with a real result (so the bmc twin is not vacuous),
 #           and a trace of it to look at in a waveform viewer
 [tasks]
@@ -24,6 +26,12 @@ pipe_m1 bmc s_pipe_m1
 cover_pipe_m1 cover s_pipe_m1
 ws_m1 bmc s_ws_m1
 cover_ws_m1 cover s_ws_m1
+os_r4c2_k3 bmc s_os_r4c2_k3
+cover_os_r4c2_k3 cover s_os_r4c2_k3
+pipe_r4c2_k3 bmc s_pipe_r4c2_k3
+cover_pipe_r4c2_k3 cover s_pipe_r4c2_k3
+ws_r4c2_m3 bmc s_ws_r4c2_m3
+cover_ws_r4c2_m3 cover s_ws_r4c2_m3
 
 [options]
 bmc: mode bmc
@@ -46,6 +54,12 @@ pipe_m1: depth 59
 cover_pipe_m1: depth 59
 ws_m1: depth 63
 cover_ws_m1: depth 63
+os_r4c2_k3: depth 100
+cover_os_r4c2_k3: depth 100
+pipe_r4c2_k3: depth 73
+cover_pipe_r4c2_k3: depth 73
+ws_r4c2_m3: depth 97
+cover_ws_r4c2_m3: depth 97
 
 [engines]
 smtbmc yices
@@ -60,6 +74,9 @@ s_ws_k1: read_slang -j 1 -D FORMAL pe.sv pe_array.sv sa_ram.sv os_pipe_array.sv 
 s_os_m1: read_slang -j 1 -D FORMAL pe.sv pe_array.sv sa_ram.sv os_pipe_array.sv ws_array.sv gemm_os.sv gemm_ws.sv sa_gemm.sv gemm_formal.sv --top gemm_formal -G DF=0 -G R=2 -G C=2 -G M=1 -G K=5 -G N=3
 s_pipe_m1: read_slang -j 1 -D FORMAL pe.sv pe_array.sv sa_ram.sv os_pipe_array.sv ws_array.sv gemm_os.sv gemm_ws.sv sa_gemm.sv gemm_formal.sv --top gemm_formal -G DF=1 -G R=2 -G C=2 -G M=1 -G K=5 -G N=3
 s_ws_m1: read_slang -j 1 -D FORMAL pe.sv pe_array.sv sa_ram.sv os_pipe_array.sv ws_array.sv gemm_os.sv gemm_ws.sv sa_gemm.sv gemm_formal.sv --top gemm_formal -G DF=2 -G R=2 -G C=2 -G M=1 -G K=5 -G N=3
+s_os_r4c2_k3: read_slang -j 1 -D FORMAL pe.sv pe_array.sv sa_ram.sv os_pipe_array.sv ws_array.sv gemm_os.sv gemm_ws.sv sa_gemm.sv gemm_formal.sv --top gemm_formal -G DF=0 -G R=4 -G C=2 -G M=5 -G K=3 -G N=3
+s_pipe_r4c2_k3: read_slang -j 1 -D FORMAL pe.sv pe_array.sv sa_ram.sv os_pipe_array.sv ws_array.sv gemm_os.sv gemm_ws.sv sa_gemm.sv gemm_formal.sv --top gemm_formal -G DF=1 -G R=4 -G C=2 -G M=5 -G K=3 -G N=3
+s_ws_r4c2_m3: read_slang -j 1 -D FORMAL pe.sv pe_array.sv sa_ram.sv os_pipe_array.sv ws_array.sv gemm_os.sv gemm_ws.sv sa_gemm.sv gemm_formal.sv --top gemm_formal -G DF=2 -G R=4 -G C=2 -G M=3 -G K=5 -G N=3
 prep -top gemm_formal
 
 [files]
