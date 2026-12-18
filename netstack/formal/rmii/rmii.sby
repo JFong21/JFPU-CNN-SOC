@@ -1,0 +1,34 @@
+# The RMII MACs: TX frame structure and timing, RX byte framing (any number of cycles),
+# and TX wired to RX carrying a symbolic frame with its FCS (from reset, through the frame).
+[tasks]
+bmc free
+prove free
+cover free
+loopback loop
+loop_cover loop
+
+[options]
+bmc: mode bmc
+bmc: depth 130
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 80
+loopback: mode bmc
+loopback: depth 72
+loop_cover: mode cover
+loop_cover: depth 72
+
+[engines]
+smtbmc yices
+
+[script]
+free: read_slang -j 1 -D FORMAL net_pkg.sv rmii_tx.sv rmii_rx.sv rmii_formal.sv --top rmii_formal
+loop: read_slang -j 1 -D FORMAL net_pkg.sv rmii_tx.sv rmii_rx.sv rmii_formal.sv --top rmii_formal -G LOOP=1
+prep -top rmii_formal
+
+[files]
+../../rtl/net_pkg.sv
+../../rtl/rmii_tx.sv
+../../rtl/rmii_rx.sv
+rmii_formal.sv

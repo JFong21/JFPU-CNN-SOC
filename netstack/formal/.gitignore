@@ -1,0 +1,6 @@
+*_prove/
+*_cover/
+*_bmc/
+*_loopback/
+*_loop_cover/
+results.txt
