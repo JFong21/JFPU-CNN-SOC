@@ -20,7 +20,7 @@
 // the app goes before a received UDP datagram, so an app that sends and receives on one
 // buffer (udp_echo) can't deadlock against the stack; after each app datagram a waiting ARP
 // or ping goes first (prio_rx), so an app that sends nonstop can't starve them. A waiting ARP
-// packet also goes before a new ARP request or a give-up: it may be the answer.
+// reply also goes before a new ARP request or a give-up: it may be the answer.
 // The app contract: take m_* whenever you can (the stack never delivers while s_tvalid is up,
 // so an app that waits to send is never handed a datagram), and keep s_* steady once valid.
 //
@@ -238,15 +238,18 @@ module net_engine #(
 
     // ---- IDLE's decisions, as signals so the FSM below stays readable ----------------------
     logic app_send, app_arp, app_drop, rx_go;
+    logic arp_ans;                       // a received ARP reply is waiting
+    assign arp_ans = arp_pend && arp_desc.kind == K_ARP_REP;
     logic prio_rx;                       // the app went last: received frames go next
     always_comb begin
         // fairness: after an app datagram, a waiting ARP or ping goes before the next one
         app_send = s_tvalid && hit && !(prio_rx && cand_v);
-        // a received ARP packet waiting may be the answer: learn it before asking again or
-        // giving up
-        app_drop = s_tvalid && !hit && !arp_pend && arp_wait && arp_tmr == '0 &&
+        // a received ARP reply waiting may be the answer: learn it (one clock) before asking
+        // again or giving up. Only a reply: a waiting request costs a whole frame, and a flood
+        // of them must not hold the app's datagram back forever
+        app_drop = s_tvalid && !hit && !arp_ans && arp_wait && arp_tmr == '0 &&
                    arp_try == 3'(ARP_TRIES);
-        app_arp  = s_tvalid && !hit && !arp_pend && (!arp_wait || arp_tmr == '0) && !app_drop;
+        app_arp  = s_tvalid && !hit && !arp_ans && (!arp_wait || arp_tmr == '0) && !app_drop;
         rx_go    = !app_send && !app_arp && !app_drop && cand_v;
         learn    = st == IDLE && rx_go && (cd.kind == K_ARP_REQ || cd.kind == K_ARP_REP);
         l_ip     = cd.sip;
