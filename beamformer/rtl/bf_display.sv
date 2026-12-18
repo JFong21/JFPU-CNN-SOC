@@ -27,34 +27,71 @@ module bf_display #(
         endcase
     endfunction
 
-    // angle = -90 + 5 * beam
-    logic [6:0] mag;
-    logic       neg;
-    logic [3:0] tens, ones, ptens, pones;
-    logic [4:0] lg;
-    always_comb begin
-        neg  = beam < 6'd18;
-        mag  = neg ? 7'(90 - 5 * int'(beam)) : 7'(5 * int'(beam) - 90);
-        tens = 4'(int'(mag) / 10);
-        ones = 4'(int'(mag) % 10);
-        lg   = '0;
-        for (int i = 0; i < 32; i++) if (pow[i]) lg = 5'(i);
-        ptens = 4'(int'(lg) / 10);
-        pones = 4'(int'(lg) % 10);
+    // Everything here is a small lookup: angle digits and LED position per beam are worked
+    // out at elaboration (the loop index is a constant), so no dividers end up in hardware.
+    // Inputs are registered first; they change at most every 42 ms.
+    typedef struct packed {
+        logic       neg;
+        logic [3:0] tens, ones, led;
+    } binfo_t;
+
+    function automatic binfo_t beam_info(input logic [5:0] b);
+        binfo_t r;
+        r = '0;
+        for (int i = 0; i < 64; i++) begin
+            int a, k;
+            k = i > 36 ? 36 : i;
+            a = -90 + 5 * k;
+            if (b == 6'(i)) begin
+                r.neg  = a < 0;
+                r.tens = 4'((a < 0 ? -a : a) / 10);
+                r.ones = 4'((a < 0 ? -a : a) % 10);
+                r.led  = 4'((k * 15 + 18) / 36);       // 0..15, beam 0 (-90) -> 0
+            end
+        end
+        return r;
+    endfunction
+
+    function automatic logic [7:0] two_digits(input logic [4:0] v);   // 0..31 -> {tens, ones}
+        logic [7:0] r;
+        r = '0;
+        for (int i = 0; i < 32; i++) if (v == 5'(i)) r = {4'(i / 10), 4'(i % 10)};
+        return r;
+    endfunction
+
+    logic [5:0] beam_q;
+    logic       quiet_q, manual_q;
+    logic [4:0] lg_q;
+    binfo_t     bi;
+    logic [7:0] lgd;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            beam_q <= '0; quiet_q <= 1'b1; manual_q <= 1'b0; lg_q <= '0;
+        end else begin
+            logic [4:0] lg;
+            lg = '0;
+            for (int i = 0; i < 32; i++) if (pow[i]) lg = 5'(i);
+            beam_q   <= beam;
+            quiet_q  <= quiet;
+            manual_q <= manual;
+            lg_q     <= lg;
+        end
     end
+    assign bi  = beam_info(beam_q);
+    assign lgd = two_digits(lg_q);
 
     logic [6:0] pat [8];
     always_comb begin
         pat[7] = S_P;
-        pat[6] = manual ? S_DASH : S_BLANK;     // "P-" marks manual steering
-        pat[5] = digit(ptens);
-        pat[4] = digit(pones);
-        if (quiet && !manual) begin
+        pat[6] = manual_q ? S_DASH : S_BLANK;   // "P-" marks manual steering
+        pat[5] = digit(lgd[7:4]);
+        pat[4] = digit(lgd[3:0]);
+        if (quiet_q && !manual_q) begin
             pat[3] = S_DASH; pat[2] = S_DASH; pat[1] = S_DASH; pat[0] = S_DASH;
         end else begin
-            pat[3] = neg ? S_DASH : S_BLANK;
-            pat[2] = tens == 0 ? S_BLANK : digit(tens);
-            pat[1] = digit(ones);
+            pat[3] = bi.neg ? S_DASH : S_BLANK;
+            pat[2] = bi.tens == 0 ? S_BLANK : digit(bi.tens);
+            pat[1] = digit(bi.ones);
             pat[0] = S_DEG;
         end
     end
@@ -67,12 +104,10 @@ module bf_display #(
         if (!rst_n) begin
             cnt <= '0; seg_n <= '1; an_n <= '1; led <= '0;
         end else begin
-            logic [3:0] pos;
             cnt   <= cnt + 1'b1;
             seg_n <= {1'b1, ~pat[dig]};
             an_n  <= ~(8'b1 << dig);
-            pos   = 4'((int'(beam) * 15 + 18) / 36);   // 0..15, beam 0 (-90) -> 0
-            led   <= (quiet && !manual) ? 16'h0 : 16'h8000 >> pos;
+            led   <= (quiet_q && !manual_q) ? 16'h0 : 16'h8000 >> bi.led;
         end
     end
 endmodule

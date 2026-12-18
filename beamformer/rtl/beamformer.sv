@@ -12,7 +12,7 @@
 //
 // One term per clock: NBEAM * NMIC = 296 clocks per sample, out of 2048 available.
 // Pipeline: c0 delay ROM -> c1 two history reads -> c2 (x1-x0)*f -> c3 accumulate
-//           -> c4 beam sample, square, audio tap -> c5 power accumulate, argmax
+//           -> c4 beam sample, square, audio tap -> c5 power accumulate -> c6 argmax
 module beamformer import bf_pkg::*; #(
     parameter     DELAY_INIT = "delay_tab.hex",
     parameter int BLOCK_LOG2 = 11
@@ -180,46 +180,67 @@ module beamformer import bf_pkg::*; #(
         end
     end
 
-    // ---- c5: power per beam over a block, argmax at the block's last sample -----------
+    // ---- c5: power per beam over a block; c6: argmax at the block's last sample ---------
+    // The accumulator read (a 37-way mux) happens in c4, the add and the mean in c5, the
+    // compare against the best so far in c6: three short paths instead of one long one.
     localparam int PW = 32 + BLOCK_LOG2;
     logic [PW-1:0]          pacc [BF_NBEAM];
+    logic [PW-1:0]          prd;           // c4: this beam's running sum (0 at a block start)
     logic [31:0]            pres [BF_NBEAM];
     logic [BLOCK_LOG2-1:0]  scnt;
+    logic                   v6, blk6, last6;
+    logic [5:0]             b6;
+    logic [31:0]            r6;
     logic [5:0]             best;
     logic [31:0]            bestv;
 
+    always_ff @(posedge clk) prd <= (scnt == '0) ? PW'(0) : pacc[bb];
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            scnt <= '0; best <= '0; bestv <= '0;
-            doa <= 6'(BF_NBEAM / 2); doa_pow <= '0;
-            pass_done <= 1'b0; block_done <= 1'b0;
-            for (int i = 0; i < BF_NBEAM; i++) begin pacc[i] <= '0; pres[i] <= '0; end
+            scnt <= '0; v6 <= 1'b0; blk6 <= 1'b0; last6 <= 1'b0; b6 <= '0; r6 <= '0;
+            for (int i = 0; i < BF_NBEAM; i++) pacc[i] <= '0;
         end else begin
             logic [PW-1:0] a;
-            logic [31:0]   r;
-            logic [5:0]    nb;
-            logic [31:0]   nbv;
+            v6 <= sv;
+            if (sv) begin
+                a = prd + PW'(sq);
+                pacc[sb] <= a;
+                r6    <= (a >> BLOCK_LOG2) > PW'(32'hFFFF_FFFF) ? 32'hFFFF_FFFF : 32'(a >> BLOCK_LOG2);
+                b6    <= sb;
+                blk6  <= &scnt;
+                last6 <= sb == 6'(BF_NBEAM - 1);
+                if (sb == 6'(BF_NBEAM - 1)) scnt <= scnt + 1'b1;
+            end
+        end
+    end
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            best <= '0; bestv <= '0;
+            doa <= 6'(BF_NBEAM / 2); doa_pow <= '0;
+            pass_done <= 1'b0; block_done <= 1'b0;
+            for (int i = 0; i < BF_NBEAM; i++) pres[i] <= '0;
+        end else begin
+            logic [5:0]  nb;
+            logic [31:0] nbv;
             nb  = best;
             nbv = bestv;
             pass_done  <= 1'b0;
             block_done <= 1'b0;
-            if (sv) begin
-                a = (scnt == '0 ? PW'(0) : pacc[sb]) + PW'(sq);
-                pacc[sb] <= a;
-                if (&scnt) begin
-                    r = (a >> BLOCK_LOG2) > PW'(32'hFFFF_FFFF) ? 32'hFFFF_FFFF : 32'(a >> BLOCK_LOG2);
-                    pres[sb] <= r;
-                    if (sb == '0 || r > bestv) begin
-                        nb  = sb;
-                        nbv = r;
+            if (v6) begin
+                if (blk6) begin
+                    pres[b6] <= r6;
+                    if (b6 == '0 || r6 > bestv) begin
+                        nb  = b6;
+                        nbv = r6;
                     end
                     best  <= nb;
                     bestv <= nbv;
                 end
-                if (sb == 6'(BF_NBEAM - 1)) begin
-                    scnt      <= scnt + 1'b1;
+                if (last6) begin
                     pass_done <= 1'b1;
-                    if (&scnt) begin
+                    if (blk6) begin
                         block_done <= 1'b1;
                         doa        <= nb;
                         doa_pow    <= nbv;
