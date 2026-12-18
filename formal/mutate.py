@@ -37,7 +37,7 @@ MUTANTS = {
         "localparam int WAIT_CYC  = RD_LAT + ARRAY_LAT - 1;", "localparam int WAIT_CYC  = RD_LAT + ARRAY_LAT - 3;",
         "accel_engine/accel_engine.sby:prove_small"),
     "engine_no_quiet_wait": ("accel/accel_engine.sv",
-        "assign array_quiet = quiet_cnt >= 6'(WAIT_CYC);", "assign array_quiet = 1'b1;",
+        "assign array_quiet = quiet_cnt >= 6'(QUIET_MIN);", "assign array_quiet = 1'b1;",
         "accel_engine/accel_engine.sby:bmc_small"),
     "engine_no_abort_flush": ("accel/accel_engine.sv",
         "        end else if (abort) begin\n            for (int t = 0; t < RQ_LAT; t++) sb_we[t] <= 1'b0;\n",

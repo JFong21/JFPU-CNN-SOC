@@ -52,6 +52,7 @@ module accel_engine_formal #(
     localparam int ARRAY_LAT = (8 - 1) + (COLS - 1) + 2;
     localparam int RD_LAT    = BIG ? 4 : 2;
     localparam int WAIT_CYC  = RD_LAT + ARRAY_LAT - 1;
+    localparam int QUIET_MIN = (WAIT_CYC > COLS + 1) ? WAIT_CYC - COLS - 1 : 0;   // as in the RTL
     // accel_engine's state_t, in declaration order (read_slang can't reach S_WAIT)
     localparam logic [3:0] S_IDLE = 0, S_CHECK = 4, S_BIAS = 5, S_LOAD = 6, S_FEED = 7,
                            S_WAIT = 8, S_DRAIN = 9, S_FLUSH = 10;
@@ -78,7 +79,8 @@ module accel_engine_formal #(
     logic [B_AW-1:0]  cfg_b_base;
     logic frozen_q;
     always @(posedge clk) frozen_q <= start || busy;
-    logic [59:0] cfg_now, cfg_q;
+    localparam int CFG_W = 46 + WB_AW + B_AW;   // every field below, packed
+    logic [CFG_W-1:0] cfg_now, cfg_q;
     assign cfg_now = {cfg_h_in, cfg_w_in, cfg_c_in, cfg_kh_in, cfg_kw_in, cfg_cout_in,
                       cfg_in_buf_in, cfg_out_buf_in, cfg_raw_in, cfg_s2_in && BIG, cfg_pad_in && BIG,
                       WB_AW'(cfg_wb_in), B_AW'(cfg_bb_in)} ;
@@ -160,7 +162,7 @@ module accel_engine_formal #(
             if (4'(dut.st) == S_DRAIN) h_drain: assert(since == 7'(WAIT_CYC) + 7'(dut.f));
             if (4'(dut.st) == S_FLUSH) h_flush: assert(since >= 7'(WAIT_CYC + COLS));
             if (4'(dut.st) == S_WAIT)  h_wcnt:  assert(dut.wcnt < 6'(WAIT_CYC));
-            if (4'(dut.st) == S_BIAS) h_bias: assert(dut.bcnt <= COLS && since >= 7'(WAIT_CYC) + 7'(dut.bcnt));
+            if (4'(dut.st) == S_BIAS) h_bias: assert(dut.bcnt <= COLS && since >= 7'(QUIET_MIN) + 7'(dut.bcnt));
             if (4'(dut.st) == S_LOAD) h_load: assert(since >= 7'(WAIT_CYC));
             if (!busy) h_sb: assert(dut.sb_we[0] == 0);
             h_quiet: assert(dut.quiet_cnt == ((since > 7'd63) ? 6'd63 : 6'(since)));
@@ -168,6 +170,11 @@ module accel_engine_formal #(
     end
 
     // a full run is reachable, so none of the above is vacuous
+    // (a full run on the BIG build is too deep to cover, so cover_big stops at the
+    // first DRAIN: every property above has been live by then)
+    always @(*) c_drain: cover(rst_n && 4'(dut.st) == S_DRAIN);
+`ifndef COVER_DRAIN_ONLY
     always @(*) c_run:   cover(rst_n && done && !err && !cfg_raw);
     always @(*) c_raw:   cover(rst_n && done && !err && cfg_raw);
+`endif
 endmodule

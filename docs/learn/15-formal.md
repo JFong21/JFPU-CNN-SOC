@@ -264,13 +264,22 @@ reads STATUS and writes seven descriptor registers before the next START). Simul
 never have found it; the bug was real all the same.
 
 The fix (`rtl/accel/accel_engine.sv`, `quiet_cnt`): count cycles since the last read, and
-make CHECK wait until the read pipeline and the array have emptied. Reset counts as a read,
-because the array has no reset and a run interrupted by reset leaves data in it. In every
-normal run the counter has long saturated by the time CHECK comes around, so it costs no
-cycles; every simulation and cocotb test still passes unchanged.
+make sure the read pipeline and the array have emptied before LOAD. BIAS already spends
+COLS+1 read-free cycles before LOAD, so CHECK only waits for the rest
+(`QUIET_MIN = WAIT_CYC - COLS - 1`, 8 cycles on the MNIST build, 10 on the detector).
+Reset counts as a read, because the array has no reset and a run interrupted by reset leaves
+data in it. In every normal run the counter has long saturated by the time CHECK comes
+around, so it costs no cycles; a START right after SOFT_RST can see RUN_CYCLES grow by a few
+cycles. Every simulation and cocotb test still passes unchanged.
+
+The AI review of this work caught a bug in the *harness*, not the RTL: the engine harness
+packed its free config into a 60-bit vector that was a few bits too narrow, so on the
+detector build the image height was always 0, every run ended in ERR, and `prove_big`
+passed without ever reaching LOAD. That is why `cover_big` now exists: a proof is only as
+good as the evidence that its traces reach the interesting states.
 
 The helpers this proof needed tell the story of the FSM: in WAIT `since == wcnt`, in DRAIN
-`since == WAIT_CYC + f`, in BIAS `since >= WAIT_CYC + bcnt` (`since` is the harness's own
+`since == WAIT_CYC + f`, in BIAS `since >= QUIET_MIN + bcnt` (`since` is the harness's own
 count of cycles since the last read), and `quiet_cnt` tracks `since`.
 
 ## 15.8 accel_top: what software sees
