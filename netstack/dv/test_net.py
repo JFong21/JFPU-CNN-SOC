@@ -229,13 +229,18 @@ async def test_arp_reply_buffers_full(dut):
 @cocotb.test()
 async def test_arp_poison(dut):
     """ARP packets claiming broadcast, multicast or the board's own IP aren't learned: the
-    board still answers them (they ask for its IP) but its cache is unchanged"""
+    board still answers them (they ask for its IP) but its cache is unchanged. Nor are
+    replies from a broadcast, multicast, zero or the board's own MAC"""
     phy, mon = await setup(dut)
     evil = "66:66:66:66:66:66"
     for ip in ["255.255.255.255", "224.0.0.251", B.MY_IP, "0.0.0.0"]:
         await phy.send(B.wire(B.arp_request(src_mac=evil, src_ip=ip)))
         got = await mon.get()
         assert got == B.want_arp_reply(evil, ip), got.hex()
+    # a good IP with a MAC no single host owns: broadcast, multicast, zero, the board's own
+    for mac in [B.BCAST, "01:00:5e:00:00:fb", "00:00:00:00:00:00", B.MY_MAC]:
+        await phy.send(B.wire(B.arp_reply_to_board(src_mac=mac, src_ip="192.168.7.77")))
+    await expect_none(mon, us=20)
     assert int(dut.u_stack.u_engine.c_v.value) == 0
     mon.check()
 

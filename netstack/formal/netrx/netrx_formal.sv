@@ -7,8 +7,10 @@
 //   p_we_free   a frame is never written into a slot that holds a pending frame, so a frame
 //               the engine is still reading can't be overwritten
 //   p_older     whenever a slot is pending, `older` points at a pending slot
-//   p_arp_slot  an ARP packet never takes a slot (it goes to the ARP descriptor)
-//   p_one       a frame is accepted at most once, into the slot it was written to
+//   p_arp_slot  an ARP packet never takes a slot (true by construction today: it guards
+//               against an edit of `acc`)
+//   p_one       a frame is accepted only into the slot it was written to, which was free
+//   p_arp_keep  a pending ARP packet is never overwritten before the engine takes it
 // Covered: both slots pending, and an ARP packet accepted while both slots are full (the
 // case the design review found: the reply the engine waits for must still get in).
 module netrx_formal (
@@ -49,7 +51,9 @@ module netrx_formal (
         assume (!bv || (in_f && !eof));
         assume (!eof || in_f);
         assume (!bv || n < 11'd60);              // short frames keep the search small
-        assume (!eof || len == n);
+        assume (!eof || len >= n);               // len only gates acceptance: any len >= the
+                                                 // bytes seen covers the real one, and lets
+                                                 // the solver use short frames
     end
 
     logic        buf_we;
@@ -77,6 +81,7 @@ module netrx_formal (
         p_older:    assert (pend == 2'b00 || pend[older]);
         p_arp_slot: assert (!(dut.acc && dut.arp_kind));
         p_one:      assert (!dut.acc || (dut.wok && !pend[dut.wslot]));
+        p_arp_keep: assert (!(dut.acc_arp && arp_pend && !arp_rel));
         // helpers
         h_wok:      assert (!dut.wok || (!pend[dut.wslot] && in_f));
     end

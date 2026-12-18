@@ -50,6 +50,8 @@ MUTANTS = {
         "assign raddr   = k;", "echo/echo.sby:bmc"),
     "rx_arp_in_slot": ("net_rx.sv", "kind != K_NONE && !arp_kind;", "kind != K_NONE;",
         "netrx/netrx.sby:bmc"),
+    "rx_arp_overwrite": ("net_rx.sv", "arp_kind && (!arp_pend || arp_rel);", "arp_kind;",
+        "netrx/netrx.sby:bmc"),
     "rx_write_full": ("net_rx.sv", "wok   <= pend_n != 2'b11;", "wok   <= 1'b1;",
         "netrx/netrx.sby:bmc"),
 }

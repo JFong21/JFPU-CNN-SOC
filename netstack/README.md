@@ -22,8 +22,8 @@ Wireshark, the verification, and ten labs.
 | | |
 |---|---|
 | RTL | done: `rtl/` (`net.f` lists the files), `board/nexys_a7_net_top.sv`, `constraints/nexys_a7_net.xdc`. Verilator `-Wall` clean |
-| Simulation | 19 cocotb tests, every reply compared byte for byte with scapy: `make -C netstack/dv` |
-| Formal | SymbiYosys proves the CRC residue, the checksum adder, the RMII framing, the receive buffer bookkeeping, the engine's buffer/stream rules and the echo; a TX-to-RX loopback with a symbolic frame; 16/16 injected bugs caught: `make -C netstack/formal` |
+| Simulation | 22 cocotb tests, every reply compared byte for byte with scapy: `make -C netstack/dv` |
+| Formal | SymbiYosys proves the CRC residue, the checksum adder, the RMII framing, the receive buffer bookkeeping, the engine's buffer/stream rules and the echo; a TX-to-RX loopback with a symbolic frame; 17/17 injected bugs caught: `make -C netstack/formal` |
 | Vivado | see "Build" below |
 | Board | not yet run on hardware |
 

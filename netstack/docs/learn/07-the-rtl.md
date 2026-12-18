@@ -80,11 +80,13 @@ goes back to patch them. That's easy because the frame sits in RAM. (A design th
 straight to the wire can't do that, which is why streaming UDP senders often send checksum 0,
 or compute the checksum in advance from a precomputed payload sum.)
 
-**Choosing a job** (`IDLE`): a received ARP packet first (it has its own descriptor, so an ARP
-request is answered even when both RX slots are full of UDP waiting for a slow app); then the
-app's outgoing datagram; then received frames oldest first, but skipping a received UDP
-datagram while the app is waiting to send. After each app datagram, a waiting received frame
-goes first once (`prio_rx`), so an app that sends nonstop can't starve ping. The UDP rule is
+**Choosing a job** (`IDLE`): the app's outgoing datagram and the received frames take turns:
+after each app datagram, a waiting received frame goes first once (`prio_rx`), so an app that
+sends nonstop can't starve ping. Among received frames, an ARP packet goes first (it has its
+own descriptor, so an ARP request is answered even when both RX slots are full of UDP waiting
+for a slow app; and a waiting ARP reply is learned before the engine asks again or gives up),
+then the others oldest first, but skipping a received UDP datagram while the app is waiting
+to send. The UDP rule is
 what lets `udp_echo` (which can only hold one datagram) never deadlock: if the engine handed it
 a second datagram while it was trying to send the first, each would wait for the other forever.
 `formal/engine` proves related safety rules (only the owner releases a slot, the streams obey
@@ -93,8 +95,9 @@ cover: the simulations check it (`test_arp_reply_buffers_full`, `test_app_cannot
 
 **The ARP cache** is 4 registers of {valid, IP, MAC}, searched in parallel every clock (four
 32-bit compares). The `learn` signal writes the sender of every ARP packet addressed to us, unless its IP is
-0.0.0.0, broadcast, multicast (224.0.0.0/4) or our own: a forged reply can't make the board
-send to a broadcast MAC or to itself. A datagram to 255.255.255.255 always goes to the
+0.0.0.0, multicast or reserved (224.0.0.0 and up, broadcast included) or our own, or its MAC
+is zero, a group (multicast or broadcast) address or our own: a forged reply can't make the
+board send to a broadcast MAC or to itself. A datagram to 255.255.255.255 always goes to the
 broadcast MAC, whatever the cache holds.
 
 **Two TX halves.** Like the RX side, the 4 KB TX buffer is two halves: while rmii_tx sends
