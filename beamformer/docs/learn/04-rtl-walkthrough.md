@@ -44,9 +44,10 @@ after reset is a clean one and frame 0 is the first full period.
 Eight copies, all updated on the same strobe. The four integrators are a combinational chain
 (the new value of stage 1 feeds stage 2 in the same clock), which matches the model's
 `cumsum` exactly. Every 16th strobe the combs run one clock later, from the last integrator's
-register, also as a chain. Splitting them keeps every path at 4 adders; the first version ran
-integrators and combs in one clock, 8 adders of 18 bits in a row, which the review flagged as
-too close to 10 ns.
+register. Each stage gets its own clock (integrator s one clock after s-1, then the combs one
+per clock), so every path is a single 18-bit adder; because each stage reads the value its
+neighbour just computed, the result is still exactly the model's cumulative sums. The first
+version did all 8 adders in one clock and missed 100 MHz.
 
 ## fir_dc
 
@@ -66,7 +67,8 @@ too close to 10 ns.
 - **Delay ROM**: 37 x 8 Q5.8 delays from `mem/delay_tab.hex`.
 - **Pipeline**, one (beam, mic) term per clock:
   `c0` ROM read -> `c1` history reads at `n-k` and `n-k-1` -> `c2` `(x1-x0)*f` ->
-  `c3` add `x0`, accumulate 8 terms, `>>3` -> `c4` square, audio tap -> `c5` power.
+  `c3` add `x0`, accumulate 8 terms, `>>3` -> `c4` square, audio tap, read this beam's sum ->
+  `c5` add, mean -> `c6` argmax.
 - **Power**: 37 accumulators of 43 bits; on the block's first sample they restart, on its last
   the mean (`>> 11`) is stored in `pres[]` and the running argmax is updated beam by beam, so
   the direction is ready the clock after beam 36, no separate search pass.
@@ -80,6 +82,13 @@ that produced the 256th sample it copies the 16-byte header and 37 powers in (16
 halves, and toggles `start_tgl`. `udp_tx` runs on the 50 MHz Ethernet clock and reads the RAM's
 other port. The RAM is the clock-domain crossing for the data; the toggle crosses through two
 flip-flops.
+
+## bf_display
+
+Angle digits and the LED position for each of the 37 beams are lookup tables built at
+elaboration (a loop over constant indices), not dividers: the first build's worst path was
+`(beam*15+18)/36` and `/10`, `%10` in one clock from the switches to the LEDs, 1.8 ns too slow.
+The inputs are registered first; they only change when a block ends.
 
 ## Clocks
 

@@ -80,5 +80,4 @@ these, all fixed before merge:
   uses ideal plane waves and matched mics.
 - The PHY itself. The tests check the bytes and the RMII timing of our side; the LAN8720 is
   the same part the detector SoC already uses on this board.
-- Vivado's view of the design (timing, inferred RAMs): see the Vivado results in the
-  README.
+- Vivado's view of the design is checked by building it: timing closes at 100 MHz (README).

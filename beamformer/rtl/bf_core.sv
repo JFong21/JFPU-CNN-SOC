@@ -57,8 +57,17 @@ module bf_core import bf_pkg::*; #(
 
     assign manual    = sw2[15];
     assign man_beam  = sw2[13:8] > 6'(BF_NBEAM - 1) ? 6'(BF_NBEAM - 1) : sw2[13:8];
-    assign audio_sel = manual ? man_beam : doa;
-    assign quiet     = doa_pow < (32'd1 << sw2[4:0]);
+    // registered: these feed compares in the beamformer, the display and the packet header,
+    // and they only change when a block ends (or a switch moves)
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            audio_sel <= 6'(BF_NBEAM / 2);
+            quiet     <= 1'b1;
+        end else begin
+            audio_sel <= manual ? man_beam : doa;
+            quiet     <= doa_pow < (32'd1 << sw2[4:0]);
+        end
+    end
 
     beamformer #(.DELAY_INIT (DELAY_INIT), .BLOCK_LOG2 (BLOCK_LOG2)) u_bf (
         .clk, .rst_n, .in_v (dc_v), .in_ch (dc_ch), .in_y (dc_y),
