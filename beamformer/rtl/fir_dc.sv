@@ -2,13 +2,14 @@
 // time-multiplexed through one multiplier.
 //
 // Why one multiplier is enough: a new output is needed only every BF_FIR_DEC CIC samples,
-// i.e. every 512 clocks, and it costs NMIC * BF_FIR_TAPS = 384 multiply-adds. So one DSP
-// slice, run back to back, does the whole filter bank. Computing only the outputs we keep
+// i.e. every 4 x 512 = 2048 clocks, and it costs NMIC * BF_FIR_TAPS = 384 multiply-adds. So
+// one DSP slice, busy 19% of the time, does the whole filter bank. Computing only the outputs we keep
 // (instead of filtering at the full rate and throwing 3 of 4 away) is what makes that work.
 //
 // History RAM: NMIC channels x 64 slots of 18 bits, address {channel, slot}. CIC samples are
-// written on port A while the filter reads port B. 64 slots > 48 taps + the 3 samples that
-// arrive during one filter pass, so a pass never sees a slot being overwritten.
+// written on port A while the filter reads port B. A pass takes ~390 clocks and CIC samples
+// come every 512, so at most one arrives during a pass, and 64 slots > 48 taps + 1: a pass
+// never reads a slot that is being overwritten.
 //
 // DC blocker after the FIR, per channel: y = x - x_prev + (1 - 2**-DC_SHIFT) * y_prev, a
 // first-order high-pass near 500 Hz. Low frequencies have wavelengths far longer than the
