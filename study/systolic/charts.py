@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Charts for docs/learn/16-systolic-tradeoffs.md, from results/cycles.json and
-results/ooc.csv (when it exists). Writes SVGs into docs/learn/img/.
+results/ooc.csv and ooc_v1.csv (the first RTL version), when they exist. Writes SVGs into docs/learn/img/.
 
     python3 charts.py
 """
@@ -116,8 +116,8 @@ def fig_layers(rows, net='detector', R=16, C=16):
     plt.close(fig)
 
 
-def fig_resources():
-    path = os.path.join(HERE, 'results', 'ooc.csv')
+def fig_resources(csvname='ooc.csv', out='systolic_resources.svg', note=''):
+    path = os.path.join(HERE, 'results', csvname)
     if not os.path.exists(path):
         return
     rows = [r for r in csv.DictReader(open(path), fieldnames=
@@ -152,10 +152,10 @@ def fig_resources():
     handles = [plt.Line2D([], [], color=COL[d], lw=2, marker='o', ms=6, markeredgecolor='white')
                for d in COL]
     fig.legend(handles, [NAME[d] for d in COL], loc='upper center', ncol=3, frameon=False)
-    fig.text(0.5, 0.01, 'Vivado 2023.2 out of context, 10 ns clock. 4x4 to 16x16 on the XC7A100T; 32x32 does not '
-             'fit it, so those points are the larger XC7A200T.', ha='center', color=INK2, fontsize=8.5)
+    fig.text(0.5, 0.01, 'Vivado 2023.2 out of context, 10 ns clock, XC7A100T; 32x32 points (where it placed) '
+             'are the larger XC7A200T.' + note, ha='center', color=INK2, fontsize=8.5)
     fig.tight_layout(rect=(0, 0.04, 1, 0.9))
-    fig.savefig(os.path.join(OUT, 'systolic_resources.svg'))
+    fig.savefig(os.path.join(OUT, out))
     plt.close(fig)
 
 
@@ -166,5 +166,6 @@ if __name__ == '__main__':
     fig_util(r)
     fig_layers(r)
     fig_layers(r, 'mnist', 8, 8)
-    fig_resources()
+    fig_resources('ooc_v1.csv', 'systolic_resources_v1.svg', ' First version of the RTL.')
+    fig_resources(note=' Pipelined and weight-stationary use the same DSP counts, so those lines overlap.')
     print('charts in', OUT)
