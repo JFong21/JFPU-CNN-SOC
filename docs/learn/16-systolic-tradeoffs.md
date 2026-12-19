@@ -252,27 +252,70 @@ A7's XC7A100T against a 10 ns clock, and appends a line to `study/systolic/resul
 each as wide as the array edge it feeds. (The simulations used much bigger memories so
 the detector's largest layer fits in one go; those would not fit on this part.)
 
-What to expect, and to check in the results:
+![LUTs, DSP slices and timing slack against array size](img/systolic_resources.svg)
 
-- **DSP slices.** The part has 240. One multiplier per PE means 4x4 and 8x8 fit easily,
-  16x16 (256 multipliers) just overflows, and 32x32 (1024) mostly cannot use DSPs at all.
-  Multipliers that do not get a DSP are built from LUTs, roughly 60 to 100 LUTs each for
-  int8 x int8, which is why 32x32 may not fit the part's 63,400 LUTs.
-- **Block RAM.** Wider arrays need wider RAMs. The weight-stationary output RAM is read and
-  written every cycle and is C x 32 bits wide; output-stationary's is R x 32 bits but only
-  written during drains.
-- **Timing.** Every path inside the array is one PE long, so the array itself should close
-  100 MHz at any size. The risky paths are the ones that grow with the array: the drain
-  multiplexer that picks one of C columns (os), the deskew lines and the 32-bit adder in front
-  of the output RAM (ws), and the fanout of the control signals to every PE.
+| variant | LUTs | flip-flops | BRAM tiles | DSP48 | WNS (ns) |
+|---|---:|---:|---:|---:|---:|
+| os 4x4 | 1,994 | 1,332 | 15.5 | 0 | +1.192 |
+| os_pipe 4x4 | 1,351 | 1,502 | 15.5 | 14 | +2.074 |
+| ws 4x4 | 1,660 | 1,151 | 15.5 | 2 | +1.025 |
+| os 8x8 | 6,943 | 4,620 | 15.5 | 0 | +1.255 |
+| os_pipe 8x8 | 3,840 | 4,917 | 15.5 | 64 | +0.388 |
+| ws 8x8 | 6,123 | 3,556 | 15.5 | 6 | +0.264 |
+| os 8x16 | 13,302 | 8,628 | 15.5 | 0 | +0.223 |
+| os_pipe 8x16 | 4,767 | 8,120 | 15.5 | 184 | +0.321 |
+| ws 8x16 | 11,906 | 6,881 | 15.5 | 14 | +0.230 |
+| os 16x16 | 26,335 | 17,106 | 15.5 | 0 | +0.185 |
+| os_pipe 16x16 | 16,790 | 19,336 | 15.5 | 217 | +0.123 |
+| ws 16x16 | 25,274 | 13,632 | 15.5 | 14 | +0.085 |
+| os 32x32 (200T) | 105,103 | 66,906 | 22.5 | 0 | +0.262 |
+| os_pipe 32x32 (200T) | 82,705 | 81,902 | 22.5 | 660 | +0.070 |
+| ws 32x32 (200T) | 104,407 | 56,246 | 22.5 | 30 | **-0.146** |
 
-The measured numbers go here when `ooc.tcl` has been run on the PC with Vivado (it was not
-reachable when this guide was written):
+The XC7A100T has 63,400 LUTs, 126,800 flip-flops, 135 BRAM tiles and 240 DSP48 slices.
+No 32x32 variant fits it (105k to 112k LUTs, and more CARRY4s than it has), so the 32x32 rows
+are the larger XC7A200T. Raw data: `study/systolic/results/ooc.csv`.
 
-```
-vivado -mode batch -source study/systolic/ooc.tcl -tclargs <DF> <R> <C>     # one line per run
-python3 study/systolic/charts.py        # then draws docs/learn/img/systolic_resources.svg
-```
+**Lesson 5: Vivado does not always put a multiply-accumulate into a DSP48, and that decides
+everything.** Only `os_pipe` got its MACs into DSP slices: 14 for 16 PEs at 4x4, 64 at 8x8, 184 for
+128 PEs at 8x16 (so some PEs take more than one), and 217 at 16x16, where Vivado stopped and
+left the remaining PEs in fabric. `os` used none and `ws` almost none: their multipliers and adders were built from LUTs
+and CARRY4 carry chains, so they cost 50 to 60% more LUTs at 16x16. At 32x32 even `os_pipe` overflows the 100T:
+1024 MACs against 240 DSPs puts most of them in fabric whatever the dataflow.
+Why: a DSP48E1 has a fixed shape (pre-adder, multiplier, M register, ALU, P register), and
+Vivado only maps RTL that matches one of its templates.
+- In `ws_array` the weight going into the multiplier is chosen by a multiplexer
+  (`s_h ? w_sh : w_act`), and the multiply and the add are in one unregistered step. That shape
+  does not match.
+- In `pe` (used by `os`), the product register and the accumulator register *do* match the
+  multiply-accumulate template. Here it was still built in fabric. The full SoC build of the
+  same `pe` gets 43 DSPs for its 64 PEs (README), so the choice depends on the context it is
+  synthesized in. When the DSP count matters, don't rely on inference: check
+  `report_utilization` and, if needed, force the mapping with `(* use_dsp = "yes" *)` or by
+  instantiating the DSP48E1 directly.
+
+**Lesson 6: block RAM is not the limit here.** Every variant uses 15.5 to 22.5 tiles of
+135, because the memories are fixed at 64 KB in total. Width adds tiles only at 32x32 (1024-bit
+OUT words).
+
+**Lesson 7: as the array grows, the critical path moves from the PE to the wires.** At 8x8
+the worst paths are logic: a k_len compare into the FSM (os, +1.255 ns), a fabric
+multiply-add inside a PE (ws, 11 logic levels). At 16x16 they are almost all routing:
+- `os` 16x16: the FSM state drives the reset/load input of every accumulator (80% route).
+- `os_pipe` 16x16: the path starts at the `f_d` flag of PE(5,15) and ends in the
+  accumulator of PE(14,6). In the RTL every PE has its own `f_d`, but all PEs on the same
+  anti-diagonal (same i+j) hold the same value every cycle, so Vivado merged them into one
+  register that now drives the accumulator muxes of many PEs (85% route). Keeping them apart
+  (`(* keep *)` or a `MAX_FANOUT`) undoes that.
+- `ws` 16x16: the weight-write enable of a row drives the clock enable of all its weight
+  registers (95% route, 0 logic levels).
+- `ws` 32x32 on the 200T fails by 0.146 ns: from a PE's `swap` flag through the `w_use`
+  weight multiplexer into a 13-level fabric multiply-add, exactly the shape that kept these
+  MACs out of the DSPs (lesson 5).
+
+The fixes are the classic ones from guide 11: duplicate or pipeline high-fanout control
+signals (one copy per row or per group of PEs), and put the MACs into DSP48s so the
+multiply-add is a hard block instead of a carry chain.
 
 ## 16.6 Formal verification of the engines
 
@@ -314,16 +357,16 @@ below.
 
 For **this** project (Artix-7 100T, small CNNs, batch 1):
 
-- `os_pipe` 16x16 is the best general choice: about 95% utilization on the detector, no
-  read-modify-write memory traffic, and it keeps the real accelerator's memory layout (only
-  the array and the tile sequencing change). It is 22% faster than today's tile-by-tile scheme
+- `os_pipe` 16x16 is the best choice: about 95% utilization on the detector, the only
+  variant whose MACs went into DSP48s (217 of 240), so the fewest LUTs (16.8k, a quarter of
+  the part), meets 100 MHz though with little margin (+0.123 ns), no read-modify-write memory traffic, and it keeps the real
+  accelerator's memory layout. It needs 22% fewer cycles than today's tile-by-tile scheme
   at the same size.
-- `ws` is as fast on big layers and maps most naturally onto the DSP48 cascade, but needs
-  the wide read-modify-write accumulator memory, and its weight tiles want R | K (K = 27 on a
-  16-row array wastes 5 of 32 rows).
-- Bigger than 16x16 does not pay for these networks at batch 1. Note that even 16x16 needs
-  256 multipliers and the part has 240 DSP slices, so some PEs become LUT multipliers; at
-  32x32 (1024 multipliers) that is most of them (section 16.5).
+- `ws` is as fast in cycles, but as built here it lands in fabric (25k LUTs at 16x16) with
+  the least slack, and it needs the wide read-modify-write accumulator memory. Fixing its PE
+  so it maps onto the DSP48 cascade is what a TPU-style design would do next.
+- 32x32 does not fit this part at all (105k+ LUTs) and does not pay for these networks at
+  batch 1 anyway.
 
 For **other** workloads the answer changes: large batches favour WS (big M), very deep
 reductions with few output positions favour OS (big K, small M), and depthwise convolutions
