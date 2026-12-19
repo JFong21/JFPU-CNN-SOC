@@ -149,12 +149,14 @@ running sum from the output memory, adds, and writes it back.
 
 Loading R x C weights takes R cycles. Each PE has a second, **shadow** weight register, so the
 next tile's weights load row by row in the background while the current tile streams; a `swap`
-bit travels with the first activation of the next tile, so each PE switches weights exactly
-when the new data reaches it. (TPU v1 does the same: its weight FIFO and double-buffered weights
+bit travels one cycle ahead of the first activation of the next tile, so each PE copies the
+new weight into its active register the cycle before the new data reaches it. (Running the
+flag one cycle ahead keeps a multiplexer out of the multiplier's input, which is what lets
+Vivado map the PE onto a DSP48; section 16.5 shows what happened before that change.) (TPU v1 does the same: its weight FIFO and double-buffered weights
 are exactly this.)
 
 ```
-cycles = ceil(K/R) * ceil(N/C) * max(M, R, C) + 2R + C + 6
+cycles = ceil(K/R) * ceil(N/C) * max(M, R, C) + 2R + C + 8
 ```
 
 The roles of M and K have swapped compared with output-stationary: WS wants many output
@@ -174,11 +176,11 @@ array doing real work.
 
 | array | PEs | MNIST os | MNIST os_pipe | MNIST ws | detector os | detector os_pipe | detector ws |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 4x4 | 16 | 19,689 (61%) | 13,212 (91%) | 14,022 (86%) | 3,277,424 (94%) | 3,099,712 (>99%) | 3,103,344 (>99%) |
-| 8x8 | 64 | 6,972 (43%) | 3,935 (76%) | 4,420 (68%) | 877,496 (88%) | 787,064 (98%) | 791,040 (98%) |
-| 8x16 | 128 | 6,610 (23%) | 3,002 (50%) | 3,355 (45%) | 482,412 (80%) | 406,104 (95%) | 408,424 (95%) |
-| 16x16 | 256 | 3,972 (19%) | 1,778 (42%) | 1,843 (41%) | 248,506 (78%) | 203,236 (95%) | 206,292 (94%) |
-| 32x32 | 1024 | 3,541 (5%) | 1,602 (12%) | 1,761 (11%) | 97,168 (50%) | 65,624 (74%) | 63,336 (76%) |
+| 4x4 | 16 | 19,689 (61%) | 13,212 (91%) | 14,028 (86%) | 3,277,424 (94%) | 3,099,712 (>99%) | 3,103,360 (99%) |
+| 8x8 | 64 | 6,972 (43%) | 3,935 (76%) | 4,426 (68%) | 877,496 (88%) | 787,064 (98%) | 791,056 (98%) |
+| 8x16 | 128 | 6,610 (23%) | 3,002 (50%) | 3,361 (45%) | 482,412 (80%) | 406,104 (95%) | 408,440 (94%) |
+| 16x16 | 256 | 3,972 (19%) | 1,778 (42%) | 1,849 (41%) | 248,506 (78%) | 203,236 (95%) | 206,308 (94%) |
+| 32x32 | 1024 | 3,541 (5%) | 1,602 (12%) | 1,767 (11%) | 97,168 (50%) | 65,624 (73%) | 63,352 (76%) |
 
 (Full per-layer data: `study/systolic/results/cycles.json` and `cycles.md`.)
 

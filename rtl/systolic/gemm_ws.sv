@@ -12,7 +12,7 @@
 // Tiles run back to back with period P = max(M, R, C): M cycles to stream the
 // positions, and the next tile's weights load into the shadow registers in the
 // background (R rows, one per cycle, starting C-1 cycles into the tile). Per GEMM:
-// KT*NT*P + 2R + C + 6 (the first weights, the pipeline, start and done).
+// KT*NT*P + 2R + C + 8 (the first weights, the pipeline, start and done).
 //
 // Memory layouts:
 //   A    word m*KT + kt,           lane i = A[m][kt*R+i]          (R bytes, zero padded)
@@ -126,7 +126,9 @@ module gemm_ws #(
     logic [LR-1:0] wr_q;
     logic [8*R-1:0] e_act;
     logic           e_swap;
-    logic [R-1:0]   e_wwe;
+    // a row's write enable drives the clock enable of all C x 8 shadow weight bits in it;
+    // let Vivado copy it rather than route one net across the row
+    (* max_fanout = 32 *) logic [R-1:0] e_wwe;
     logic [8*C-1:0] e_wdata;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -149,24 +151,20 @@ module gemm_ws #(
     ws_array #(.N(R), .M(C)) u_array (
         .clk, .rst_n, .swap(e_swap), .act(e_act), .w_we(e_wwe), .w_data(e_wdata), .out(out));
 
-    // ---- accumulate: out for position m (issued at F) is valid at F+R+C+1 ------------
+    // ---- accumulate: out for position m (issued at F) is valid at F+R+C+3 ------------
     // A delay line carries (valid, first k tile, address) alongside. The output RAM is
     // read one cycle ahead so the old sum arrives with the new partial sum.
-    localparam int OL = R + C + 1;
+    localparam int OL = R + C + 3;
     logic [OL-1:0] dl_v;
-    logic          dl_k0  [OL];
-    logic [O_AW-1:0] dl_a [OL];
+    logic [OL-1:0]            dl_k0;
+    logic [OL-1:0][O_AW-1:0]  dl_a;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) dl_v <= '0;
         else        dl_v <= OL'({dl_v, act_v});
     end
     always_ff @(posedge clk) begin
-        dl_k0[0] <= kt == 12'd0;
-        dl_a[0]  <= O_AW'(o_mbase + 20'(pc));
-        for (int t = 1; t < OL; t++) begin
-            dl_k0[t] <= dl_k0[t-1];
-            dl_a[t]  <= dl_a[t-1];
-        end
+        dl_k0 <= {dl_k0[OL-2:0], kt == 12'd0};
+        dl_a  <= {dl_a[OL-2:0], O_AW'(o_mbase + 20'(pc))};
     end
     assign o_raddr = dl_a[OL-2];
     always_ff @(posedge clk or negedge rst_n) begin

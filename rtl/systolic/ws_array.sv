@@ -14,13 +14,22 @@
 // first activation, so each PE switches to the new weights exactly when the new
 // tile's data reaches it, and tiles run back to back.
 //
+// DSP48 mapping: each PE is A*B registered (M register), then P = PCIN + M, with the
+// weight coming straight from a register (BREG), which is the shape of a DSP48E1 in a
+// cascade. To keep a multiplexer out of the multiplier's input, the swap flag runs one
+// cycle AHEAD of the data: the activations get one extra register where they enter, so
+// a PE loads its new weight into w_act the cycle before the new tile's data arrives.
+// (The first version muxed the weight in front of the multiplier; Vivado then built
+// every MAC from LUTs and carry chains, see docs/learn/16-systolic-tradeoffs.md.)
+//
 // Timing (E = the cycle a tile's element m=0 is on act, swap high):
-//   PE(i,j) sees element m at E+m+i+j.
-//   out[j] for element m is valid at E+m+N+M-1 for every j (the bottom deskew lines
+//   PE(i,j) sees the swap flag at E+i+j and element m at E+m+i+j+1.
+//   out[j] for element m is valid at E+m+N+M+1 for every j (the bottom deskew lines
 //   line the columns up).
 //   Row i's shadow weights may be written (w_we high) in any cycle from E+i+M-1 (the
 //   cycle the last PE of the row swaps; the write lands after it) to E'+i-1 (just
 //   before the next tile's swap reaches the row).
+(* use_dsp = "yes" *)
 module ws_array #(
     parameter int N = 8,                  // rows    (reduction)
     parameter int M = N                   // columns (output channels)
@@ -36,21 +45,21 @@ module ws_array #(
     logic signed [7:0] a_skew [N];
     logic              s_skew [N];
     for (genvar d = 0; d < N; d++) begin : g_skew_a
+        // lane d: data delayed d+1 cycles, swap flag d cycles
+        logic signed [7:0] a_sr [d+1];
+        always_ff @(posedge clk) begin
+            a_sr[0] <= act[8*d +: 8];
+            for (int t = 1; t <= d; t++) a_sr[t] <= a_sr[t-1];
+        end
+        assign a_skew[d] = a_sr[d];
         if (d == 0) begin : g_direct
-            assign a_skew[0] = act[7:0];
             assign s_skew[0] = swap;
         end else begin : g_delay
-            logic signed [7:0] a_sr [d];
-            logic [d-1:0]      s_sr;
-            always_ff @(posedge clk) begin
-                a_sr[0] <= act[8*d +: 8];
-                for (int t = 1; t < d; t++) a_sr[t] <= a_sr[t-1];
-            end
+            logic [d-1:0] s_sr;
             always_ff @(posedge clk or negedge rst_n) begin
                 if (!rst_n) s_sr <= '0;
                 else        s_sr <= d'({s_sr, swap});
             end
-            assign a_skew[d] = a_sr[d-1];
             assign s_skew[d] = s_sr[d-1];
         end
     end
@@ -68,13 +77,14 @@ module ws_array #(
 
     for (genvar i = 0; i < N; i++) begin : g_r
         for (genvar j = 0; j < M; j++) begin : g_c
-            logic signed [7:0] w_sh, w_act, w_use;
-            assign w_use = s_h[i][j] ? w_sh : w_act;
+            logic signed [7:0]  w_sh, w_act;
+            logic signed [15:0] prod;
             always_ff @(posedge clk) begin
-                if (w_we[i]) w_sh <= w_data[8*j +: 8];
-                w_act       <= w_use;
+                if (w_we[i])   w_sh  <= w_data[8*j +: 8];
+                if (s_h[i][j]) w_act <= w_sh;       // the data of the new tile arrives next cycle
                 a_h[i][j+1] <= a_h[i][j];
-                p_v[i+1][j] <= p_v[i][j] + 32'(a_h[i][j] * w_use);
+                prod        <= a_h[i][j] * w_act;
+                p_v[i+1][j] <= p_v[i][j] + 32'(prod);
             end
             always_ff @(posedge clk or negedge rst_n) begin
                 if (!rst_n) s_h[i][j+1] <= 1'b0;

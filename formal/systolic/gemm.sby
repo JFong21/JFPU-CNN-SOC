@@ -40,26 +40,26 @@ os_333: depth 80
 cover_os_333: depth 80
 pipe_333: depth 55
 cover_pipe_333: depth 55
-ws_333: depth 61
-cover_ws_333: depth 61
+ws_333: depth 63
+cover_ws_333: depth 63
 os_k1: depth 76
 cover_os_k1: depth 76
 pipe_k1: depth 49
 cover_pipe_k1: depth 49
-ws_k1: depth 53
-cover_ws_k1: depth 53
+ws_k1: depth 55
+cover_ws_k1: depth 55
 os_m1: depth 68
 cover_os_m1: depth 68
 pipe_m1: depth 59
 cover_pipe_m1: depth 59
-ws_m1: depth 63
-cover_ws_m1: depth 63
+ws_m1: depth 65
+cover_ws_m1: depth 65
 os_r4c2_k3: depth 100
 cover_os_r4c2_k3: depth 100
 pipe_r4c2_k3: depth 73
 cover_pipe_r4c2_k3: depth 73
-ws_r4c2_m3: depth 97
-cover_ws_r4c2_m3: depth 97
+ws_r4c2_m3: depth 99
+cover_ws_r4c2_m3: depth 99
 
 [engines]
 smtbmc yices
