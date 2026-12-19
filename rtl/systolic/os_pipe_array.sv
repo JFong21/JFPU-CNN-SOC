@@ -16,6 +16,7 @@
 //   PE(i,j) sees element k at E+k+i+j, adds its product one cycle later.
 //   PE(i,j)'s shadow holds the finished previous tile from cycle E+i+j+2 until the
 //   next tile's first flag arrives, E'+i+j+1 inclusive.
+(* use_dsp = "yes" *)
 module os_pipe_array #(
     parameter int N = 8,                  // rows
     parameter int M = N                   // columns
@@ -78,7 +79,9 @@ module os_pipe_array #(
         for (genvar j = 0; j < M; j++) begin : g_c
             logic signed [15:0] prod;
             logic signed [31:0] acc;
-            logic               f_d;
+            // every PE on one anti-diagonal holds the same f_d; without dont_touch Vivado
+            // merges them into one register that drives many PEs (the 16x16 critical path)
+            (* dont_touch = "true" *) logic f_d;
             always_ff @(posedge clk) begin
                 a_h[i][j+1] <= a_h[i][j];
                 b_v[i+1][j] <= b_v[i][j];

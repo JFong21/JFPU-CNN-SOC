@@ -39,7 +39,7 @@ module gemm_formal #(
     localparam int LW = W_WORDS * C;
     localparam int CYC = (DF == 0) ? MT * NT * (K + R + 2 * C + 2) + 3
                        : (DF == 1) ? MT * NT * ((K > R ? (K > C ? K : C) : (R > C ? R : C))) + R + C + 6
-                       :             KT * NT * ((M > R ? (M > C ? M : C) : (R > C ? R : C))) + 2 * R + C + 6;
+                       :             KT * NT * ((M > R ? (M > C ? M : C) : (R > C ? R : C))) + 2 * R + C + 8;
     // small memories: exactly what this shape needs, rounded up to a power of two
     localparam int A_BYTES = (1 << $clog2(LA + 1));
     localparam int W_BYTES = (1 << $clog2(LW + 1));

@@ -69,7 +69,7 @@ MUTANTS = {
         "localparam int TRIG = R + 2;", "localparam int TRIG = R + 1;",
         "systolic/gemm.sby:pipe_333"),
     "sa_ws_late_swap": ("systolic/ws_array.sv",
-        "p_v[i+1][j] <= p_v[i][j] + 32'(a_h[i][j] * w_use);", "p_v[i+1][j] <= p_v[i][j] + 32'(a_h[i][j] * w_act);",
+        "if (s_h[i][j]) w_act <= w_sh;", "if (s_h[i][j+1]) w_act <= w_sh;",
         "systolic/gemm.sby:ws_333"),
     "sa_ws_late_weights": ("systolic/gemm_ws.sv",
         "|| (st == RUN && pc == 16'(C - 2) && !last_tile);", "|| (st == RUN && pc == 16'(C - 1) && !last_tile);",
