@@ -141,6 +141,7 @@ def fig_resources():
             ax.axhline(limit, color=INK2, lw=1, ls=(0, (4, 3)))
             ax.annotate(f'XC7A100T has {limit:,}', (16, limit), xytext=(2, 3), textcoords='offset points',
                         color=INK2, fontsize=8.5)
+            ax.set_ylim(0, None)
         if key == 'wns':
             ax.axhline(0, color=INK2, lw=1)
         ax.set_xscale('log', base=2)
@@ -151,7 +152,9 @@ def fig_resources():
     handles = [plt.Line2D([], [], color=COL[d], lw=2, marker='o', ms=6, markeredgecolor='white')
                for d in COL]
     fig.legend(handles, [NAME[d] for d in COL], loc='upper center', ncol=3, frameon=False)
-    fig.tight_layout(rect=(0, 0, 1, 0.9))
+    fig.text(0.5, 0.01, 'Vivado 2023.2 out of context, 10 ns clock. 4x4 to 16x16 on the XC7A100T; 32x32 does not '
+             'fit it, so those points are the larger XC7A200T.', ha='center', color=INK2, fontsize=8.5)
+    fig.tight_layout(rect=(0, 0.04, 1, 0.9))
     fig.savefig(os.path.join(OUT, 'systolic_resources.svg'))
     plt.close(fig)
 
