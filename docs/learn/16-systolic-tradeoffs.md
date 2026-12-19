@@ -277,9 +277,11 @@ No 32x32 variant fits it (105k to 112k LUTs, and more CARRY4s than it has), so t
 are the larger XC7A200T. Raw data: `study/systolic/results/ooc.csv`.
 
 **Lesson 5: Vivado does not always put a multiply-accumulate into a DSP48, and that decides
-everything.** Only `os_pipe` got its MACs into DSP slices (64 at 8x8, 184 at 8x16, 217 at
-16x16, where the part's 240 run short). `os` used none and `ws` almost none: their multipliers and adders were built from LUTs
-and CARRY4 carry chains, so they cost 50 to 60% more LUTs at 16x16 and are why 32x32 overflows.
+everything.** Only `os_pipe` got its MACs into DSP slices: 14 for 16 PEs at 4x4, 64 at 8x8, 184 for
+128 PEs at 8x16 (so some PEs take more than one), and 217 at 16x16, where Vivado stopped and
+left the remaining PEs in fabric. `os` used none and `ws` almost none: their multipliers and adders were built from LUTs
+and CARRY4 carry chains, so they cost 50 to 60% more LUTs at 16x16. At 32x32 even `os_pipe` overflows the 100T:
+1024 MACs against 240 DSPs puts most of them in fabric whatever the dataflow.
 Why: a DSP48E1 has a fixed shape (pre-adder, multiplier, M register, ALU, P register), and
 Vivado only maps RTL that matches one of its templates.
 - In `ws_array` the weight going into the multiplier is chosen by a multiplexer
@@ -300,10 +302,16 @@ OUT words).
 the worst paths are logic: a k_len compare into the FSM (os, +1.255 ns), a fabric
 multiply-add inside a PE (ws, 11 logic levels). At 16x16 they are almost all routing:
 - `os` 16x16: the FSM state drives the reset/load input of every accumulator (80% route).
-- `os_pipe` 16x16: the "first" flag fans out to the PEs it controls (85% route).
+- `os_pipe` 16x16: the path starts at the `f_d` flag of PE(5,15) and ends in the
+  accumulator of PE(14,6). In the RTL every PE has its own `f_d`, but all PEs on the same
+  anti-diagonal (same i+j) hold the same value every cycle, so Vivado merged them into one
+  register that now drives the accumulator muxes of many PEs (85% route). Keeping them apart
+  (`(* keep *)` or a `MAX_FANOUT`) undoes that.
 - `ws` 16x16: the weight-write enable of a row drives the clock enable of all its weight
   registers (95% route, 0 logic levels).
-- `ws` 32x32 on the 200T fails by 0.146 ns: a 13-level fabric multiply-add chain.
+- `ws` 32x32 on the 200T fails by 0.146 ns: from a PE's `swap` flag through the `w_use`
+  weight multiplexer into a 13-level fabric multiply-add, exactly the shape that kept these
+  MACs out of the DSPs (lesson 5).
 
 The fixes are the classic ones from guide 11: duplicate or pipeline high-fanout control
 signals (one copy per row or per group of PEs), and put the MACs into DSP48s so the
@@ -351,7 +359,7 @@ For **this** project (Artix-7 100T, small CNNs, batch 1):
 
 - `os_pipe` 16x16 is the best choice: about 95% utilization on the detector, the only
   variant whose MACs went into DSP48s (217 of 240), so the fewest LUTs (16.8k, a quarter of
-  the part), +0.123 ns at 100 MHz, no read-modify-write memory traffic, and it keeps the real
+  the part), meets 100 MHz though with little margin (+0.123 ns), no read-modify-write memory traffic, and it keeps the real
   accelerator's memory layout. It needs 22% fewer cycles than today's tile-by-tile scheme
   at the same size.
 - `ws` is as fast in cycles, but as built here it lands in fabric (25k LUTs at 16x16) with
