@@ -416,8 +416,8 @@ For **this** project (Artix-7 100T, small CNNs, batch 1):
 
 - After the DSP fixes (16.5.1) both pipelined dataflows are cheap at 16x16: `os_pipe` 4.2k
   LUTs at +0.403 ns, `ws` 2.5k LUTs at +0.091 ns, each 240 DSPs. In cycles they are within
-  2% of each other on the detector (about 95% utilization), and both need about 22% fewer
-  cycles than today's tile-by-tile scheme at the same size.
+  2% of each other on the detector (about 95% utilization); today's tile-by-tile scheme
+  needs 20 to 22% more cycles at the same size.
 - `os_pipe` 16x16 is still the pick for this project: more timing margin, no read-modify-write
   traffic on the output memory, and it keeps the real accelerator's memory layout (only the
   array and the tile sequencing change), so it is the natural next step for `rtl/accel`.
