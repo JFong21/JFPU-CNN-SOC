@@ -194,7 +194,7 @@ the difference is the real engine's per-output-row tiling and bias reads.
 from 16x16 to 32x32 quadruples the PEs but only cuts MNIST from 1,778 to 1,602 cycles
 (`os_pipe`). MNIST conv1 has N = 8 output channels: on a 32-wide array, 24 of every 32
 columns compute zeros. The FC layer has M = 1: on 32 rows, 31 compute nothing. Utilization
-falls to 12%. Even the detector, which has much bigger layers, drops to 74% at 32x32.
+falls to 12%. Even the detector, which has much bigger layers, drops to about 73% at 32x32.
 
 **Lesson 3: the dataflow should match the shape.** Look at the detector, layer by layer:
 
@@ -312,7 +312,7 @@ multiply-add inside a PE (ws, 11 logic levels). At 16x16 they are almost all rou
   accumulator of PE(14,6). In the RTL every PE has its own `f_d`, but all PEs on the same
   anti-diagonal (same i+j) hold the same value every cycle, so Vivado merged them into one
   register that now drives the accumulator muxes of many PEs (85% route). Keeping them apart
-  (`(* keep *)` or a `MAX_FANOUT`) undoes that.
+  (`(* dont_touch *)`, which the second version uses) undoes that.
 - `ws` 16x16: the weight-write enable of a row drives the clock enable of all its weight
   registers (95% route, 0 logic levels).
 - `ws` 32x32 on the 200T fails by 0.146 ns: from a PE's `swap` flag through the `w_use`
@@ -446,8 +446,10 @@ unit for them.
    `formal/pe_array/pe_array_formal.sv`: tie the skew registers and the flag bits to a feed
    history, then prove each shadow equals the sum of the tile before.
 6. **Timing.** The `ws` 16x16 worst path runs from the weight RAM straight to DSP B inputs
-   (16.5.1). Add a register stage per group of rows on `e_wdata` (keep Vivado from absorbing it
-   with `(* keep *)`), re-run `ooc.tcl`, and see how much slack you win.
+   (16.5.1). Add a register stage on `e_wdata` *and* `e_wwe` (they must stay in step), start
+   the weight loader one cycle earlier so the writes still land inside the window of
+   `ws_array`'s header (C = 2 needs a special case), re-run `ooc.tcl` and compare the slack.
 7. **32x32 on a big part.** Break the `ws` DSP cascade every 8 rows with a fabric register
-   (and add the extra latency to the output delay line), and see whether it places on the
-   XC7A200T.
+   and see whether it places on the XC7A200T. Every row below the break gets its partial sum one
+   cycle later, so those rows' activations and swap flags need one more cycle of skew too,
+   and the output delay line grows by the number of breaks.

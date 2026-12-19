@@ -126,8 +126,8 @@ module gemm_ws #(
     logic [LR-1:0] wr_q;
     logic [8*R-1:0] e_act;
     logic           e_swap;
-    // a row's write enable drives the clock enable of all C x 8 shadow weight bits in it;
-    // let Vivado copy it rather than route one net across the row
+    // a row's write enable drives the shadow-weight clock enable of all C PEs in it (the
+    // DSP48's B1 register once mapped); lets Vivado copy it for arrays wider than 32
     (* max_fanout = 32 *) logic [R-1:0] e_wwe;
     logic [8*C-1:0] e_wdata;
     always_ff @(posedge clk or negedge rst_n) begin
