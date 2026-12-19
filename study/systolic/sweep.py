@@ -51,7 +51,7 @@ def model(df, R, C, M, K, N):
     if df == 1:     # one tile every max(K, R, C) cycles, then the last drain
         return cdiv(M, R) * cdiv(N, C) * max(K, R, C) + R + C + 6
     # ws: one weight tile every max(M, R, C) cycles, the first weights, the drain
-    return cdiv(K, R) * cdiv(N, C) * max(M, R, C) + 2 * R + C + 6
+    return cdiv(K, R) * cdiv(N, C) * max(M, R, C) + 2 * R + C + 8
 
 
 def run_variant(df, R, C, layers, seed=1):
