@@ -15,10 +15,14 @@
 //                      [15:8] blocks so far (wraps): firmware sees a new block when it changes,
 //                      [16] the servo moved during that block (the mics heard its motor)
 //   0x08 DOA_POW    R  that beam's mean power over the block
-//   0x0C PEAK       R  [5:0] beam of the loudest block since PEAK was last cleared, [31] valid.
-//                      Blocks during which the servo moved don't count: the motor is loud
-//                   W  any write clears it (a block ending in the same cycle is kept)
-//   0x10 PEAK_POW   R  its power
+//   0x0C PEAK       R  [5:0] beam of the loudest block since PEAK was last cleared, [15:8] its
+//                      sequence number (steps each time PEAK takes a new block), [31] valid.
+//                      Blocks during which the servo moved don't count: the motor is loud.
+//                      A read also copies the power into PEAK_POW, so the two always match
+//                   W  clears it, but only if [15:8] is the sequence number now: firmware
+//                      writes back what it read, and a block that arrived in between survives
+//                      (as does one ending in the same clock as the write)
+//   0x10 PEAK_POW   R  the power of the block PEAK last returned
 //   0x14 POW_IDX    RW [5:0] beam to read in POW
 //   0x18 POW        R  that beam's power in the last block (0 above beam 36)
 //   0x20 SERVO_TGT  RW [11:0] target pulse width, us (reset 1500 = straight ahead)
@@ -81,7 +85,10 @@ module snd_track import bf_pkg::*; #(
     logic        servo_en, blk_d, peak_v, moving, per_tgl, mv_now, mv_last, mv;
     logic [7:0]  nblk;
     logic [5:0]  peak_b;
-    logic [31:0] peak_p;
+    logic [31:0] peak_p, peak_snap;
+    logic [7:0]  peak_seq;
+    logic        clr;
+    assign clr = wr && off == 6'h03 && dat_w[15:8] == peak_seq;
     logic [11:0] tgt, step, lo, hi, cur;
 
     function automatic logic [31:0] merge(logic [31:0] old, logic [31:0] d, logic [3:0] s);
@@ -101,18 +108,22 @@ module snd_track import bf_pkg::*; #(
             peak_v <= 1'b0;
             peak_b <= '0;
             peak_p <= '0;
+            peak_seq <= '0;
+            peak_snap <= '0;
         end else begin
+            if (stb && !we && off == 6'h03) peak_snap <= peak_p;
             blk_d <= pass_done && block_done;
             // moved during this block: sticky from the moving bit, restarted as each block ends
             mv_now <= blk_d ? mv : (mv_now | mv);
-            if (wr && off == 6'h03) peak_v <= 1'b0;
+            if (clr) peak_v <= 1'b0;
             if (blk_d) begin
                 nblk    <= nblk + 1'b1;
                 mv_last <= mv_now | mv;
             end
             if (blk_d && !(mv_now | mv)) begin
-                if (!(peak_v && !(wr && off == 6'h03)) || doa_pow > peak_p) begin
+                if (!(peak_v && !clr) || doa_pow > peak_p) begin
                     peak_v <= 1'b1;
+                    peak_seq <= peak_seq + 1'b1;
                     peak_b <= doa;
                     peak_p <= doa_pow;
                 end
@@ -157,8 +168,8 @@ module snd_track import bf_pkg::*; #(
                     6'h00: dat_r <= {31'd0, servo_en};
                     6'h01: dat_r <= {15'd0, mv_last, nblk, 2'd0, doa};
                     6'h02: dat_r <= doa_pow;
-                    6'h03: dat_r <= {peak_v, 25'd0, peak_b};
-                    6'h04: dat_r <= peak_p;
+                    6'h03: dat_r <= {peak_v, 15'd0, peak_seq, 2'd0, peak_b};
+                    6'h04: dat_r <= peak_snap;
                     6'h05: dat_r <= {26'd0, pow_idx};
                     6'h06: dat_r <= pow_idx < 6'(BF_NBEAM) ? pow_q : '0;
                     6'h08: dat_r <= {20'd0, tgt};

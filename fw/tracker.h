@@ -81,7 +81,11 @@ static void track_init(track_t *t) {
 static int track_beam_angle(int beam) { return -900 + 50 * beam; }
 
 // pan (tenths of a degree) -> servo pulse, us: 1500 straight ahead, 1000 us per 90 degrees
-static uint32_t track_pulse_us(int pan) { return (uint32_t)(1500 + TRK_SERVO_DIR * ((pan * 1138 + 512) >> 10)); }
+// (rounded half away from zero, so -81 degrees is 600 us exactly, like +81 is 2400)
+static uint32_t track_pulse_us(int pan) {
+    int d = (trk_abs(pan) * 1138 + 512) >> 10;
+    return (uint32_t)(1500 + TRK_SERVO_DIR * (pan < 0 ? -d : d));
+}
 
 // the servo's state, once per sound block and per frame: 'moving' is snd_track's moving bit
 static void track_servo(track_t *t, int moving) {
@@ -100,12 +104,12 @@ static void track_swing(track_t *t, int ang) {
     t->swings++;
 }
 
-// One sound block: the loudest beam since the last call and its power. loud = power is at or
-// above the threshold. Returns 1 if the pan target changed.
-static int track_sound(track_t *t, int beam, int loud, int moving) {
+// One look at the sound: the loudest beam over the nblk blocks since the last call, and
+// whether it was loud (power at or above the threshold). Returns 1 if the pan target changed.
+static int track_sound(track_t *t, int beam, int loud, int moving, int nblk) {
     track_servo(t, moving);
     if (moving) return 0;
-    if (t->mute) { t->mute--; return 0; }
+    if (t->mute) { t->mute = (uint8_t)(t->mute > nblk ? t->mute - nblk : 0); return 0; }
     if (!loud || t->state == TRK_TRACK || t->state == TRK_SLEW) return 0;
     int ang = track_beam_angle(beam);
     t->snd = (int16_t)ang;
@@ -118,6 +122,12 @@ static int track_sound(track_t *t, int beam, int loud, int moving) {
     if (t->state == TRK_LOOK && off <= TRK_HFOV / 2) return 0;   // in the picture: keep looking
     track_swing(t, ang);
     return 1;
+}
+
+// Without a camera there are no frames to finish a SLEW, LOOK or TRACK: once the servo has
+// stopped and the motor's echo is over, listen again. Call before track_sound.
+static void track_no_camera(track_t *t, int moving) {
+    if (!moving && !t->mute) t->state = TRK_LISTEN;
 }
 
 // the box nearest x (centres in pixels), or -1
