@@ -28,6 +28,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 14 | [The smart camera](14-smart-camera.md) | OV7670 capture by oversampling, VGA timing, boxes without a frame buffer, integer box decoding |
 | 15 | [Formal verification](15-formal.md) | assert/assume/cover, BMC, k-induction, SymbiYosys, proofs of the array, engine, bus, UART, an ISA check of the core, two bugs found |
 | 16 | [Systolic array tradeoffs](16-systolic-tradeoffs.md) | output- vs weight-stationary, pipelined tiles, 4x4 to 32x32, cycles, utilization, Vivado LUT/DSP/BRAM and timing, DSP inference, fanout, which to pick |
+| 17 | [The pipelined array in the detector](17-pipelined-array-in-detector.md) | FIRST flag and shadow registers, back-to-back tiles, a drain that runs by itself, 14% fewer accelerator cycles, the new formal properties |
 
 ## Runnable examples (numpy only)
 
