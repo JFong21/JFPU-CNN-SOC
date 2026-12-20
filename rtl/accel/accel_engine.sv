@@ -276,7 +276,7 @@ module accel_engine #(
     // the drain: kernel f is read N+1+f cycles after that FIRST reached the array.
     logic [ACT_AW-1:0] cur_addr;
     assign cur_addr = ACT_AW'(nt_out + 24'(out_tile));
-    logic              have_prev;          // a tile has been fed and not pushed yet
+    logic              have_prev;          // this run has fed a tile (cleared in CHECK)
     logic [ACT_AW-1:0] prev_addr;
     logic [3:0]        prev_vrows;
     logic [FB:0]       prev_vcols;

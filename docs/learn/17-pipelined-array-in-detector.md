@@ -16,11 +16,11 @@ For every tile of 8 x 16 outputs the old engine did this:
 ```
 LOAD  1      every PE's sum := bias
 FEED  K      K multiply-accumulates (K = C x 3 x 3, 27 .. 864)
-WAIT  26     until the last products have crossed the array (memory read 4 + array 22)
+WAIT  27     until the last products have crossed the array (memory read 4 + array 24 - 1)
 DRAIN 16     read the 16 columns out, one per cycle
 ```
 
-So each tile cost **K + 43** cycles, and only K of them did any multiplying. The array sat idle
+So each tile cost **K + 44** cycles, and only K of them did any multiplying. The array sat idle
 during WAIT and DRAIN because the next tile's LOAD would wipe sums that were still being
 finished or read out.
 
@@ -59,30 +59,32 @@ The engine (`PIPE=1`) no longer has WAIT and DRAIN states. Instead:
    engine sends one FIRST with no data, then waits for that final drain.
 4. **Bias is read inside the array now.** Each PE adds `bias[j]` at the moment FIRST passes
    it. Between column tiles (every 16 output channels) the engine loads new biases; it must not
-   change them before the last tile's FIRST has passed every row (at least 8 cycles), which is
-   why the tile period is never shorter than 16.
+   change `bias[j]` before the last tile's FIRST has passed all 8 rows of column j. That needs a
+   tile period of at least RD_LAT + N - 1 = 11 cycles. The minimum of 16 comes from the drain:
+   one drain (16 columns) must finish before the next one starts.
 
 ## 17.4 Results (Verilator, the golden frame, `make run PROG=detect`)
 
 | | before | after | change |
 |---|---:|---:|---:|
-| accelerator cycles per frame (8 layers) | 585,385 | 501,004 | -14.4% |
+| accelerator cycles per frame (8 layers, RUN_CYCLES) | 587,408 | 501,296 | -14.7% |
 | whole golden-frame run (incl. CPU copy + checksums) | 1,515,015 | 1,428,915 | -5.7% |
 | layer outputs | bit-exact | bit-exact | |
 
-Per layer, the gain is biggest where K is small: layer c1 (K = 27) went from 42k to 16k cycles,
+Per layer, the gain is biggest where K is small: layer c1 (K = 27) went from 42,628 to 16,258 cycles,
 2.6x faster. The deep layers (K = 432 or 864) were already 95% busy and gain 5 to 10%.
 
 Why less than guide 16's 22%? That number was for a 16 x 16 array. The detector's array has 8
 rows, so it runs twice as many tiles, and its deep layers have big K, where the old overhead
-(43 cycles) was already small next to K. The rest of the frame is the CPU (copying the camera
+(44 cycles) was already small next to K. The rest of the frame is the CPU (copying the camera
 frame in, and in the golden test, checksumming every layer), which this change does not touch.
 
 ## 17.5 How we know it is right
 
 - **Simulation.** The golden frame matches the Python integer model bit for bit at every layer.
   `make -C dv accel_big` runs random layers with stride and padding, the detector's own layers,
-  memory limits and `SOFT_RST` at every point of a run, and checks `RUN_CYCLES` against the
+  memory limits and `SOFT_RST` at random points plus every cycle of the start and the end of one
+  small run (where the one-cycle LOAD and PUSH states are), and checks `RUN_CYCLES` against the
   formula `11 + n_nt*(COLS + 2 + tiles*max(K, 16)) + 29`. `make -C dv accel_big_load` keeps
   the old schedule (`PIPE=0`) tested too.
 - **Formal, the array** (`pe_array.sby: pipe_*`). Every data and FIRST register holds exactly
@@ -102,8 +104,9 @@ frame in, and in the golden test, checksumming every layer), which this change d
 
 1. In `pe_array_pipe.sv`, change `if (f_d)` to `if (f_h[i][j])` and run
    `make -C formal pe_array`. Read the counterexample: which register is off, and by what?
-2. Add `-GPIPE=0` to the detector's `SIM_PARAMS` in the top Makefile, delete
-   `sim/obj/detect` and rerun `make run PROG=detect`. Compare the cycle count with the table.
+2. In `rtl/accel/accel_top.sv` change `parameter bit PIPE = BIG` to `PIPE = 0` (soc_top doesn't
+   pass PIPE down, so a command-line `-GPIPE` won't reach it), delete `sim/obj/detect` and rerun
+   `make run PROG=detect`. Compare the cycle count with the table.
 3. Work out the tile period for a layer with K = 9. Where do the 7 PAD cycles go, and could a
    smarter engine use them? (Hint: two tiles of different output rows could share them.)
 4. The 8 rows are fixed by the 8-byte activation reads. What would it take to make the array
