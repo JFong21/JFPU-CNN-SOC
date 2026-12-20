@@ -28,6 +28,7 @@ TASKS := \
 	accel_engine/accel_engine.sby:prove_big_load \
 	accel_engine/accel_engine.sby:prove_small_pipe \
 	accel_engine/accel_engine.sby:bmc_small_pipe \
+	accel_engine/accel_engine.sby:cover_small_pipe \
 	accel_engine/accel_engine.sby:bmc_small \
 	accel_engine/accel_engine.sby:cover_small \
 	accel_engine/accel_engine.sby:cover_big \

@@ -293,6 +293,11 @@ module accel_engine_formal #(
     // first DRAIN: every property above has been live by then)
     always @(*) c_drain: cover(rst_n && dut.drain);
 `ifndef COVER_DRAIN_ONLY
+    // PIPE: a second column tile's BIAS (where p_bias_safe applies) and a PUSH
+    if (PIPE) begin : g_pipe_cov
+        always @(*) c_nt_bias: cover(rst_n && dut.bias_v && dut.have_prev);
+        always @(*) c_push:    cover(rst_n && 4'(dut.st) == S_PUSH);
+    end
     always @(*) c_run:   cover(rst_n && done && !err && !cfg_raw);
     always @(*) c_raw:   cover(rst_n && done && !err && cfg_raw);
 `endif
