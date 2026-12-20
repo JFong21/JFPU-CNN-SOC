@@ -56,12 +56,19 @@ def mic_signals(sources, n, fs=M.F_PDM, noise=0.0, seed=7):
     """sources: list of (source dict, angle_deg). Returns (n, NMIC) pressure, ~unit scale.
 
     Far field: a plane wave from angle theta reaches mic m x_m*sin(theta)/c early, relative to
-    the array centre. A small fixed lead-in keeps every delay positive."""
+    the array centre (on the ring, (p_m . u)/c for the unit vector u towards the source). A
+    small fixed lead-in keeps every delay positive."""
     rng = np.random.default_rng(seed)
     out = np.zeros((n, M.NMIC))
     lead = M.MIC_D * M.NMIC / M.SOUND_C
+    if M.GEOM == "ring":
+        lead = 2 * M.RING_R / M.SOUND_C
     for src, ang in sources:
         w = src["amp"] * _waveform(src, n, fs)
+        if M.GEOM == "ring":
+            for m, early in enumerate(M.lead_seconds(ang)):
+                out[:, m] += _delay(w, lead - early, fs)
+            continue
         s = math.sin(math.radians(ang))
         for m in range(M.NMIC):
             out[:, m] += _delay(w, lead - M.mic_x(m) * s / M.SOUND_C, fs)
