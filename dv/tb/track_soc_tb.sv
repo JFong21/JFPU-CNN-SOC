@@ -46,7 +46,7 @@ module track_soc_tb #(
         .cam_pclk (1'b0), .cam_href (1'b0), .cam_vsync (1'b0), .cam_d (8'd0), .cam_xclk (),
         .cam_rst_n (), .cam_pwdn (), .cam_sioc (), .cam_siod_oe (), .cam_siod_i (1'b1),
         .vga_r (), .vga_g (), .vga_b (), .vga_hs (), .vga_vs (), .vga_sof (),
-        .pdm_clk, .pdm_dat, .servo,
+        .pdm_clk, .pdm_dat, .servo, .stp_step (), .stp_dir (), .stp_en_n (), .stp_home (1'b0),
         .scratch_we (), .console_we (), .scratch (), .console_data (), .accel_busy ());
     assign seg7 = dut.u_fabric.u_gpio.seg7_r;
 

@@ -11,6 +11,8 @@ module soc_top
     parameter        SND_COEF    = "",
     parameter        SND_DELAY   = "",
     parameter int    SND_BLOCK_LOG2  = 11,
+    parameter bit    SND_RING        = 1'b0,
+    parameter int    STEP_UPD_HZ     = 1_000,
     parameter int    SERVO_PERIOD_US = 20_000,
     parameter bit    BIG         = 0,
     parameter int    COLS        = 8,
@@ -62,6 +64,10 @@ module soc_top
     output logic        pdm_clk,
     input  logic [3:0]  pdm_dat,
     output logic        servo,
+    output logic        stp_step,
+    output logic        stp_dir,
+    output logic        stp_en_n,
+    input  logic        stp_home,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -103,6 +109,8 @@ module soc_top
         .SND_COEF        (SND_COEF),
         .SND_DELAY       (SND_DELAY),
         .SND_BLOCK_LOG2  (SND_BLOCK_LOG2),
+        .SND_RING        (SND_RING),
+        .STEP_UPD_HZ     (STEP_UPD_HZ),
         .SERVO_PERIOD_US (SERVO_PERIOD_US),
         .BIG             (BIG),
         .COLS            (COLS),
@@ -120,7 +128,7 @@ module soc_top
         .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i,
         .cam_pclk, .cam_href, .cam_vsync, .cam_d, .cam_xclk, .cam_rst_n, .cam_pwdn, .cam_sioc,
         .cam_siod_oe, .cam_siod_i, .vga_r, .vga_g, .vga_b, .vga_hs, .vga_vs, .vga_sof,
-        .pdm_clk, .pdm_dat, .servo,
+        .pdm_clk, .pdm_dat, .servo, .stp_step, .stp_dir, .stp_en_n, .stp_home,
         .scratch_we (scratch_we), .console_we (console_we), .scratch (scratch),
         .console_data (console_data), .accel_busy (accel_busy)
     );
