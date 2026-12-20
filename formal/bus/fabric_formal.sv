@@ -1,5 +1,5 @@
 // Formal harness for soc_fabric: the bus never hangs the CPU. Both builds: BIG=0 (MNIST)
-// and BIG=1 (the detector, with video_sys in the ROM slot). The camera and Ethernet clocks
+// and BIG=1 (the detector, with video_sys in the ROM slot and the sound tracker in slot 8). The camera and Ethernet clocks
 // are held still here; their clock-domain crossings are not part of this proof.
 //
 // The core's data bus has no timeout and no stall support on its MMIO port: it issues a
@@ -34,7 +34,8 @@ module fabric_formal
     input logic [3:0]  sel,
     input logic [15:0] sw,
     input logic [4:0]  btn,
-    input logic        uart_rxd
+    input logic        uart_rxd,
+    input logic [3:0]  pdm_dat
 );
     logic init = 1'b1;
     always @(posedge clk) init <= 1'b0;
@@ -44,7 +45,7 @@ module fabric_formal
     logic ack;
     logic [31:0] dat_r;
 
-    soc_fabric #(.BIG(BIG), .COLS(BIG ? 16 : 8), .DEBOUNCE_CYCLES(4), .REFRESH_CYCLES(4), .UART_DIV(4)) dut (
+    soc_fabric #(.BIG(BIG), .COLS(BIG ? 16 : 8), .SND_COEF("fir_coef.hex"), .SND_DELAY("delay_tab.hex"), .DEBOUNCE_CYCLES(4), .REFRESH_CYCLES(4), .UART_DIV(4)) dut (
         .clk(clk), .rst_n(rst_n), .cyc(cyc), .stb(stb), .we(we), .adr(adr), .dat_w(dat_w),
         .sel(sel), .ack(ack), .dat_r(dat_r),
         .leds(), .sw(sw), .btn(btn), .seg_n(), .an_n(), .uart_rxd(uart_rxd), .uart_txd(),
@@ -53,6 +54,7 @@ module fabric_formal
         .cam_pclk(1'b0), .cam_href(1'b0), .cam_vsync(1'b0), .cam_d(8'd0), .cam_xclk(),
         .cam_rst_n(), .cam_pwdn(), .cam_sioc(), .cam_siod_oe(), .cam_siod_i(1'b1),
         .vga_r(), .vga_g(), .vga_b(), .vga_hs(), .vga_vs(), .vga_sof(),
+        .pdm_clk(), .pdm_dat(pdm_dat), .servo(),
         .scratch_we(), .console_we(), .scratch(), .console_data(), .accel_busy()
     );
 
@@ -81,8 +83,11 @@ module fabric_formal
     end
 
     // one read and one write to each window, to show none of this is vacuous
+    // (slot 8, the sound tracker, exists only in the detector build)
     for (genvar i = 0; i < N_SLAVES; i++) begin : g_c
-        always @(*) c_rd: cover(rst_n && !init && dut.s_ack[i] && !we);
+        if (BIG || i != S_SND) begin : g_on
+            always @(*) c_rd: cover(rst_n && !init && dut.s_ack[i] && !we);
+        end
     end
     always @(*) c_def: cover(rst_n && !init && def_q);
 endmodule

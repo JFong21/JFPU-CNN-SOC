@@ -1,0 +1,23 @@
+# servo_pwm: the pan servo can't be jerked, can't hit its stops, and never gets a runt pulse
+#   prove   every property below, any length of run (TICK = 3 clocks/us, 40 us period)
+#   cover   a pulse that slews up then down, and the output turned off and on
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 400
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL servo_pwm.sv servo_formal.sv --top servo_formal
+prep -top servo_formal
+
+[files]
+../../rtl/servo_pwm.sv
+servo_formal.sv
