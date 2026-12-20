@@ -12,9 +12,11 @@
 // Registers (byte offsets; everything else in the 256-byte window reads 0, writes are dropped):
 //   0x00 CTRL       RW [0] servo output on
 //   0x04 DOA        R  [5:0] loudest beam of the last block (0 = -90 deg, 18 = 0, 36 = +90),
-//                      [15:8] blocks so far (wraps): firmware sees a new block when it changes
+//                      [15:8] blocks so far (wraps): firmware sees a new block when it changes,
+//                      [16] the servo moved during that block (the mics heard its motor)
 //   0x08 DOA_POW    R  that beam's mean power over the block
-//   0x0C PEAK       R  [5:0] beam of the loudest block since PEAK was last cleared, [31] valid
+//   0x0C PEAK       R  [5:0] beam of the loudest block since PEAK was last cleared, [31] valid.
+//                      Blocks during which the servo moved don't count: the motor is loud
 //                   W  any write clears it (a block ending in the same cycle is kept)
 //   0x10 PEAK_POW   R  its power
 //   0x14 POW_IDX    RW [5:0] beam to read in POW
@@ -76,7 +78,7 @@ module snd_track import bf_pkg::*; #(
     assign off    = adr[7:2];
     assign wr     = stb && we;
 
-    logic        servo_en, blk_d, peak_v, moving, per_tgl;
+    logic        servo_en, blk_d, peak_v, moving, per_tgl, mv_now, mv_last, mv;
     logic [7:0]  nblk;
     logic [5:0]  peak_b;
     logic [31:0] peak_p;
@@ -87,19 +89,28 @@ module snd_track import bf_pkg::*; #(
         return old;
     endfunction
 
+    assign mv = moving && servo_en;    // a servo that isn't driven doesn't make a sound
+
     // the beamformer updates doa/doa_pow on the edge that raises block_done: use them a clock later
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             blk_d  <= 1'b0;
             nblk   <= '0;
+            mv_now <= 1'b0;
+            mv_last <= 1'b0;
             peak_v <= 1'b0;
             peak_b <= '0;
             peak_p <= '0;
         end else begin
             blk_d <= pass_done && block_done;
+            // moved during this block: sticky from the moving bit, restarted as each block ends
+            mv_now <= blk_d ? mv : (mv_now | mv);
             if (wr && off == 6'h03) peak_v <= 1'b0;
             if (blk_d) begin
-                nblk <= nblk + 1'b1;
+                nblk    <= nblk + 1'b1;
+                mv_last <= mv_now | mv;
+            end
+            if (blk_d && !(mv_now | mv)) begin
                 if (!(peak_v && !(wr && off == 6'h03)) || doa_pow > peak_p) begin
                     peak_v <= 1'b1;
                     peak_b <= doa;
@@ -144,7 +155,7 @@ module snd_track import bf_pkg::*; #(
             if (stb && !we) begin
                 case (off)
                     6'h00: dat_r <= {31'd0, servo_en};
-                    6'h01: dat_r <= {16'd0, nblk, 2'd0, doa};
+                    6'h01: dat_r <= {15'd0, mv_last, nblk, 2'd0, doa};
                     6'h02: dat_r <= doa_pow;
                     6'h03: dat_r <= {peak_v, 25'd0, peak_b};
                     6'h04: dat_r <= peak_p;

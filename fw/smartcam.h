@@ -10,6 +10,8 @@
 //   BTNU          step the counting line: none, vertical through the middle, horizontal
 //   BTND          zero the in/out totals
 //   SW2 up        7-seg shows people in (digits 7-4) and out (3-0), decimal
+//   SW3 up        sound tracking: the pan servo turns the camera to sounds and follows the
+//                 person (fw/soundcam.h, fw/tracker.h); the tracked box is drawn in magenta
 // The monitor shows the frame RAM (the camera's frame, or the last Ethernet frame) with each
 // person's box in green, the zone in yellow (red while the alarm is on) and the counting line in
 // cyan (only a vertical or horizontal one can be drawn). People counting (fw/counter.h) runs on
@@ -54,6 +56,7 @@ static uint32_t cam_on, zone, n_people, alarm, sw1_q, line_preset;
 static counter_t cnt;
 static const char *frame_src = "none";   // where the last frame came from: cam, eth, uart
 static void people_frame(const box_t *b, int n);     // fw/people.h
+#include "soundcam.h"
 
 static void cam_delay(uint32_t n) { for (volatile uint32_t i = 0; i < n; i++) ; }
 
@@ -176,6 +179,7 @@ static void overlay(void) {
     for (uint32_t i = 0; i < GRID_BYTES; i++) g[i] = (int8_t)rd8(src + i);
     box_t b[BOX_MAX];
     int n = decode_boxes(g, b);
+    int tk = tracker_frame(b, n);           // the sound-tracking pan head (fw/soundcam.h)
     const uint8_t *z = zones[zone];
     alarm = 0;
     for (int i = 0; i < n; i++) {
@@ -189,7 +193,7 @@ static void overlay(void) {
             uint32_t x1 = b[i].x1 > b[i].x0 ? b[i].x1 - 1u : b[i].x1;
             uint32_t y1 = b[i].y1 > b[i].y0 ? b[i].y1 - 1u : b[i].y1;
             VGA_POS(i) = b[i].x0 | (uint32_t)b[i].y0 << 8 | x1 << 16 | y1 << 24;
-            VGA_CFG(i) = RECT_EN | COL_BOX;
+            VGA_CFG(i) = RECT_EN | (i == tk ? COL_TRACK : COL_BOX);
         } else VGA_CFG(i) = 0;
     }
     n_people = (uint32_t)n;

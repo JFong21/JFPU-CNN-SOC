@@ -197,7 +197,8 @@ def _bins():
     b += ['big:map:empty_slot', 'big:random']
     # ---- the sound tracker (dv/tests/test_snd_track.py) ----
     b += [f'snd:reg:{a:02x}' for a in (0x00, 0x14, 0x20, 0x28, 0x2C)]
-    b += ['snd:unmapped', 'snd:block', 'snd:peak_clear', 'snd:peak_clear_same_clock']
+    b += ['snd:unmapped', 'snd:block', 'snd:peak_clear', 'snd:peak_clear_same_clock', 'snd:moved_block']
+    b += ['track_soc:swing', 'track_soc:off']
     b += [f'snd:servo:{k}' for k in ('on', 'slew_up', 'slew_down', 'clamp', 'lo_gt_hi', 'off_mid_pulse')]
     # ---- the board tops: clocking, reset, pins (dv/tests/test_board.py) ----
     b += [f'board:{k}' for k in ('por_until_lock', 'direct_clock', 'mmcm_clock', 'sync_release',

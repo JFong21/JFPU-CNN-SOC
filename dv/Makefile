@@ -15,6 +15,7 @@
 #   make -C dv VCOV=1 <blocks> also collect Verilator line/branch/toggle coverage (not with
 #                              -j: every Verilator run writes ./coverage.dat)
 #   make -C dv det_soc         the detector SoC on fw/detect.c: RMII, UART frames (~15 min)
+#   make -C dv track_soc       the detector SoC with mics and servo: a sound turns the servo
 #   make -C dv cov-regress     every block + fabric + board + the firmware SoC runs and the
 #                              UART protocol suites (make uart-proto) with coverage,
 #                              then both reports (build/cov/*.json, COVERAGE.md has the numbers)
@@ -88,7 +89,7 @@ fabric_big:
 # board_base (direct 100 MHz), board_mmcm (the CLK_MHZ=50 MMCM fallback), board_det
 BOARD_SRCS = rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv rtl/gpio.sv rtl/image_rom.sv \
 	$(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) $(SND_SRCS) rtl/soc_fabric.sv rtl/soc_top.sv dv/tb/xilinx_stubs.sv
-BOARD_FW = $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GFW_HEX='\"$(ROOT)/fw/hex/boardtest.hex\"'
+BOARD_FW = $(SND_INC) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GFW_HEX='\"$(ROOT)/fw/hex/boardtest.hex\"'
 board: board_base board_mmcm board_det
 board_base:
 	$(call run,board_base,board_tb,test_board,$(BOARD_SRCS) board/nexys_a7_top.sv \
@@ -98,7 +99,7 @@ board_mmcm:
 		board/nexys_a7_det_top.sv dv/tb/board_tb.sv,$(BOARD_FW) -GCLK_MHZ=50 +define+MMCM_UNLOCK=board_tb.mmcm_unlock,BOARD_DET=0 BOARD_CLK_MHZ=50)
 board_det:
 	$(call run,board_det,board_det_tb,test_board,$(BOARD_SRCS) board/nexys_a7_top.sv \
-		board/nexys_a7_det_top.sv dv/tb/board_tb.sv,$(BOARD_FW) -GCLK_MHZ=100 +define+MMCM_UNLOCK=board_det_tb.mmcm_unlock,BOARD_DET=1 BOARD_CLK_MHZ=100)
+		board/nexys_a7_det_top.sv dv/tb/board_tb.sv,$(BOARD_FW) $(SND_MEMS) -GCLK_MHZ=100 +define+MMCM_UNLOCK=board_det_tb.mmcm_unlock,BOARD_DET=1 BOARD_CLK_MHZ=100)
 
 # VGA output on its own, against a model of every pixel clock (frames via files in build/vga)
 vga:
@@ -147,9 +148,19 @@ det_soc:
 		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
 		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"')
 
+# the detector SoC on fw/detect.c with the mics and the servo: a sound swings the servo
+track_soc:
+	@mkdir -p build/track
+	python3 tests/test_track_soc.py --pdm $(abspath build/track/pdm.hex)
+	$(call run,track_soc,track_soc_tb,test_track_soc,$(shell cat ../rtl/soc.f) dv/tb/track_soc_tb.sv,\
+		--timing $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
+		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
+		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
+		TRACK_PDM=$(abspath build/track/pdm.hex) PLUSARGS="+PDM=$(abspath build/track/pdm.hex)")
+
 cov-regress:
 	rm -rf build/cov build/fcov results
-	$(MAKE) --no-print-directory $(BLOCKS) det_soc VCOV=1
+	$(MAKE) --no-print-directory $(BLOCKS) det_soc track_soc VCOV=1
 	$(MAKE) --no-print-directory -C $(ROOT) soc-cov
 	$(MAKE) --no-print-directory -C $(ROOT) uart-proto VCOV=1
 	$(MAKE) --no-print-directory cov-report
@@ -162,4 +173,4 @@ cov-report:
 clean:
 	rm -rf sim_build results results.xml build __pycache__ tests/__pycache__ tb/__pycache__
 
-.PHONY: all clean cov-regress cov-report board $(BLOCKS)
+.PHONY: all clean cov-regress cov-report board track_soc $(BLOCKS)
