@@ -57,12 +57,21 @@ def out_shape(L):
     return (L['H'] + 2 * L['pad'] - L['KH']) // st + 1, (L['W'] + 2 * L['pad'] - L['KW']) // st + 1
 
 
+PIPE = int(os.environ.get('ACCEL_PIPE') or 1)    # must match the model's -GPIPE (default BIG)
+P_MIN = max(COLS, 4 + 8 - 1)                     # accel_engine's shortest tile period (PIPE)
+
+
 def cycles(L):
-    """per column tile COLS+1 bias cycles; per output tile LOAD + FEED K + WAIT + DRAIN COLS,
-    WAIT = RD_LAT 4 + array latency (7 + COLS-1 + 2) - 1"""
+    """PIPE=0: per column tile COLS+1 bias cycles; per output tile LOAD + FEED K + WAIT +
+    DRAIN COLS, WAIT = RD_LAT 4 + array latency (7 + COLS-1 + 2) - 1.
+    PIPE=1: per column tile COLS+1 bias cycles and one LOAD; per output tile max(K, P_MIN);
+    at the end PUSH, the delay line to the drain (RD_LAT 4 + 8 rows) and the last drain"""
     Ho, Wo = out_shape(L)
-    return 11 + (L['Cout'] + COLS - 1) // COLS * (COLS + 1 + Ho * ((Wo + 7) // 8) * (
-        L['C'] * L['KH'] * L['KW'] + 1 + 4 + 7 + COLS - 1 + 2 - 1 + COLS))
+    K = L['C'] * L['KH'] * L['KW']
+    n_nt, tiles = (L['Cout'] + COLS - 1) // COLS, Ho * ((Wo + 7) // 8)
+    if PIPE:
+        return 11 + n_nt * (COLS + 2 + tiles * max(K, P_MIN)) + 1 + 4 + 8 + COLS
+    return 11 + n_nt * (COLS + 1 + tiles * (K + 1 + 4 + 7 + COLS - 1 + 2 - 1 + COLS))
 
 
 async def run_one(bus, dut, rng, nrng, L, tag=''):
@@ -207,6 +216,7 @@ def big_bins(L):
     if L['H'] == 255: b.append('big:h:255')
     if L['W'] == 255: b.append('big:w:255')
     if n_nt >= 3: b.append('big:nt:3plus')
+    if PIPE: b.append('big:pad' if L['C'] * L['KH'] * L['KW'] < P_MIN else 'big:no_pad')
     return b
 
 
@@ -276,14 +286,28 @@ async def test_soft_reset_big(dut):
     await start_clock(dut)
     bus = Bus(dut)
     mon = StateMon(dut)
-    for t in range(12):
-        L = dict(H=rng.randrange(3, 12), W=rng.randrange(3, 30), C=rng.randrange(1, 4), KH=3, KW=3,
-                 Cout=rng.randrange(1, 20), st2=rng.randrange(2), pad=rng.randrange(2), w_base=0, b_base=0)
+    # PIPE: every other SOFT_RST lands in the last 40 cycles of the run, where PUSH, FLUSH
+    # and the last drain (running by itself after the FSM moved on) are. Then a sweep over
+    # every cycle of the start and the end of one small layer, for the one-cycle states
+    sweep = dict(H=5, W=9, C=1, KH=3, KW=3, Cout=4, st2=0, pad=1, w_base=0, b_base=0)
+    n_sw = cycles(sweep)
+    offs = list(range(0, 30)) + list(range(n_sw - 36, n_sw)) if PIPE else []
+    for t in range((48 if PIPE else 12) + len(offs)):
+        if t >= len(offs):
+            L = dict(H=rng.randrange(3, 12), W=rng.randrange(3, 30), C=rng.randrange(1, 4), KH=3, KW=3,
+                     Cout=rng.randrange(1, 20), st2=rng.randrange(2), pad=rng.randrange(2), w_base=0, b_base=0)
+        else:
+            L = sweep
         await bus.write_bytes(ACT[0], bytes(L['C'] * L['H'] * L['W']))
         for o, v in regs_for(L, 0, 1, 1, 0, 0).items():
             await bus.write(CSR + o, v)
         await bus.write(CSR, 1)
-        for _ in range(rng.randrange(cycles(L))):
+        n = cycles(L)
+        if t < len(offs):
+            wait = offs[t]
+        else:
+            wait = rng.randrange(max(0, n - 40), n) if PIPE and t % 2 else rng.randrange(n)
+        for _ in range(wait):
             await RisingEdge(dut.clk)
         await FallingEdge(dut.clk)
         await bus.write(CSR, 2)
@@ -293,6 +317,11 @@ async def test_soft_reset_big(dut):
             await RisingEdge(dut.clk)
         await FallingEdge(dut.clk)
         assert not mon.late, mon.late[:3]
+        if PIPE and mon.seen and mon.seen[-1] in ('BIAS', 'LOAD', 'FEED', 'PAD', 'PUSH', 'FLUSH'):
+            cov().hit(f'big:soft_rst_in:{mon.seen[-1]}')
+        if PIPE and mon.seen:
+            if mon.draining[-1]:
+                cov().hit('big:soft_rst:draining')
         await run_cov(bus, dut, rng, nrng, L, f'after SOFT_RST #{t}: ')
     cov().hit('big:soft_rst_mid_run')
     cov().save()

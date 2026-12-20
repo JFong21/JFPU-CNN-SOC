@@ -23,9 +23,23 @@
 // COLS kernels run side by side (array columns), so a weight word holds COLS bytes and a
 // column tile nt covers kernels nt*COLS .. +COLS-1. The 8 rows are fixed by the act buffers.
 // The weight buffer holds the same bytes whatever COLS is: WB_DEPTH words of COLS bytes.
+//
+// PIPE = 1 (the default in the BIG build) swaps pe_array for pe_array_pipe, where a FIRST
+// flag rides with element 0 of each tile and every PE moves its finished sum into a shadow
+// register as the next tile arrives (guide 17). Tiles then run back to back:
+//   FEED   K cycles   as above; the first read of a tile also issues FIRST
+//   PAD    P-K cycles only when K < P_MIN: zeros, so tiles stay P = max(K, P_MIN) apart
+//   (no LOAD, WAIT or DRAIN states: the next tile's FEED starts at once)
+// The drain of tile t runs by itself, N+1 cycles after tile t+1's FIRST reaches the
+// array, reading the shadows one kernel per cycle while tile t+1 is being fed. Its output
+// address, valid rows/columns and nt ride along with that FIRST in a delay line. After
+// the last tile of a run a PUSH (a FIRST with no data) closes it. At an nt boundary BIAS
+// runs between two tiles; the old tile's bias is already in its sums, so that is safe.
+// Per tile: max(K, P_MIN) cycles instead of K + WAIT_CYC + COLS + 1.
 module accel_engine #(
     parameter bit BIG    = 0,
     parameter int COLS   = 8,
+    parameter bit PIPE   = BIG,
     localparam int WB_DEPTH = (BIG ? 32768 : 1024) * 8 / COLS,
     localparam int ACT_AW = BIG ? 16 : 13,
     localparam int WB_AW  = $clog2(WB_DEPTH),
@@ -82,9 +96,13 @@ module accel_engine #(
     localparam int WAIT_CYC  = RD_LAT + ARRAY_LAT - 1;
     localparam int RQ_REQ    = 4;                  // requant LATENCY
     localparam int RQ_LAT    = RQ_REQ + (BIG ? 1 : 0);
+    // PIPE: shortest tile period. COLS so two drains never overlap (and >= N, the shadow
+    // read window); RD_LAT+N-1 so BIAS can't overwrite a bias the last tile still reads
+    localparam int P_MIN     = (COLS > RD_LAT + N - 1) ? COLS : RD_LAT + N - 1;
+    localparam int DL        = RD_LAT + N;        // issue of FIRST -> drain starts DL+1 later
 
     typedef enum logic [3:0] {
-        IDLE, CFG1, CFG2, CFG3, CHECK, BIAS, LOAD, FEED, WAIT, DRAIN, FLUSH
+        IDLE, CFG1, CFG2, CFG3, CHECK, BIAS, LOAD, FEED, WAIT, DRAIN, FLUSH, PAD, PUSH
     } state_t;
     state_t st;
 
@@ -93,6 +111,7 @@ module accel_engine #(
     logic [15:0] hw, howo;
     logic [7:0]  khkw;
     logic [16:0] k_len;
+    logic [16:0] p_len;                    // PIPE: tile period, max(k_len, P_MIN)
     logic [23:0] in_bytes, out_bytes;
     logic [5:0]  n_nt;                     // column tiles = ceil(cout / COLS)
     logic [22:0] w_end;
@@ -122,6 +141,7 @@ module accel_engine #(
     logic [3:0]  vrows;                    // 1..8
     logic [FB:0] vcols;                    // 1..COLS
     logic        load;
+    logic        first_issue;              // PIPE: FIRST goes out with this cycle's read
 
     logic signed [31:0] bias_reg [COLS];
 
@@ -168,6 +188,23 @@ module accel_engine #(
         edge_act <= feed_sr[RD_LAT-2] ? lane_act : 64'd0;
         edge_wt  <= feed_sr[RD_LAT-2] ? lane_wt  : '0;
     end
+    // PIPE: FIRST follows its read through the same RD_LAT stages to the array edge.
+    // SOFT_RST drops any still on the way (one already in the array is harmless: the sums
+    // it closes are never drained, and the next run's first FIRST restarts every PE)
+    logic [RD_LAT-2:0] first_sr;
+    logic              edge_first;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            first_sr   <= '0;
+            edge_first <= 1'b0;
+        end else if (abort) begin
+            first_sr   <= '0;
+            edge_first <= 1'b0;
+        end else begin
+            first_sr   <= (RD_LAT-1)'({first_sr, first_issue});
+            edge_first <= first_sr[RD_LAT-2];
+        end
+    end
 
     if (BIG) begin : g_big_rd
         // stride, padding: 8 lane enables computed with the address, then carried along
@@ -210,23 +247,125 @@ module accel_engine #(
         assign lane_wt     = wt_rd_data;
     end
 
-    logic signed [31:0] acc [N][COLS];
-    pe_array #(.N(N), .M(COLS)) u_array (
-        .clk  (clk),
-        .load (load),
-        .bias (bias_reg),
-        .act  (edge_act),
-        .wt   (edge_wt),
-        .acc  (acc)
-    );
+    logic signed [31:0] acc [N][COLS];      // PIPE=0: the sums; PIPE=1: the shadows
+    if (PIPE) begin : g_pipe
+        pe_array_pipe #(.N(N), .M(COLS)) u_array (
+            .clk    (clk),
+            .rst_n  (rst_n),
+            .first  (edge_first),
+            .bias   (bias_reg),
+            .act    (edge_act),
+            .wt     (edge_wt),
+            .shadow (acc)
+        );
+    end else begin : g_load
+        pe_array #(.N(N), .M(COLS)) u_array (
+            .clk  (clk),
+            .load (load),
+            .bias (bias_reg),
+            .act  (edge_act),
+            .wt   (edge_wt),
+            .acc  (acc)
+        );
+    end
+
+    // ---- PIPE: the drain sequencer ---------------------------------------------------
+    // A tile's parameters are captured when its own FIRST is issued (cur_*), copied to
+    // prev_* there, and sent down the delay line with the NEXT FIRST, which is the one
+    // that moves the tile's sums into the shadows. DL cycles later dl_v[DL-1] starts
+    // the drain: kernel f is read N+1+f cycles after that FIRST reached the array.
+    logic [ACT_AW-1:0] cur_addr;
+    assign cur_addr = ACT_AW'(nt_out + 24'(out_tile));
+    logic              have_prev;          // a tile has been fed and not pushed yet
+    logic [ACT_AW-1:0] prev_addr;
+    logic [3:0]        prev_vrows;
+    logic [FB:0]       prev_vcols;
+    logic [4:0]        prev_nt;
+    logic              dl_v    [DL];
+    logic [ACT_AW-1:0] dl_addr [DL];
+    logic [3:0]        dl_vrows[DL];
+    logic [FB:0]       dl_vcols[DL];
+    logic [4:0]        dl_nt   [DL];
+    logic              dr_active;
+    logic [FB-1:0]     pf;                 // the kernel being drained
+    logic [23:0]       p_drain_addr;
+    logic [3:0]        d_vrows;
+    logic [FB:0]       d_vcols;
+    logic [4:0]        d_nt;
+    logic              dl_any;             // a drain is on its way
+    always_comb begin
+        dl_any = 1'b0;
+        for (int t = 0; t < DL; t++) if (dl_v[t]) dl_any = 1'b1;
+    end
+
+    if (PIPE) begin : g_drain_seq
+        always_ff @(posedge clk or negedge rst_n) begin
+            if (!rst_n) begin
+                for (int t = 0; t < DL; t++) dl_v[t] <= 1'b0;
+                dr_active <= 1'b0;
+            end else if (abort) begin
+                for (int t = 0; t < DL; t++) dl_v[t] <= 1'b0;
+                dr_active <= 1'b0;
+            end else begin
+                dl_v[0] <= first_issue && have_prev;
+                for (int t = 1; t < DL; t++) dl_v[t] <= dl_v[t-1];
+                if (dl_v[DL-1])                       dr_active <= 1'b1;
+                else if (pf == FB'(COLS - 1))         dr_active <= 1'b0;
+            end
+        end
+        always_ff @(posedge clk) begin
+            dl_addr[0]  <= prev_addr;
+            dl_vrows[0] <= prev_vrows;
+            dl_vcols[0] <= prev_vcols;
+            dl_nt[0]    <= prev_nt;
+            for (int t = 1; t < DL; t++) begin
+                dl_addr[t]  <= dl_addr[t-1];
+                dl_vrows[t] <= dl_vrows[t-1];
+                dl_vcols[t] <= dl_vcols[t-1];
+                dl_nt[t]    <= dl_nt[t-1];
+            end
+            if (dl_v[DL-1]) begin
+                pf           <= '0;
+                p_drain_addr <= 24'(dl_addr[DL-1]);
+                d_vrows    <= dl_vrows[DL-1];
+                d_vcols    <= dl_vcols[DL-1];
+                d_nt       <= dl_nt[DL-1];
+            end else if (dr_active) begin
+                pf           <= pf + 1'b1;
+                p_drain_addr <= p_drain_addr + 24'(howo);
+            end
+        end
+        always_ff @(posedge clk) begin
+            if (first_issue && st == FEED) begin
+                prev_addr  <= cur_addr;
+                prev_vrows <= vrows;
+                prev_vcols <= vcols;
+                prev_nt    <= nt;
+            end
+        end
+    end else begin : g_no_drain_seq
+        for (genvar t = 0; t < DL; t++) begin : g_dl
+            assign dl_v[t] = 1'b0;
+        end
+        assign dr_active = 1'b0;
+        assign pf        = '0;
+        assign p_drain_addr = '0;
+        assign d_vrows   = vrows;
+        assign d_vcols   = vcols;
+        assign d_nt      = nt;
+    end
 
     // ---- drain + requant + writeback -------------------------------------------------
     logic               drain;
+    logic [FB-1:0]      df;                // kernel (array column) being drained
+    logic [23:0]        d_addr;
+    assign df     = PIPE ? pf : f;
+    assign d_addr = PIPE ? p_drain_addr : drain_addr;
     logic signed [31:0] drain_acc [N];
     always_comb begin
-        for (int i = 0; i < N; i++) drain_acc[i] = acc[i][f];
+        for (int i = 0; i < N; i++) drain_acc[i] = acc[i][df];
     end
-    assign drain = (st == DRAIN);
+    assign drain = PIPE ? dr_active : (st == DRAIN);
 
     logic [N-1:0]       rq_v;
     logic signed [7:0]  rq_y [N];
@@ -248,7 +387,7 @@ module accel_engine #(
     logic [ACT_AW-1:0] sb_addr [RQ_LAT];
     logic [7:0]  sb_mask [RQ_LAT];
     logic        drain_wr;
-    assign drain_wr = drain && !cfg_raw && ((FB+1)'(f) < vcols);
+    assign drain_wr = drain && !cfg_raw && ((FB+1)'(df) < d_vcols);
 
     // SOFT_RST also empties the pipeline: BUSY drops at once, so the bus may own the
     // buffers on the very next cycle and a late write here would land on top of it
@@ -263,8 +402,8 @@ module accel_engine #(
         end
     end
     always_ff @(posedge clk) begin
-        sb_addr[0] <= drain_addr[ACT_AW-1:0];
-        sb_mask[0] <= 8'((9'd1 << vrows) - 9'd1);
+        sb_addr[0] <= d_addr[ACT_AW-1:0];
+        sb_mask[0] <= 8'((9'd1 << d_vrows) - 9'd1);
         for (int t = 1; t < RQ_LAT; t++) begin
             sb_addr[t] <= sb_addr[t-1];
             sb_mask[t] <= sb_mask[t-1];
@@ -287,11 +426,11 @@ module accel_engine #(
     // raw mode: kernel f of tile nt, output position 0
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) score_we <= 1'b0;
-        else        score_we <= drain && cfg_raw && ((FB+1)'(f) < vcols) && !abort;
+        else        score_we <= drain && cfg_raw && ((FB+1)'(df) < d_vcols) && !abort;
     end
     always_ff @(posedge clk) begin
-        score_idx  <= 4'(10'(nt) * 10'(COLS) + 10'(f));
-        score_data <= acc[0][f];
+        score_idx  <= 4'(10'(d_nt) * 10'(COLS) + 10'(df));
+        score_data <= acc[0][df];
     end
 
     // ---- bias read for a column tile ---------------------------------------------
@@ -316,8 +455,43 @@ module accel_engine #(
         return (v >= 9'd8) ? 4'd8 : v[3:0];
     endfunction
 
+    // the next tile: x0, then y, then nt. PIPE goes straight on to the tile's FEED (the
+    // tile counters restart here, which LOAD does otherwise) and ends a run with PUSH
+    task automatic next_tile();
+        if (9'(x0) + 9'd8 < 9'(wo)) begin
+            x0       <= x0 + 8'd8;
+            in_tile  <= in_tile + (cfg_s2 ? 16'd16 : 16'd8);
+            out_tile <= out_tile + 16'd8;
+            vrows    <= min8(9'(wo) - 9'(x0) - 9'd8);
+            st       <= PIPE ? FEED : LOAD;
+        end else if (y != ho - 8'd1) begin
+            y        <= y + 8'd1;
+            x0       <= '0;
+            in_row   <= in_row + 16'(w_step);
+            in_tile  <= in_row + 16'(w_step) - (cfg_pad ? 16'd1 : 16'd0);
+            out_row  <= out_row + 16'(wo);
+            out_tile <= out_row + 16'(wo);
+            vrows    <= min8({1'b0, wo});
+            st       <= PIPE ? FEED : LOAD;
+        end else if (6'(nt) != n_nt - 6'd1) begin
+            nt      <= nt + 5'd1;
+            wt_tile <= wt_tile + WB_AW'(k_len);
+            nt_out  <= nt_out + 24'(howo) * 24'(COLS);
+            bcnt    <= '0;
+            st      <= BIAS;
+        end else begin
+            wcnt <= '0;
+            st   <= PIPE ? PUSH : FLUSH;
+        end
+        if (PIPE) begin
+            k <= '0; c <= '0; r <= '0; s <= '0;
+            c_off <= '0; r_off <= '0;
+        end
+    endtask
+
     assign load = (st == LOAD);
     assign busy = (st != IDLE);
+    assign first_issue = PIPE && ((st == FEED && k == '0) || st == PUSH);
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -346,6 +520,7 @@ module accel_engine #(
                 k_len    <= 17'(cfg_c) * 17'(khkw);
                 in_bytes <= 24'(cfg_c) * 24'(hw);
                 b_end    <= 10'(cfg_b_base) + 10'(n_nt) * 10'(COLS);
+                p_len    <= (17'(cfg_c) * 17'(khkw) > 17'(P_MIN)) ? 17'(cfg_c) * 17'(khkw) : 17'(P_MIN);
                 st       <= CFG2;
             end
             CFG2: begin
@@ -373,6 +548,7 @@ module accel_engine #(
                     wt_tile <= cfg_w_base;
                     nt_out  <= '0;
                     bcnt    <= '0;
+                    have_prev <= 1'b0;
                     st      <= BIAS;
                 end
             end
@@ -396,10 +572,7 @@ module accel_engine #(
                 st <= FEED;
             end
             FEED: begin
-                if (k == k_len - 17'd1) begin
-                    wcnt <= '0;
-                    st   <= WAIT;
-                end
+                if (PIPE && k == '0) have_prev <= 1'b1;
                 k <= k + 17'd1;
                 if (s == cfg_kw - 4'd1) begin
                     s <= '0;
@@ -415,6 +588,13 @@ module accel_engine #(
                 end else begin
                     s <= s + 4'd1;
                 end
+                // after the counter updates above, so next_tile()'s restart wins
+                if (k == k_len - 17'd1) begin
+                    wcnt <= '0;
+                    if (!PIPE)               st <= WAIT;
+                    else if (p_len != k_len) st <= PAD;
+                    else                     next_tile();
+                end
             end
             WAIT: begin
                 wcnt <= wcnt + 6'd1;
@@ -427,37 +607,18 @@ module accel_engine #(
             DRAIN: begin
                 f          <= f + 1'b1;
                 drain_addr <= drain_addr + 24'(howo);
-                if (f == FB'(COLS - 1)) begin
-                    // next tile: x0, then y, then nt
-                    if (9'(x0) + 9'd8 < 9'(wo)) begin
-                        x0       <= x0 + 8'd8;
-                        in_tile  <= in_tile + (cfg_s2 ? 16'd16 : 16'd8);
-                        out_tile <= out_tile + 16'd8;
-                        vrows    <= min8(9'(wo) - 9'(x0) - 9'd8);
-                        st       <= LOAD;
-                    end else if (y != ho - 8'd1) begin
-                        y        <= y + 8'd1;
-                        x0       <= '0;
-                        in_row   <= in_row + 16'(w_step);
-                        in_tile  <= in_row + 16'(w_step) - (cfg_pad ? 16'd1 : 16'd0);
-                        out_row  <= out_row + 16'(wo);
-                        out_tile <= out_row + 16'(wo);
-                        vrows    <= min8({1'b0, wo});
-                        st       <= LOAD;
-                    end else if (6'(nt) != n_nt - 6'd1) begin
-                        nt      <= nt + 5'd1;
-                        wt_tile <= wt_tile + WB_AW'(k_len);
-                        nt_out  <= nt_out + 24'(howo) * 24'(COLS);
-                        bcnt    <= '0;
-                        st      <= BIAS;
-                    end else begin
-                        wcnt <= '0;
-                        st   <= FLUSH;
-                    end
-                end
+                if (f == FB'(COLS - 1)) next_tile();
+            end
+            PAD: begin                   // PIPE, K < P_MIN: zeros until the period is up
+                k <= k + 17'd1;
+                if (k == p_len - 17'd1) next_tile();
+            end
+            PUSH: begin                  // PIPE: a FIRST with no data closes the last tile
+                wcnt <= '0;
+                st   <= FLUSH;
             end
             FLUSH: begin                 // let the last writes leave the requant pipeline
-                wcnt <= wcnt + 6'd1;
+                wcnt <= (dl_any || dr_active) ? 6'd0 : wcnt + 6'd1;   // PIPE: and the drain
                 if (wcnt == 6'(RQ_LAT + 1)) begin
                     done <= 1'b1;
                     st   <= IDLE;

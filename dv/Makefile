@@ -22,7 +22,7 @@
 # Every run writes its functional coverage to build/fcov/<block>.json. SEED replays a
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big video_eth video_eth_50 vga cam video_sys \
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load video_eth video_eth_50 vga cam video_sys \
           bus_big fabric_big board_base board_mmcm board_det
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
@@ -40,7 +40,7 @@ define run
 endef
 
 VIDEO_SRCS := rtl/video_eth.sv rtl/cam_dvp.sv rtl/vga_overlay.sv rtl/video_sys.sv
-ACCEL_SRCS := rtl/tdp_ram.sv rtl/accel/pe.sv rtl/accel/pe_array.sv rtl/accel/requant.sv \
+ACCEL_SRCS := rtl/tdp_ram.sv rtl/accel/pe.sv rtl/accel/pe_array.sv rtl/accel/pe_array_pipe.sv rtl/accel/requant.sv \
               rtl/accel/act_buf.sv rtl/accel/accel_engine.sv rtl/accel/accel_top.sv
 
 pe:
@@ -114,7 +114,10 @@ bus_big:
 	$(call run,bus_big,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv,-GBIG=1)
 
 accel_big:
-	$(call run,accel_big,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1 -GCOLS=$(COLS))
+	$(call run,accel_big,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1 -GCOLS=$(COLS),ACCEL_PIPE=1)
+# the BIG build with the original LOAD/WAIT/DRAIN schedule (pe_array, PIPE=0), kept working
+accel_big_load:
+	$(call run,accel_big_load,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1 -GCOLS=$(COLS) -GPIPE=0,ACCEL_PIPE=0)
 video_eth:
 	$(call run,video_eth,video_eth_tb,test_video_eth,rtl/video_eth.sv dv/tb/video_eth_tb.sv,--timing)
 # the 50 MHz bus build: clk = eth_clk in frequency, eth_clk's edges 3 ns after clk's. It also

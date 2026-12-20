@@ -11,6 +11,7 @@ rtl/video_sys.sv
 rtl/uart.sv
 rtl/accel/pe.sv
 rtl/accel/pe_array.sv
+rtl/accel/pe_array_pipe.sv
 rtl/accel/requant.sv
 rtl/accel/act_buf.sv
 rtl/accel/accel_engine.sv
