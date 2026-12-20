@@ -29,7 +29,8 @@ import os
 
 SLAVES = ['gpio', 'csr', 'act0', 'act1', 'wbuf', 'rom', 'bias', 'uart']
 WIN_BITS = [12, 12, 13, 13, 13, 17, 8, 8]
-WIN_BITS_BIG = [12, 12, 16, 16, 19, 20, 11, 8]     # the detector build (soc_pkg WIN_BITS_BIG, 8x16: 512 KB weights)
+WIN_BITS_BIG = [12, 12, 16, 16, 19, 20, 11, 8, 8]  # the detector build (soc_pkg WIN_BITS_BIG, 8x16: 512 KB weights)
+SLAVES_BIG = SLAVES + ['snd']                       # slot 8, the sound tracker, only in the detector build
 TARGETS = SLAVES + ['default']
 
 GPIO_REGS = ['leds', 'cycles', 'seg7', 'blank', 'switches', 'buttons', 'scratch', 'console',
@@ -183,7 +184,7 @@ def _bins():
           'det:uart:ping', 'det:uart:frame', 'det:uart:bad_sum', 'det:uart:timeout',
           'det:uart:unknown', 'det:uart:mdio']
     # ---- the detector build (BIG): bus map and the one-access-late memories ----
-    for s in SLAVES:
+    for s in SLAVES_BIG:
         b += [f'bus_big:{s}:r', f'bus_big:{s}:w', f'bus_big:{s}:first', f'bus_big:{s}:last',
               f'bus_big:{s}:hole']
     b += ['bus_big:default:r', 'bus_big:default:w']
@@ -191,9 +192,13 @@ def _bins():
         b += [f'big:{m}:{k}' for k in ('b2b', 'gap', 'other', 'after_write', 'byte_write',
                                         'survives_regs')]
     b += ['big:video:rx_ram', 'big:imm:csr', 'big:imm:gpio', 'big:imm:uart', 'big:imm:video_regs']
-    for s in SLAVES:
+    for s in SLAVES_BIG:
         b += [f'big:map:{s}:first', f'big:map:{s}:last', f'big:map:{s}:hole']
     b += ['big:map:empty_slot', 'big:random']
+    # ---- the sound tracker (dv/tests/test_snd_track.py) ----
+    b += [f'snd:reg:{a:02x}' for a in (0x00, 0x14, 0x20, 0x28, 0x2C)]
+    b += ['snd:unmapped', 'snd:block', 'snd:peak_clear', 'snd:peak_clear_same_clock']
+    b += [f'snd:servo:{k}' for k in ('on', 'slew_up', 'slew_down', 'clamp', 'lo_gt_hi', 'off_mid_pulse')]
     # ---- the board tops: clocking, reset, pins (dv/tests/test_board.py) ----
     b += [f'board:{k}' for k in ('por_until_lock', 'direct_clock', 'mmcm_clock', 'sync_release',
                                  'sw_to_led', 'seg7', 'buttons', 'uart_echo', 'btn_reset_async',
@@ -263,9 +268,10 @@ def bus_target(adr, big=False):
     """The slave name (or 'default') a 32-bit address decodes to, and the
     position class: 'first', 'last', 'hole', 'empty_slot' or ''. big: the BIG map."""
     wb = WIN_BITS_BIG if big else WIN_BITS
+    names = SLAVES_BIG if big else SLAVES
     slot = (adr >> 24) & 0xF          # adr[31:28] is 1 by construction: the core only
     off = adr & 0xFFFFFF              # forwards its IO window, and soc_bus ignores it
-    if slot >= len(SLAVES):
+    if slot >= len(names):
         return 'default', 'empty_slot'
     if off >> wb[slot]:
         return 'default', 'hole'
@@ -274,7 +280,7 @@ def bus_target(adr, big=False):
         pos = 'first'
     elif off >> 2 == (1 << (wb[slot] - 2)) - 1:
         pos = 'last'
-    return SLAVES[slot], pos
+    return names[slot], pos
 
 
 def sample_bus(c, adr, we, prev, big=False):
@@ -285,7 +291,7 @@ def sample_bus(c, adr, we, prev, big=False):
         slot = (adr >> 24) & 0xF
         c.hit(f'bus_big:{tgt}:{"w" if we else "r"}')
         if pos == 'hole':
-            c.hit(f'bus_big:{SLAVES[slot]}:hole')
+            c.hit(f'bus_big:{SLAVES_BIG[slot]}:hole')
         elif pos in ('first', 'last'):
             c.hit(f'bus_big:{tgt}:{pos}')
         return tgt

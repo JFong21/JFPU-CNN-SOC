@@ -1,6 +1,9 @@
 // Nexys A7-100T top for the person detector / smart camera: the BIG SoC, its Ethernet pins and
 // clocks, the VGA port, an OV7670 camera on Pmods JC (data) and JD (control), and the alarm
 // (LED11) on Pmod JB pin 1 for a buzzer or relay. Pins: constraints/nexys_a7_cam.xdc.
+// The sound-tracking pan head (rtl/snd_track.sv): eight PDM mics on Pmod JA, wired as in
+// beamformer/ (two clock pins carrying the same clock, four data lines, a mic pair on each),
+// and the pan servo's signal on Pmod JB pin 2. Pins: constraints/nexys_a7_track.xdc.
 // One MMCM makes the 100 MHz system clock, the 50 MHz Ethernet clock, and the PHY's 50 MHz
 // reference at 306 degrees (3 ns early), which the pin sees ~8 ns late through BUFG/ODDR/OBUF.
 // That balances the RMII windows in nexys_a7_eth.xdc: RX sampled a cycle later, setup +3.2 /
@@ -10,6 +13,8 @@ module nexys_a7_det_top #(
     parameter     WEIGHT_INIT = "",
     parameter     BIAS_INIT   = "",
     parameter     IMAGE_INIT  = "",
+    parameter     SND_COEF    = "",
+    parameter     SND_DELAY   = "",
     parameter int CLK_MHZ     = 100,
     parameter int UART_BAUD   = 4_000_000,
     parameter int COLS        = 16          // must match ml/det_netdef.py COLS
@@ -49,7 +54,12 @@ module nexys_a7_det_top #(
     output logic        CAM_RESET,          // active low on the module
     output logic        CAM_PWDN,
     // Pmod JB pin 1
-    output logic        ALARM
+    output logic        ALARM,
+    // mic array on Pmod JA, pan servo on Pmod JB pin 2
+    output logic        PDM_CLK0,
+    output logic        PDM_CLK1,
+    input  logic [3:0]  PDM_DAT,
+    output logic        SERVO
 );
     logic clkfb, clk_m, eth_m, ref_m, clk, eth_clk, locked;
     MMCME2_BASE #(
@@ -97,11 +107,16 @@ module nexys_a7_det_top #(
     IOBUF u_siod (.I (1'b0), .T (!siod_oe), .O (siod_i), .IO (CAM_SIOD));   // open drain
 
     logic [7:0] seg_n;
+    logic       pdm_clk;
+    assign PDM_CLK0 = pdm_clk;      // two pins, so each drives four mics, not eight
+    assign PDM_CLK1 = pdm_clk;
     soc_top #(
         .FW_HEX      (FW_HEX),
         .WEIGHT_INIT (WEIGHT_INIT),
         .BIAS_INIT   (BIAS_INIT),
         .IMAGE_INIT  (IMAGE_INIT),
+        .SND_COEF    (SND_COEF),
+        .SND_DELAY   (SND_DELAY),
         .BIG         (1'b1),
         .COLS        (COLS),
         .CLK_HZ      (CLK_MHZ * 1_000_000),
@@ -142,6 +157,9 @@ module nexys_a7_det_top #(
         .vga_hs       (VGA_HS),
         .vga_vs       (VGA_VS),
         .vga_sof      (),
+        .pdm_clk      (pdm_clk),
+        .pdm_dat      (PDM_DAT),
+        .servo        (SERVO),
         .scratch_we   (),
         .console_we   (),
         .scratch      (),

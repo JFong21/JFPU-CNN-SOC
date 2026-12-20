@@ -24,8 +24,10 @@ endmodule
 // The same for board/nexys_a7_det_top.sv, plus the MDIO pad: a pull-up and a PHY the test
 // drives through phy_oe / phy_o; mdio_pad is what the wire carries.
 module board_det_tb #(
-    parameter int CLK_MHZ = 100,
-    parameter     FW_HEX  = ""
+    parameter int CLK_MHZ   = 100,
+    parameter     FW_HEX    = "",
+    parameter     SND_COEF  = "",
+    parameter     SND_DELAY = ""
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,
@@ -52,10 +54,10 @@ module board_det_tb #(
     assign ETH_MDIO = phy_oe ? phy_o : 1'bz;
     pullup (ETH_MDIO);
     assign mdio_pad = ETH_MDIO;
-    nexys_a7_det_top #(.FW_HEX(FW_HEX), .CLK_MHZ(CLK_MHZ)) u_top (
+    nexys_a7_det_top #(.FW_HEX(FW_HEX), .CLK_MHZ(CLK_MHZ), .SND_COEF(SND_COEF), .SND_DELAY(SND_DELAY)) u_top (
         .CLK100MHZ, .CPU_RESETN, .SW, .BTNC, .BTNU, .BTNL, .BTNR, .BTND, .LED,
         .CA, .CB, .CC, .CD, .CE, .CF, .CG, .DP, .AN, .UART_TXD_IN, .UART_RXD_OUT,
         .ETH_REFCLK, .ETH_RSTN, .ETH_CRSDV, .ETH_RXD, .ETH_TXEN, .ETH_TXD, .ETH_MDC,
-        .ETH_MDIO
+        .ETH_MDIO, .PDM_CLK0 (), .PDM_CLK1 (), .PDM_DAT (4'd0), .SERVO ()
     );
 endmodule
