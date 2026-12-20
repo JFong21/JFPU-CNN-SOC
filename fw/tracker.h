@@ -47,6 +47,11 @@
 // (the frame is one frame old by the time it's decoded, so a full correction overshoots)
 #define TRK_GAIN_NUM    75      // 3.125 * 0.75 = 2.34 = 75 / 32
 #define TRK_GAIN_SHIFT  5
+// +1: a longer pulse turns the camera towards + angles (the mic array's right, mic 7's side).
+// If it turns away from sounds on the real build, make this -1 (or turn the servo over)
+#ifndef TRK_SERVO_DIR
+#define TRK_SERVO_DIR   1
+#endif
 
 typedef struct {
     uint8_t state;
@@ -76,7 +81,7 @@ static void track_init(track_t *t) {
 static int track_beam_angle(int beam) { return -900 + 50 * beam; }
 
 // pan (tenths of a degree) -> servo pulse, us: 1500 straight ahead, 1000 us per 90 degrees
-static uint32_t track_pulse_us(int pan) { return (uint32_t)(1500 + ((pan * 1138 + 512) >> 10)); }
+static uint32_t track_pulse_us(int pan) { return (uint32_t)(1500 + TRK_SERVO_DIR * ((pan * 1138 + 512) >> 10)); }
 
 // the servo's state, once per sound block and per frame: 'moving' is snd_track's moving bit
 static void track_servo(track_t *t, int moving) {
