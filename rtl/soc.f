@@ -9,6 +9,13 @@ rtl/cam_dvp.sv
 rtl/vga_overlay.sv
 rtl/video_sys.sv
 rtl/uart.sv
+beamformer/rtl/bf_pkg.sv
+beamformer/rtl/pdm_rx.sv
+beamformer/rtl/cic_decim.sv
+beamformer/rtl/fir_dc.sv
+beamformer/rtl/beamformer.sv
+rtl/servo_pwm.sv
+rtl/snd_track.sv
 rtl/accel/pe.sv
 rtl/accel/pe_array.sv
 rtl/accel/pe_array_pipe.sv

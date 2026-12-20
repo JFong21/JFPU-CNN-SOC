@@ -40,6 +40,7 @@ set srcs [concat [read_list $root/ip/riscv-core/rv32i_core.f $root/ip/riscv-core
 add_files -norecurse $srcs
 set_property file_type SystemVerilog [get_files *.sv]
 set_property top nexys_a7_top [current_fileset]
+set_property include_dirs [list $root/beamformer/rtl] [current_fileset]   ;# bf_cfg.svh (soc.f)
 
 add_files -fileset constrs_1 -norecurse $root/constraints/nexys_a7.xdc
 set_property used_in_synthesis false [get_files nexys_a7.xdc]

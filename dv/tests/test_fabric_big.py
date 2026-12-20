@@ -21,7 +21,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, FallingEdge, Timer
 
 from common import seed
-from fcov import cov, SLAVES, WIN_BITS_BIG, bus_target
+from fcov import cov, SLAVES_BIG as SLAVES, WIN_BITS_BIG, bus_target
 
 FRAME_BYTES = 57600
 DEFAULT = 0xDEADBEEF
