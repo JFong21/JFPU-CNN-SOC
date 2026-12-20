@@ -8,7 +8,9 @@ beamformer's bit-exact model (beamformer/model/bfmodel.py), and the pan servo's 
                    louder one at -45, a quieter one at +60. After every block, DOA, DOA_POW
                    and all 37 beam powers (through POW_IDX/POW) must equal the model's, the
                    block count must step by one, and PEAK must hold the loudest block since
-                   it was last cleared, including a clear in the same clock as a block ends
+                   it was last cleared, including a clear in the same clock as a block ends.
+                   The servo moves during one block (the loud -45 one): DOA flags it as
+                   moved and PEAK skips it
   test_servo       pulse widths and period in clocks; off until CTRL[0], then on a period
                    boundary; the slew limit stepping up and down; the end-stop clamp (and
                    lo > hi); step 0 jumping; the moving and period bits; turning off mid-pulse
@@ -132,11 +134,11 @@ async def test_registers(dut):
 
 
 async def wait_block(dut, bus, last_n, limit_us=60000):
-    """Poll DOA until its block count moves; returns (count, beam)."""
+    """Poll DOA until its block count moves; returns (count, beam, moved)."""
     for _ in range(limit_us // 20):
         v = await bus.read(DOA)
         if (v >> 8) & 0xFF != last_n:
-            return (v >> 8) & 0xFF, v & 0x3F
+            return (v >> 8) & 0xFF, v & 0x3F, v >> 16 & 1
         await Timer(20, units='us')
     raise AssertionError('no new block')
 
@@ -173,7 +175,8 @@ async def test_direction(dut):
     n = 0
     peak = None
     for k in range(nb):
-        n2, beam = await wait_block(dut, bus, n)
+        n2, beam, moved = await wait_block(dut, bus, n)
+        assert moved == (k == 2), f'block {k}: moved {moved}'   # the servo jumps during block 2
         assert n2 == (n + 1) & 0xFF, f'block count {n} -> {n2}'
         n = n2
         assert beam == ref['doa'][k], f'block {k}: DOA {beam} model {ref["doa"][k]}'
@@ -181,12 +184,18 @@ async def test_direction(dut):
         for b in range(M.NBEAM):
             await bus.write(POW_IDX, b)
             assert await bus.read(POW) == ref['powers'][k][b], f'block {k} beam {b}'
-        if peak is None or ref['doa_pow'][k] > peak[1]:
+        if not moved and (peak is None or ref['doa_pow'][k] > peak[1]):
             peak = (ref['doa'][k], ref['doa_pow'][k])
         p = await bus.read(PEAK)
         assert p == (1 << 31 | peak[0]), f'block {k}: PEAK {p:#x} want {peak}'
         assert await bus.read(PEAK_POW) == peak[1]
         c.hit('snd:block')
+        if k == 1:
+            # one servo step (STEP 0: a jump) during block 2: that block mustn't reach PEAK
+            await bus.write(STEP, 0)
+            await bus.write(CTRL, 1)
+            await bus.write(TGT, 1600)
+            c.hit('snd:moved_block')
         if k == 3:
             # clear: invalid until the next block, which then stands alone
             await bus.write(PEAK, 0)

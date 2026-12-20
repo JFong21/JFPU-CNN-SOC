@@ -25,6 +25,10 @@
 // crosses the counting line (BTNU presets, or the 'CL' command) is counted in or out. Crossings
 // and a periodic status go out as JSON over UDP to the report host (192.168.7.1:5006 unless a
 // 'CH' command moved it); commands arrive on UDP port 5006. SW2 up: 7-seg shows in / out.
+//
+// Sound tracking (fw/soundcam.h, fw/tracker.h): SW3 up drives the pan servo. A loud sound (mic
+// array, rtl/snd_track.sv) swings the camera to it; in camera mode the person found there is
+// kept in the middle of the picture.
 #define MODEL_PARAMS_H "det_params.h"
 #include "soc.h"
 #include "accel.h"
@@ -110,7 +114,7 @@ static void show(uint32_t extra_leds) {
     if ((SWITCHES >> 2) & 1) {                  // people in / out, decimal, 9999 at most
         SEG7_BLANK = 0;
         SEG7 = bcd4(cnt.n_in) << 16 | bcd4(cnt.n_out);
-    } else {
+    } else if (!tracker_show()) {
         SEG7_BLANK = 0x0E;
         SEG7 = (frames & 0xFFFF) << 16 | (cells & 0xF);
     }
@@ -304,5 +308,6 @@ void main(void) {
         eth_poll();
         smartcam_poll();
         people_poll();
+        tracker_poll();
     }
 }
