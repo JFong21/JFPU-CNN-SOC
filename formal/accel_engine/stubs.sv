@@ -17,6 +17,20 @@ module pe_array #(
 );
 endmodule
 
+module pe_array_pipe #(
+    parameter int N = 8,
+    parameter int M = N
+)(
+    input  logic               clk,
+    input  logic               rst_n,
+    input  logic               first,
+    input  logic signed [31:0] bias  [M],
+    input  logic        [8*N-1:0] act,
+    input  logic        [8*M-1:0] wt,
+    output logic signed [31:0] shadow [N][M]
+);
+endmodule
+
 module requant (
     input  logic               clk,
     input  logic               in_valid,
