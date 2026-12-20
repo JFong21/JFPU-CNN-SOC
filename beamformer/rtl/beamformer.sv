@@ -201,7 +201,7 @@ module beamformer import bf_pkg::*; #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             scnt <= '0; v6 <= 1'b0; blk6 <= 1'b0; last6 <= 1'b0; b6 <= '0; r6 <= '0;
-            for (int i = 0; i < NBEAM; i++) pacc[i] <= '0;
+            pacc <= '{default: '0};
         end else begin
             logic [PW-1:0] a;
             v6 <= sv;
@@ -222,7 +222,7 @@ module beamformer import bf_pkg::*; #(
             best <= '0; bestv <= '0;
             doa <= BW'(NBEAM / 2); doa_pow <= '0;
             pass_done <= 1'b0; block_done <= 1'b0;
-            for (int i = 0; i < NBEAM; i++) pres[i] <= '0;
+            pres <= '{default: '0};
         end else begin
             logic [BW-1:0]  nb;
             logic [31:0] nbv;

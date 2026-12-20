@@ -6,7 +6,9 @@
 #   make -C dv                 every block below, then the fabric
 #   make -C dv pe | array | act_buf | requant | uart | gpio | rom | bus | accel | fabric
 #   make -C dv accel_big | video_eth | bus_big | fabric_big     the detector (BIG) build
-#   make -C dv snd             the sound tracker (mic array direction + pan servo)
+#   make -C dv snd             the sound tracker (mic array direction + pan servo + stepper)
+#   make -C dv snd_ring        the same with the circular mic array (72 beams, 360 degrees)
+#   make -C dv stepper         the stepper pan drive on its own
 #   make -C dv vga | cam | video_sys   the smart camera's VGA output, camera input, and both on
 #                              the frame RAM with Ethernet
 #   make -C dv board            the Nexys A7 tops' clocking / reset / pins (board_base,
@@ -24,7 +26,7 @@
 # Every run writes its functional coverage to build/fcov/<block>.json. SEED replays a
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load video_eth video_eth_50 vga cam video_sys snd stepper \
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load video_eth video_eth_50 vga cam video_sys snd snd_ring stepper \
           bus_big fabric_big board_base board_mmcm board_det
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
@@ -43,7 +45,7 @@ endef
 
 # the sound tracker (detector build only) and the beamformer front end it reuses
 SND_SRCS := beamformer/rtl/bf_pkg.sv beamformer/rtl/pdm_rx.sv beamformer/rtl/cic_decim.sv beamformer/rtl/fir_dc.sv \
-            beamformer/rtl/beamformer.sv rtl/servo_pwm.sv rtl/snd_track.sv
+            beamformer/rtl/beamformer.sv rtl/servo_pwm.sv rtl/stepper_ctl.sv rtl/snd_track.sv
 SND_INC  := -I$(ROOT)/beamformer/rtl
 SND_MEMS := -GSND_COEF='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GSND_DELAY='\"$(ROOT)/beamformer/mem/delay_tab.hex\"'
 VIDEO_SRCS := rtl/video_eth.sv rtl/cam_dvp.sv rtl/vga_overlay.sv rtl/video_sys.sv
@@ -128,6 +130,14 @@ snd:
 # the 360-degree pan drive (stepper motor STEP/DIR, speed ramp, limits, homing)
 stepper:
 	$(call run,stepper,stepper_tb,test_stepper,rtl/stepper_ctl.sv dv/tb/stepper_tb.sv,--timing)
+
+# the same with the circular array (72 beams, all the way round) against the model's ring
+snd_ring:
+	@mkdir -p build/snd_ring
+	python3 tests/test_snd_track.py --ring --pdm $(abspath build/snd_ring/pdm.hex)
+	$(call run,snd_ring,snd_track_tb,test_snd_track,$(SND_SRCS) dv/tb/snd_track_tb.sv,--timing $(SND_INC) -GRING=1 \
+		-GCOEF_INIT='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GDELAY_INIT='\"$(ROOT)/beamformer/mem/delay_tab_ring.hex\"',\
+		SND_RING=1 SND_PDM=$(abspath build/snd_ring/pdm.hex) PLUSARGS="+PDM=$(abspath build/snd_ring/pdm.hex) +BLOCKS=$(abspath build/snd_ring/blocks.txt)")
 
 bus_big:
 	$(call run,bus_big,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv,-GBIG=1)

@@ -17,8 +17,15 @@ beamformer's bit-exact model (beamformer/model/bfmodel.py), and the pan servo's 
                    lo > hi); step 0 jumping; the moving and period bits; turning off mid-pulse
                    finishes that pulse and sends no more
 
+  test_stepper     the 360-degree drive's registers: a move (STAT moving, VEL, POS, the
+                   STEP/DIR pins against a model motor, DOA's moved bit for a block heard
+                   while it turned), homing both ways onto the switch, its polarity bit, a
+                   homing that fails, setting POS, EN following STP_CTRL[0]
+
 dv/Makefile builds snd_track_tb with BLOCK_LOG2=8 (256-sample blocks) and a 10 MHz servo
-timebase with a 3 ms period, so a servo period is 30,000 clocks.
+timebase with a 3 ms period, so a servo period is 30,000 clocks. `make snd` builds the line
+array (RING=0, 37 beams); `make snd_ring` the circle (RING=1, 72 beams all the way round,
+beamformer/mem/delay_tab_ring.hex) and checks it against the model's ring geometry.
 """
 import os
 import sys
@@ -35,6 +42,9 @@ sys.path.insert(0, os.path.join(ROOT, 'beamformer', 'model'))
 import bfmodel as M          # noqa: E402
 import acoustics as A        # noqa: E402
 
+RING = os.environ.get('SND_RING', '0') == '1' or '--ring' in sys.argv
+if RING:
+    M.geometry('ring').__enter__()       # for the whole run: model, acoustics, beam angles
 BLOCK_LOG2 = 8
 US = 10                      # clocks per microsecond in this build
 PERIOD = 3000 * US           # clocks per servo period
@@ -42,6 +52,8 @@ FPB = M.CIC_R * M.FIR_DEC    # PDM frames per audio sample
 
 CTRL, DOA, DOA_POW, PEAK, PEAK_POW, POW_IDX, POW = 0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x18
 TGT, CUR, STEP, LIM = 0x20, 0x24, 0x28, 0x2C
+S_CTRL, S_STAT, S_POS, S_TGT, S_VMAX, S_ACC = 0x40, 0x44, 0x48, 0x4C, 0x50, 0x54
+S_LO, S_HI, S_VHOME, S_HMAX, S_VEL = 0x58, 0x5C, 0x60, 0x64, 0x68
 
 
 def merge(old, d, sel):
@@ -85,6 +97,9 @@ class Bus:
 async def reset(dut, mics=False):
     dut.rst_n.value = 0
     dut.pdm_go.value = 0
+    dut.home_at.value = 1 << 30
+    dut.home_w.value = 0
+    dut.home_low.value = 1
     bus = Bus(dut)
     for _ in range(5):
         await RisingEdge(dut.clk)
@@ -98,23 +113,35 @@ async def test_registers(dut):
     rng = seed()
     c = cov()
     bus = await reset(dut)
-    want = {CTRL: 0, POW_IDX: 0, TGT: 1500, STEP: 20, LIM: 2400 << 16 | 600}
+    ident = M.NBEAM << 16 | int(RING) << 8          # CTRL's read-only part
+    want = {CTRL: ident, POW_IDX: 0, TGT: 1500, STEP: 20, LIM: 2400 << 16 | 600,
+            S_CTRL: 0x8, S_TGT: 0, S_VMAX: 9600, S_ACC: 48, S_LO: -7200 & 0xFFFFFFFF,
+            S_HI: 7200, S_VHOME: 1200, S_HMAX: 10560}
     for a, v in want.items():
-        assert await bus.read(a) == v, f'reset {a:#x}'
+        assert await bus.read(a) == v, f'reset {a:#x}: {await bus.read(a):#x}'
     assert await bus.read(PEAK) == 0
     assert (await bus.read(CUR)) & 0xFFF == 1500
-    mask = {CTRL: 0x1, POW_IDX: 0x3F, TGT: 0xFFF, STEP: 0xFFF, LIM: 0x0FFF0FFF}
+    assert await bus.read(S_STAT) == 0 and await bus.read(S_POS) == 0
+    assert int(dut.stp_en_n.value) == 1
+    full = 0xFFFFFFFF
+    mask = {CTRL: 0x1, POW_IDX: 0x7F, TGT: 0xFFF, STEP: 0xFFF, LIM: 0x0FFF0FFF,
+            S_CTRL: 0x9, S_TGT: full, S_VMAX: 0xFFFFF, S_ACC: 0xFFFF, S_LO: full, S_HI: full,
+            S_VHOME: 0xFFFFF, S_HMAX: full}
+    fixed = {CTRL: ident}
     for _ in range(300):
         a = rng.choice(list(mask))
         d = rng.randrange(1 << 32)
         sel = rng.randrange(16)
+        if a == S_CTRL:
+            d &= ~0x6                               # no homing here (test_stepper)
         await bus.write(a, d, sel)
-        want[a] = merge(want[a], d, sel) & mask[a]
+        want[a] = merge(want[a], d, sel) & mask[a] | fixed.get(a, 0)
         got = await bus.read(a)
         assert got == want[a], f'{a:#x}: read {got:#x} want {want[a]:#x}'
         c.hit(f'snd:reg:{a:02x}')
+    await bus.write(S_CTRL, 0)                      # stop anything the random values started
     # read-only registers ignore writes; nothing else in the window decodes
-    for a in (DOA, DOA_POW, PEAK_POW, POW, CUR):
+    for a in (DOA, DOA_POW, PEAK_POW, POW, CUR, S_STAT, S_VEL):
         before = await bus.read(a)
         await bus.write(a, 0xFFFFFFFF)
         after = await bus.read(a)
@@ -122,14 +149,14 @@ async def test_registers(dut):
             before &= ~(1 << 17)
             after &= ~(1 << 17)       # the period bit runs on its own
         assert before == after, f'{a:#x} changed on a write'
-    for a in [0x1C] + list(range(0x30, 0x100, 4)):
+    for a in [0x1C, 0x30, 0x34, 0x38, 0x3C] + list(range(0x6C, 0x100, 4)):
         await bus.write(a, 0xFFFFFFFF)
         assert await bus.read(a) == 0, f'{a:#x} should read 0'
     c.hit('snd:unmapped')
     # POW_IDX above the last beam reads 0
-    await bus.write(POW_IDX, 37)
+    await bus.write(POW_IDX, M.NBEAM)
     assert await bus.read(POW) == 0
-    await bus.write(POW_IDX, 63)
+    await bus.write(POW_IDX, 127)
     assert await bus.read(POW) == 0
     c.save()
 
@@ -139,18 +166,23 @@ async def wait_block(dut, bus, last_n, limit_us=60000):
     for _ in range(limit_us // 20):
         v = await bus.read(DOA)
         if (v >> 8) & 0xFF != last_n:
-            return (v >> 8) & 0xFF, v & 0x3F, v >> 16 & 1
+            return (v >> 8) & 0xFF, v & 0x7F, v >> 16 & 1
         await Timer(20, units='us')
     raise AssertionError('no new block')
 
 
+# line: +30, then a louder -45, then a quieter voice at +60. Ring: the same, but from behind
+# and the sides: +150, a louder -100, a voice at -30.
+ANGS = (150, -100, -30) if RING else (30, -45, 60)
+
+
 def direction_scene():
-    """PDM bits: +30 deg, then a louder source at -45, then a quieter voice at +60, two
-    blocks each, and a short tail so the last block finishes."""
+    """PDM bits: the three ANGS sources, two blocks each, and a short tail so the last block
+    finishes."""
     seg = FPB * (2 << BLOCK_LOG2)
-    scene = [([(A.noise_band(500, 4000, seed=3), 30)], 1.0),
-             ([(A.noise_band(500, 4000, seed=4), -45)], 2.0),
-             ([(A.voice(seed=5), 60)], 0.5)]
+    scene = [([(A.noise_band(500, 4000, seed=3), ANGS[0])], 1.0),
+             ([(A.noise_band(500, 4000, seed=4), ANGS[1])], 2.0),
+             ([(A.voice(seed=5), ANGS[2])], 0.5)]
     return np.vstack([A.scene(src, n=seg, seed=20 + i, scale=0.3 * amp)
                       for i, (src, amp) in enumerate(scene)]
                      + [A.scene([(A.tone(1000), 0)], n=FPB * 300)])
@@ -226,9 +258,9 @@ async def test_direction(dut):
             dut.we.value = 0
             peak = None
             c.hit('snd:peak_clear_same_clock')
-    # the angles themselves: +30, then -45 (louder), then +60
+    # the angles themselves
     angs = [M.beam_angles()[d] for d in ref['doa']]
-    assert angs[1] == 30 and angs[3] == -45 and angs[5] == 60, angs
+    assert (angs[1], angs[3], angs[5]) == ANGS, angs
     c.save()
 
 
@@ -319,8 +351,114 @@ async def test_servo(dut):
     c.save()
 
 
+async def stp_wait(bus, limit_ms=200):
+    """Poll STP_STAT every 100 us until it stops moving and isn't homing; returns STAT."""
+    for _ in range(limit_ms * 10):
+        st = await bus.read(S_STAT)
+        if not st & 3:
+            return st
+        await Timer(100, units='us')
+    raise AssertionError('stepper still moving')
+
+
+@cocotb.test()
+async def test_stepper(dut):
+    c = cov()
+    bus = await reset(dut)
+    # the stepper's clock here is 10 MHz by its parameter, but runs at 100: its times are
+    # 10x shorter than they say. 5000 "steps/s" with 200 more per "ms": 1200 steps ~ 27 ms
+    await bus.write(S_VMAX, 5000)
+    await bus.write(S_ACC, 200)
+    # off: a target does nothing, EN high
+    await bus.write(S_TGT, 300)
+    await Timer(2, units='ms')
+    assert await bus.read(S_POS) == 0 and int(dut.shaft.value) == 0
+    assert int(dut.stp_en_n.value) == 1
+    # on: EN low, it moves; DOA flags the blocks it was heard in
+    await bus.write(S_CTRL, 0x9)
+    assert int(dut.stp_en_n.value) == 0
+    await bus.write(S_TGT, 1200)        # ~27 ms of motion: several 5 ms blocks
+    await Timer(500, units='us')
+    st = await bus.read(S_STAT)
+    assert st & 1, f'not moving: {st:#x}'
+    n, _, _ = await wait_block(dut, bus, (await bus.read(DOA)) >> 8 & 0xFF)
+    n, _, moved = await wait_block(dut, bus, n)
+    assert moved, 'a block during the move not flagged'
+    assert await bus.read(S_VEL) > 0
+    c.hit('snd:stp:moved_block')
+    await stp_wait(bus)
+    assert await bus.read(S_POS) == 1200 and int(dut.shaft.value) == 1200
+    assert await bus.read(S_VEL) == 0
+    n = (await bus.read(DOA)) >> 8 & 0xFF          # the block in progress may have heard it
+    n, _, _ = await wait_block(dut, bus, n)
+    n, _, moved = await wait_block(dut, bus, n)
+    assert not moved, 'block flagged after the motor stopped'
+    c.hit('snd:stp:move')
+    # limits: a target past S_HI stops at S_HI
+    await bus.write(S_HI, 1500)
+    await bus.write(S_TGT, 99999)
+    await stp_wait(bus)
+    assert await bus.read(S_POS) == 1500
+    c.hit('snd:stp:limit')
+    # homing down onto the switch at shaft 700 (+-3): POS = 0 there
+    await bus.write(S_TGT, 0)
+    dut.home_at.value = 700
+    dut.home_w.value = 3
+    await bus.write(S_VHOME, 20000)
+    await bus.write(S_CTRL, 0x9 | 0x2)        # home, towards -
+    st = await stp_wait(bus)
+    assert st & 0x1C == 0x14, f'STAT {st:#x}'  # homed, at the switch, not failed
+    assert int(dut.shaft.value) == 703 and await bus.read(S_POS) == 0
+    c.hit('snd:stp:home_down')
+    # leave it and come back up: towards +, the switch's other edge
+    await bus.write(S_TGT, -100)
+    await stp_wait(bus)
+    assert not (await bus.read(S_STAT)) & 0x10
+    await bus.write(S_TGT, 0)                   # where to stay once found (as the firmware does)
+    await bus.write(S_CTRL, 0x9 | 0x2 | 0x4)
+    st = await stp_wait(bus)
+    assert st & 0x1C == 0x14 and int(dut.shaft.value) == 697, (hex(st), int(dut.shaft.value))
+    c.hit('snd:stp:home_up')
+    # the polarity bit: an active-high switch reads "home" only with STP_CTRL[3] = 0
+    dut.home_low.value = 0
+    await Timer(1, units='us')
+    assert not (await bus.read(S_STAT)) & 0x10
+    await bus.write(S_CTRL, 0x1)
+    await Timer(1, units='us')                  # through the synchroniser
+    assert (await bus.read(S_STAT)) & 0x10
+    c.hit('snd:stp:polarity')
+    # no switch: gives up after S_HMAX steps
+    dut.home_at.value = 1 << 30
+    await bus.write(S_HMAX, 250)
+    sh = int(dut.shaft.value)
+    await bus.write(S_CTRL, 0x1 | 0x2)
+    st = await stp_wait(bus)
+    # failed; pos kept counting, so it drove back to tgt 0 where it started (the step count
+    # itself is checked in test_stepper.py)
+    assert st & 0x1C == 0x08 and int(dut.shaft.value) == sh, (hex(st), sh, int(dut.shaft.value))
+    assert await bus.read(S_POS) == 0
+    c.hit('snd:stp:home_fail')
+    # set POS (whole word, stopped); then a move is relative to it
+    await bus.write(S_TGT, await bus.read(S_POS))
+    await bus.write(S_POS, 5000, sel=0x3)       # not a whole word: ignored
+    assert await bus.read(S_POS) != 5000
+    await bus.write(S_HI, 7200)
+    await bus.write(S_POS, 5000)
+    await bus.write(S_TGT, 5000)
+    assert await bus.read(S_POS) == 5000
+    sh = int(dut.shaft.value)
+    await bus.write(S_TGT, 5100)
+    await stp_wait(bus)
+    assert int(dut.shaft.value) == sh + 100
+    c.hit('snd:stp:set_pos')
+    # off: EN high again
+    await bus.write(S_CTRL, 0)
+    assert int(dut.stp_en_n.value) == 1
+    c.save()
+
+
 if __name__ == '__main__':
-    # dv/Makefile: python3 tests/test_snd_track.py --pdm build/snd/pdm.hex
+    # dv/Makefile: python3 tests/test_snd_track.py [--ring] --pdm build/snd/pdm.hex
     out = sys.argv[sys.argv.index('--pdm') + 1]
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, 'w') as f:
