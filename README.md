@@ -405,6 +405,21 @@ make -C formal servo           # the servo can't be jerked, overshoot, hit its s
 Parts beyond the smart camera's and the mic array's: an MG90S servo, a 5 V 2 A supply for it
 (shared ground with the board), a pan bracket (guide 18, section 6). Not built on hardware yet.
 
+**All the way round (guide 19).** The default detector bitstream builds the 360-degree version:
+the eight mics on a 12 cm circle (72 beams, -180..+175 degrees, so it hears front from back)
+and a stepper motor (TMC2209 STEP/DIR/EN on Pmod JB pins 3/4/7, a hall home switch on pin 8)
+turning the camera on a 3:1 belt, +-270 degrees of cable wrap. Switching on homes it; a person
+walked round and round is followed, with a whole-turn unwind at the cable's limit. `build.tcl
+-mics line` builds the row-and-servo version above; the firmware works with either (the 7-seg's
+digits 3-0 show the pan angle, 0..359, in the ring build).
+
+```sh
+make -C dv snd_ring            # the ring: 72 beams bit-exact against the model, sounds from behind
+make -C dv stepper             # the stepper drive: ramps, reversals, limits, homing
+make -C dv track_soc_ring      # fw/detect.c on the SoC: homes, then turns to a sound at +140 deg
+make -C formal stepper         # never loses count, DIR setup, pulse widths, limits, speed ramp
+```
+
 ## People counter (the BIG build, standalone)
 
 The smart camera also counts people crossing a line, and reports only counts and events over

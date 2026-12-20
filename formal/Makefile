@@ -39,6 +39,8 @@ TASKS := \
 	bus/fabric.sby:cover \
 	servo/servo.sby:prove \
 	servo/servo.sby:cover \
+	stepper/stepper.sby:prove \
+	stepper/stepper.sby:cover \
 	uart/uart.sby:prove \
 	uart/uart.sby:bmc \
 	uart/uart.sby:cover \
@@ -78,4 +80,4 @@ $(DIRS):
 	@python3 run.py $(filter $@/%,$(TASKS))
 
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo pe_array/pe_array requant/requant uart/uart systolic/gemm_*/ results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo stepper/stepper pe_array/pe_array requant/requant uart/uart systolic/gemm_*/ results.txt

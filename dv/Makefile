@@ -48,6 +48,7 @@ SND_SRCS := beamformer/rtl/bf_pkg.sv beamformer/rtl/pdm_rx.sv beamformer/rtl/cic
             beamformer/rtl/beamformer.sv rtl/servo_pwm.sv rtl/stepper_ctl.sv rtl/snd_track.sv
 SND_INC  := -I$(ROOT)/beamformer/rtl
 SND_MEMS := -GSND_COEF='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GSND_DELAY='\"$(ROOT)/beamformer/mem/delay_tab.hex\"'
+SND_MEMS_RING := -GSND_COEF='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GSND_DELAY='\"$(ROOT)/beamformer/mem/delay_tab_ring.hex\"'
 VIDEO_SRCS := rtl/video_eth.sv rtl/cam_dvp.sv rtl/vga_overlay.sv rtl/video_sys.sv
 ACCEL_SRCS := rtl/tdp_ram.sv rtl/accel/pe.sv rtl/accel/pe_array.sv rtl/accel/pe_array_pipe.sv rtl/accel/requant.sv \
               rtl/accel/act_buf.sv rtl/accel/accel_engine.sv rtl/accel/accel_top.sv
@@ -171,10 +172,19 @@ track_soc:
 		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
 		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
 		TRACK_PDM=$(abspath build/track/pdm.hex) PLUSARGS="+PDM=$(abspath build/track/pdm.hex)")
+# the same with the circular array and the stepper (homing, then a sound from behind)
+track_soc_ring:
+	@mkdir -p build/track_ring
+	python3 tests/test_track_soc.py --ring --pdm $(abspath build/track_ring/pdm.hex)
+	$(call run,track_soc_ring,track_soc_tb,test_track_soc,$(shell cat ../rtl/soc.f) dv/tb/track_soc_tb.sv,\
+		--timing $(SND_INC) $(SND_MEMS_RING) -GSND_RING=1 -GSTEP_CLK_HZ=2500000 -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
+		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
+		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
+		SND_RING=1 TRACK_PDM=$(abspath build/track_ring/pdm.hex) PLUSARGS="+PDM=$(abspath build/track_ring/pdm.hex)")
 
 cov-regress:
 	rm -rf build/cov build/fcov results
-	$(MAKE) --no-print-directory $(BLOCKS) det_soc track_soc VCOV=1
+	$(MAKE) --no-print-directory $(BLOCKS) det_soc track_soc track_soc_ring VCOV=1
 	$(MAKE) --no-print-directory -C $(ROOT) soc-cov
 	$(MAKE) --no-print-directory -C $(ROOT) uart-proto VCOV=1
 	$(MAKE) --no-print-directory cov-report
@@ -187,4 +197,4 @@ cov-report:
 clean:
 	rm -rf sim_build results results.xml build __pycache__ tests/__pycache__ tb/__pycache__
 
-.PHONY: all clean cov-regress cov-report board track_soc $(BLOCKS)
+.PHONY: all clean cov-regress cov-report board track_soc track_soc_ring $(BLOCKS)
