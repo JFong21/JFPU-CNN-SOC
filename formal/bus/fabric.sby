@@ -1,4 +1,5 @@
 # soc_fabric, both builds: every bus request is acked the next cycle, by exactly one responder
+# (BIG includes the sound tracker in slot 8, with the beamformer's tables)
 [tasks]
 prove small
 prove_big prove big
@@ -14,8 +15,8 @@ cover: depth 4
 smtbmc yices
 
 [script]
-small: read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv pe_array_pipe.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=0
-big:   read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv pe_array_pipe.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=1
+small: read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv pe_array_pipe.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv bf_pkg.sv pdm_rx.sv cic_decim.sv fir_dc.sv beamformer.sv servo_pwm.sv snd_track.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=0
+big:   read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv pe_array_pipe.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv bf_pkg.sv pdm_rx.sv cic_decim.sv fir_dc.sv beamformer.sv servo_pwm.sv snd_track.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=1
 prep -top fabric_formal
 
 [files]
@@ -36,5 +37,15 @@ prep -top fabric_formal
 ../../rtl/cam_dvp.sv
 ../../rtl/vga_overlay.sv
 ../../rtl/video_sys.sv
+../../beamformer/rtl/bf_cfg.svh
+../../beamformer/rtl/bf_pkg.sv
+../../beamformer/rtl/pdm_rx.sv
+../../beamformer/rtl/cic_decim.sv
+../../beamformer/rtl/fir_dc.sv
+../../beamformer/rtl/beamformer.sv
+../../beamformer/mem/fir_coef.hex
+../../beamformer/mem/delay_tab.hex
+../../rtl/servo_pwm.sv
+../../rtl/snd_track.sv
 ../../rtl/soc_fabric.sv
 fabric_formal.sv

@@ -8,6 +8,10 @@ module soc_top
     parameter        WEIGHT_INIT = "",
     parameter        BIAS_INIT   = "",
     parameter        IMAGE_INIT  = "",
+    parameter        SND_COEF    = "",
+    parameter        SND_DELAY   = "",
+    parameter int    SND_BLOCK_LOG2  = 11,
+    parameter int    SERVO_PERIOD_US = 20_000,
     parameter bit    BIG         = 0,
     parameter int    COLS        = 8,
     parameter int    MEM_WORDS   = 4096,       // IMEM and DMEM each; fw/link.ld must match
@@ -54,6 +58,10 @@ module soc_top
     output logic        vga_hs,
     output logic        vga_vs,
     output logic        vga_sof,
+    // microphone array and pan servo, BIG only
+    output logic        pdm_clk,
+    input  logic [3:0]  pdm_dat,
+    output logic        servo,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -92,6 +100,10 @@ module soc_top
         .WEIGHT_INIT     (WEIGHT_INIT),
         .BIAS_INIT       (BIAS_INIT),
         .IMAGE_INIT      (IMAGE_INIT),
+        .SND_COEF        (SND_COEF),
+        .SND_DELAY       (SND_DELAY),
+        .SND_BLOCK_LOG2  (SND_BLOCK_LOG2),
+        .SERVO_PERIOD_US (SERVO_PERIOD_US),
         .BIG             (BIG),
         .COLS            (COLS),
         .CLK_HZ          (CLK_HZ),
@@ -108,6 +120,7 @@ module soc_top
         .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i,
         .cam_pclk, .cam_href, .cam_vsync, .cam_d, .cam_xclk, .cam_rst_n, .cam_pwdn, .cam_sioc,
         .cam_siod_oe, .cam_siod_i, .vga_r, .vga_g, .vga_b, .vga_hs, .vga_vs, .vga_sof,
+        .pdm_clk, .pdm_dat, .servo,
         .scratch_we (scratch_we), .console_we (console_we), .scratch (scratch),
         .console_data (console_data), .accel_busy (accel_busy)
     );

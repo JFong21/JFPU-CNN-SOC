@@ -54,10 +54,16 @@ read_verilog -sv $root/board/$top.sv
 # applied before opt/place/route. Timing still closes at 100 MHz (WNS +0.214 ns on
 # 2026-11-05). -synth_xdc 1 brings back timing-driven synthesis, to retry the crash.
 set xdcs [list $root/constraints/nexys_a7.xdc]
-if {$top ne "nexys_a7_top"} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc }
+if {$top ne "nexys_a7_top"} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc }
 if {$synth_xdc} { read_xdc $xdcs }
 
-synth_design -top $top -part $part \
+# the detector top also has the sound tracker (rtl/snd_track.sv), built from beamformer/rtl
+set snd_generics {}
+if {$top ne "nexys_a7_top"} {
+    set snd_generics [list -generic "SND_COEF=\"$root/beamformer/mem/fir_coef.hex\"" \
+                           -generic "SND_DELAY=\"$root/beamformer/mem/delay_tab.hex\""]
+}
+synth_design -top $top -part $part -include_dirs [list $root/beamformer/rtl] {*}$snd_generics \
     -generic "FW_HEX=\"$fw_hex\"" \
     -generic "WEIGHT_INIT=\"$root/$mem/weights.hex\"" \
     -generic "BIAS_INIT=\"$root/$mem/bias.hex\"" \

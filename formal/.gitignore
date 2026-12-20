@@ -12,3 +12,4 @@ uart/uart/
 results.txt
 systolic/gemm/
 systolic/gemm_*/
+servo/servo/
