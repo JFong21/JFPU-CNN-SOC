@@ -29,6 +29,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 15 | [Formal verification](15-formal.md) | assert/assume/cover, BMC, k-induction, SymbiYosys, proofs of the array, engine, bus, UART, an ISA check of the core, two bugs found |
 | 16 | [Systolic array tradeoffs](16-systolic-tradeoffs.md) | output- vs weight-stationary, pipelined tiles, 4x4 to 32x32, cycles, utilization, Vivado LUT/DSP/BRAM and timing, DSP inference, fanout, which to pick |
 | 17 | [The pipelined array in the detector](17-pipelined-array-in-detector.md) | FIRST flag and shadow registers, back-to-back tiles, a drain that runs by itself, 14% fewer accelerator cycles, the new formal properties |
+| 18 | [The sound-tracking camera](18-sound-tracking-camera.md) | mic array + pan servo on the detector SoC, ignoring the motor, hear/turn/look/follow state machine, closed-loop simulation, servo formal proof, parts and wiring |
 
 ## Runnable examples (numpy only)
 
@@ -75,6 +76,7 @@ is the detector build's real worst timing path, used in guide 11.
 | **RMII** | the 2-bit, 50 MHz interface between the Ethernet MAC and PHY | 6 |
 | **scale** | the float a quantized integer is multiplied by to give its real value | 2 |
 | **slack / WNS** | time to spare on a path / the worst one; negative = fails timing | 11 |
+| **slew limit** | a cap on how fast a setpoint may change per step | 18 |
 | **systolic array** | a grid of PEs passing data neighbour to neighbour each cycle | 3 |
 | **tile** | the 8 output pixels × 8 output channels the array computes at once | 3 |
 | **UART** | a simple serial line: start bit, 8 data bits, stop bit | 6, 8 |

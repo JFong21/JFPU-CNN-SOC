@@ -1,7 +1,7 @@
-"""soc_bus decode and response muxing, with eight reactive slave models.
+"""soc_bus decode and response muxing, with nine reactive slave models (slot 8 only in BIG).
 
 Constrained-random requests: weighted between every window (first, last, random
-word), the hole above every window, the eight empty slots and random addresses;
+word), the hole above every window, the empty slots and random addresses;
 reads and writes, back-to-back or with idle cycles, and stb without cyc. Each slave
 model acks the cycle after its strobe with a tag built from its index and the
 address, so a response from the wrong slave, a missing ack, a double ack or the
@@ -11,9 +11,7 @@ import cocotb
 from cocotb.triggers import RisingEdge, FallingEdge, Timer
 
 from common import start_clock, seed
-from fcov import cov, sample_bus, bus_target, SLAVES, WIN_BITS, WIN_BITS_BIG
-
-N = len(SLAVES)
+from fcov import cov, sample_bus, bus_target, SLAVES, SLAVES_BIG, WIN_BITS, WIN_BITS_BIG
 
 
 def big(dut):
@@ -27,6 +25,7 @@ def tag(i, adr):
 def pick_adr(rng, wb=WIN_BITS):
     slot = rng.randrange(16)
     r = rng.random()
+    N = len(wb)
     if slot < N and r < 0.75:
         top = (1 << wb[slot]) - 4
         off = rng.choice([0, top, rng.randrange(0, top + 4, 4)])
@@ -44,6 +43,7 @@ async def test_random(dut):
     c = cov()
     B = big(dut)
     wb = WIN_BITS_BIG if B else WIN_BITS
+    names = SLAVES_BIG if B else SLAVES
     dut._log.info(f'BIG={int(B)}')
     dut.m_cyc.value = 0
     dut.m_stb.value = 0
@@ -63,7 +63,7 @@ async def test_random(dut):
         dat = 0
         ack = 0
         if pending is not None and pending[1] != 'default':
-            i = SLAVES.index(pending[1])
+            i = names.index(pending[1])
             ack = 1 << i
             dat = tag(i, pending[0]) << (32 * i)
         dut.s_ack.value = ack
@@ -72,11 +72,11 @@ async def test_random(dut):
         await Timer(1, units='ns')
         tgt, _ = bus_target(adr, B)
         req = kind == 'req'
-        want_stb = (1 << SLAVES.index(tgt)) if req and tgt != 'default' else 0
+        want_stb = (1 << names.index(tgt)) if req and tgt != 'default' else 0
         assert dut.s_stb.value.integer == want_stb, f'{adr:#x}: s_stb {dut.s_stb.value} want {want_stb:08b}'
         if pending is not None:
             assert dut.m_ack.value == 1, f'no ack for {pending[0]:#x}'
-            want = 0xDEADBEEF if pending[1] == 'default' else tag(SLAVES.index(pending[1]), pending[0])
+            want = 0xDEADBEEF if pending[1] == 'default' else tag(names.index(pending[1]), pending[0])
             assert dut.m_dat_r.value.integer == want, f'{pending[0]:#x} ({pending[1]}): read {dut.m_dat_r.value.integer:#x}'
         else:
             assert dut.m_ack.value == 0, 'ack without a request'

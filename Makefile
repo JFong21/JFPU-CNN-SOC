@@ -26,7 +26,7 @@ ifneq ($(UART_DIV),16)
 SIM_DIR := $(SIM_DIR)_div$(UART_DIV)
 endif
 VFLAGS  := --cc --exe --build -j 0 --top-module soc_top --assert -Wno-fatal -Wno-lint -Wno-style \
-           -Wno-MULTIDRIVEN -O3 -CFLAGS -O1
+           -Wno-MULTIDRIVEN -O3 -CFLAGS -O1 -I$(ROOT)/beamformer/rtl
 ifeq ($(TRACE),1)
 VFLAGS  += --trace
 endif
@@ -38,8 +38,11 @@ RUN_ARGS_systest := +uart_loop
 MEMDIR = $(if $(filter detect,$(PROG)),mem/det,mem)
 SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROOT)/$(MEMDIR)/bias.hex"' \
              -GIMAGE_INIT='"$(ROOT)/$(MEMDIR)/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
-             $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16) \
+             $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16 $(SND_PARAMS)) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
+
+# the sound tracker's filter and delay tables (detector build only)
+SND_PARAMS = -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' -GSND_DELAY='"$(ROOT)/beamformer/mem/delay_tab.hex"'
 
 RTL := $(shell cat rtl/soc.f)
 

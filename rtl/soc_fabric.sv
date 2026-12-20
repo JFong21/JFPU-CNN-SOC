@@ -8,6 +8,10 @@ module soc_fabric
     parameter        WEIGHT_INIT = "",
     parameter        BIAS_INIT   = "",
     parameter        IMAGE_INIT  = "",
+    parameter        SND_COEF    = "",      // beamformer/mem/fir_coef.hex, BIG only
+    parameter        SND_DELAY   = "",      // beamformer/mem/delay_tab.hex, BIG only
+    parameter int    SND_BLOCK_LOG2 = 11,   // audio block, 2048 samples = 42 ms
+    parameter int    SERVO_PERIOD_US = 20_000,
     parameter bit    BIG         = 0,       // the detector build: see accel_top, video_eth
     parameter int    COLS        = 8,       // accelerator array columns
     parameter int    CLK_HZ      = 100_000_000,
@@ -63,6 +67,10 @@ module soc_fabric
     output logic        vga_hs,
     output logic        vga_vs,
     output logic        vga_sof,
+    // microphone array and pan servo, BIG only (snd_track.sv)
+    output logic        pdm_clk,
+    input  logic [3:0]  pdm_dat,
+    output logic        servo,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -153,6 +161,22 @@ module soc_fabric
         assign mdio_oe    = 1'b0;
         assign {cam_xclk, cam_sioc, cam_siod_oe, cam_rst_n, cam_pwdn} = 5'b0_1_0_0_1;
         assign {vga_r, vga_g, vga_b, vga_hs, vga_vs, vga_sof} = {12'd0, 1'b1, 1'b1, 1'b0};
+    end
+
+    if (BIG) begin : g_snd
+        snd_track #(.COEF_INIT (SND_COEF), .DELAY_INIT (SND_DELAY), .BLOCK_LOG2 (SND_BLOCK_LOG2),
+                    .CLK_HZ (CLK_HZ), .PERIOD_US (SERVO_PERIOD_US)) u_snd (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]),
+            .pdm_clk, .pdm_dat, .servo
+        );
+    end else begin : g_no_snd
+        // slot 8 is the default slave here (soc_bus), so nothing in it is ever selected
+        assign s_ack[S_SND] = 1'b0;
+        assign s_dat[S_SND] = '0;
+        assign pdm_clk      = 1'b0;
+        assign servo        = 1'b0;
     end
 
     accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS)) u_accel (

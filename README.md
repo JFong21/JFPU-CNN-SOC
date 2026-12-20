@@ -44,6 +44,7 @@ for bit, image by image.
 | `scripts/` | Vivado `build.tcl` and `program.tcl`, `uart_sim.py` |
 | `netstack/` | a UDP/IP stack in pure RTL (RMII MAC, ARP, IPv4, ping, UDP) with its own board top, cocotb/scapy tests, formal proofs and a beginner's guide to the protocols. See `netstack/README.md` |
 | `rtl/video_sys.sv`, `cam_dvp.sv`, `vga_overlay.sv` | the smart camera's video subsystem (BIG build): camera in, VGA out, see below |
+| `rtl/snd_track.sv`, `servo_pwm.sv`, `fw/tracker.h` | the sound-tracking pan head (BIG build): the mic array finds a sound, a servo turns the camera, the detector keeps the person centred. See below and `docs/learn/18-sound-tracking-camera.md` |
 
 ## Running it
 
@@ -380,6 +381,29 @@ blocks is 100%. 14 more injected bugs in `dv/scripts/mutate.py`.
 Not tried on hardware yet: the camera (none on hand) and the monitor. If the picture's colours
 are off, try `CAM_CTRL` bit 3 (SWAP); `CAM_SIZE` reads what the sensor actually sends (expect 640
 bytes x 240 lines).
+
+## Sound-tracking camera (the BIG build)
+
+Eight PDM microphones on Pmod JA (the array from `beamformer/`, fixed to the base) and a hobby
+servo on Pmod JB pin 2 that pans the camera. A loud sound swings the camera to it; in camera
+mode the detector's person found there is then kept in the middle of the picture, and drawn in
+magenta. Same bitstream and firmware as the smart camera.
+
+| | |
+|---|---|
+| SW3 up | tracking on (servo driven); down: back to straight ahead, then no pulses |
+| SW12..8 | loudness threshold: a sound counts at mean beam power >= 2^SW (try 20, lower until a clap shows) |
+| 7-seg (SW3 up, SW2 down) | digit 7 state (0 listen, 1 slew, 2 look, 3 track), 6 `S` when loud, 5 sound direction (0 = -90 .. 9 = +90 deg), 3-0 servo pulse in us |
+
+```sh
+make -C dv snd                 # the sound tracker block, bit-exact against beamformer/model
+python3 fw/test_tracker.py     # the tracker in a simulated room (servo, camera, people, motor noise)
+make -C dv track_soc           # fw/detect.c on the SoC: a sound at +40 deg moves the servo pin to 1945 us
+make -C formal servo           # the servo can't be jerked, overshoot, hit its stops or runt-pulse
+```
+
+Parts beyond the smart camera's and the mic array's: an MG90S servo, a 5 V 2 A supply for it
+(shared ground with the board), a pan bracket (guide 18, section 6). Not built on hardware yet.
 
 ## People counter (the BIG build, standalone)
 
