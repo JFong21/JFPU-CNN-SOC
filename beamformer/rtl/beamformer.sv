@@ -1,6 +1,6 @@
 // Delay-and-sum beamformer, beam power and direction of arrival.
 //
-// For every new set of NMIC samples, compute all BF_NBEAM beams. Beam b points at
+// For every new set of NMIC samples, compute all NBEAM beams. Beam b points at
 // BF_ANG0 + b*BF_ANG_STEP degrees: each mic is delayed by the time a sound from that direction
 // reaches it early (a fractional number of samples from delay_tab.hex), and the eight delayed
 // signals are averaged. Sound from the beam's direction adds up in phase; from elsewhere it
@@ -10,31 +10,33 @@
 //   x(n - k - f) ~ x0 + f * (x1 - x0),  x0 = x[n-k], x1 = x[n-k-1], f in [0, 1)
 // Good enough here because our audio (< 5 kHz) is slow compared with the 48.8 kHz sample rate.
 //
-// One term per clock: NBEAM * NMIC = 296 clocks per sample, out of 2048 available.
+// One term per clock: NBEAM * NMIC = 296 (line) or 576 (ring) clocks per sample, of 2048.
 // Pipeline: c0 delay ROM -> c1 two history reads -> c2 (x1-x0)*f -> c3 accumulate
 //           -> c4 beam sample, square, audio tap -> c5 power accumulate -> c6 argmax
 module beamformer import bf_pkg::*; #(
     parameter     DELAY_INIT = "delay_tab.hex",
-    parameter int BLOCK_LOG2 = 11
+    parameter int BLOCK_LOG2 = 11,
+    parameter int NBEAM      = BF_NBEAM,   // 37 for the line, 72 for the ring (rtl/snd_track.sv)
+    localparam int BW        = $clog2(NBEAM)  // beam index width: 6 for 37, 7 for 72
 )(
     input  logic                         clk,
     input  logic                         rst_n,
     input  logic                         in_v,
     input  logic [$clog2(BF_NMIC)-1:0]   in_ch,
     input  logic signed [15:0]           in_y,
-    input  logic [5:0]                   audio_sel,    // which beam to tap for audio
+    input  logic [BW-1:0]                   audio_sel,    // which beam to tap for audio
     output logic                         audio_v,
     output logic signed [15:0]           audio_y,
-    output logic [5:0]                   audio_beam,
+    output logic [BW-1:0]                   audio_beam,
     output logic                         pass_done,    // all beams of one sample done
     output logic                         block_done,   // with pass_done: a block finished
-    output logic [5:0]                   doa,          // beam with the most power, last block
+    output logic [BW-1:0]                   doa,          // beam with the most power, last block
     output logic [31:0]                  doa_pow,      // its mean power
-    input  logic [5:0]                   pow_idx,      // read port into the last block's powers
+    input  logic [BW-1:0]                   pow_idx,      // read port into the last block's powers
     output logic [31:0]                  pow_q,        // one clock later
     // every beam sample, for the testbench
     output logic                         beam_v,
-    output logic [5:0]                   beam_b,
+    output logic [BW-1:0]                   beam_b,
     output logic signed [15:0]           beam_y
 );
     localparam int CHW = $clog2(BF_NMIC);
@@ -44,7 +46,7 @@ module beamformer import bf_pkg::*; #(
     // ---- history: two copies so both interpolation taps read in one clock ------------
     logic signed [15:0] hist0 [2 ** (CHW + HW)];
     logic signed [15:0] hist1 [2 ** (CHW + HW)];
-    logic [DW-1:0]      dtab  [512];
+    logic [DW-1:0]      dtab  [2 ** (BW + CHW)];
     initial begin
         for (int i = 0; i < 2 ** (CHW + HW); i++) begin
             hist0[i] = '0;
@@ -76,7 +78,7 @@ module beamformer import bf_pkg::*; #(
 
     // ---- c0: issue (beam, mic) and read the delay ROM ---------------------------------
     logic           iss;
-    logic [5:0]     ib;
+    logic [BW-1:0]     ib;
     logic [CHW-1:0] im;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -87,7 +89,7 @@ module beamformer import bf_pkg::*; #(
             im <= im + 1'b1;
             if (&im) begin
                 ib <= ib + 1'b1;
-                if (ib == 6'(BF_NBEAM - 1)) iss <= 1'b0;
+                if (ib == BW'(NBEAM - 1)) iss <= 1'b0;
             end
         end
     end
@@ -97,7 +99,7 @@ module beamformer import bf_pkg::*; #(
 
     // tags for stages 1..3
     logic [3:1]     v, first, last;
-    logic [5:0]     tb [3:1];
+    logic [BW-1:0]     tb [3:1];
     logic [CHW-1:0] tm [3:1];
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -136,7 +138,7 @@ module beamformer import bf_pkg::*; #(
     // ---- c3: interpolated term, sum over mics ----------------------------------------
     logic signed [19:0] sum;
     logic               bv;
-    logic [5:0]         bb;
+    logic [BW-1:0]         bb;
     logic signed [15:0] by;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -162,7 +164,7 @@ module beamformer import bf_pkg::*; #(
 
     // ---- c4: square, audio tap -------------------------------------------------------
     logic        sv;
-    logic [5:0]  sb;
+    logic [BW-1:0]  sb;
     logic [31:0] sq;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -181,17 +183,17 @@ module beamformer import bf_pkg::*; #(
     end
 
     // ---- c5: power per beam over a block; c6: argmax at the block's last sample ---------
-    // The accumulator read (a 37-way mux) happens in c4, the add and the mean in c5, the
+    // The accumulator read (an NBEAM-way mux) happens in c4, the add and the mean in c5, the
     // compare against the best so far in c6: three short paths instead of one long one.
     localparam int PW = 32 + BLOCK_LOG2;
-    logic [PW-1:0]          pacc [BF_NBEAM];
+    logic [PW-1:0]          pacc [NBEAM];
     logic [PW-1:0]          prd;           // c4: this beam's running sum (0 at a block start)
-    logic [31:0]            pres [BF_NBEAM];
+    logic [31:0]            pres [NBEAM];
     logic [BLOCK_LOG2-1:0]  scnt;
     logic                   v6, blk6, last6;
-    logic [5:0]             b6;
+    logic [BW-1:0]             b6;
     logic [31:0]            r6;
-    logic [5:0]             best;
+    logic [BW-1:0]             best;
     logic [31:0]            bestv;
 
     always_ff @(posedge clk) prd <= (scnt == '0) ? PW'(0) : pacc[bb];
@@ -199,7 +201,7 @@ module beamformer import bf_pkg::*; #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             scnt <= '0; v6 <= 1'b0; blk6 <= 1'b0; last6 <= 1'b0; b6 <= '0; r6 <= '0;
-            for (int i = 0; i < BF_NBEAM; i++) pacc[i] <= '0;
+            pacc <= '{default: '0};
         end else begin
             logic [PW-1:0] a;
             v6 <= sv;
@@ -209,8 +211,8 @@ module beamformer import bf_pkg::*; #(
                 r6    <= (a >> BLOCK_LOG2) > PW'(32'hFFFF_FFFF) ? 32'hFFFF_FFFF : 32'(a >> BLOCK_LOG2);
                 b6    <= sb;
                 blk6  <= &scnt;
-                last6 <= sb == 6'(BF_NBEAM - 1);
-                if (sb == 6'(BF_NBEAM - 1)) scnt <= scnt + 1'b1;
+                last6 <= sb == BW'(NBEAM - 1);
+                if (sb == BW'(NBEAM - 1)) scnt <= scnt + 1'b1;
             end
         end
     end
@@ -218,11 +220,11 @@ module beamformer import bf_pkg::*; #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             best <= '0; bestv <= '0;
-            doa <= 6'(BF_NBEAM / 2); doa_pow <= '0;
+            doa <= BW'(NBEAM / 2); doa_pow <= '0;
             pass_done <= 1'b0; block_done <= 1'b0;
-            for (int i = 0; i < BF_NBEAM; i++) pres[i] <= '0;
+            pres <= '{default: '0};
         end else begin
-            logic [5:0]  nb;
+            logic [BW-1:0]  nb;
             logic [31:0] nbv;
             nb  = best;
             nbv = bestv;
@@ -250,5 +252,5 @@ module beamformer import bf_pkg::*; #(
         end
     end
 
-    always_ff @(posedge clk) pow_q <= pres[pow_idx < 6'(BF_NBEAM) ? pow_idx : 6'd0];
+    always_ff @(posedge clk) pow_q <= pres[pow_idx < BW'(NBEAM) ? pow_idx : '0];
 endmodule

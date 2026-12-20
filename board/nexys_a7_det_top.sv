@@ -3,7 +3,9 @@
 // (LED11) on Pmod JB pin 1 for a buzzer or relay. Pins: constraints/nexys_a7_cam.xdc.
 // The sound-tracking pan head (rtl/snd_track.sv): eight PDM mics on Pmod JA, wired as in
 // beamformer/ (two clock pins carrying the same clock, four data lines, a mic pair on each),
-// and the pan servo's signal on Pmod JB pin 2. Pins: constraints/nexys_a7_track.xdc.
+// the pan servo's signal on Pmod JB pin 2, and the 360-degree stepper driver on Pmod JB pins
+// 3/4/7 (STEP, DIR, EN, active low) with its home switch on pin 8.
+// Pins: constraints/nexys_a7_track.xdc.
 // One MMCM makes the 100 MHz system clock, the 50 MHz Ethernet clock, and the PHY's 50 MHz
 // reference at 306 degrees (3 ns early), which the pin sees ~8 ns late through BUFG/ODDR/OBUF.
 // That balances the RMII windows in nexys_a7_eth.xdc: RX sampled a cycle later, setup +3.2 /
@@ -15,6 +17,7 @@ module nexys_a7_det_top #(
     parameter     IMAGE_INIT  = "",
     parameter     SND_COEF    = "",
     parameter     SND_DELAY   = "",
+    parameter bit SND_RING    = 1'b0,       // scripts/build.tcl builds the ring (with delay_tab_ring.hex)
     parameter int CLK_MHZ     = 100,
     parameter int UART_BAUD   = 4_000_000,
     parameter int COLS        = 16          // must match ml/det_netdef.py COLS
@@ -59,7 +62,11 @@ module nexys_a7_det_top #(
     output logic        PDM_CLK0,
     output logic        PDM_CLK1,
     input  logic [3:0]  PDM_DAT,
-    output logic        SERVO
+    output logic        SERVO,
+    output logic        STP_STEP,
+    output logic        STP_DIR,
+    output logic        STP_EN_N,
+    input  logic        STP_HOME            // hall switch, active low by default (STP_CTRL[3])
 );
     logic clkfb, clk_m, eth_m, ref_m, clk, eth_clk, locked;
     MMCME2_BASE #(
@@ -117,6 +124,7 @@ module nexys_a7_det_top #(
         .IMAGE_INIT  (IMAGE_INIT),
         .SND_COEF    (SND_COEF),
         .SND_DELAY   (SND_DELAY),
+        .SND_RING    (SND_RING),
         .BIG         (1'b1),
         .COLS        (COLS),
         .CLK_HZ      (CLK_MHZ * 1_000_000),
@@ -160,6 +168,10 @@ module nexys_a7_det_top #(
         .pdm_clk      (pdm_clk),
         .pdm_dat      (PDM_DAT),
         .servo        (SERVO),
+        .stp_step     (STP_STEP),
+        .stp_dir      (STP_DIR),
+        .stp_en_n     (STP_EN_N),
+        .stp_home     (STP_HOME),
         .scratch_we   (),
         .console_we   (),
         .scratch      (),

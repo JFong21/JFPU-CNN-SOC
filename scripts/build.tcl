@@ -2,6 +2,9 @@
 #
 #   vivado -mode batch -source scripts/build.tcl -tclargs [-prog infer] [-clk_mhz 100]
 #
+# The detector top's microphones: -mics ring (default: circular array, 72 beams, for the
+# 360-degree stepper pan head) or -mics line (straight array, 37 beams, for the servo).
+#
 # Firmware and memory images are committed (fw/hex/, mem/), so no RISC-V toolchain
 # is needed here. After changing firmware, run make fw first.
 # $readmemh paths are passed as absolute paths, so the memories can't come up
@@ -16,6 +19,7 @@ set mem     mem
 set effort  default
 set baud    ""
 set tag     ""
+set mics    ring
 for {set i 0} {$i < [llength $argv]} {incr i 2} {
     switch -- [lindex $argv $i] {
         -prog    { set prog    [lindex $argv [expr {$i + 1}]] }
@@ -27,6 +31,7 @@ for {set i 0} {$i < [llength $argv]} {incr i 2} {
         -baud    { set baud    [lindex $argv [expr {$i + 1}]] }
         -tag     { set tag     [lindex $argv [expr {$i + 1}]] }
         -synth_xdc { set synth_xdc [lindex $argv [expr {$i + 1}]] }
+        -mics    { set mics    [lindex $argv [expr {$i + 1}]] }
         default  { puts "ignoring unknown option [lindex $argv $i]" }
     }
 }
@@ -60,8 +65,11 @@ if {$synth_xdc} { read_xdc $xdcs }
 # the detector top also has the sound tracker (rtl/snd_track.sv), built from beamformer/rtl
 set snd_generics {}
 if {$top ne "nexys_a7_top"} {
+    set ring [expr {$mics eq "ring"}]
+    set dtab [expr {$ring ? "delay_tab_ring.hex" : "delay_tab.hex"}]
     set snd_generics [list -generic "SND_COEF=\"$root/beamformer/mem/fir_coef.hex\"" \
-                           -generic "SND_DELAY=\"$root/beamformer/mem/delay_tab.hex\""]
+                           -generic "SND_DELAY=\"$root/beamformer/mem/$dtab\"" \
+                           -generic SND_RING=$ring]
 }
 synth_design -top $top -part $part -include_dirs [list $root/beamformer/rtl] {*}$snd_generics \
     -generic "FW_HEX=\"$fw_hex\"" \

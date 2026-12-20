@@ -18,4 +18,6 @@ localparam int BF_DLY_FRAC = 8;
 localparam int BF_HIST = 32;
 localparam int BF_AUDIO_N = 256;
 localparam int BF_UDP_PORT = 5006;
+localparam int BF_NBEAM_RING = 72;
+localparam int BF_ANG0_RING = -180;
 `endif

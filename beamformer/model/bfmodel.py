@@ -42,8 +42,50 @@ AUDIO_N    = 256                      # audio samples per UDP packet
 UDP_PORT   = 5006
 
 
+# ---- array geometry -------------------------------------------------------------------------
+# "line": the 8 mics in a row (the original array): 37 beams, -90..+90, front half only.
+# "ring": the 8 mics on a circle of radius RING_R, mic 0 straight ahead and the rest clockwise
+# every 45 deg (seen from above): 72 beams all the way round, -180..+175. Angles are measured
+# from straight ahead, positive clockwise (to the right), in both.
+GEOM       = "line"
+RING_R     = 0.06                     # metres: 12 cm across
+RING_NBEAM = 72
+RING_ANG0  = -180
+
+
+class geometry:
+    """with geometry("ring"): ... switches every function here (and acoustics) to the ring."""
+    def __init__(self, g):
+        self.g = g
+
+    def __enter__(self):
+        global GEOM, NBEAM, ANG0
+        self.saved = (GEOM, NBEAM, ANG0)
+        GEOM = self.g
+        NBEAM, ANG0 = (RING_NBEAM, RING_ANG0) if self.g == "ring" else (37, -90)
+        return self
+
+    def __exit__(self, *a):
+        global GEOM, NBEAM, ANG0
+        GEOM, NBEAM, ANG0 = self.saved
+
+
 def beam_angles():
     return [ANG0 + ANG_STEP * b for b in range(NBEAM)]
+
+
+def mic_pos(m):
+    """(x, y) of mic m in metres: x to the right, y straight ahead."""
+    if GEOM == "ring":
+        a = math.radians(360 * m / NMIC)
+        return RING_R * math.sin(a), RING_R * math.cos(a)
+    return mic_x(m), 0.0
+
+
+def lead_seconds(ang):
+    """How much earlier than the array centre a plane wave from ang reaches each mic."""
+    u = (math.sin(math.radians(ang)), math.cos(math.radians(ang)))
+    return [(mic_pos(m)[0] * u[0] + mic_pos(m)[1] * u[1]) / SOUND_C for m in range(NMIC)]
 
 
 def mic_x(m):
@@ -57,6 +99,14 @@ def delay_table():
     A plane wave from angle theta (0 = broadside, +90 = from mic 7's end) reaches mic m
     x_m*sin(theta)/c seconds EARLY. Delaying mic m by exactly that much (plus a constant so
     nothing is negative) lines all eight copies up, so they add coherently."""
+    if GEOM == "ring":                   # same idea: delay each mic by its lead, plus R/c
+        tab = np.zeros((NBEAM, NMIC), dtype=np.int64)
+        for b, ang in enumerate(beam_angles()):
+            for m, lead in enumerate(lead_seconds(ang)):
+                d = RING_R / SOUND_C * FS + lead * FS
+                tab[b, m] = int(round(d * (1 << DLY_FRAC)))
+        assert tab.min() >= 0 and (tab.max() >> DLY_FRAC) + 1 < HIST
+        return tab
     centre = (NMIC - 1) / 2 * MIC_D / SOUND_C * FS
     tab = np.zeros((NBEAM, NMIC), dtype=np.int64)
     for b, ang in enumerate(beam_angles()):
@@ -149,7 +199,7 @@ def beamform(x, tab=None):
     xp = np.vstack([np.zeros((HIST, NMIC), dtype=np.int64), x])
     k = tab >> DLY_FRAC
     f = tab & ((1 << DLY_FRAC) - 1)
-    out = np.zeros((n, NBEAM), dtype=np.int64)
+    out = np.zeros((n, tab.shape[0]), dtype=np.int64)
     mi = np.arange(NMIC)
     for t in range(n):
         i = t + HIST
@@ -167,7 +217,7 @@ def block_powers(beams):
     for j in range(nb):
         blk = beams[j << BLOCK_LOG2:(j + 1) << BLOCK_LOG2]
         p.append(np.minimum((blk * blk).sum(axis=0) >> BLOCK_LOG2, 0xFFFFFFFF))
-    return np.array(p, dtype=np.int64).reshape(nb, NBEAM)
+    return np.array(p, dtype=np.int64).reshape(nb, beams.shape[1])
 
 
 def argmax_first(p):
