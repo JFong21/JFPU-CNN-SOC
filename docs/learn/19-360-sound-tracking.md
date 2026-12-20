@@ -14,8 +14,9 @@ order). This guide replaces both halves:
   to turn back a whole turn (**unwind**).
 
 Everything else, the detector, the state machine (listen, slew, look, track), the motor-noise
-rules, is guide 18 unchanged. The same bitstream and firmware handle both builds:
-`snd_track`'s CTRL register says which one it is.
+rules, is guide 18 unchanged. The same firmware handles both builds (`snd_track`'s CTRL
+register says which one it is); the bitstream is built for one or the other (`build.tcl
+-mics ring`, the default, or `-mics line`).
 
 ## 1. A ring of microphones
 
@@ -91,6 +92,12 @@ again: no sudden reversal.
 target says. They are where the camera's cable runs out (section 3). Homing ignores them
 (the position isn't known yet) but gives up after `STP_HMAX` steps.
 
+Two things the AI review of this design caught, now tested in `dv/tests/test_stepper.py`: at
+slow settings (under one step per 1 ms update) the braking test could stop the motor one step
+short and restart it for ever, so the speed now never drops below a crawl while the target is
+still ahead; and a target moved to just ahead of a fast motor used to stop it dead, so now it
+stops dead only at a crawl, otherwise overshoots, brakes and comes back.
+
 ### Proving it
 
 `formal/stepper` proves, for any inputs at any time: the count changes by exactly one per
@@ -126,7 +133,9 @@ so the camera keeps running:
 2. if not found, the drive returns to where it started; look turning - for up to 187 degrees;
 3. if found that way, back off 7.5 degrees and approach again from the - side, so the switch's
    width doesn't shift "front" depending on which way it was found;
-4. no switch at all: front is where it started (the 7-seg's digit 7 shows `b` while busy).
+4. no switch at all: front is where it started (the 7-seg's digit 7 shows `b` while busy),
+   and the next switch-on tries again. Switched on again while still moving: it waits for the
+   motor to stop first.
 
 That covers a camera left within 90 degrees of the front, which is how switching off leaves it
 (it drives to the front, then lets go), without ever winding the cable more than ~190 degrees.

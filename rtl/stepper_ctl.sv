@@ -14,7 +14,13 @@
 // The stopping test is exact arithmetic, done over a few clocks after each update tick:
 //   brake when (v + acc)^2 >= 2 * (acc * UPD_HZ) * |target - pos|
 // A target change mid-move is fine: if it is now behind us, we brake to a stop, wait
-// DIR_SETUP clocks with the new direction on the DIR pin, and start again the other way.
+// DIR_SETUP clocks with the new direction on the DIR pin, and start again the other way. If it
+// is now closer than the stopping distance, we overshoot, brake, and come back: the motor only
+// stops dead on the target at a crawl (at most twice the slowest speed, min(acc, vmax)), so it
+// never has to stop from speed and lose steps. The one exception is a limit (or home_go, or en
+// going low): a limit is a wall, and the step that would cross it is never sent.
+// The braking test may want to stop short of the target at very low speeds; the speed never
+// drops below that crawl while the target is still ahead, so a move always arrives.
 //
 // Guarantees (formal/stepper): pos moves by exactly one per step pulse, in the direction DIR
 // showed for at least DIR_SETUP clocks; a step pulse is STEP_W clocks high and at least STEP_W
@@ -25,8 +31,7 @@
 // Homing (home_go): step towards home_dir at vhome, no ramp, until the home switch (2-FF
 // synchronised) reads active; then stop, pos = 0, homed. After home_max steps without it:
 // stop and set home_fail. The switch only says "pan angle 0, give or take whole turns", so
-// fw/tracker360.h searches one way for half a turn and then back the other way for a whole
-// one. set_pos writes pos directly (when stopped), e.g. "this is 0". Afterwards it drives
+// fw/soundcam.h searches 100 degrees one way, then 187 the other. set_pos writes pos directly (when stopped), e.g. "this is 0". Afterwards it drives
 // to tgt as usual: firmware sets tgt first.
 module stepper_ctl #(
     parameter int CLK_HZ    = 100_000_000,
@@ -92,21 +97,19 @@ module stepper_ctl #(
     logic [63:0]   rhs;
     logic signed [32:0] rem;                  // tc - pos, one bit wider
     logic [32:0]   arem;
-    logic          want_up;                   // the target is above us
     assign tick = ucnt == UW'(UPD - 1);
     assign rem  = 33'(tc) - 33'(pos);
     assign arem = rem[32] ? 33'(-rem) : 33'(rem);
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ucnt <= '0; t1 <= 1'b0; t2 <= 1'b0; t3 <= 1'b0;
-            vn <= '0; vv <= '0; ar <= '0; rhs <= '0; want_up <= 1'b0;
+            vn <= '0; vv <= '0; ar <= '0; rhs <= '0;
         end else begin
             ucnt <= tick ? '0 : ucnt + 1'b1;
             t1 <= tick; t2 <= t1; t3 <= t2;
             if (tick) begin
                 vn      <= 21'(vel) + 21'(acc);
                 ar      <= 50'(acc) * 50'(arem);
-                want_up <= !rem[32] && rem != 0;
             end
             if (t1) vv  <= 42'(vn) * 42'(vn);
             if (t1) rhs <= 64'(ar) * 64'(2 * UPD_HZ);
@@ -116,8 +119,12 @@ module stepper_ctl #(
     // ---- speed and direction ---------------------------------------------------------------
     logic [15:0] dhold;                       // clocks left before a step may follow a DIR change
     logic        stop_now;                    // a step just landed on the target / a limit
-    logic        arrived;
+    logic        arrived, want_up;
+    logic [19:0] vmin, vbrk;
     assign arrived = (tc == pos);
+    assign want_up = !rem[32] && rem != 0;                  // the target is above us, now
+    assign vmin    = 20'(acc) > vlim ? vlim : 20'(acc);     // the crawl
+    assign vbrk    = vel > 20'(acc) ? vel - 20'(acc) : '0;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             vel <= '0; dir <= 1'b1; dhold <= '0; homing <= 1'b0; homed <= 1'b0; home_fail <= 1'b0;
@@ -151,10 +158,12 @@ module stepper_ctl #(
                             dir   <= want_up;
                             dhold <= 16'(DIR_SETUP);
                         end
-                        vel <= 20'(acc) > vlim ? vlim : 20'(acc);
+                        vel <= vmin;
                     end
-                end else if (dir != want_up || arrived || 64'(vv) >= rhs || vel > vlim) begin
-                    vel <= vel > 20'(acc) ? vel - 20'(acc) : '0;      // brake
+                end else if (dir != want_up || arrived) begin
+                    vel <= vbrk;                                      // brake to a stop
+                end else if (64'(vv) >= rhs || vel > vlim) begin
+                    vel <= vbrk < vmin ? vmin : vbrk;                 // brake, but keep coming
                 end else begin
                     vel <= 21'(vel) + 21'(acc) > 21'(vlim) ? vlim : vel + 20'(acc);
                 end
@@ -195,8 +204,9 @@ module stepper_ctl #(
                     wcnt  <= 16'(STEP_W - 1);
                     pos   <= npos;
                     if (homing) hcnt <= hcnt + 1'b1;
-                    // landed on the target (not while braking for a reversal): stop dead
-                    if (!homing && (npos == tc || npos == (dir ? lim_hi : lim_lo))) stop_now <= 1'b1;
+                    // landed on the target at a crawl, or on a limit: stop dead
+                    if (!homing && ((npos == tc && 21'(vel) <= 21'(vmin) + 21'(vmin)) ||
+                                    npos == (dir ? lim_hi : lim_lo))) stop_now <= 1'b1;
                 end
                 // not ok: hold the phase, the step goes out as soon as it is allowed
             end else begin

@@ -3,7 +3,11 @@ homing, against a model motor in dv/tb/stepper_tb.sv that moves one step per STE
 
   test_move       out and back: arrives exactly, the motor agrees with pos, the speed peaks
                   at vmax and the move takes about the trapezoid's time (d/v + v/a)
-  test_reverse    the target jumps behind us mid-move: brake, turn round, arrive
+  test_reverse    the target jumps behind us mid-move: brake, turn round, arrive; and to
+                  just ahead, inside the stopping distance: overshoot, come back, arrive
+                  (no dead stop from speed)
+  test_crawl      slow settings where the braking test wants to stop short (speeds under
+                  one step per update): it keeps crawling and arrives (AI review find)
   test_limits     targets outside lim_lo/lim_hi stop at the limit; a limit moved inside
                   the current position never steps further out
   test_homing     from a random place, searching down and up: steps at vhome to the edge
@@ -148,6 +152,37 @@ async def test_reverse(dut):
     assert pos == -1000 and shaft == -1000
     # it overshot p0 by about the braking distance v^2/2a = 30000^2 / 600000 = 1500
     dut._log.info(f'reversed at {p0}, took {t * 1e3:.0f} ms')
+    # now just ahead of us at full speed: no stop from 30000 steps/s
+    dut.tgt.value = 20000
+    await clocks(dut, 150_000)
+    await ReadOnly()
+    p0 = sv(dut.pos.value)
+    await RisingEdge(dut.clk)
+    dut.tgt.value = p0 + 10
+    vmax_seen = 0
+    for _ in range(3000):
+        await clocks(dut, 100)
+        await ReadOnly()
+        v = int(dut.vel.value)
+        if v == 0 and not int(dut.moving.value):
+            break
+        vmax_seen = v
+    assert vmax_seen <= 2 * 300, f'stopped dead from {vmax_seen} steps/s'
+    await RisingEdge(dut.clk)
+    t, pos, shaft = await go(dut, p0 + 10)
+    assert pos == p0 + 10 and shaft == p0 + 10
+
+
+@cocotb.test()
+async def test_crawl(dut):
+    await setup(dut)
+    for vmax, acc, tgt in ((9600, 600, 1), (9600, 600, 11), (600, 1500, 88), (900, 999, -50)):
+        await RisingEdge(dut.clk)
+        dut.vmax.value = vmax
+        dut.acc.value = acc
+        start = sv(dut.pos.value)
+        t, pos, shaft = await go(dut, start + tgt, limit_s=1.0)
+        assert pos == start + tgt and shaft == pos, (vmax, acc, tgt, pos)
 
 
 @cocotb.test()
