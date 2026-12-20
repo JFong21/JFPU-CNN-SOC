@@ -24,7 +24,7 @@
 # Every run writes its functional coverage to build/fcov/<block>.json. SEED replays a
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load video_eth video_eth_50 vga cam video_sys snd \
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load video_eth video_eth_50 vga cam video_sys snd stepper \
           bus_big fabric_big board_base board_mmcm board_det
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
@@ -124,6 +124,10 @@ snd:
 	$(call run,snd,snd_track_tb,test_snd_track,$(SND_SRCS) dv/tb/snd_track_tb.sv,--timing $(SND_INC) \
 		-GCOEF_INIT='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GDELAY_INIT='\"$(ROOT)/beamformer/mem/delay_tab.hex\"',\
 		SND_PDM=$(abspath build/snd/pdm.hex) PLUSARGS="+PDM=$(abspath build/snd/pdm.hex) +BLOCKS=$(abspath build/snd/blocks.txt)")
+
+# the 360-degree pan drive (stepper motor STEP/DIR, speed ramp, limits, homing)
+stepper:
+	$(call run,stepper,stepper_tb,test_stepper,rtl/stepper_ctl.sv dv/tb/stepper_tb.sv,--timing)
 
 bus_big:
 	$(call run,bus_big,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv,-GBIG=1)
