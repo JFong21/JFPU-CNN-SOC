@@ -46,10 +46,12 @@ static track_t trk;
 static int tracker_show(void);
 static void show(uint32_t extra_leds);      // fw/detect.c
 static uint32_t trk_on, trk_blk, trk_heard, trk_park, trk_cam, trk_ring;
+static uint32_t trk_homed;                 // ring: the whole homing sequence has finished
 // ring: homing, one step of it per poll. 0 done; 1 searching + (100 degrees); 2 back at the
 // start (the drive returns to tgt 0 after a failed search), searching - (187 degrees); 3
 // backing off past the switch; 4 the last slow approach, from the - side, so the switch's
-// width doesn't shift the front; 5 no switch: back to where it started
+// width doesn't shift the front; 5 no switch: back to where it started; 6 waiting for the
+// motor to stop (SW3 was flipped mid-move) before starting at 1
 static uint32_t trk_home;
 
 static int snd_moving(void) {
@@ -72,8 +74,12 @@ static int trk_homing(void) {
     if (st & 3u) return 1;                 // moving or homing
     int found = (st & 4u) != 0;
     switch (trk_home) {
+    case 6:                                // stopped: now the position can be set
+        STP_POS = 0;
+        trk_home_go(STP_HOME_UP, 2700, 1);
+        break;
     case 1:                                // searched +100 degrees
-        if (found) trk_home = 0;           // reached from the - side already
+        if (found) { trk_home = 0; trk_homed = 1; }      // reached from the - side already
         else trk_home_go(STP_HOME_DN, 5000, 2);
         break;
     case 2:                                // searched -187 degrees from the start
@@ -82,8 +88,11 @@ static int trk_homing(void) {
         break;
     case 3:  trk_home_go(STP_HOME_UP, 400, 4); break;
     case 4:
-    case 5:
-        if (trk_home == 5) STP_POS = 0;
+        trk_homed = 1;
+        trk_home = 0;
+        break;
+    case 5:                                // no switch: try again next time
+        STP_POS = 0;
         trk_home = 0;
         break;
     }
@@ -100,8 +109,10 @@ static void tracker_poll(void) {
         trk_apply();                       // straight ahead
         if (trk_ring) {
             if (!on) trk_home = 0;
-            else if (STP_STAT & 4u) STP_CTRL = STP_ON;      // homed before: still is
-            else { STP_POS = 0; trk_home_go(STP_HOME_UP, 2700, 1); }
+            else {
+                STP_CTRL = STP_ON;
+                if (!trk_homed) trk_home = 6;   // homed before: still is
+            }
         } else if (on) SND_CTRL = 1;
         trk_park = !on;                    // off: drive it home first, then let go
         SND_PEAK = SND_PEAK;               // drop whatever was heard before

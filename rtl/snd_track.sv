@@ -4,7 +4,7 @@
 // 8 PDM mics, one direction per block of 2**BLOCK_LOG2 audio samples, 42 ms at the board's
 // 2048) plus two ways to pan the camera: a hobby-servo output (servo_pwm.sv, 180 degrees) and
 // a stepper motor STEP/DIR drive with homing (stepper_ctl.sv, all the way round). Firmware
-// (fw/tracker.h, fw/tracker360.h) closes the loop: a loud sound swings the camera to it, then
+// (fw/tracker.h, fw/soundcam.h) closes the loop: a loud sound swings the camera to it, then
 // the person detector keeps the person in the middle.
 //
 // RING picks the mic layout, and with it the beams (CTRL tells firmware which):
@@ -41,7 +41,7 @@
 //                      [17] toggles every 20 ms servo period
 //   0x28 SERVO_STEP RW [11:0] slew limit, us per period (reset 20: 90 degrees in 0.9 s); 0 = none
 //   0x2C SERVO_LIM  RW [11:0] lowest, [27:16] highest pulse width, us (reset 600 / 2400)
-// The stepper (positions in microsteps, signed; the resets suit fw/tracker360.h's mechanics,
+// The stepper (positions in microsteps, signed; the resets suit fw/tracker.h's mechanics,
 // 9600 microsteps per turn of the camera):
 //   0x40 STP_CTRL   RW [0] driver on (the EN pin, active low on the driver, follows it),
 //                      [3] the home switch is active low (reset 1: a hall switch pulls low)

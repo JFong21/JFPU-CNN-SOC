@@ -183,7 +183,7 @@ module beamformer import bf_pkg::*; #(
     end
 
     // ---- c5: power per beam over a block; c6: argmax at the block's last sample ---------
-    // The accumulator read (a 37-way mux) happens in c4, the add and the mean in c5, the
+    // The accumulator read (an NBEAM-way mux) happens in c4, the add and the mean in c5, the
     // compare against the best so far in c6: three short paths instead of one long one.
     localparam int PW = 32 + BLOCK_LOG2;
     logic [PW-1:0]          pacc [NBEAM];
