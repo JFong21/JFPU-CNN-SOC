@@ -3,7 +3,8 @@
 //
 //   SW3 up        tracking on: the servo is driven, a loud sound swings the camera to it, and in
 //                 camera mode (SW1) the detector's person is kept in the middle of the picture.
-//                 Off: the servo goes limp (no pulses) after returning to straight ahead
+//                 Off: the servo returns to straight ahead, then goes limp (no pulses).
+//                 Without the camera (SW1 down) the head just turns to each loud sound
 //   SW12..8       loudness threshold: a sound counts when its beam's mean power is at least
 //                 2^SW (start around 20 and lower it until a clap is heard: the 7-seg's
 //                 digit 6 shows 'S' for each loud block)
@@ -29,7 +30,7 @@
 static track_t trk;
 static int tracker_show(void);
 static void show(uint32_t extra_leds);      // fw/detect.c
-static uint32_t trk_on, trk_blk, trk_heard;
+static uint32_t trk_on, trk_blk, trk_heard, trk_park, trk_cam;
 
 static int snd_moving(void) { return (SND_SERVO_CUR & SND_MOVING) != 0; }
 static void trk_apply(void) { SND_SERVO_TGT = track_pulse_us(trk.pan); }
@@ -41,27 +42,38 @@ static void tracker_poll(void) {
         trk_on = on;
         track_init(&trk);
         trk_apply();                       // straight ahead
-        SND_CTRL = on;
-        SND_PEAK = 0;
+        if (on) SND_CTRL = 1;
+        trk_park = !on;                    // off: drive it home first, then stop the pulses
+        SND_PEAK = SND_PEAK;               // drop whatever was heard before
         trk_blk = (SND_DOA >> 8) & 0xFF;
+        trk_cam = cam_on;
         if (!on) show(0);                  // the usual display again
     }
-    if (!on) return;
+    if (!on) {
+        if (trk_park && !snd_moving()) { SND_CTRL = 0; trk_park = 0; }
+        return;
+    }
+    if (cam_on != trk_cam) { trk_cam = cam_on; trk.state = TRK_LISTEN; }
     uint32_t n = (SND_DOA >> 8) & 0xFF;
     if (n == trk_blk) return;
+    uint32_t nblk = (n - trk_blk) & 0xFF;
     trk_blk = n;
-    // PEAK: the loudest block since the last look, blocks heard while the servo moved left out
+    // PEAK: the loudest block since the last look (blocks heard while the servo moved are left
+    // out by the hardware). Reading it also latches PEAK_POW; writing back what was read clears
+    // it unless a newer block arrived in between, which then waits for the next look
     uint32_t pk = SND_PEAK, pp = SND_PEAK_POW;
-    SND_PEAK = 0;
+    SND_PEAK = pk;
     int loud = (pk >> 31) && pp >= (1u << ((SWITCHES >> 8) & 31));
     trk_heard = (uint32_t)loud;
-    if (track_sound(&trk, (int)(pk & 63), loud, snd_moving())) trk_apply();
+    int mv = snd_moving();
+    if (!cam_on) track_no_camera(&trk, mv);
+    if (track_sound(&trk, (int)(pk & 63), loud, mv, (int)nblk)) trk_apply();
     if (!((SWITCHES >> 2) & 1)) tracker_show();
 }
 
 // from overlay(), on each camera frame's boxes: the index of the tracked person's box, or -1
 static int tracker_frame(const box_t *b, int n) {
-    if (!trk_on || !cam_on) return -1;
+    if (!trk_on || !cam_on || frame_src[0] != 'c') return -1;   // camera frames only, not UART's
     int p = trk.pan, i = track_frame(&trk, b, n, snd_moving());
     if (trk.pan != p) trk_apply();
     return i;

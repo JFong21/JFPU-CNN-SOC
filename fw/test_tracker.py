@@ -24,6 +24,8 @@ Scenes with a known answer, then random ones:
                         leaves, LOOK then LISTEN, and the next sound is answered
   near_sound_looks      a sound right in front: no swing, straight to LOOK
   edge_clamp            a person at +88 deg (past the servo's reach): pan stops at +81
+  no_camera             no frames at all (SW1 down): each loud sound turns the head, every time
+  pulse_symmetry        the pan -> pulse width mapping is symmetric, 600..2400 us at +-81 deg
   random                300 random scenes: a person somewhere who speaks three times in the
                         first 4 s, other sounds (some loud), random slew limits, detection rates,
                         false boxes and beam errors. >= 95% end centred on the person within
@@ -46,7 +48,8 @@ HARNESS = r'''
 #include "tracker.h"
 static track_t t;
 void tk_init(void) { track_init(&t); }
-int tk_sound(int beam, int loud, int moving) { return track_sound(&t, beam, loud, moving); }
+int tk_sound(int beam, int loud, int moving) { return track_sound(&t, beam, loud, moving, 1); }
+void tk_nocam(int moving) { track_no_camera(&t, moving); }
 int tk_frame(int n, const int *xy, int moving) {
     box_t b[BOX_MAX];
     if (n > BOX_MAX) n = BOX_MAX;
@@ -86,10 +89,11 @@ class Room:
     None while they're out of the room. sounds: (t_ms, angle, loud)."""
 
     def __init__(self, lib, rng, people=(), sounds=(), step=20, p_det=0.9, p_false=0.02,
-                 beam_err=0.15):
+                 beam_err=0.15, camera=True):
         self.lib, self.rng = lib, rng
         self.people, self.sounds = list(people), sorted(sounds)
         self.step, self.p_det, self.p_false, self.beam_err = step, p_det, p_false, beam_err
+        self.camera = camera
         self.cur = 1500                     # pulse width now, us
         self.t = 0.0
         self.log = []                       # (t, state, pan, cur)
@@ -125,7 +129,8 @@ class Room:
                 self.block(t)
                 self.next[1] += BLOCK_MS
             if t == next_frame:
-                self.frame(t, cur_at)
+                if self.camera:
+                    self.frame(t, cur_at)
                 self.next[2] += FRAME_MS
             self.log.append((t, STATES[self.lib.tk_state()], self.lib.tk_pan() / 10.0, self.cur))
             self.check()
@@ -148,6 +153,8 @@ class Room:
         if self.rng.random() < self.beam_err:
             beam = max(0, min(36, beam + self.rng.choice((-1, 1))))
         before = self.lib.tk_swings()
+        if not self.camera:
+            self.lib.tk_nocam(int(mv))
         self.lib.tk_sound(beam, int(loud), int(mv))
         if mv and self.lib.tk_swings() != before:
             self.motor_swings += 1
@@ -279,6 +286,26 @@ def test_edge_clamp(lib, rng):
     return f'pan {r.pan()} deg, pulse {r.cur} us'
 
 
+def test_no_camera(lib, rng):
+    """SW1 down: no frames ever arrive, so the head simply turns to each loud sound."""
+    r = Room(lib, rng, camera=False, sounds=[(300, 50, True), (2500, -40, True), (4700, 20, True)])
+    pans = []
+    for t in (2400, 4600, 7000):
+        r.run(t)
+        pans.append(r.pan())
+        assert not r.moving() and r.state() == 'LISTEN', (t, r.state())
+    assert pans == [50.0, -40.0, 20.0], pans
+    assert r.motor_swings == 0
+    return f'turned to {pans}'
+
+
+def test_pulse_symmetry(lib, rng):
+    for d in range(0, 811):
+        assert lib.tk_pulse(d) - 1500 == 1500 - lib.tk_pulse(-d), d
+    assert lib.tk_pulse(810) == 2400 and lib.tk_pulse(-810) == 600
+    return '+-81 deg -> 2400 / 600 us, symmetric'
+
+
 def test_random(lib, rng, n):
     ok = 0
     worst = []
@@ -309,7 +336,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         lib = build(tmp)
         tests = [test_clap_then_center, test_walker, test_sound_nobody, test_motor_noise_ignored,
-                 test_quiet_ignored, test_track_ignores_sound, test_near_sound_looks, test_edge_clamp]
+                 test_quiet_ignored, test_track_ignores_sound, test_near_sound_looks, test_edge_clamp,
+                 test_no_camera, test_pulse_symmetry]
         for i, t in enumerate(tests):
             print(f'{t.__name__[5:]:22s} {t(lib, random.Random(a.seed * 100 + i))}')
         print(f'{"random":22s} {test_random(lib, random.Random(a.seed), a.n)}')

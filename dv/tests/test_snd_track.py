@@ -8,7 +8,8 @@ beamformer's bit-exact model (beamformer/model/bfmodel.py), and the pan servo's 
                    louder one at -45, a quieter one at +60. After every block, DOA, DOA_POW
                    and all 37 beam powers (through POW_IDX/POW) must equal the model's, the
                    block count must step by one, and PEAK must hold the loudest block since
-                   it was last cleared, including a clear in the same clock as a block ends.
+                   it was last cleared (a write of the sequence number just read; a stale
+                   one doesn't clear), including a clear in the same clock as a block ends.
                    The servo moves during one block (the loud -45 one): DOA flags it as
                    moved and PEAK skips it
   test_servo       pulse widths and period in clocks; off until CTRL[0], then on a period
@@ -174,6 +175,7 @@ async def test_direction(dut):
     bus = await reset(dut, mics=True)
     n = 0
     peak = None
+    seq = 0                       # PEAK's sequence number: steps each time it takes a block
     for k in range(nb):
         n2, beam, moved = await wait_block(dut, bus, n)
         assert moved == (k == 2), f'block {k}: moved {moved}'   # the servo jumps during block 2
@@ -186,9 +188,10 @@ async def test_direction(dut):
             assert await bus.read(POW) == ref['powers'][k][b], f'block {k} beam {b}'
         if not moved and (peak is None or ref['doa_pow'][k] > peak[1]):
             peak = (ref['doa'][k], ref['doa_pow'][k])
+            seq = (seq + 1) & 0xFF
         p = await bus.read(PEAK)
-        assert p == (1 << 31 | peak[0]), f'block {k}: PEAK {p:#x} want {peak}'
-        assert await bus.read(PEAK_POW) == peak[1]
+        assert p == (1 << 31 | seq << 8 | peak[0]), f'block {k}: PEAK {p:#x} want {peak} seq {seq}'
+        assert await bus.read(PEAK_POW) == peak[1]     # the power of the PEAK just read
         c.hit('snd:block')
         if k == 1:
             # one servo step (STEP 0: a jump) during block 2: that block mustn't reach PEAK
@@ -198,7 +201,10 @@ async def test_direction(dut):
             c.hit('snd:moved_block')
         if k == 3:
             # clear: invalid until the next block, which then stands alone
-            await bus.write(PEAK, 0)
+            await bus.write(PEAK, (seq - 1) << 8 & 0xFF00)          # a stale number: no clear
+            assert await bus.read(PEAK) >> 31, 'cleared with a stale sequence number'
+            c.hit('snd:peak_stale_clear')
+            await bus.write(PEAK, p)                                # what was read: clears
             assert not await bus.read(PEAK) >> 31, 'PEAK still valid after a clear'
             peak = None
             c.hit('snd:peak_clear')
@@ -210,6 +216,7 @@ async def test_direction(dut):
             dut.stb.value = 1
             dut.we.value = 1
             dut.adr.value = 0x18000000 | PEAK
+            dut.dat_w.value = p                       # the current sequence number
             dut.sel.value = 0xF
             await ReadOnly()
             assert dut.dut.blk_d.value == 1, 'clear not in the block-end clock'

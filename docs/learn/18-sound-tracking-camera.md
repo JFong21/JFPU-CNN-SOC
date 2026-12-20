@@ -49,8 +49,8 @@ sender and the LED display of the standalone build are left out: the CPU reads t
 | 0x00 | CTRL | [0] servo output on |
 | 0x04 | DOA | [5:0] loudest beam of the last block, [15:8] block count, [16] the servo moved during it |
 | 0x08 | DOA_POW | that beam's mean power |
-| 0x0C | PEAK | [5:0] loudest block since the last clear, [31] valid. Write: clear |
-| 0x10 | PEAK_POW | its power |
+| 0x0C | PEAK | [5:0] loudest block since the last clear, [15:8] sequence number, [31] valid. Write back what was read: clear |
+| 0x10 | PEAK_POW | the power of the PEAK just read |
 | 0x14 / 0x18 | POW_IDX / POW | any beam's power in the last block |
 | 0x20 | SERVO_TGT | target pulse width, us (reset 1500) |
 | 0x24 | SERVO_CUR | [11:0] width being sent, [16] moving, [17] toggles every period |
@@ -62,8 +62,14 @@ Three details are worth a closer look.
 **PEAK, not just DOA.** The CPU spends ~15 ms on every camera frame's inference and doesn't look
 at the mic block that ends meanwhile. A clap lasts one block. So the hardware keeps the loudest
 block since the CPU last asked (PEAK) and the CPU clears it each time it reads it: no clap is
-missed, however busy the CPU was. A clear in the same clock as a block ends keeps that block
-(the tests make that exact collision happen).
+missed, however busy the CPU was.
+
+Reading and clearing are two bus accesses, and a block can end between them. Two small rules
+make that harmless. Reading PEAK also copies its power into PEAK_POW, so the beam and the power
+always belong to the same block. And PEAK carries a sequence number that steps each time it
+takes a new block; the CPU clears by writing back exactly what it read, and the clear only
+happens if the number still matches. A block that arrived in between survives for the next
+look, and so does one ending in the same clock as the write (the tests make both happen).
 
 **The motor is the loudest thing in the room.** A hobby servo buzzes while it turns, right
 next to the mics. If the firmware believed those blocks, every swing would trigger another
@@ -86,6 +92,9 @@ this for every possible sequence of register writes (section 5).
     +----------------------------- nobody for 30 frames --------------+
 ```
 
+* **No camera (SW1 down).** No frames ever arrive to finish a swing, so once the servo has
+  stopped and the motor's echo is over, the tracker simply listens again: the head turns to
+  each loud sound in turn. That is how the mics and the servo are brought up before the camera.
 * **LISTEN.** The camera holds still. A loud block (power at least 2^SW12..8) more than 5
   degrees away swings it there. One that's already in front just starts a LOOK.
 * **SLEW.** Sound is ignored while moving. Frames are ignored until two frames after the servo
@@ -112,7 +121,7 @@ camera mode as before. With SW3 up and SW2 down the 7-seg shows the state (digit
 direction in 20-degree steps on digit 5 (0 = -90, 9 = +90), and the servo pulse in us on
 digits 3-0. The tracked person's box is drawn in magenta on the VGA monitor.
 
-The tracker added 1.2 KB to the detector firmware (detect.elf 14.6 KB of the 16 KB IMEM).
+The tracker added 1.5 KB to the detector firmware (detect.elf 14.8 KB of the 16 KB IMEM).
 
 ## 4. Choosing the numbers
 
@@ -129,9 +138,9 @@ The tracker added 1.2 KB to the detector firmware (detect.elf 14.6 KB of the 16 
 
 | what | where | checks |
 |---|---|---|
-| sound tracker block | `make -C dv snd` | registers (random data and byte selects), every block's direction, power and all 37 beam powers bit-exact against `beamformer/model/bfmodel.py`, PEAK hold and clear (also in the block-end clock), a moved block left out of PEAK, servo pulse widths and period in clocks, slew up and down, clamp, lo > hi, turning off mid-pulse |
-| the tracker, closed loop | `python3 fw/test_tracker.py` | the real `fw/tracker.h` compiled for the PC, in a simulated room: a servo with the RTL's slew, a 15 fps camera with jitter, missed and false detections, motion blur, mics with beam errors, and motor noise during every swing. Eight scenes with a known answer (clap and centre, a walker kept within 6 degrees, a sound with nobody there, motor noise never causing a swing, quiet sounds ignored, a loud sound ignored while tracking, a sound in front, the end stop), then 300 random rooms: 293 end centred within 3 degrees |
-| the whole SoC | `make -C dv track_soc` | `fw/detect.c` on the RV32I core boots, hears a noise source at +40 degrees through its PDM pins, and the servo pin's pulses step up and settle at exactly 1945 us; SW3 down stops the pulses |
+| sound tracker block | `make -C dv snd` | registers (random data and byte selects), every block's direction, power and all 37 beam powers bit-exact against `beamformer/model/bfmodel.py`, PEAK hold and clear (a stale sequence number doesn't clear; a clear in the block-end clock keeps the new block), a moved block left out of PEAK, servo pulse widths and period in clocks, slew up and down, clamp, lo > hi, turning off mid-pulse |
+| the tracker, closed loop | `python3 fw/test_tracker.py` | the real `fw/tracker.h` compiled for the PC, in a simulated room: a servo with the RTL's slew, a 15 fps camera with jitter, missed and false detections, motion blur, mics with beam errors, and motor noise during every swing. Eight scenes with a known answer (clap and centre, a walker kept within 6 degrees, a sound with nobody there, motor noise never causing a swing, quiet sounds ignored, a loud sound ignored while tracking, a sound in front, the end stop, no camera at all, the pulse mapping's symmetry), then 300 random rooms: 293 end centred within 3 degrees |
+| the whole SoC | `make -C dv track_soc` | `fw/detect.c` on the RV32I core boots, hears a noise source at +40 degrees through its PDM pins, and the servo pin's pulses step up and settle at exactly 1945 us; SW3 down drives it home to 1500 us and then stops the pulses |
 | bus decode | `make -C dv bus bus_big fabric fabric_big` | slot 8 decodes only in the detector build |
 | formal | `make -C formal servo bus` | servo: counters in range, width changes only at a period start, by at most STEP, towards the clamped target and never past it, lands exactly with STEP 0, no runt pulse, pin off when disabled (k-induction, any length of run). Bus: every access to the new slot is acked next cycle by exactly one slave |
 

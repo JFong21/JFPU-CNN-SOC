@@ -3,9 +3,10 @@ rtl/snd_track.sv hearing a simulated room through its PDM pins, and the servo pi
 
   test_turns_to_sound   SW3 up (tracking), SW12..8 = threshold. A noise source at +40 deg:
                         the firmware must hear it, swing, and the servo pin's pulses must
-                        settle at track_pulse_us(400) = 1945 us; the 7-seg shows state 1
-                        (SLEW: no camera here, so it waits for frames) and the pulse width.
-                        Then SW3 down: the servo stops pulsing.
+                        settle at track_pulse_us(400) = 1945 us; the 7-seg shows the pulse
+                        width and, with no camera, a listening state (0, or 2 for a moment
+                        each block: the source is now in front). Then SW3 down: the servo
+                        drives home to 1500 us and only then stops pulsing.
 
 dv/Makefile (make -C dv track_soc) builds track_soc_tb with 256-sample sound blocks and a
 3 ms servo period so it runs in a minute; the room's PDM file loops.
@@ -78,20 +79,28 @@ async def test_turns_to_sound(dut):
     assert 1500 in widths or widths[0] > 1500, widths[:5]
     steps = sorted(set(widths))
     assert len(steps) > 5, f'no slew: {steps}'      # it moved in steps, not one jump
+    await Timer(30, 'ms')            # the motor's echo (TRK_MUTE blocks) dies away
+    assert int(dut.last_width.value) // 100 == want
     seg = int(dut.seg7.value)
-    assert seg >> 28 == 1, f'state {seg >> 28:x}, want 1 (SLEW, waiting for frames)'
+    assert seg >> 28 in (0, 2), f'state {seg >> 28:x}, want LISTEN or LOOK (no camera)'
     assert seg & 0xFFFF == int('%04d' % want, 16), f'7-seg {seg:#x}'
     assert (seg >> 20) & 0xF == (10 * SOURCE_DEG + 900) // 200
     c.hit('track_soc:swing')
-    # the loud room keeps going: no second swing (sounds are ignored until frames arrive)
-    await Timer(30, 'ms')
+    # the loud room keeps going from the same place: it stays put
+    await Timer(20, 'ms')
     assert int(dut.last_width.value) // 100 == want
-    # SW3 down: back to centre and no pulses
+    # SW3 down: home to 1500 us first (445 us at 20 us per 3 ms period: ~70 ms), then no pulses
     dut.sw.value = THRESH_LOG2 << 8
+    for _ in range(60):
+        n = int(dut.n_pulse.value)
+        await Timer(4, 'ms')                      # longer than a 3 ms servo period
+        if int(dut.n_pulse.value) == n:
+            break
     await Timer(10, 'ms')
     n = int(dut.n_pulse.value)
     await Timer(10, 'ms')
     assert int(dut.n_pulse.value) == n, 'still pulsing with tracking off'
+    assert int(dut.last_width.value) // 100 == 1500, f'stopped at {int(dut.last_width.value) // 100} us, not home'
     c.hit('track_soc:off')
     c.save()
 
