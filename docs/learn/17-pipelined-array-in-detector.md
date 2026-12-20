@@ -79,6 +79,23 @@ rows, so it runs twice as many tiles, and its deep layers have big K, where the 
 (44 cycles) was already small next to K. The rest of the frame is the CPU (copying the camera
 frame in, and in the golden test, checksumming every layer), which this change does not touch.
 
+### Vivado (Nexys A7-100T, 100 MHz, `-prog detect -top nexys_a7_det_top -effort ExtraPostPlacementOpt`)
+
+| | main (pe_array) | PIPE=1 (pe_array_pipe) |
+|---|---:|---:|
+| LUTs | 21,405 | 9,612 |
+| flip-flops | 14,508 | 11,223 |
+| DSP48E1 | 43 | 171 |
+| BRAM tiles | 123 | 123 |
+| WNS / WHS at 100 MHz | +0.091 / +0.024 ns | +0.100 / +0.037 ns |
+
+The 128 multiply-accumulates now sit in DSP slices (the bias-or-sum choice is the DSP's own
+input mux), so the design uses 55% fewer LUTs and still meets 100 MHz. On main the worst path
+was in the CPU (forwarding into the ALU). Now it is the bias memory feeding the C input of the
+DSPs: one memory fans out to all 128 PEs, and the path is pure wire (0 logic levels). If margin
+ever gets tight, a register stage between the bias memory and the array, or one copy of the
+bias per row, would fix it.
+
 ## 17.5 How we know it is right
 
 - **Simulation.** The golden frame matches the Python integer model bit for bit at every layer.
