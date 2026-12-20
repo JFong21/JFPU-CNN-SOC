@@ -29,7 +29,7 @@ from cocotb.utils import get_sim_time
 
 from common import start_clock, seed, s32
 from wb_bfm import WbMaster
-from fcov import cov, accel_errors, ERR_CAUSES, ENGINE_STATES, CSR_RW
+from fcov import cov, accel_errors, ERR_CAUSES, ENGINE_STATES, PIPE_STATES, CSR_RW
 import intmodel as im
 from netdef import layout, pack_weights
 
@@ -38,7 +38,7 @@ CSR, ACT = 0x11000000, [0x12000000, 0x13000000]
 WBUF, BIAS = 0x14000000, 0x16000000
 RW_OFFS = {0x10: 'shape_in', 0x14: 'shape_k', 0x18: 'mode', 0x1C: 'w_base', 0x20: 'b_base',
            0x24: 'req_m', 0x28: 'req_cfg'}
-STATE_NAMES = ['IDLE'] + ENGINE_STATES          # accel_engine's state_t order
+STATE_NAMES = ['IDLE'] + ENGINE_STATES + PIPE_STATES   # accel_engine's state_t order
 
 
 def desc_regs(H, W, C, KH, KW, Cout, in_buf, out_buf, raw, w_base, b_base, M, S, relu):
@@ -587,7 +587,7 @@ class StateMon:
     """The engine state on every cycle SOFT_RST reaches it, and any buffer or SCORE
     write the engine makes after that cycle (there must be none)."""
     def __init__(self, dut):
-        self.dut, self.seen, self.late = dut, [], []
+        self.dut, self.seen, self.late, self.draining = dut, [], [], []
         cocotb.start_soon(self._run())
 
     async def _run(self):
@@ -603,6 +603,7 @@ class StateMon:
                 self.late.append(f'cycle {n}: engine wrote after SOFT_RST (state {self.seen[-1]})')
             if u.soft_rst.value == 1:
                 self.seen.append(STATE_NAMES[e.st.value.integer])
+                self.draining.append(e.dr_active.value == 1)
                 aborted = True
             elif e.busy.value == 1:
                 aborted = False

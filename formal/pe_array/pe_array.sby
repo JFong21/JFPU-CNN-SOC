@@ -2,6 +2,9 @@
 #   prove_NxM  k-induction: the dataflow and the accumulation are right for runs of any length
 #   bmc_matmul the corner PE against a plain, untimed matmul, bounded, bytes -2..2 (see p_matmul)
 #   cover      a trace of a real nonzero result, to open in a waveform viewer
+#   pipe_*     pe_array_pipe (the detector's pipelined array, pe_array_pipe_formal.sv):
+#              pipe_prove_NxM the dataflow, FIRST flags, sums and shadows for runs of any length,
+#              pipe_bmc_matmul the corner shadow against untimed tiles, pipe_cover two tiles
 [tasks]
 prove_2x3 prove p23
 prove_3x2 prove p32
@@ -9,10 +12,17 @@ prove_4x4 prove p44
 prove_8x8 prove p88
 bmc_matmul bmc mm
 cover cover p23
+pipe_prove_2x3 pprove q23 pipe
+pipe_prove_3x2 pprove q32 pipe
+pipe_prove_4x4 pprove q44 pipe
+pipe_bmc_matmul bmc qmm pipe
+pipe_cover cover q23 pipe
 
 [options]
 prove: mode prove
 prove: depth 2
+pprove: mode prove
+pprove: depth 5
 bmc: mode bmc
 bmc: depth 10
 cover: mode cover
@@ -27,9 +37,16 @@ p23: read_slang -j 1 -D FORMAL pe.sv pe_array.sv pe_array_formal.sv --top pe_arr
 p32: read_slang -j 1 -D FORMAL pe.sv pe_array.sv pe_array_formal.sv --top pe_array_formal -G N=3 -G M=2
 p44: read_slang -j 1 -D FORMAL pe.sv pe_array.sv pe_array_formal.sv --top pe_array_formal -G N=4 -G M=4
 p88: read_slang -j 1 -D FORMAL pe.sv pe_array.sv pe_array_formal.sv --top pe_array_formal -G N=8 -G M=8
-prep -top pe_array_formal
+q23: read_slang -j 1 -D FORMAL pe_array_pipe.sv pe_array_pipe_formal.sv --top pe_array_pipe_formal -G N=2 -G M=3
+q32: read_slang -j 1 -D FORMAL pe_array_pipe.sv pe_array_pipe_formal.sv --top pe_array_pipe_formal -G N=3 -G M=2
+q44: read_slang -j 1 -D FORMAL pe_array_pipe.sv pe_array_pipe_formal.sv --top pe_array_pipe_formal -G N=4 -G M=4
+qmm: read_slang -j 1 -D FORMAL -D MATMUL pe_array_pipe.sv pe_array_pipe_formal.sv --top pe_array_pipe_formal -G N=2 -G M=3
+~pipe: prep -top pe_array_formal
+pipe: prep -top pe_array_pipe_formal
 
 [files]
 ../../rtl/accel/pe.sv
 ../../rtl/accel/pe_array.sv
+../../rtl/accel/pe_array_pipe.sv
 pe_array_formal.sv
+pe_array_pipe_formal.sv

@@ -23,6 +23,7 @@ module accel_top #(
     parameter        BIAS_INIT   = "",
     parameter bit    BIG         = 0,       // 64 KB act buffers, 256 KB weights, stride + padding
     parameter int    COLS        = 8,       // array columns: kernels computed side by side
+    parameter bit    PIPE        = BIG,     // pipelined array, tiles back to back (accel_engine)
     localparam int   WB_DEPTH    = (BIG ? 32768 : 1024) * 8 / COLS,
     localparam int   ACT_AW      = BIG ? 16 : 13,
     localparam int   WB_AW       = $clog2(WB_DEPTH),
@@ -154,7 +155,7 @@ module accel_top #(
     logic [B_AW-1:0]  bias_rd_addr;
     logic [31:0] bias_rd_data;
 
-    accel_engine #(.BIG(BIG), .COLS(COLS)) u_engine (
+    accel_engine #(.BIG(BIG), .COLS(COLS), .PIPE(PIPE)) u_engine (
         .clk          (clk),
         .rst_n        (rst_n),
         .start        (start),

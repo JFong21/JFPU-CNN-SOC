@@ -39,6 +39,7 @@ ERR_CAUSES = ['kh0', 'kw0', 'c0', 'cout0', 'kh_gt_h', 'kw_gt_w', 'in_big', 'w_en
               'same_buf', 'out_big', 'raw_not_1x1', 'raw_cout_gt16']
 LATE_MEMS = ['act0', 'act1', 'wbuf', 'bias', 'video']     # BIG: bus reads one access late
 ENGINE_STATES = ['CFG1', 'CFG2', 'CFG3', 'CHECK', 'BIAS', 'LOAD', 'FEED', 'WAIT', 'DRAIN', 'FLUSH']
+PIPE_STATES = ['PAD', 'PUSH']                   # accel_engine PIPE=1 only (the detector build)
 
 
 def _uart_status_bins():
@@ -117,6 +118,10 @@ def _bins():
           'big:h:255', 'big:w:255', 'big:nt:3plus', 'big:back_to_back', 'big:soft_rst_mid_run',
           'big:mem:act0', 'big:mem:act1', 'big:mem:wbuf', 'big:mem:bias',
           'big:mem:adr_between_reads', 'big:k:max', 'big:out:255x255', 'big:cout:255']
+    # PIPE=1 (pe_array_pipe): SOFT_RST in each state of the pipelined schedule, and while a
+    # drain runs on its own after the FSM has moved on (FLUSH or the next tile's FEED)
+    b += [f'big:soft_rst_in:{s}' for s in ('BIAS', 'LOAD', 'FEED', 'PAD', 'PUSH', 'FLUSH')]
+    b += ['big:soft_rst:draining', 'big:pad', 'big:no_pad']
     b += [f'big:err:{c}' for c in ('pad_not_3x3', 'kh_gt_h', 'in_big', 'out_big', 'w_end', 'b_end')]
     # ---- eth: video_eth (test_video_eth) ----
     b += ['eth:video:frame', 'eth:video:back_to_back_frames', 'eth:video:padded_packet',
