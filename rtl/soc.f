@@ -15,6 +15,7 @@ beamformer/rtl/cic_decim.sv
 beamformer/rtl/fir_dc.sv
 beamformer/rtl/beamformer.sv
 rtl/servo_pwm.sv
+rtl/stepper_ctl.sv
 rtl/snd_track.sv
 rtl/accel/pe.sv
 rtl/accel/pe_array.sv

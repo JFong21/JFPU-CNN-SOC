@@ -9,6 +9,9 @@ PROGS   := count memtest infer swbase systest detect boardtest
 CLK_MHZ ?= 100
 CFLAGS  := -march=rv32i -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
            -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I. -DCLK_HZ=$(CLK_MHZ)000000u
+# detect (the smart camera + people counter + sound tracker) is the one near the 16 KiB
+# limit: shared prologue/epilogue routines save it ~600 bytes, for a few cycles per call
+$(BUILD)/detect.elf: CFLAGS += -msave-restore
 LDFLAGS := -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 
 # hex/ is committed, so the Vivado build works on a machine without the RISC-V

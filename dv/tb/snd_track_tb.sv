@@ -16,7 +16,8 @@ module snd_track_tb #(
     parameter int CLK_HZ     = 10_000_000,   // servo timebase only: 10 clocks per microsecond
     parameter int PERIOD_US  = 3_000,
     parameter     COEF_INIT  = "fir_coef.hex",
-    parameter     DELAY_INIT = "delay_tab.hex"
+    parameter     DELAY_INIT = "delay_tab.hex",
+    parameter bit RING       = 1'b0
 )(
     output logic        clk,
     input  logic        rst_n,
@@ -34,15 +35,32 @@ module snd_track_tb #(
     output int          fi,            // frames sent so far
     output int          last_width,
     output int          last_period,
-    output int          n_pulse
+    output int          n_pulse,
+    // the stepper: a model motor counts STEP rises (shaft); a hall switch sees the magnet
+    // while shaft is within home_w of home_at, and pulls low there if home_low
+    input  int          home_at,
+    input  int          home_w,
+    input  logic        home_low,
+    output logic        stp_step,
+    output logic        stp_dir,
+    output logic        stp_en_n,
+    output int          shaft
 );
     initial clk = 1'b0;
     always #5 clk = !clk;
 
     logic [3:0] pdm_dat = '0;
     snd_track #(.COEF_INIT (COEF_INIT), .DELAY_INIT (DELAY_INIT), .BLOCK_LOG2 (BLOCK_LOG2),
-                .CLK_HZ (CLK_HZ), .PERIOD_US (PERIOD_US)) dut (
-        .clk, .rst_n, .stb, .we, .adr, .dat_w, .sel, .ack, .dat_r, .pdm_clk, .pdm_dat, .servo);
+                .CLK_HZ (CLK_HZ), .PERIOD_US (PERIOD_US), .RING (RING)) dut (
+        .clk, .rst_n, .stb, .we, .adr, .dat_w, .sel, .ack, .dat_r, .pdm_clk, .pdm_dat, .servo,
+        .stp_step, .stp_dir, .stp_en_n, .stp_home);
+    logic step_q, stp_home;
+    assign stp_home = (shaft >= home_at - home_w && shaft <= home_at + home_w) ^ home_low;
+    always @(posedge clk) begin
+        step_q <= stp_step;
+        if (!rst_n) shaft <= 0;
+        else if (stp_step && !step_q) shaft <= stp_dir ? shaft + 1 : shaft - 1;
+    end
 
     // ---- microphones ---------------------------------------------------------------------
     localparam int MAXF = 1 << 21;
@@ -84,7 +102,7 @@ module snd_track_tb #(
     end
     always @(posedge clk) if (rst_n && dut.blk_d) begin
         $fwrite(f_blk, "%0d %0d", dut.doa, dut.doa_pow);
-        for (int b = 0; b < 37; b++) $fwrite(f_blk, " %0d", dut.u_bf.pres[b]);
+        for (int b = 0; b < dut.NB; b++) $fwrite(f_blk, " %0d", dut.u_bf.pres[b]);
         $fwrite(f_blk, "\n");
         $fflush(f_blk);
     end

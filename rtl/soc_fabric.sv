@@ -11,6 +11,9 @@ module soc_fabric
     parameter        SND_COEF    = "",      // beamformer/mem/fir_coef.hex, BIG only
     parameter        SND_DELAY   = "",      // beamformer/mem/delay_tab.hex, BIG only
     parameter int    SND_BLOCK_LOG2 = 11,   // audio block, 2048 samples = 42 ms
+    parameter bit    SND_RING    = 1'b0,    // 1: circular mic array, 72 beams (SND_DELAY = delay_tab_ring.hex)
+    parameter int    STEP_UPD_HZ = 1_000,   // stepper speed updates per second
+    parameter int    STEP_CLK_HZ = 0,       // the stepper's idea of clk; 0 = CLK_HZ (tests: lower = faster)
     parameter int    SERVO_PERIOD_US = 20_000,
     parameter bit    BIG         = 0,       // the detector build: see accel_top, video_eth
     parameter int    COLS        = 8,       // accelerator array columns
@@ -71,6 +74,10 @@ module soc_fabric
     output logic        pdm_clk,
     input  logic [3:0]  pdm_dat,
     output logic        servo,
+    output logic        stp_step,
+    output logic        stp_dir,
+    output logic        stp_en_n,
+    input  logic        stp_home,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -165,11 +172,13 @@ module soc_fabric
 
     if (BIG) begin : g_snd
         snd_track #(.COEF_INIT (SND_COEF), .DELAY_INIT (SND_DELAY), .BLOCK_LOG2 (SND_BLOCK_LOG2),
-                    .CLK_HZ (CLK_HZ), .PERIOD_US (SERVO_PERIOD_US)) u_snd (
+                    .CLK_HZ (CLK_HZ), .PERIOD_US (SERVO_PERIOD_US), .RING (SND_RING),
+                    .STEP_UPD_HZ (STEP_UPD_HZ),
+                    .STEP_CLK_HZ (STEP_CLK_HZ != 0 ? STEP_CLK_HZ : CLK_HZ)) u_snd (
             .clk (clk), .rst_n (rst_n),
             .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
             .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]),
-            .pdm_clk, .pdm_dat, .servo
+            .pdm_clk, .pdm_dat, .servo, .stp_step, .stp_dir, .stp_en_n, .stp_home
         );
     end else begin : g_no_snd
         // slot 8 is the default slave here (soc_bus), so nothing in it is ever selected
@@ -177,6 +186,7 @@ module soc_fabric
         assign s_dat[S_SND] = '0;
         assign pdm_clk      = 1'b0;
         assign servo        = 1'b0;
+        assign {stp_step, stp_dir, stp_en_n} = 3'b001;
     end
 
     accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS)) u_accel (

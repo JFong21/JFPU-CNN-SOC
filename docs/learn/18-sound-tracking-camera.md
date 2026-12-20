@@ -194,3 +194,7 @@ the servo shaft so both measure angles from the same point.
   (a small alpha-beta filter on the box centre) instead of trusting the last frame.
 * Labs: reproduce the motor-noise bug by removing the moved-block gate (DOA[16]) and watch
   `test_motor_noise_ignored` fail; set TRK_GAIN to 1 and to 1/4 and compare `test_walker`'s lag.
+* Only the front half: a straight row of mics can't tell front from back, and the servo stops at
+  +-81 degrees. [Guide 19](19-360-sound-tracking.md) puts the mics on a circle and the camera
+  on a stepper motor to turn all the way round. That is now the default bitstream: build
+  this guide's row-and-servo version with `scripts/build.tcl ... -mics line`.
