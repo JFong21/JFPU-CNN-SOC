@@ -30,6 +30,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 16 | [Systolic array tradeoffs](16-systolic-tradeoffs.md) | output- vs weight-stationary, pipelined tiles, 4x4 to 32x32, cycles, utilization, Vivado LUT/DSP/BRAM and timing, DSP inference, fanout, which to pick |
 | 17 | [The pipelined array in the detector](17-pipelined-array-in-detector.md) | FIRST flag and shadow registers, back-to-back tiles, a drain that runs by itself, 14% fewer accelerator cycles, the new formal properties |
 | 18 | [The sound-tracking camera](18-sound-tracking-camera.md) | mic array + pan servo on the detector SoC, ignoring the motor, hear/turn/look/follow state machine, closed-loop simulation, servo formal proof, parts and wiring |
+| 19 | [Turning all the way round](19-360-sound-tracking.md) | a ring of mics (72 beams, front from back), a stepper with a speed ramp and homing, phase accumulator, braking distance, wrapped angles, cable wrap and unwinding, the stepper's formal proof (2 bugs found), parts and wiring |
 
 ## Runnable examples (numpy only)
 

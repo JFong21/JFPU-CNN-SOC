@@ -1,0 +1,25 @@
+# stepper_ctl: the 360-degree pan drive never loses count, never breaks the driver's timing,
+# never winds past its limits, and ramps its speed
+#   prove   every property in stepper_formal.sv, any length of run (a tiny clock: 40 Hz,
+#           8 updates a second, 2-clock pulses, 6 clocks of DIR setup)
+#   cover   a move that speeds up, brakes for a target behind it and turns round; a homing
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 20
+cover: mode cover
+cover: depth 120
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL stepper_ctl.sv stepper_formal.sv --top stepper_formal
+prep -top stepper_formal
+
+[files]
+../../rtl/stepper_ctl.sv
+stepper_formal.sv

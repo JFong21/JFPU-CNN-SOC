@@ -66,7 +66,8 @@ module snd_track import bf_pkg::*; #(
     parameter int    CLK_HZ     = 100_000_000,
     parameter int    PERIOD_US  = 20_000,
     parameter bit    RING       = 1'b0,
-    parameter int    STEP_UPD_HZ = 1_000          // the stepper's speed updates per second
+    parameter int    STEP_UPD_HZ = 1_000,         // the stepper's speed updates per second
+    parameter int    STEP_CLK_HZ = CLK_HZ         // the stepper's idea of clk (tests: lower = faster)
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -279,8 +280,8 @@ module snd_track import bf_pkg::*; #(
         .clk, .rst_n, .en (servo_en), .tgt, .step, .lo, .hi, .cur, .moving,
         .period_tgl (per_tgl), .pwm (servo));
 
-    stepper_ctl #(.CLK_HZ (CLK_HZ), .UPD_HZ (STEP_UPD_HZ), .STEP_W (CLK_HZ / 500_000),
-                  .DIR_SETUP (CLK_HZ / 500_000)) u_stp (
+    stepper_ctl #(.CLK_HZ (STEP_CLK_HZ), .UPD_HZ (STEP_UPD_HZ), .STEP_W (STEP_CLK_HZ / 500_000),
+                  .DIR_SETUP (STEP_CLK_HZ / 500_000)) u_stp (
         .clk, .rst_n, .en (s_en), .tgt (s_tgt), .vmax (s_vmax), .acc (s_acc),
         .lim_lo (s_lo), .lim_hi (s_hi), .vhome (s_vhome), .home_max (s_hmax),
         .home_go (s_home_go), .home_dir (s_home_dir), .set_pos (s_set), .set_val (s_setv),

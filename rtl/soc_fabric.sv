@@ -13,6 +13,7 @@ module soc_fabric
     parameter int    SND_BLOCK_LOG2 = 11,   // audio block, 2048 samples = 42 ms
     parameter bit    SND_RING    = 1'b0,    // 1: circular mic array, 72 beams (SND_DELAY = delay_tab_ring.hex)
     parameter int    STEP_UPD_HZ = 1_000,   // stepper speed updates per second
+    parameter int    STEP_CLK_HZ = 0,       // the stepper's idea of clk; 0 = CLK_HZ (tests: lower = faster)
     parameter int    SERVO_PERIOD_US = 20_000,
     parameter bit    BIG         = 0,       // the detector build: see accel_top, video_eth
     parameter int    COLS        = 8,       // accelerator array columns
@@ -172,7 +173,8 @@ module soc_fabric
     if (BIG) begin : g_snd
         snd_track #(.COEF_INIT (SND_COEF), .DELAY_INIT (SND_DELAY), .BLOCK_LOG2 (SND_BLOCK_LOG2),
                     .CLK_HZ (CLK_HZ), .PERIOD_US (SERVO_PERIOD_US), .RING (SND_RING),
-                    .STEP_UPD_HZ (STEP_UPD_HZ)) u_snd (
+                    .STEP_UPD_HZ (STEP_UPD_HZ),
+                    .STEP_CLK_HZ (STEP_CLK_HZ != 0 ? STEP_CLK_HZ : CLK_HZ)) u_snd (
             .clk (clk), .rst_n (rst_n),
             .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
             .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]),

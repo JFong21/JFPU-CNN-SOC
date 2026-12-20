@@ -172,9 +172,9 @@ module stepper_ctl #(
     logic signed [31:0] npos;
     assign due  = 33'(phase) + 33'(vel) >= 33'(CLK_HZ);
     assign npos = dir ? pos + 1 : pos - 1;
-    // a step is allowed when the pin has been low long enough, DIR has settled, and (outside
-    // homing) it doesn't leave the limits or go past a target we're heading for
-    assign ok = wcnt == 0 && dhold == 0 && !step &&
+    // a step is allowed when the driver is on, the pin has been low long enough, DIR has settled (and isn't
+    // about to change: home_go may turn it), and (outside homing) it doesn't leave the limits
+    assign ok = en && wcnt == 0 && dhold == 0 && !step && !home_go &&
                 (homing || (dir ? pos < lim_hi : pos > lim_lo));
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
