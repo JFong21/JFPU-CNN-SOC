@@ -27,7 +27,8 @@
 // starts from any state that satisfied the properties for a few cycles, reachable or not.
 module accel_engine_formal #(
     parameter bit BIG  = 0,
-    parameter int COLS = 8
+    parameter int COLS = 8,
+    parameter bit PIPE = BIG
 )(
     input logic clk,
     input logic rst_n,
@@ -54,8 +55,12 @@ module accel_engine_formal #(
     localparam int WAIT_CYC  = RD_LAT + ARRAY_LAT - 1;
     localparam int QUIET_MIN = (WAIT_CYC > COLS + 1) ? WAIT_CYC - COLS - 1 : 0;   // as in the RTL
     // accel_engine's state_t, in declaration order (read_slang can't reach S_WAIT)
-    localparam logic [3:0] S_IDLE = 0, S_CHECK = 4, S_BIAS = 5, S_LOAD = 6, S_FEED = 7,
-                           S_WAIT = 8, S_DRAIN = 9, S_FLUSH = 10;
+    localparam logic [3:0] S_IDLE = 0, S_CHECK = 4, S_BIAS = 5, S_LOAD = 6,
+                           S_FEED = 7, S_WAIT = 8, S_DRAIN = 9, S_FLUSH = 10, S_PAD = 11, S_PUSH = 12;
+    localparam int N         = 8;
+    localparam int P_MIN     = (COLS > RD_LAT + N - 1) ? COLS : RD_LAT + N - 1;   // as in the RTL
+    localparam int DL        = RD_LAT + N;
+    localparam int RQ_LAT    = 4 + (BIG ? 1 : 0);                             // as in the RTL
 
     // reset: low in cycle 0, then whatever the solver likes
     logic init = 1'b1;
@@ -98,7 +103,7 @@ module accel_engine_formal #(
     logic [3:0] score_idx;
     logic [31:0] score_data;
 
-    accel_engine #(.BIG(BIG), .COLS(COLS)) dut (
+    accel_engine #(.BIG(BIG), .COLS(COLS), .PIPE(PIPE)) dut (
         .clk(clk), .rst_n(rst_n), .start(start), .abort(abort),
         .busy(busy), .done(done), .err(err),
         .cfg_h(cfg_h), .cfg_w(cfg_w), .cfg_c(cfg_c), .cfg_kh(cfg_kh), .cfg_kw(cfg_kw),
@@ -134,13 +139,17 @@ module accel_engine_formal #(
     always @(posedge clk) busy_q <= busy && rst_n;
 
     always @(*) begin
-        if (rst_n && !init) begin
+        if (rst_n && !init && !PIPE) begin
             if (dut.load && age > 6'(ARRAY_LAT - 2))
                 p_load_drained: assert(fed[ARRAY_LAT-3:0] == 0);
             // column f's PEs are i+f cycles from the edge (i up to 7): they need the
             // last 8+f feeds to have been zero
             if (dut.drain && age > 6'(ARRAY_LAT - 1))
                 p_drain_settled: assert((fed & ((ARRAY_LAT)'(1) << (8 + dut.f)) - 1'b1) == 0);
+        end
+    end
+    always @(*) begin
+        if (rst_n && !init) begin
             p_wr_busy:     assert(!(act_wr_en || score_we) || busy);
             p_rd_busy:     assert(!(act_rd_en || wt_rd_en || bias_rd_en) || busy || busy_q);
             p_raw_nowrite: assert(!(act_wr_en && cfg_raw));
@@ -158,22 +167,137 @@ module accel_engine_formal #(
         if (rst_n && !init) begin
             // the edge registers only carry read data, RD_LAT cycles after the read
             if (fed_now) h_fed: assert(since <= 7'(RD_LAT));
-            if (4'(dut.st) == S_WAIT)  h_wait:  assert(since == 7'(dut.wcnt));
-            if (4'(dut.st) == S_DRAIN) h_drain: assert(since == 7'(WAIT_CYC) + 7'(dut.f));
-            if (4'(dut.st) == S_FLUSH) h_flush: assert(since >= 7'(WAIT_CYC + COLS));
-            if (4'(dut.st) == S_WAIT)  h_wcnt:  assert(dut.wcnt < 6'(WAIT_CYC));
-            if (4'(dut.st) == S_BIAS) h_bias: assert(dut.bcnt <= COLS && since >= 7'(QUIET_MIN) + 7'(dut.bcnt));
-            if (4'(dut.st) == S_LOAD) h_load: assert(since >= 7'(WAIT_CYC));
+            if (!PIPE) begin
+                if (4'(dut.st) == S_WAIT)  h_wait:  assert(since == 7'(dut.wcnt));
+                if (4'(dut.st) == S_DRAIN) h_drain: assert(since == 7'(WAIT_CYC) + 7'(dut.f));
+                if (4'(dut.st) == S_FLUSH) h_flush: assert(since >= 7'(WAIT_CYC + COLS));
+                if (4'(dut.st) == S_WAIT)  h_wcnt:  assert(dut.wcnt < 6'(WAIT_CYC));
+                if (4'(dut.st) == S_BIAS)  h_bias:  assert(since >= 7'(QUIET_MIN) + 7'(dut.bcnt));
+                if (4'(dut.st) == S_LOAD)  h_load:  assert(since >= 7'(WAIT_CYC));
+                h_no_pipe_st: assert(4'(dut.st) != S_PAD && 4'(dut.st) != S_PUSH);
+            end
+            if (4'(dut.st) == S_BIAS) h_bcnt: assert(dut.bcnt <= COLS);
             if (!busy) h_sb: assert(dut.sb_we[0] == 0);
             h_quiet: assert(dut.quiet_cnt == ((since > 7'd63) ? 6'd63 : 6'(since)));
+        end
+    end
+
+    // ---- PIPE: the contracts of pe_array_pipe -----------------------------------------
+    // si / si2: cycles since the latest / the one before the latest FIRST was issued
+    // (with the read), hp / hp2: whether that FIRST closed a tile that gets drained.
+    // sf / sf2: the same for FIRST reaching the array edge (edge_first).
+    // SI_MAX means "none in this run": reset and SOFT_RST set it.
+    localparam logic [16:0] SI_MAX = 17'h1ffff;
+    logic [16:0] si, si2, sf, sf2;
+    logic        hp, hp2;
+    always @(posedge clk) begin
+        if (!rst_n || abort) begin
+            si <= SI_MAX; si2 <= SI_MAX; hp <= 1'b0; hp2 <= 1'b0;
+        end else if (dut.first_issue) begin
+            si <= 17'd1; si2 <= (si == SI_MAX) ? SI_MAX : si + 17'd1;
+            hp <= dut.have_prev; hp2 <= hp;
+        end else begin
+            if (si  != SI_MAX) si  <= si  + 17'd1;
+            if (si2 != SI_MAX) si2 <= si2 + 17'd1;
+        end
+        if (!rst_n) begin
+            sf <= SI_MAX; sf2 <= SI_MAX;
+        end else if (dut.edge_first) begin
+            sf <= 17'd1; sf2 <= (sf == SI_MAX) ? SI_MAX : sf + 17'd1;
+        end else begin
+            if (sf  != SI_MAX) sf  <= sf  + 17'd1;
+            if (sf2 != SI_MAX) sf2 <= sf2 + 17'd1;
+        end
+    end
+    logic [16:0] f_col;                            // column being drained, N+1 cycles back
+    assign f_col = 17'(dut.pf);
+    logic running;                                 // past CHECK: the config was accepted
+    assign running = 4'(dut.st) >= S_BIAS;
+
+    // the last FIRST of a run is the PUSH, so every tile's sums reach the shadows
+    logic last_push;
+    always @(posedge clk) if (dut.first_issue) last_push <= 4'(dut.st) == S_PUSH;
+    if (PIPE) begin : g_pipe_props
+        always @(*) begin
+            if (rst_n && !init) begin
+                if (done && !err) p_all_pushed: assert(last_push && hp && si != SI_MAX);
+                // tiles are at least one period apart, so a tile's K reads all go in before
+                // the FIRST that closes it, and P >= P_MIN keeps drains and BIAS apart
+                if (dut.first_issue && dut.have_prev)
+                    p_first_gap: assert(si >= dut.p_len && dut.p_len >= 17'(P_MIN));
+                // pe_array_pipe: column f's shadows hold tile t from E+N+1+f (E = the FIRST
+                // that closed it) until E'+f+1 (E' = the next FIRST). The drain reads column f
+                // exactly N+1+f cycles after E, and the next FIRST, if any, is late enough
+                if (dut.dr_active)
+                    p_drain_window: assert(sf == 17'(N + 1) + f_col ||
+                                           (sf2 == 17'(N + 1) + f_col && sf <= f_col + 17'd1));
+                // a drain reads every one of the COLS columns before the next one starts
+                if (dut.dl_v[DL-1])
+                    p_drain_complete: assert(!dut.dr_active || f_col == 17'(COLS - 1));
+                // pe_array_pipe: PE(i,j) reads bias[j] from E+j+1 to E+N+j. BIAS between two
+                // tiles of one run must not change it before the last tile's FIRST has passed
+                if (dut.bias_v && dut.have_prev)
+                    p_bias_safe: assert(sf >= 17'(N) + 17'(dut.bias_j) && dut.first_sr == '0
+                                        && !dut.edge_first);
+            end
+        end
+        // ---- helpers for the induction ----
+        always @(*) begin
+            if (rst_n && !init) begin
+                if (running) h_plen: assert(dut.p_len >= 17'(P_MIN) && dut.p_len >= dut.k_len &&
+                                            (dut.p_len == dut.k_len || dut.p_len == 17'(P_MIN)) &&
+                                            dut.k_len != 0 && dut.k_len <= 17'(WB_DEPTH));
+                if (4'(dut.st) == S_FEED && dut.k != 0)
+                    h_feed: assert(si == dut.k && dut.have_prev && dut.k < dut.k_len);
+                if (4'(dut.st) == S_FEED) h_feed_k: assert(dut.k < dut.k_len);
+                h_no_load_st: assert(4'(dut.st) != S_WAIT && 4'(dut.st) != S_DRAIN && 4'(dut.st) <= S_PUSH);
+                if (4'(dut.st) == S_PAD)
+                    h_pad: assert(si == dut.k && dut.have_prev && dut.k >= dut.k_len && dut.k < dut.p_len);
+                if (4'(dut.st) == S_BIAS && dut.have_prev) h_bias_si: assert(si == dut.p_len + 17'(dut.bcnt));
+                if (4'(dut.st) == S_LOAD && dut.have_prev) h_load_si: assert(si == dut.p_len + 17'(COLS + 1));
+                if (4'(dut.st) == S_PUSH) h_push: assert(si == dut.p_len && dut.have_prev);
+                if (!busy) h_idle: assert(!dut.dr_active && !dut.dl_any);
+                if (si2 != SI_MAX) h_si2: assert(si2 >= si + 17'(P_MIN));
+                // FIRST in the read pipeline and at the edge belongs to the latest issue
+                h_fsr: assert(dut.first_sr == ((si >= 17'd1 && si <= 17'(RD_LAT - 1)) ?
+                                               (RD_LAT-1)'(1) << (si - 17'd1) : '0));
+                h_edge: assert(dut.edge_first == (si == 17'(RD_LAT)));
+                // once the latest FIRST reached the edge, sf/sf2 follow si/si2; before that
+                // (still in the read pipeline) sf is the one before it
+                if (si != SI_MAX && si > 17'(RD_LAT)) begin
+                    h_sf: assert(sf == si - 17'(RD_LAT));
+                    if (si2 != SI_MAX) h_sf2: assert(sf2 == si2 - 17'(RD_LAT));
+                end
+                if (si >= 17'd1 && si <= 17'(RD_LAT) && si2 != SI_MAX)
+                    h_sf_fl: assert(sf == si2 - 17'(RD_LAT));
+                h_dr: assert(dut.dr_active ==
+                             ((hp  && si  > 17'(DL) && si  <= 17'(DL + COLS)) ||
+                              (hp2 && si2 > 17'(DL) && si2 <= 17'(DL + COLS))));
+                if (hp && si > 17'(DL) && si <= 17'(DL + COLS))   h_pf:  assert(f_col == si - 17'(DL + 1));
+                if (hp2 && si2 > 17'(DL) && si2 <= 17'(DL + COLS)) h_pf2: assert(f_col == si2 - 17'(DL + 1));
+                if (4'(dut.st) == S_FLUSH) h_flush_p: assert(si >= 17'd1 && hp && last_push);
+                if (4'(dut.st) == S_FLUSH)
+                    h_flush_w: assert(17'(dut.wcnt) == ((si > 17'(DL + COLS)) ? si - 17'(DL + COLS + 1) : 17'd0)
+                                      && dut.wcnt <= 6'(RQ_LAT + 1));
+            end
+        end
+        for (genvar t = 0; t < DL; t++) begin : g_dl
+            // (the small build's period, 9, is shorter than its delay line, 10: two can be in it)
+            always @(*) if (rst_n && !init) h_dl: assert(dut.dl_v[t] == ((hp && si == 17'(t + 1)) ||
+                                                                        (hp2 && si2 == 17'(t + 1))));
         end
     end
 
     // a full run is reachable, so none of the above is vacuous
     // (a full run on the BIG build is too deep to cover, so cover_big stops at the
     // first DRAIN: every property above has been live by then)
-    always @(*) c_drain: cover(rst_n && 4'(dut.st) == S_DRAIN);
+    always @(*) c_drain: cover(rst_n && dut.drain);
 `ifndef COVER_DRAIN_ONLY
+    // PIPE: a second column tile's BIAS (where p_bias_safe applies) and a PUSH
+    if (PIPE) begin : g_pipe_cov
+        always @(*) c_nt_bias: cover(rst_n && dut.bias_v && dut.have_prev);
+        always @(*) c_push:    cover(rst_n && 4'(dut.st) == S_PUSH);
+    end
     always @(*) c_run:   cover(rst_n && done && !err && !cfg_raw);
     always @(*) c_raw:   cover(rst_n && done && !err && cfg_raw);
 `endif

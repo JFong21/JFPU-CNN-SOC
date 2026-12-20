@@ -1,20 +1,28 @@
 # accel_engine: the sequencer keeps the contracts of pe_array and of the bus
 #   prove_small  the MNIST build (BIG=0, COLS=8)
-#   prove_big    the detector build (BIG=1, COLS=16)
+#   prove_big    the detector build (BIG=1, COLS=16, PIPE=1: pe_array_pipe's contracts)
+#   prove_big_load  the BIG build with the LOAD schedule (PIPE=0), still selectable
+#   prove_small_pipe, bmc_small_pipe, cover_small_pipe  the pipelined schedule on the small build (BIG=0, COLS=8,
+#                PIPE=1): shorter pipelines, so a BMC reaches whole runs (drains, PUSH, DONE)
 #   cover_small  a complete run, to look at
-#   cover_big    the detector build reaches DRAIN (so prove_big is not vacuous)
+#   cover_big    the detector build drains a tile (so prove_big is not vacuous)
 [tasks]
 prove_small prove small
 prove_big prove big
+prove_big_load prove bigload
 cover_small cover small
 cover_big cover big
 bmc_small bmc small
+prove_small_pipe prove smallpipe
+bmc_small_pipe bmc smallpipe
+cover_small_pipe cover smallpipe
 
 [options]
 prove: mode prove
 prove: depth 24
 cover: mode cover
 cover_small: depth 72
+cover_small_pipe: depth 72
 cover_big: depth 80
 bmc: mode bmc
 bmc: depth 60
@@ -25,6 +33,8 @@ smtbmc yices
 [script]
 small: read_slang -j 1 -D FORMAL stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=0 -G COLS=8
 big:   read_slang -j 1 -D FORMAL -D COVER_DRAIN_ONLY stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=1 -G COLS=16
+smallpipe: read_slang -j 1 -D FORMAL stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=0 -G COLS=8 -G PIPE=1
+bigload: read_slang -j 1 -D FORMAL -D COVER_DRAIN_ONLY stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=1 -G COLS=16 -G PIPE=0
 prep -top accel_engine_formal
 
 [files]

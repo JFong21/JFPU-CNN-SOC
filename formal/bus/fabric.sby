@@ -14,8 +14,8 @@ cover: depth 4
 smtbmc yices
 
 [script]
-small: read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=0
-big:   read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=1
+small: read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv pe_array_pipe.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=0
+big:   read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv pe_array_pipe.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=1
 prep -top fabric_formal
 
 [files]
@@ -27,6 +27,7 @@ prep -top fabric_formal
 ../../rtl/uart.sv
 ../../rtl/accel/pe.sv
 ../../rtl/accel/pe_array.sv
+../../rtl/accel/pe_array_pipe.sv
 ../../rtl/accel/requant.sv
 ../../rtl/accel/act_buf.sv
 ../../rtl/accel/accel_engine.sv

@@ -16,10 +16,19 @@ TASKS := \
 	pe_array/pe_array.sby:prove_8x8 \
 	pe_array/pe_array.sby:bmc_matmul \
 	pe_array/pe_array.sby:cover \
+	pe_array/pe_array.sby:pipe_prove_2x3 \
+	pe_array/pe_array.sby:pipe_prove_3x2 \
+	pe_array/pe_array.sby:pipe_prove_4x4 \
+	pe_array/pe_array.sby:pipe_bmc_matmul \
+	pe_array/pe_array.sby:pipe_cover \
 	requant/requant.sby:prove \
 	requant/requant.sby:cover \
 	accel_engine/accel_engine.sby:prove_small \
 	accel_engine/accel_engine.sby:prove_big \
+	accel_engine/accel_engine.sby:prove_big_load \
+	accel_engine/accel_engine.sby:prove_small_pipe \
+	accel_engine/accel_engine.sby:bmc_small_pipe \
+	accel_engine/accel_engine.sby:cover_small_pipe \
 	accel_engine/accel_engine.sby:bmc_small \
 	accel_engine/accel_engine.sby:cover_small \
 	accel_engine/accel_engine.sby:cover_big \
@@ -67,4 +76,4 @@ $(DIRS):
 	@python3 run.py $(filter $@/%,$(TASKS))
 
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric pe_array/pe_array requant/requant uart/uart systolic/gemm_* results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric pe_array/pe_array requant/requant uart/uart systolic/gemm_*/ results.txt
