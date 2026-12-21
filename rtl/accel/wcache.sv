@@ -116,7 +116,9 @@ module wcache #(
 
     logic issue_w, issue_rb, issue_f;
     assign issue_w  = pw_v;
-    assign issue_rb = !pw_v && rb_pend && credit;
+    // a readback waits for every gathered write to reach the DDR port first, or it could read
+    // the word from before a write still sitting in the line register
+    assign issue_rb = !pw_v && !ln_v && rb_pend && credit;
     assign issue_f  = !pw_v && !rb_pend && fill_more && credit;
     assign c_valid  = issue_w || issue_rb || issue_f;
     assign c_we     = issue_w;

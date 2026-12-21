@@ -13,12 +13,13 @@
 //     app_wdf_rdy drop when they are full, before calibration ends, and, with STALL_PCT > 0,
 //     at random (dv uses that to shake the handshakes)
 // It checks the parts of UG586's protocol the bridge relies on: a command or write data
-// presented without its ready stays the same until taken, BL8 addresses are 8-aligned,
+// presented without its ready doesn't change until taken (ddr_bridge checks it isn't withdrawn), BL8 addresses are 8-aligned,
 // app_wdf_end goes with every write beat, nothing is sent before calibration.
 // Wrapped in `ifndef SYNTHESIS so the synthesis file list (rtl/soc.f) may include it.
 `ifndef SYNTHESIS
 module mig_ui_model #(
     parameter        INIT         = "",      // $readmemh image, one 128-bit word per line, from word 0
+    parameter bit    PATTERN      = 0,       // 1: word w starts as {w, w*2654435761, ~w, w^5A5A5A5A} (tests)
     parameter int    MEM_AW       = 16,      // modelled words: 2^16 x 16 B = 1 MB (the rest aliases)
     parameter int    APP_AW       = 27,
     parameter int    CALIB_CYCLES = 200,     // the real one takes ~100 us after reset
@@ -56,7 +57,8 @@ module mig_ui_model #(
     localparam int WORDS = 1 << MEM_AW;
     logic [127:0] mem [WORDS];
     initial begin
-        for (int i = 0; i < WORDS; i++) mem[i] = '0;
+        for (int i = 0; i < WORDS; i++)
+            mem[i] = PATTERN ? {32'(i) ^ 32'h5A5A5A5A, ~32'(i), 32'(i) * 32'd2654435761, 32'(i)} : '0;
         if (INIT != "") $readmemh(INIT, mem);
     end
 
@@ -203,10 +205,11 @@ module mig_ui_model #(
         p_wren <= app_wdf_wren && !app_wdf_rdy && !ui_clk_sync_rst;
         p_addr <= app_addr; p_cmd <= app_cmd; p_data <= app_wdf_data; p_mask <= app_wdf_mask;
         if (!ui_clk_sync_rst) begin
-            if (p_en && (!app_en || app_addr != p_addr || app_cmd != p_cmd))
-                $error("mig model: command withdrawn or changed before app_rdy");
-            if (p_wren && (!app_wdf_wren || app_wdf_data != p_data || app_wdf_mask != p_mask))
-                $error("mig model: write data withdrawn or changed before app_wdf_rdy");
+            // (withdrawing one is checked in ddr_bridge, which may do it while it is reset)
+            if (p_en && app_en && (app_addr != p_addr || app_cmd != p_cmd))
+                $error("mig model: command changed before app_rdy");
+            if (p_wren && app_wdf_wren && (app_wdf_data != p_data || app_wdf_mask != p_mask))
+                $error("mig model: write data changed before app_wdf_rdy");
             if (app_en && app_addr[2:0] != 3'b000)
                 $error("mig model: BL8 address %h not 8-aligned", app_addr);
             if (app_en && app_cmd != 3'b000 && app_cmd != 3'b001)

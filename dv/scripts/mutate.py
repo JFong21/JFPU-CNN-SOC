@@ -25,6 +25,23 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 
 # name, file, old text, new text, targets
 MUTANTS = [
+    # ---- weights in DDR2 (rtl/accel/wcache.sv, rtl/ddr/) ----
+    ('wc_rb_overtakes_line', 'rtl/accel/wcache.sv',      # the bug test_writes found
+     'assign issue_rb = !pw_v && !ln_v && rb_pend && credit;',
+     'assign issue_rb = !pw_v && rb_pend && credit;', ['wcache']),
+    ('wc_grant_before_arrival', 'rtl/accel/wcache.sv',
+     'assign has  = act && b >= lo && e <= fptr;', 'assign has  = act && b >= lo && e <= iptr;', ['wcache']),
+    ('wc_stale_fill_kept', 'rtl/accel/wcache.sv',
+     "assign r_fill = r_any && !rtag[3] && rtag[2:0] == gen && act;",
+     "assign r_fill = r_any && !rtag[3] && act;", ['wcache']),
+    ('ddr_pop_without_data', 'rtl/ddr/ddr_bridge.sv',
+     'assign wdf_ok = !q_we || wdf_taken || (app_wdf_wren && app_wdf_rdy);',
+     'assign wdf_ok = 1\'b1;', ['wcache']),
+    ('fifo_full_late', 'rtl/ddr/async_fifo.sv',
+     'assign w_full = wg == {~rg_w2[AW:AW-1], rg_w2[AW-2:0]};',
+     'assign w_full = wg == {rg_w2[AW], ~rg_w2[AW-1], rg_w2[AW-2:0]};', ['wcache']),
+    ('eng_ignores_grant_addr', 'rtl/accel/accel_engine.sv',
+     'if (wtake) wt_tile <= wgnt_addr;', 'if (1\'b0) wt_tile <= wgnt_addr;', ['accel_ddr']),
     ('uart_no_overrun', 'rtl/uart.sv',
      "if (rx_full) overrun <= 1'b1;", "if (1'b0) overrun <= 1'b1;", ['uart']),
     ('uart_pop_empty', 'rtl/uart.sv',

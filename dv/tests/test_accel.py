@@ -128,7 +128,7 @@ class Monitor:
         cocotb.start_soon(self._run())
 
     async def _run(self):
-        e = self.dut.u_engine
+        e = getattr(self.dut, 'u_accel', self.dut).u_engine
         while self.on:
             await RisingEdge(self.dut.clk)
             await ReadOnly()
@@ -598,10 +598,10 @@ class StateMon:
             await RisingEdge(u.clk)
             await ReadOnly()
             n += 1
-            e = u.u_engine
+            e = getattr(u, 'u_accel', u).u_engine
             if aborted and (e.act_wr_en.value == 1 or e.score_we.value == 1):
                 self.late.append(f'cycle {n}: engine wrote after SOFT_RST (state {self.seen[-1]})')
-            if u.soft_rst.value == 1:
+            if getattr(u, 'u_accel', u).soft_rst.value == 1:
                 self.seen.append(STATE_NAMES[e.st.value.integer])
                 self.draining.append(e.dr_active.value == 1)
                 aborted = True

@@ -6,6 +6,8 @@
 #                PIPE=1): shorter pipelines, so a BMC reaches whole runs (drains, PUSH, DONE)
 #   cover_small  a complete run, to look at
 #   cover_big    the detector build drains a tile (so prove_big is not vacuous)
+#   prove_big_wc, cover_big_wc  the detector build fed by the DDR2 weight cache (WCACHE=1): the
+#                engine waits for the cache's grant in BIAS and reads weights from the ring
 [tasks]
 prove_small prove small
 prove_big prove big
@@ -16,6 +18,8 @@ bmc_small bmc small
 prove_small_pipe prove smallpipe
 bmc_small_pipe bmc smallpipe
 cover_small_pipe cover smallpipe
+prove_big_wc prove bigwc
+cover_big_wc cover bigwc
 
 [options]
 prove: mode prove
@@ -24,6 +28,7 @@ cover: mode cover
 cover_small: depth 72
 cover_small_pipe: depth 72
 cover_big: depth 80
+cover_big_wc: depth 80
 bmc: mode bmc
 bmc: depth 60
 
@@ -35,6 +40,7 @@ small: read_slang -j 1 -D FORMAL stubs.sv accel_engine.sv accel_engine_formal.sv
 big:   read_slang -j 1 -D FORMAL -D COVER_DRAIN_ONLY stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=1 -G COLS=16
 smallpipe: read_slang -j 1 -D FORMAL stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=0 -G COLS=8 -G PIPE=1
 bigload: read_slang -j 1 -D FORMAL -D COVER_DRAIN_ONLY stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=1 -G COLS=16 -G PIPE=0
+bigwc: read_slang -j 1 -D FORMAL -D COVER_DRAIN_ONLY stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=1 -G COLS=16 -G WCACHE=1
 prep -top accel_engine_formal
 
 [files]
