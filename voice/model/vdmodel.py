@@ -387,6 +387,7 @@ BLADES     = 2
 PLAN_HMAX  = 24                           # blade-pass harmonics considered
 PLAN_FMAX  = 3800                         # Hz: no notch above
 PLAN_TOL   = 8                            # Hz: a harmonic this close to a notch shares it
+PLAN_RPM_MAX = 60000                      # more than this is a bad report: treated as unknown
 
 
 def plan_notches(rpm):
@@ -397,6 +398,7 @@ def plan_notches(rpm):
     import sys, os
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
     from sar import geo as G
+    rpm = [r if 0 < r <= PLAN_RPM_MAX else 0 for r in rpm]
     f16 = [r * BLADES * 16 // 60 if r > 0 else 0 for r in rpm]
     slots = []
     for h in range(1, PLAN_HMAX + 1):
@@ -435,7 +437,7 @@ def plan_lagmask(rpm):
     them so the rotors' leftover hum never counts as a voice's pitch. Bit i = lag LAG0 + i."""
     mask = 0
     for r in rpm:
-        if r <= 0:
+        if r <= 0 or r > PLAN_RPM_MAX:
             continue
         p16 = 11718750 // (r * BLADES)          # period in 1/16 samples: FS * 16 * 60 / BPF
         for mult in (1, 2):

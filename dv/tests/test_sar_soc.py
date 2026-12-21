@@ -588,6 +588,7 @@ async def test_voice(dut):
     spec.loader.exec_module(ts)
     with open(os.environ['VOICE_JSON']) as f:
         want = json.load(f)
+    assert want['beam'] == 4, want['beam']   # the scene's voice: azimuth 135, 40 degrees off: beam 1 + 135 / 45
     fc = await boot(dut, SW_SIM)
     armed, stop = [True], [False]
     cocotb.start_soon(keep_flying(fc, armed, stop))

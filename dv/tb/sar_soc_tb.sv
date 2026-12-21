@@ -105,9 +105,8 @@ module sar_soc_tb #(
     // detector's input, in place of the sound tracker's front end (the PDM mics would take
     // minutes of simulation per second of sound). +MICGAP: clocks between samples (the board:
     // 2048; 1024 plays it twice as fast, which vd_core keeps up with)
-    logic               inj_v = 1'b0;
-    logic [2:0]         inj_ch = '0;
-    logic signed [15:0] inj_y = '0;
+    // (rtl/soc_fabric.sv's simulation-only tb_mic_* inputs: Verilator ignores a hierarchical
+    // force on a wire driven from another module, so the fabric has a mux for this)
     initial begin
         string fn;
         int f, gap;
@@ -116,15 +115,14 @@ module sar_soc_tb #(
         if ($value$plusargs("MIC=%s", fn)) begin
             if (!$value$plusargs("MICGAP=%d", gap)) gap = 1024;
             f = $fopen(fn, "r");
-            force dut.u_fabric.mic_v  = inj_v;
-            force dut.u_fabric.mic_ch = inj_ch;
-            force dut.u_fabric.mic_y  = inj_y;
+            dut.u_fabric.tb_mic_on = 1'b1;
             wait (mic_go === 1'b1);
             while ($fscanf(f, "%h %h %h %h %h %h %h %h\n", s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]) == 8) begin
                 for (int c = 0; c < 8; c++) begin
-                    @(negedge clk); inj_v = 1'b1; inj_ch = 3'(c); inj_y = s[c];
+                    @(negedge clk);
+                    dut.u_fabric.tb_mic_v = 1'b1; dut.u_fabric.tb_mic_ch = 3'(c); dut.u_fabric.tb_mic_y = s[c];
                 end
-                @(negedge clk); inj_v = 1'b0;
+                @(negedge clk); dut.u_fabric.tb_mic_v = 1'b0;
                 mic_n++;
                 repeat (gap - 9) @(negedge clk);
             end
