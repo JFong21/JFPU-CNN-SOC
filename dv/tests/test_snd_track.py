@@ -5,7 +5,7 @@ beamformer's bit-exact model (beamformer/model/bfmodel.py), and the pan servo's 
                    selects and read back; read-only registers ignore writes; the unused
                    offsets read 0
   test_direction   a simulated room (beamformer/model/acoustics.py): a source at +30 deg, a
-                   louder one at -45, a quieter one at +60. After every block, DOA, DOA_POW
+                   louder one at -45, a quieter one at +75 (beam 33). After every block, DOA, DOA_POW
                    and all 37 beam powers (through POW_IDX/POW) must equal the model's, the
                    block count must step by one, and PEAK must hold the loudest block since
                    it was last cleared (a write of the sequence number just read; a stale
@@ -173,9 +173,9 @@ async def wait_block(dut, bus, last_n, limit_us=60000):
     raise AssertionError('no new block')
 
 
-# line: +30, then a louder -45, then a quieter voice at +60. Ring: the same, but from behind
+# line: +30, then a louder -45, then a quieter voice at +75. Ring: the same, but from behind
 # and the sides: +150, a louder -100, a voice at -30.
-ANGS = (150, -100, -30) if RING else (30, -45, 60)
+ANGS = (150, -100, -30) if RING else (30, -45, 75)
 
 
 def direction_scene():

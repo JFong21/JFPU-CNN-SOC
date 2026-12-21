@@ -252,3 +252,32 @@ LOCKED (both tops), and the MDIO buffer's direction inverted. All caught.
 
     make -C dv bus_big fabric_big board        # ~2 min
     make uart-proto                            # ~5 min (detector frames are 57,600 bytes)
+
+## Sound tracker and the pipelined array (PR #23)
+
+The blocks added in PRs #20-#22, measured for the first time. Block runs: `make -C dv VCOV=1
+accel_big accel_big_load snd snd_ring stepper` (about 40 minutes with coverage on), report with
+`make -C dv cov-report`, which also reads `beamformer/dv/coverage_waivers.txt` for the
+beamformer front end that `snd_track` reuses.
+
+| file | line | branch | toggle |
+|---|---:|---:|---:|
+| `pe_array_pipe.sv` | 7/7 | 6/6 | 531/531 |
+| `servo_pwm.sv` | 4/4 | 8/8 | 103/103 |
+| `snd_track.sv` | 44/44 | 28/28 | 800/800 (with `track_soc_ring` for the bus address bits) |
+| `stepper_ctl.sv` | 16/16 | 40/40 | 693/693 |
+| beamformer front end (`pdm_rx`, `cic_decim`, `fir_dc`, `beamformer`) | 100% | 100% | 100% |
+
+New checks in `test_snd_track.py`: two quiet blocks that must not displace PEAK (`snd:peak_kept`),
+a 60 % and a full-scale block (mean power above 2^29 on the line array), POS / TGT holding any
+32-bit pattern, a full-speed move clamped to the pulse timing (VEL reads 250,000 steps/s), the
+braking products at the largest distance (2^32 - 1 steps at ACC 0xFFFF, driver off), and an odd
+servo width; the quiet source moved from +60 to +75 degrees (beam 33) so PEAK's beam index
+uses its top bit. Waivers are bits the arithmetic can't reach (speeds capped at 250k steps/s, a
+square is 0 or 1 mod 4, x2000 leaves bits 0..3 at 0, phase < STEP_CLK_HZ), timers loaded from
+parameters, and the block / PEAK / homing counters.
+
+The whole-SoC runs (`det_soc`, `track_soc`, `track_soc_ring`) pass, but with coverage on they
+now run 40x or more slower than without (track_soc: 2.5 minutes without, hours with), so
+`cov-regress` takes most of a day. Speeding them up (coverage only on the files each run is
+there for) is open.

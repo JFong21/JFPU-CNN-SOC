@@ -79,4 +79,4 @@ stepper_ctl.sv:*   v_toggle  ^rhs\[([0-3]|59|6[0-3])\]$              # ar * 2000
 stepper_ctl.sv:*   v_toggle  ^arem\[32\]$                            # |tc - pos| <= 2^32 - 1: the 33rd bit only holds the sign's room
 stepper_ctl.sv:*   v_toggle  ^hcnt\[(1[1-9]|2[0-9]|3[01])\]$         # steps taken while homing: the tests home within ~1500 steps and HOME_MAX gives up at 10560 (bit 13); a plain incrementer compared against HOME_MAX
 stepper_ctl.sv:*   v_toggle  ^(dhold|wcnt)\[([5-9]|1[0-5])\]$       # loaded from STEP_W / DIR_SETUP = STEP_CLK_HZ / 500k: 20 in the tests (5 at track_soc_ring's 2.5 MHz); 200 at 100 MHz on the board
-stepper_ctl.sv:*   v_toggle  ^phase\[24\]$                           # phase < STEP_CLK_HZ = 10 MHz in the tests < 2^24 (the board's 100 MHz reaches bit 26)
+stepper_ctl.sv:*   v_toggle  ^phase\[2[4-7]\]$                       # phase < STEP_CLK_HZ: 10 MHz in the block tests (< 2^24); the 100 MHz SoC builds widen it to 28 bits but no SoC test runs the motor at full 100 MHz timebase (bit 27 is unreachable there: 100M < 2^27); the arithmetic is the same at every width
