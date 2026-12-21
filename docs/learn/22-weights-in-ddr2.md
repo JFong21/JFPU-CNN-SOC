@@ -178,8 +178,15 @@ The CPU still writes weights through the same window (`0x1400_0000`), 32 bits at
 works in 16-byte words, and a write of 4 bytes would be a read-modify-write... except the MIG
 has byte masks. `wcache` gathers the four 32-bit lanes of a word in a **line buffer** (write
 combining) and sends one masked 16-byte write when the word changes, all 16 bytes are in, or 8
-quiet cycles pass. If the CPU writes faster than DDR2 takes them (it can't with the firmware's
-UART loop, but a test can), `DDR_STAT.OVF` goes sticky.
+quiet cycles pass. Finished lines wait in a 16-line queue for the DDR port. If the CPU writes
+faster than DDR2 takes them, `DDR_STAT.OVF` goes sticky and the firmware reports it.
+
+**A bug the full regression found:** the queue used to be a single register. When the CPU starts
+writing, the port can still have up to 32 prefetch reads queued ahead of the first line (the
+filler runs until the ring is full), and a CPU storing a word every 4 cycles outran that one
+register within a few words. One random layer out of hundreds lost three weight words and set
+OVF, which the test didn't look at. Now every accelerator test checks OVF, and the queue holds
+the backlog.
 
 Reading DDR2 back goes through CSRs (`DDR_RADDR` starts it, `DDR_STAT.RB_VALID` says when,
 `DDR_RDATA0..3` hold the word); the window itself reads 0. **A bug the dv test found:** a

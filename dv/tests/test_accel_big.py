@@ -107,6 +107,8 @@ async def run_one(bus, dut, rng, nrng, L, tag=''):
     st, cyc = await run(bus, dut, regs_for(L, in_buf, 1 - in_buf, M, S, relu), max_cycles=2000000)
     assert not st & 4, f'{tag}{L}: unexpected ERR'
     ws = await bus.read(CSR + 0x88) if DDR else 0
+    if DDR:     # no weight write was dropped on its way to DDR2
+        assert not (await bus.read(CSR + 0x80)) & 8, f'{tag}{L}: DDR_STAT.OVF'
     assert cyc == cycles(L) + ws, f'{tag}{L}: RUN_CYCLES {cyc}, want {cycles(L)} + {ws} stalled'
     if DDR:
         # each column tile at most waits for its own block: the DDR latency plus K words

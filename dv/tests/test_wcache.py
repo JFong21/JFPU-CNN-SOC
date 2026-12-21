@@ -345,6 +345,9 @@ async def test_wdf_stall(dut):
     eng, mem = await setup(dut)
     eng.rng = rng
     await wait_calib(eng)
+    # the filler is running ahead (up to 32 reads queued at the port) when the upload starts:
+    # the write queue holds the lines until the reads ahead of them are gone
+    await eng.block(rng.randrange(SPACE - DEPTH), 8, rng)
     seen = 0
     base = rng.randrange(SPACE - 400)
     for t in range(400):
