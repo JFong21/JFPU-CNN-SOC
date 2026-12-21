@@ -53,7 +53,7 @@ SND_INC  := -I$(ROOT)/beamformer/rtl
 SND_MEMS := -GSND_COEF='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GSND_DELAY='\"$(ROOT)/beamformer/mem/delay_tab.hex\"'
 SND_MEMS_RING := -GSND_COEF='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GSND_DELAY='\"$(ROOT)/beamformer/mem/delay_tab_ring.hex\"'
 # the SAR payload slot's own files (uart.sv and servo_pwm.sv are already in the lists above)
-SAR_FABRIC_SRCS := rtl/lepton_vospi.sv rtl/thermal_stats.sv rtl/drop_guard.sv rtl/beacon.sv rtl/sar_io.sv
+SAR_FABRIC_SRCS := voice/rtl/vd_pkg.sv voice/rtl/vd_core.sv rtl/lepton_vospi.sv rtl/thermal_stats.sv rtl/drop_guard.sv rtl/beacon.sv rtl/sar_io.sv
 VIDEO_SRCS := rtl/video_eth.sv rtl/cam_dvp.sv rtl/vga_overlay.sv rtl/video_sys.sv
 ACCEL_SRCS := rtl/tdp_ram.sv rtl/accel/pe.sv rtl/accel/pe_array.sv rtl/accel/pe_array_pipe.sv rtl/accel/requant.sv \
               rtl/accel/act_buf.sv rtl/accel/accel_engine.sv rtl/accel/accel_top.sv
@@ -147,7 +147,7 @@ snd_ring:
 
 # the search-and-rescue payload slot: a model Lepton streams sar/lepton.py frames; the
 # test_thermal_errors run gets its own stream (a CRC error and a missing packet)
-SAR_SRCS := rtl/uart.sv rtl/servo_pwm.sv rtl/lepton_vospi.sv rtl/thermal_stats.sv rtl/drop_guard.sv rtl/beacon.sv \
+SAR_SRCS := voice/rtl/vd_pkg.sv voice/rtl/vd_core.sv rtl/uart.sv rtl/servo_pwm.sv rtl/lepton_vospi.sv rtl/thermal_stats.sv rtl/drop_guard.sv rtl/beacon.sv \
             rtl/sar_io.sv dv/tb/lepton_model.sv dv/tb/sar_io_tb.sv
 sar:
 	python3 tests/test_sar_io.py --gen $(abspath build/sar)
@@ -206,9 +206,9 @@ sar_soc:
 	python3 tests/test_sar_soc.py --gen $(abspath build/sar_soc)
 	$(call run,sar_soc,sar_soc_tb,test_sar_soc,$(shell cat ../rtl/soc.f) dv/tb/lepton_model.sv dv/tb/ov7670_model.sv dv/tb/sar_soc_tb.sv,\
 		--timing $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
-		-GFW_HEX='\"$(ROOT)/fw/hex/sar.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det_aerial/weights.hex\"' \
+		-GFW_HEX='\"$(ROOT)/fw/hex/sar.hex\"' -GMEM_WORDS=8192 -GWEIGHT_INIT='\"$(ROOT)/mem/det_aerial/weights.hex\"' \
 		-GBIAS_INIT='\"$(ROOT)/mem/det_aerial/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det_aerial/images.hex\"',\
-		PLUSARGS="+LEP=$(abspath build/sar_soc/lep.hex) +LEP_SYNC=$(abspath build/sar_soc/lep_sync.txt) +WORLD=$(abspath build/sar_soc/world.hex)")
+		VOICE_JSON=$(abspath build/sar_soc/voice.json) PLUSARGS="+LEP=$(abspath build/sar_soc/lep.hex) +LEP_SYNC=$(abspath build/sar_soc/lep_sync.txt) +WORLD=$(abspath build/sar_soc/world.hex) +MIC=$(abspath build/sar_soc/mic.hex)")
 
 cov-regress:
 	rm -rf build/cov build/fcov results

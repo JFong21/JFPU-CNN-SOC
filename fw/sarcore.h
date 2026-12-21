@@ -10,6 +10,8 @@
 //   'P'  the detector saw a person (no thermal frame, or nothing warm there)
 //   'T'  only the thermal camera: a small patch of body-temperature pixels (at night)
 //   'F'  fire: pixels at or above the fire threshold; a class of its own
+//   'V'  a voice: someone shouting, heard by the mic ring (voice/rtl/vd_core.sv); a class of
+//        its own too, with a wider gate (its place is only as good as a 40-degree beam)
 //
 // Temperatures are the camera's TLinear units, hundredths of a kelvin (TL_C(c) for c degrees
 // Celsius), as rtl/sar_io.sv's registers hold them.
@@ -17,6 +19,7 @@
 #include <stdint.h>
 #include "geo.h"
 #include "boxes.h"
+#include "voice.h"
 
 #define TL_C(c)    (27315 + 100 * (c))
 #define TH_TW      20                   // tile size, pixels (rtl/thermal_stats.sv)
@@ -47,6 +50,8 @@ typedef struct {
     uint16_t  fire_min;                  // fire pixels a fire tile has
     uint8_t   confirm_p, confirm_t, confirm_f;   // sightings before an alert, by class
     int32_t   gate_p_mm, gate_f_mm;      // how far apart two sightings can be and be one find
+    uint8_t   confirm_v;                 // voice: heard this many times (fw/voice.h)
+    int32_t   gate_v_mm;                 // a voice's place is rough: a wider gate
 } sar_cfg_t;
 
 typedef struct {
@@ -64,6 +69,7 @@ typedef struct {
     uint8_t    n_new;                    // finds that reached their confirmation this call
     uint8_t    new_idx[SAR_FINDS];
     uint32_t   n_hits, n_nofix;          // hits that got a ground position / that didn't
+    int32_t    gate_v_now;               // the voice gate for this sighting (grows with altitude)
     uint64_t   rgb_tiles;                // thermal tiles the last colour frame's people cover
 } sar_state_t;
 
@@ -72,11 +78,14 @@ static void sar_init(sar_state_t *s) {
     s->next_id = 1;
     s->n_new = 0;
     s->n_hits = s->n_nofix = 0;
+    s->gate_v_now = 0;
     s->rgb_tiles = 0;
 }
 
 static int kind_rank(uint8_t k) { return k == 'W' ? 3 : k == 'P' ? 2 : k == 'T' ? 1 : 0; }
 static int is_fire(uint8_t k) { return k == 'F'; }
+// finds of different classes never merge: people (seen), fire, voices (heard)
+static int sar_class(uint8_t k) { return k == 'F' ? 1 : k == 'V' ? 2 : 0; }
 
 static int32_t iabs(int32_t v) { return v < 0 ? -v : v; }
 
@@ -84,13 +93,13 @@ static int32_t iabs(int32_t v) { return v < 0 ? -v : v; }
 // sighting per frame (a person in a colour box and in its own thermal tile is one).
 static void sar_hit(sar_state_t *s, const sar_cfg_t *c, uint8_t kind, int32_t lat, int32_t lon,
                     uint8_t conf, int16_t temp_c, uint32_t stamp, uint32_t now_ms) {
-    int32_t g = geo_mm_to_lat(is_fire(kind) ? c->gate_f_mm : c->gate_p_mm);
+    int32_t g = geo_mm_to_lat(is_fire(kind) ? c->gate_f_mm : kind == 'V' ? s->gate_v_now : c->gate_p_mm);
     int32_t gl = (int32_t)(((int64_t)g * geo_inv_cos(lat)) >> 14);
     int best = -1;
     int32_t bd = 0;
     for (int i = 0; i < SAR_FINDS; i++) {
         sar_find_t *f = &s->f[i];
-        if (!f->id || is_fire(f->kind) != is_fire(kind)) continue;
+        if (!f->id || sar_class(f->kind) != sar_class(kind)) continue;
         int32_t dl = iabs(f->lat - lat), dn = iabs(f->lon - lon);
         if (dl > g || dn > gl) continue;
         int32_t d = dl + dn;                         // nearest, roughly: only picks among a few
@@ -131,7 +140,8 @@ static void sar_hit(sar_state_t *s, const sar_cfg_t *c, uint8_t kind, int32_t la
     }
     f->stamp = stamp;
     f->last_ms = now_ms;
-    uint8_t need = is_fire(f->kind) ? c->confirm_f : f->kind == 'T' ? c->confirm_t : c->confirm_p;
+    uint8_t need = is_fire(f->kind) ? c->confirm_f : f->kind == 'V' ? c->confirm_v :
+                   f->kind == 'T' ? c->confirm_t : c->confirm_p;
     if (!f->alerted && f->hits >= need) {
         f->alerted = 1;
         s->new_idx[s->n_new++] = (uint8_t)(f - s->f);
@@ -204,6 +214,18 @@ static void sar_th_frame(sar_state_t *s, const sar_cfg_t *c, const geo_pose_t *p
         s->n_hits++;
         sar_hit(s, c, kind, lat, lon, kind == 'F' ? 100 : 50, (int16_t)tl_to_c(e->mx), stamp, now_ms);
     }
+}
+
+// ---- a voice (fw/voice.h): beam b of the voice detector, cnt speech frames of the last 16 ----
+static void sar_voice(sar_state_t *s, const sar_cfg_t *c, const geo_pose_t *p, int beam, int cnt,
+                      uint32_t stamp, uint32_t now_ms) {
+    int32_t lat, lon;
+    if (beam >= VD_NBEAM || !vd_ground(p, beam, &lat, &lon)) { s->n_nofix++; return; }
+    s->n_hits++;
+    // neighbouring beams meet the ground ~0.64 x altitude apart, and near the limit of hearing
+    // the best beam hops between them: the gate grows with height so one voice is one find
+    s->gate_v_now = p->alt_mm > c->gate_v_mm ? p->alt_mm : c->gate_v_mm;
+    sar_hit(s, c, 'V', lat, lon, (uint8_t)(cnt * 100 / 16), 0, stamp, now_ms);
 }
 
 // ---- alert text: "SAR W3 37.4219983 -122.0840000 87%" / "SAR F2 ... 412C" ------------------
