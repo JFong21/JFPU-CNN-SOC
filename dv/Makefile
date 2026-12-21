@@ -6,6 +6,7 @@
 #   make -C dv                 every block below, then the fabric
 #   make -C dv pe | array | act_buf | requant | uart | gpio | rom | bus | accel | fabric
 #   make -C dv accel_big | video_eth | bus_big | fabric_big     the detector (BIG) build
+#   make -C dv accel_ddr | wcache   the detector's weights in DDR2 (guide 21)
 #   make -C dv snd             the sound tracker (mic array direction + pan servo + stepper)
 #   make -C dv snd_ring        the same with the circular mic array (72 beams, 360 degrees)
 #   make -C dv stepper         the stepper pan drive on its own
@@ -29,7 +30,7 @@
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
 , := ,
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load video_eth video_eth_50 vga cam video_sys snd snd_ring stepper sar \
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load accel_ddr wcache video_eth video_eth_50 vga cam video_sys snd snd_ring stepper sar \
           bus_big fabric_big board_base board_mmcm board_det
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
@@ -167,6 +168,13 @@ accel_big:
 # the BIG build with the original LOAD/WAIT/DRAIN schedule (pe_array, PIPE=0), kept working
 accel_big_load:
 	$(call run,accel_big_load,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1 -GCOLS=$(COLS) -GPIPE=0,ACCEL_PIPE=0)
+# the detector's accelerator with its weights in DDR2 (WMEM=1): the same tests through the
+# weight ring, the bridge and the MIG model (random app_rdy / app_wdf_rdy stalls)
+accel_ddr:
+	$(call run,accel_ddr,accel_ddr_tb,test_accel_big,$(ACCEL_SRCS) $(DDR_SRCS) dv/tb/accel_ddr_tb.sv,-GCOLS=$(COLS),ACCEL_PIPE=1 ACCEL_DDR=1)
+# the weight ring on its own against a Python engine, with the bridge and the MIG model
+wcache:
+	$(call run,wcache,wcache_tb,test_wcache,rtl/tdp_ram.sv rtl/accel/wcache.sv $(DDR_SRCS) dv/tb/wcache_tb.sv)
 video_eth:
 	$(call run,video_eth,video_eth_tb,test_video_eth,rtl/video_eth.sv dv/tb/video_eth_tb.sv,--timing)
 # the 50 MHz bus build: clk = eth_clk in frequency, eth_clk's edges 3 ns after clk's. It also

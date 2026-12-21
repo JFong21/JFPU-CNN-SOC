@@ -9,7 +9,8 @@
 //   r_valid/r_data   one 128-bit read result per cycle at most, in command order. There
 //                    is no backpressure: the user keeps at most RSP_DEPTH reads in flight
 //                    (wcache counts them), so the response FIFO can never overflow.
-//   calib            the MIG finished calibration: commands before it just wait in the FIFO
+//   calib            the MIG finished calibration and the bridge is out of reset on both sides:
+//                    commands before it just wait in the FIFO
 //   link_rst_n       the clk side of the bridge is out of reset; whoever counts reads in
 //                    flight resets with it
 // ui_clk side: the MIG's app_* signals. Word w is app_addr = w << 3: a 128-bit word is one
@@ -84,10 +85,17 @@ module ddr_bridge #(
     end
 
     // ---- calibration flag into clk ----------------------------------------------------
+    // ready = calibrated and this side's ui half out of reset too (DRAIN cycles after a SoC
+    // reset): until then nothing leaves the command FIFO, and writes would back up into OVF
+    logic u_ready;
+    always_ff @(posedge ui_clk or negedge u_rst_n) begin
+        if (!u_rst_n) u_ready <= 1'b0;
+        else          u_ready <= init_calib_complete;
+    end
     (* ASYNC_REG = "TRUE" *) logic [1:0] cal_sr;
     always_ff @(posedge clk or negedge link_rst_n) begin
         if (!link_rst_n) cal_sr <= '0;
-        else             cal_sr <= {cal_sr[0], init_calib_complete};
+        else             cal_sr <= {cal_sr[0], u_ready};
     end
     assign calib = cal_sr[1];
 
@@ -149,6 +157,17 @@ module ddr_bridge #(
     );
 
 `ifndef SYNTHESIS
+    // UG586: a command (write data) once presented stays until app_rdy (app_wdf_rdy), except
+    // that a reset of this side may drop it, before the MIG took it
+    logic en_wait, wdf_wait;
+    always @(posedge ui_clk) begin
+        en_wait  <= app_en && !app_rdy;
+        wdf_wait <= app_wdf_wren && !app_wdf_rdy;
+        if (u_rst_n && en_wait && !app_en)
+            $error("ddr_bridge: command withdrawn before app_rdy");
+        if (u_rst_n && wdf_wait && !app_wdf_wren)
+            $error("ddr_bridge: write data withdrawn before app_wdf_rdy");
+    end
     always @(posedge ui_clk) if (u_rst_n && app_rd_data_valid && rsp_full)
         $error("ddr_bridge: read data with the response FIFO full (more than RSP_DEPTH reads in flight)");
 `endif
