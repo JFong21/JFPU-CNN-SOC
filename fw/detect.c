@@ -73,7 +73,6 @@ static inline uint8_t  rd8(const volatile uint8_t *p)   { (void)*p; return *p; }
 // ---- weights in DDR2 ------------------------------------------------------------------------
 #define WEIGHT_WORDS 16384u             // 16-byte words in the weight space (W_BASE range)
 #define DDR_TIMEOUT  50000000u          // 0.5 s: calibration takes ~0.1 ms
-static int ddr_up;                      // the DDR2 build, calibrated
 
 static int ddr_start(void) {
     if (!(ACC_DDR_STAT & DDR_PRESENT)) return 0;
@@ -83,12 +82,12 @@ static int ddr_start(void) {
     return 1;
 }
 
-// the accelerator can run: its weights are in block RAM, or DDR2 has calibrated (it may still
-// do after ddr_start gave up). Without this a layer would wait for weights forever
+// the accelerator can run: its weights are in block RAM, or DDR2 is calibrated right now (it
+// may calibrate after ddr_start gave up, or drop out if the MIG resets). Without this a layer
+// would wait for weights forever
 static int weights_ok(void) {
-    if (!(ACC_DDR_STAT & DDR_PRESENT)) return 1;
-    if (ACC_DDR_STAT & DDR_CALIB) ddr_up = 1;
-    return ddr_up;
+    uint32_t st = ACC_DDR_STAT;
+    return !(st & DDR_PRESENT) || (st & DDR_CALIB);
 }
 
 static uint32_t cksum(uint32_t base, uint32_t bytes) {
@@ -326,7 +325,7 @@ static void eth_poll(void) {
     if (st & ST_FRAME) {
         ETH_STATUS = ST_FRAME;
         if (!cam_on) people_saw_frame_from(ETH_SRC);   // before the copy: the next frame's packets may land
-        infer_frame(1, 0);
+        if (infer_frame(1, 0) && !weights_ok()) return;   // DDR2 down: nothing was inferred
         frames++;
         frame_src = cam_on ? "cam" : "eth";
         overlay();
@@ -355,7 +354,7 @@ void main(void) {
     int sim = (SWITCHES >> 15) & 1;
     // after a reset (CPU_RESETN) the frame RAM holds the last video frame, not the golden one,
     // so the power-up result stands
-    ddr_up = ddr_start();
+    ddr_start();                        // DDR2 build: give the MIG time to calibrate first
     int ok = selftest_ok;
     if (cold_boot || sim) ok = selftest_ok = golden_test(sim);
     cold_boot = 0;
