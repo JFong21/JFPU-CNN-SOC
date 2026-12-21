@@ -31,7 +31,7 @@
 // Homing (home_go): step towards home_dir at vhome, no ramp, until the home switch (2-FF
 // synchronised) reads active; then stop, pos = 0, homed. After home_max steps without it:
 // stop and set home_fail. The switch only says "pan angle 0, give or take whole turns", so
-// fw/soundcam.h searches 100 degrees one way, then 187 the other. set_pos writes pos directly (when stopped), e.g. "this is 0". Afterwards it drives
+// fw/soundcam.h searches 100 degrees one way, then 187 the other. set_pos writes pos directly (when the speed is 0 and not homing; STAT moving may already be 1 for the new target), e.g. "this is 0". Afterwards it drives
 // to tgt as usual: firmware sets tgt first.
 module stepper_ctl #(
     parameter int CLK_HZ    = 100_000_000,
@@ -51,7 +51,7 @@ module stepper_ctl #(
     input  logic        [31:0] home_max,
     input  logic               home_go,       // one-clock pulse: start homing
     input  logic               home_dir,      // which way to search: 1 = towards +
-    input  logic               set_pos,       // one-clock pulse: pos = set_val (ignored while moving)
+    input  logic               set_pos,       // one-clock pulse: pos = set_val (ignored unless vel = 0 and not homing)
     input  logic signed [31:0] set_val,
     input  logic               home_in,       // the switch, active high, asynchronous
     output logic signed [31:0] pos,

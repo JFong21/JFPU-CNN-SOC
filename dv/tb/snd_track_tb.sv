@@ -29,6 +29,7 @@ module snd_track_tb #(
     output logic        ack,
     output logic [31:0] dat_r,
     input  logic        pdm_go,
+    input  logic        pdm_loop,      // start the file again when it runs out
     output logic        servo,
     output logic        pdm_clk,
     output int          n_frames,      // PDM frames in the file
@@ -91,6 +92,7 @@ module snd_track_tb #(
         #20;
         for (int p = 0; p < 4; p++) pdm_dat[p] = fi < n_frames ? pdm_mem[fi][2 * p + 1] : 1'b0;
         if (fi < n_frames) fi = fi + 1;
+        if (pdm_loop && fi >= n_frames) fi = 0;
     end
 
     // ---- block log: what the beamformer itself decided, for the register checks ------------
@@ -128,5 +130,13 @@ module snd_track_tb #(
                 n_pulse    <= n_pulse + 1;
             end
         end
+    end
+    // the servo's inputs at each period start, for test_snd_track.py xs_servo (classified
+    // against cur after that edge, so a bus write in the same clock can't confuse it)
+    logic [11:0] w_tgt, w_step, w_lo, w_hi, w_tc;
+    logic        w_en;
+    always @(posedge clk) if (dut.u_servo.wrap) begin
+        w_tgt <= dut.u_servo.tgt; w_step <= dut.u_servo.step; w_lo <= dut.u_servo.lo;
+        w_hi <= dut.u_servo.hi; w_tc <= dut.u_servo.tgt_c; w_en <= dut.u_servo.en;
     end
 endmodule

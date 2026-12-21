@@ -334,3 +334,294 @@ async def test_give_up_many(dut):
     got = await mon.get()
     assert got == B.want_ping_reply(req, B.ip_id_of(got))
     mon.check()
+
+
+# ---- crossed coverage: everything at once ----------------------------------------------------
+HOSTS = {f"192.168.7.{100 + k}": f"00:0e:c6:10:00:{k:02x}" for k in range(6)}   # answer ARP
+HOSTS[B.PC_IP] = B.PC_MAC
+GHOSTS = ["192.168.7.240", "192.168.7.241"]                                       # never answer
+EXTRA = {f"192.168.7.{150 + k}": f"00:0e:c6:20:00:{k:02x}" for k in range(4)}    # talk, never asked
+TALKERS = {**HOSTS, **EXTRA}
+EVIL = "66:66:66:66:66:66"
+
+
+def size_pick(rng, top):
+    """a payload size, biased to the edges: 1, padded, middle, exactly the maximum, beyond"""
+    k = rng.random()
+    if k < 0.25:
+        return rng.randint(1, 17)
+    if k < 0.35:
+        return top
+    if k < 0.40:
+        return rng.randint(top + 1, top + 100)
+    if k < 0.5:
+        return rng.randint(top - 30, top)
+    return rng.randint(18, 400)
+
+
+class Board:
+    """The scoreboard: every frame the stack sends must be explained by something it was sent
+    or asked to do, in order where order is defined; drops only where the stack may drop."""
+
+    def __init__(self, dut, mon, app, rng):
+        self.dut, self.mon, self.app, self.rng = dut, mon, app, rng
+        self.arp_asked = {}          # want_arp_reply bytes -> count (requests sent to us)
+        self.pings = []              # echo requests sent to us, not answered yet
+        self.outs = []               # the app's datagrams in order: [dip, dport, sport, pay,
+                                     # ARP requests seen for it]
+        self.sent_udp = []           # UDP payloads sent to us (in order), (sip, sport, dport, pay)
+        self.n = {"arp_rep": 0, "arp_req": 0, "ping": 0, "udp": 0, "dropped": 0, "bad_fcs": 0,
+                  "good": 0, "not_us": 0, "arp_in": 0}
+        self.ip_id = None            # IPv4 frames out carry ids counting up by one
+        self.errors = []
+        self.replies = []            # ARP replies to send (host answers), priority over traffic
+        cocotb.start_soon(self._run())
+
+    def drop_ok(self, d):
+        """only a datagram whose ARP got ARP_TRIES requests unanswered (never a broadcast)"""
+        return d[0] != "255.255.255.255" and d[4] == 3
+
+    async def _run(self):
+        while True:
+            f = await self.mon.get(timeout_us=10 ** 6)
+            if f is None:
+                continue
+            self.check(f)
+
+    def check(self, f):
+        et = f[12:14]
+        if et == b"\x08\x06":
+            if f[20:22] == b"\x00\x02":                       # the board answering a request
+                if self.arp_asked.get(f, 0) > 0:
+                    self.arp_asked[f] -= 1
+                    self.n["arp_rep"] += 1
+                    return
+            else:
+                ip = ".".join(str(x) for x in f[38:42])
+                # for a datagram the app has offered and that hasn't gone out: a retry can
+                # leave after the app moved on (it waited in SEND behind a long frame)
+                d = next((d for d in self.outs if d[0] == ip and d[4] < 3), None)
+                if d is not None and f == B.want_arp_request(ip):
+                    d[4] += 1
+                    self.n["arp_req"] += 1
+                    if ip in HOSTS:                           # it answers, soon
+                        self.replies.append(B.wire(B.arp_reply_to_board(HOSTS[ip], ip)))
+                    return
+        if et == b"\x08\x00":
+            iid = B.ip_id_of(f)
+            if self.ip_id is not None and iid != (self.ip_id + 1) & 0xFFFF:
+                self.errors.append(f"IP id {iid} after {self.ip_id}")
+            self.ip_id = iid
+        if et == b"\x08\x06":
+            pass
+        elif et == b"\x08\x00" and f[23] == 1:
+            for k, req in enumerate(self.pings):
+                if f == B.want_ping_reply(req, B.ip_id_of(f)):
+                    del self.pings[k]
+                    self.n["ping"] += 1
+                    return
+        elif et == b"\x08\x00" and f[23] == 17:
+            for k, (dip, dport, sport, pay, _) in enumerate(self.outs):
+                mac = B.BCAST if dip == "255.255.255.255" else HOSTS.get(dip, "?")
+                if f == B.want_udp(pay[:1472], dip, dport, sport, B.ip_id_of(f), dst_mac=mac):
+                    skipped = self.outs[:k]
+                    if not all(self.drop_ok(d) for d in skipped):
+                        self.errors.append(f"datagram dropped without 3 unanswered ARP "
+                                           f"requests: {[d[:3] + [d[4]] for d in skipped]}")
+                    self.n["dropped"] += len(skipped)
+                    del self.outs[:k + 1]
+                    self.n["udp"] += 1
+                    return
+        self.errors.append(f"unexplained frame {f[:48].hex()}")
+
+
+async def app_sender(app, board, rng, plan, stop):
+    for dip, size, gaps in plan:
+        if stop[0]:
+            break
+        pay = B.rand_payload(rng, size)
+        dport, sport = rng.randrange(1, 65536), rng.randrange(1, 65536)
+        board.outs.append([dip, dport, sport, pay, 0])
+        await app.send(dip, dport, sport, pay, gaps=gaps)
+        await ClockCycles(app.dut.clk, rng.choice((0, 0, 5, 200, 3000)))
+
+
+async def phy_sender(phy, board, rng, n_frames, mood):
+    """random received traffic; host ARP answers jump the queue"""
+    sent = 0
+    while sent < n_frames or board.replies:
+        if board.replies:
+            await ClockCycles(phy.clk, rng.randrange(0, 600))
+            board.n["good"] += 1
+            board.n["arp_in"] += 1
+            await phy.send(board.replies.pop(0), gap=rng.choice((12, 48)))
+            continue
+        sent += 1
+        k = rng.random()
+        if mood.get("no_udp") and 0.45 <= k < 0.85:          # pings instead of datagrams
+            k = rng.uniform(0.2, 0.45)
+        ip = rng.choice(list(TALKERS))
+        mac = TALKERS[ip]
+        gap = rng.choice((12, 12, 48, 400, mood["gap"]))
+        if k < 0.12:                                             # ARP request to us
+            if rng.random() < 0.15:
+                mac, ip = EVIL, rng.choice(("0.0.0.0", "224.0.0.251", B.MY_IP))
+            pkt = B.arp_request(src_mac=mac, src_ip=ip)
+            w = B.want_arp_reply(mac, ip)
+            board.arp_asked[w] = board.arp_asked.get(w, 0) + 1
+        elif k < 0.2:                                            # an ARP reply nobody asked for
+            if rng.random() < 0.3:
+                ip = rng.choice(("0.0.0.0", B.MY_IP, "239.1.2.3"))
+            pkt = B.arp_reply_to_board(mac, ip)
+            board.n["arp_in"] += 1
+        elif k < 0.45:                                           # ping
+            pkt = B.ping(B.rand_payload(rng, size_pick(rng, 1472) % 1473), ident=rng.randrange(65536),
+                         seq=rng.randrange(65536), src_mac=mac, src_ip=ip)
+            if rng.random() < 0.1:
+                pkt = B.ping(b"", ident=rng.randrange(65536), src_mac=mac, src_ip=ip)
+            board.pings.append(pkt)
+        elif k < 0.85:                                           # a datagram to us
+            pay = B.rand_payload(rng, min(size_pick(rng, 1472), 1472))
+            sp, dp = rng.randrange(1, 65536), rng.randrange(1, 65536)
+            pkt = B.udp(pay, dport=dp, sport=sp, src_mac=mac, src_ip=ip)
+            board.sent_udp.append((B.ip_int(ip), sp, dp, pay))
+        elif k < 0.92:                                           # not for us
+            from scapy.layers.inet import IP
+            from scapy.layers.l2 import Ether
+            pkt = (Ether(dst=B.MY_MAC, src=mac) / IP(src=ip, dst="192.168.7.99") /
+                   UDP(sport=1, dport=2) / b"not for you")
+            board.n["not_us"] += 1
+        else:                                                    # damaged on the wire
+            w = bytearray(B.wire(B.ping(b"damaged", src_mac=mac, src_ip=ip)))
+            w[-1] ^= 0x5A
+            board.n["bad_fcs"] += 1
+            await phy.send(bytes(w), gap=gap)
+            continue
+        board.n["good"] += 1
+        await phy.send(B.wire(pkt), gap=gap)
+
+
+@cocotb.test(timeout_time=400, timeout_unit="ms")
+async def test_cross_traffic(dut):
+    """Everything at once, in moods: received ARP (good and poisoned), pings and datagrams of
+    every size class, frames for someone else and damaged ones, at line rate or spread out,
+    while the app sends to broadcast, to hosts that answer ARP (some cached, some not, more
+    hosts than the cache holds) and to ones that never do, and takes received data fast or
+    slowly. A scoreboard (Board) explains every transmitted frame; at the end the stack's
+    counters must agree with it."""
+    phy, mon, app = await setup(dut)
+    rng = random.Random(SEED + 77)
+    board = Board(dut, mon, app, rng)
+    moods = [dict(gap=48, ready=1.0, n=30, sends=12), dict(gap=12, ready=0.2, n=40, sends=10),
+             dict(gap=2000, ready=0.7, n=25, sends=15), dict(gap=12, ready=1.0, n=40, sends=6),
+             dict(gap=300, ready=0.05, n=30, sends=12), dict(gap=12, ready=0.5, n=40, sends=20)]
+    # and: the app alone on the wire (nothing sent to it); the app sending big datagrams to
+    # hosts that never answer (dropped while it streams them in) and to broadcast, in traffic
+    moods += [dict(gap=12, ready=1.0, n=40, sends=0),
+              dict(gap=12, ready=0.6, n=60, sends=14, dests=GHOSTS * 3 + ["255.255.255.255"],
+                   big=True),
+              dict(gap=48, ready=1.0, n=60, sends=10, dests=GHOSTS, big=True, no_udp=True),
+              dict(gap=12, ready=1.0, n=60, sends=10, dests=GHOSTS, big=True, no_udp=True)]
+    dests = ["255.255.255.255"] * 3 + list(HOSTS) * 2 + GHOSTS
+    # the first datagram is a broadcast, looked up with the ARP cache still empty
+    board.outs.append(["255.255.255.255", 1, 2, b"first", 0])
+    await app.send("255.255.255.255", 1, 2, b"first")
+    while board.n["udp"] == 0:
+        await ClockCycles(dut.clk, 100)
+    for m in moods:
+        app.ready_prob = m["ready"]
+        plan = [(rng.choice(m.get("dests", dests)),
+                 rng.randint(1300, 1600) if m.get("big") else size_pick(rng, 1472),
+                 rng.random() < 0.3) for _ in range(m["sends"])]
+        stop = [False]
+        t = cocotb.start_soon(app_sender(app, board, rng, plan, stop))
+        await phy_sender(phy, board, rng, m["n"], m)
+        await t
+        while board.replies:
+            await phy_sender(phy, board, rng, 0, m)
+        app.ready_prob = 1.0
+        await ClockCycles(dut.clk, 20000)                     # drain
+        assert not board.errors, board.errors[:5]
+    s = B.stats(dut)
+    n = board.n
+    dut._log.info(f"scoreboard {n}, stats {s}, {len(app.rx)} datagrams delivered")
+    # every app datagram went out or was given up (never a broadcast)
+    assert all(board.drop_ok(d) for d in board.outs), board.outs[:3]
+    dropped = n["dropped"] + len(board.outs)
+    assert n["udp"] == s["udp_tx"] and dropped == s["udp_drop"], (n, s)
+    assert n["arp_rep"] + n["arp_req"] == s["arp_tx"] and n["ping"] == s["icmp_tx"], (n, s)
+    assert s["rx_bad"] == n["bad_fcs"], (n, s)
+    # received frames: each good one is counted; one that got no answer and wasn't delivered
+    # was dropped (counted in rx_drop). An ARP reply is learned with no trace, so up to all of
+    # them may also have been dropped (the ARP descriptor busy).
+    assert s["rx_ok"] == n["good"], (n, s)
+    base = (len(board.pings) + sum(board.arp_asked.values()) + len(board.sent_udp) - len(app.rx)
+            + n["not_us"])
+    assert base <= s["rx_drop"] <= base + n["arp_in"], (base, n, s)
+
+    # delivered datagrams: in order, a subsequence of those sent to us
+    assert s["udp_rx"] == len(app.rx)
+    it = iter(board.sent_udp)
+    for sip, sp, dp, ln, pay in app.rx:
+        assert any((sip, sp, dp, pay) == x for x in it), "delivered out of order or altered"
+        assert ln == len(pay)
+    assert not app.errors, app.errors[:5]
+    mon.check()
+
+
+@cocotb.test()
+async def test_arrive_during_sink(dut):
+    """Each kind of frame (ARP request, ARP reply, ping, datagram) arriving while the engine
+    throws away a datagram the app is still streaming in (SINK, after ARP gave up), with 0, 1
+    and 2 received datagrams held in the slots (held because the app was waiting to send).
+    Afterwards: the ARP request and the ping are answered, the reply is learned, the new
+    datagram is delivered (or dropped when both slots were full), the held ones are delivered
+    in order."""
+    phy, mon, app = await setup(dut)
+    rng = random.Random(SEED + 5)
+    e = dut.u_engine
+    host_mac, host_ip = "00:0e:c6:33:44:55", "192.168.7.180"
+    for kind in ("arp_req", "arp_rep", "icmp", "udp"):
+        for occ in (0, 1, 2):
+            n_rx0, drop0 = len(app.rx), B.stats(dut)["rx_drop"]
+            out = B.rand_payload(rng, 2500)          # long: SINK takes it in over 2500 clocks
+            task = cocotb.start_soon(app.send(GHOSTS[0], 9, 9, out))
+            held = [B.rand_payload(rng, rng.randint(20, 60)) for _ in range(occ)]
+            for p in held:
+                await phy.send(B.wire(B.udp(p, dport=5, sport=6)), gap=12)
+            while int(e.st.value) != 8:              # SINK
+                await FallingEdge(dut.clk)
+            ping = B.ping(b"during the sink", ident=rng.randrange(65536))
+            new = b"arrived during the sink"
+            pkt = {"arp_req": B.arp_request(), "arp_rep": B.arp_reply_to_board(host_mac, host_ip),
+                   "icmp": ping, "udp": B.udp(new, dport=7, sport=8)}[kind]
+            await phy.send(B.wire(pkt), gap=12)
+            assert int(e.st.value) == 8, f"{kind}/{occ}: SINK over before the frame ended"
+            await task
+            frames = []
+            while (got := await mon.get(timeout_us=100)) is not None:
+                frames.append(got)
+            reqs = [f for f in frames if f == B.want_arp_request(GHOSTS[0])]
+            rest = [f for f in frames if f not in reqs]
+            assert len(reqs) == 3, (kind, occ, len(reqs))
+            if kind == "arp_req":
+                assert rest == [B.want_arp_reply()], (kind, occ, rest)
+            elif kind == "icmp" and occ < 2:
+                assert len(rest) == 1 and rest[0] == B.want_ping_reply(ping, B.ip_id_of(rest[0])), \
+                    (kind, occ, [f[:40].hex() for f in rest])
+            else:
+                assert rest == [], (kind, occ, rest)
+            await ClockCycles(dut.clk, 1000)
+            got = [r[4] for r in app.rx[n_rx0:]]
+            want = held + ([new] if kind == "udp" and occ < 2 else [])
+            assert got == want, (kind, occ, got, want)
+            if kind == "arp_rep":                    # learned: a datagram to it needs no ARP
+                await app.send(host_ip, 1, 2, b"x")
+                got = await mon.get()
+                assert got == B.want_udp(b"x", host_ip, 1, 2, B.ip_id_of(got), dst_mac=host_mac)
+                await phy.send(B.wire(B.arp_reply_to_board("00:0e:c6:33:44:56", "192.168.7.181")))
+                host_mac, host_ip = "00:0e:c6:33:44:56", "192.168.7.181"   # (a different one)
+            # both slots full: a ping or datagram has nowhere to go (ARP has its own descriptor)
+            assert B.stats(dut)["rx_drop"] - drop0 == int(kind in ("udp", "icmp") and occ == 2)
+    assert not app.errors, app.errors[:5]
+    mon.check()

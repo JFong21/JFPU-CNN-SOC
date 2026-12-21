@@ -20,11 +20,14 @@ Every test also checks the tb's protocol monitors: DIR setup before STEP, STEP h
 times, speed steps of at most acc per update and never above vmax.
 The build uses a 1 MHz clock, 1 kHz updates, 5-clock pulses and 8 clocks of DIR setup.
 """
+import collections
+
 import cocotb
 import cocotb.utils
-from cocotb.triggers import RisingEdge, FallingEdge, Timer, ReadOnly, with_timeout
+from cocotb.triggers import RisingEdge, FallingEdge, Timer, ReadOnly, Edge, with_timeout
 
 from common import seed
+from fcov import cov, xstp_name, xstp_prof
 
 CLK_HZ, UPD_HZ, STEP_W = 1_000_000, 1_000, 5
 VCAP = CLK_HZ // (2 * STEP_W)
@@ -40,8 +43,31 @@ async def clocks(dut, n):
     await Timer(n * CLK_NS, units='ns')
 
 
+_xs = []
+XHITS = collections.Counter()               # every crossed bin this run (cov() clears on save)
+
+
+async def xsampler(dut, stb, code_sig):
+    """Crossed coverage: dv/tb/stepper_tb.sv classifies from the RTL and toggles a strobe."""
+    c = cov()
+    while True:
+        await Edge(stb)
+        await ReadOnly()
+        code = int(code_sig.value)
+        names = [xstp_name(code)]
+        if code >> 12 == 2 and (code >> 8 & 15) == 0:
+            names.append(xstp_prof(code))
+        for n in names:
+            if n is not None:
+                c.hit(n)
+                XHITS[n] += 1
+
+
 async def setup(dut, vmax=20000, acc=200, lo=-100000, hi=100000):
     d = dut
+    if not _xs or _xs[0].done():
+        _xs[:] = [cocotb.start_soon(xsampler(dut, dut.x_stb, dut.x_code)),
+                  cocotb.start_soon(xsampler(dut, dut.x_stb2, dut.x_code2))]
     d.rst_n.value = 0
     d.en.value = 0
     d.tgt.value = 0
@@ -99,6 +125,7 @@ def check_monitors(dut):
     errs = {n: int(getattr(dut, n).value) for n in
             ('e_setup', 'e_high', 'e_low', 'e_track', 'e_dv', 'e_vmax')}
     assert not any(errs.values()), errs
+    cov().save()                            # each test's bins land even if a later one fails
 
 
 async def go(dut, tgt, **kw):
@@ -331,3 +358,263 @@ async def test_random(dut):
         t, pos, shaft = await go(dut, tgt, limit_s=lim)
         want = max(-30000, min(30000, tgt))
         assert pos == want and shaft == want, (i, tgt, pos, shaft)
+
+
+# ---- crossed coverage: every input event in every motion phase -------------------------------
+PH = {n: i for i, n in enumerate(('idle', 'turn', 'accel', 'cruise', 'brake', 'crawl', 'home'))}
+
+
+async def reach(dut, phase, r):
+    """Drive the motor into `phase` (as dv/tb/stepper_tb.sv classifies it) and return with the
+    clock just past a rising edge, in that phase. Returns False if it didn't get there."""
+    d = dut
+    lo, hi = -40000, 40000
+    p = sv(d.pos.value)
+    far = hi - 2000 if p < 0 else lo + 2000              # a long way to go, either direction
+    if phase == 'idle':
+        await go(dut, p + r.choice((-1, 1)) * r.randrange(1, 300))
+        return True
+    if phase == 'turn':
+        await go(dut, p)                                   # stopped
+        await RisingEdge(d.clk)
+        d.tgt.value = p + r.choice((-1, 1)) * r.randrange(50, 3000)
+        await RisingEdge(d.clk)
+        await RisingEdge(d.clk)
+        await ReadOnly()
+        ok = int(d.x_ph.value) == PH['turn']
+        await RisingEdge(d.clk)
+        return ok
+    if phase == 'home':
+        await RisingEdge(d.clk)
+        d.home_at.value = -(1 << 30)                       # no switch anywhere
+        d.home_max.value = 1 << 30
+        d.home_dir.value = r.randrange(2)
+        await pulse(dut, d.home_go)
+        await clocks(dut, r.randrange(10, 3000))
+        await RisingEdge(d.clk)
+        return int(d.homing.value) == 1
+    # a moving phase: set up the speeds that make it long enough to catch, then poll
+    vmax, acc = {'accel': (40000, 100), 'cruise': (8000, 2000), 'brake': (30000, 300),
+                 'crawl': (20000, 5000)}[phase]
+    await RisingEdge(d.clk)
+    d.vmax.value = vmax
+    d.acc.value = acc
+    if phase in ('brake', 'crawl'):
+        dist = r.randrange(3000, 8000)
+    else:
+        dist = abs(far - p)
+    d.tgt.value = p + (dist if far > p else -dist)
+    for _ in range(200_000):
+        await RisingEdge(d.clk)
+        await ReadOnly()
+        # well into an acceleration, so there is a stopping distance to land inside
+        if (int(d.x_ph.value) == PH[phase] and int(d.dhold_zero.value) and
+                (phase != 'accel' or int(d.vel.value) >= 3000)):
+            await RisingEdge(d.clk)
+            return True
+    return False
+
+
+async def inject(dut, event, r):
+    """Apply one input event now (the clock is just past a rising edge)."""
+    d = dut
+    p, v, up = sv(d.pos.value), int(d.vel.value), int(d.dir.value)
+    s = 1 if up else -1
+    acc = max(1, int(d.acc.value))
+    dstop = v * v // (2 * acc * UPD_HZ)
+    if event == 'tgt_ahead':
+        d.tgt.value = p + s * (dstop + r.randrange(200, 2000))
+    elif event == 'tgt_behind':
+        d.tgt.value = p - s * r.randrange(50, 2000)
+    elif event == 'tgt_near':
+        d.tgt.value = p + s * r.randrange(1, max(2, dstop))
+    elif event == 'limit':
+        if v == 0 and not int(d.homing.value):
+            d.lim_hi.value = 40000 + r.randrange(1, 100)       # somewhere out of the way
+        elif up:
+            d.lim_hi.value = p + r.randrange(0, 60)            # a wall just ahead
+        else:
+            d.lim_lo.value = p - r.randrange(0, 60)
+    elif event == 'en_off':
+        d.en.value = 0
+        await clocks(dut, r.randrange(5, 2000))
+        await RisingEdge(d.clk)
+        d.en.value = 1
+    elif event == 'home_go':
+        d.track_on.value = 0                                   # pos jumps to 0 at the switch
+        d.home_at.value = sv(d.shaft.value) + s * r.randrange(20, 400)   # a switch ahead
+        d.home_dir.value = up
+        d.home_max.value = 5000
+        await pulse(dut, d.home_go)
+    elif event == 'set_pos':
+        # it only takes with the speed 0 and not homing (in TURN too, where moving is 1)
+        await ReadOnly()
+        take = int(d.vel.value) == 0 and not int(d.homing.value)
+        val = p + r.choice((-1, 1)) * r.randrange(1000, 1500)  # never where a step could land
+        await FallingEdge(d.clk)
+        d.track_on.value = 0
+        d.set_val.value = val
+        d.set_pos.value = 1
+        await RisingEdge(d.clk)
+        d.set_pos.value = 0
+        await ReadOnly()
+        assert (sv(d.pos.value) == val) == take, ('set_pos', take, sv(d.pos.value), val)
+    elif event == 'speed':
+        if r.randrange(2):
+            d.vmax.value = max(100, int(d.vmax.value) + r.choice((-1, 1)) * r.randrange(100, 5000))
+        else:
+            d.acc.value = max(1, acc + r.choice((-1, 1)) * r.randrange(1, acc + 1))
+    await RisingEdge(d.clk)
+
+
+async def arrives(dut):
+    """After an event: unless a homing search with no switch is still running, the drive must
+    come to rest exactly on the target clamped to the limits it has now."""
+    d = dut
+    await ReadOnly()
+    if int(d.homing.value) and int(d.home_at.value) == -(1 << 30) & 0xFFFFFFFF:
+        await RisingEdge(d.clk)
+        return
+    lo, hi, tgt = sv(d.lim_lo.value), sv(d.lim_hi.value), sv(d.tgt.value)
+    dist = abs(max(lo, min(hi, tgt)) - sv(d.pos.value))
+    vmax, acc = max(1, int(d.vmax.value)), max(1, int(d.acc.value))
+    await RisingEdge(d.clk)
+    await settle(dut, limit_s=3 * trapezoid(dist + 5000, min(vmax, VCAP), acc) + 1)
+    await ReadOnly()
+    lo, hi, tgt = sv(d.lim_lo.value), sv(d.lim_hi.value), sv(d.tgt.value)
+    assert sv(d.pos.value) == max(lo, min(hi, tgt)), (sv(d.pos.value), tgt, lo, hi)
+    check_monitors(dut)
+    await RisingEdge(d.clk)
+
+
+async def recover(dut):
+    """Back to a quiet, enabled motor with wide limits, stopped somewhere, the model motor
+    lined up with pos again and the pos/shaft tracker on."""
+    d = dut
+    await RisingEdge(d.clk)
+    d.en.value = 1
+    d.lim_lo.value = -40000
+    d.lim_hi.value = 40000
+    if int(d.homing.value):                 # a homing search with no switch: stop it
+        d.en.value = 0
+        await clocks(dut, 5)
+        await RisingEdge(d.clk)
+        d.en.value = 1
+    d.vmax.value = 20000
+    d.acc.value = 500
+    await RisingEdge(d.clk)
+    want = max(-35000, min(35000, sv(d.pos.value)))
+    d.tgt.value = want
+    await settle(dut, limit_s=3.0)
+    await ReadOnly()
+    assert sv(d.pos.value) == want and not int(d.homing.value), (sv(d.pos.value), want)
+    check_monitors(dut)
+    await RisingEdge(d.clk)
+    d.shaft_set.value = sv(d.pos.value)
+    d.shaft_load.value = 1
+    await RisingEdge(d.clk)
+    d.shaft_load.value = 0
+    d.track_on.value = 1
+    await RisingEdge(d.clk)
+
+
+@cocotb.test()
+async def test_cross(dut):
+    """Every input event (a new target ahead / behind / inside the stopping distance, a limit
+    moving, en low, home_go, set_pos, a speed change) in every motion phase (idle, the DIR
+    turn, accelerating, cruising, braking, crawling, homing), each checked by the protocol
+    monitors; then homing outcomes from rest and from a move, both ways, and en dropping
+    mid-move both ways. After each event the drive must come to rest exactly on the target
+    (clamped to the limits of the moment); set_pos must take exactly when the speed is 0
+    outside homing; the model motor is lined up with pos again after set_pos and homing, which
+    move pos on purpose, and the pos/shaft tracker is on otherwise."""
+    r = seed()
+    await setup(dut, lo=-40000, hi=40000)
+    await recover(dut)
+    events = ('tgt_ahead', 'tgt_behind', 'tgt_near', 'limit', 'en_off', 'home_go', 'set_pos', 'speed')
+    missed = []
+    for phase in PH:
+        for ev in events:
+            if ev == 'tgt_near' and phase in ('idle', 'turn', 'home'):
+                continue
+            for attempt in range(6):
+                if not await reach(dut, phase, r):
+                    continue
+                await ReadOnly()
+                if phase not in ('idle', 'turn', 'home') and ev == 'tgt_near':
+                    v, acc = int(dut.vel.value), max(1, int(dut.acc.value))
+                    if v * v // (2 * acc * UPD_HZ) < 1:
+                        await RisingEdge(dut.clk)
+                        await recover(dut)
+                        continue
+                await RisingEdge(dut.clk)
+                name = f'xstp:ph_ev:{phase}:{ev}'
+                n0 = XHITS[name]
+                await inject(dut, ev, r)
+                await arrives(dut)
+                await recover(dut)
+                if XHITS[name] > n0:       # the RTL really was in that phase: done
+                    break
+            else:
+                missed.append((phase, ev))
+    assert not missed, missed
+    # homing outcomes x direction x started at rest / during a move
+    for up in (0, 1):
+        for moving in (0, 1):
+            for outcome in ('closed', 'found', 'fail', 'en_off'):
+                await recover(dut)
+                await RisingEdge(dut.clk)
+                p = sv(dut.pos.value)
+                if moving:
+                    dut.tgt.value = p + 9000 if p < 0 else p - 9000
+                    await clocks(dut, 8000)
+                    await RisingEdge(dut.clk)
+                shaft = sv(dut.shaft.value)
+                s = 1 if up else -1
+                dut.home_dir.value = up
+                dut.home_w.value = 20 if outcome == 'closed' else 0
+                dut.home_max.value = {'fail': 300}.get(outcome, 1 << 20)
+                dut.home_at.value = {'closed': shaft, 'found': shaft + s * 700}.get(outcome, -(1 << 30))
+                dut.track_on.value = 0
+                await pulse(dut, dut.home_go)
+                if outcome == 'en_off':
+                    await clocks(dut, 3000)
+                    await RisingEdge(dut.clk)
+                    dut.en.value = 0
+                    await clocks(dut, 10)
+                await with_timeout(_homing_done(dut), 2 * CLK_HZ * CLK_NS, 'ns')
+                await ReadOnly()
+                want = {'closed': (1, 0), 'found': (1, 0), 'fail': (0, 1), 'en_off': (0, 0)}[outcome]
+                assert (int(dut.homed.value), int(dut.home_fail.value)) == want, (up, moving, outcome)
+                await RisingEdge(dut.clk)
+    # en low mid-move, both ways, then a capped (vmax above what the pulses allow) move both ways
+    for s in (1, -1):
+        await recover(dut)
+        await RisingEdge(dut.clk)
+        dut.tgt.value = sv(dut.pos.value) + s * 5000
+        await clocks(dut, 20_000)
+        await RisingEdge(dut.clk)
+        dut.en.value = 0
+        await clocks(dut, 100)
+        await ReadOnly()
+        assert int(dut.vel.value) == 0 and not int(dut.moving.value)
+    for s in (1, -1):
+        for dist in (300, 9000):
+            await recover(dut)
+            await RisingEdge(dut.clk)
+            dut.vmax.value = 300000
+            dut.acc.value = 20000
+            want = sv(dut.pos.value) + s * dist
+            t, pos, shaft = await go(dut, want)
+            assert pos == want and shaft == want and int(dut.vpeak.value) <= VCAP, \
+                (pos, shaft, want, int(dut.vpeak.value))
+            if dist == 9000:
+                assert int(dut.vpeak.value) == VCAP     # long enough to reach the cap
+    await recover(dut)
+
+
+async def _homing_done(dut):
+    await ReadOnly()
+    while int(dut.homing.value):
+        await FallingEdge(dut.homing)
+        await ReadOnly()
