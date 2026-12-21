@@ -10,7 +10,9 @@
 //     -> y16 = sat16(y >>> 3); per frame of 256 samples (21 ms) and beam: energy R0 and
 //        autocorrelation R(L), L = 24..151 (a voice's pitch, 81..509 Hz)
 //     -> per beam and frame: voiced, above the noise floor, pitch steady -> "speech";
-//        the beam with the most speech frames in the last 16 makes the event
+//        detected when a beam has K speech frames of the last 16; the direction is the beam
+//        with the most energy above its floor (the ring is small: at voice frequencies the
+//        beams are wide, and a count of frames says little about where the voice is)
 //
 // One multiplier does everything, through a 4-stage pipeline (issue, read, multiply,
 // accumulate). Per 12.2 kHz sample (8192 clocks) the work is about 4 x 80 (beams) + 9 x
@@ -26,8 +28,11 @@
 //                    frames of the last 16 (reset 3), [27:24] RISE: the floor creeps up by
 //                    N >> RISE + 1 a frame (reset 7)
 //   0x02 NOTCH_EN RW [15:0] notch k on
-//   0x03 EVENT    R  [7:0] frames judged (wraps), [8] detected, [15:12] beam, [20:16] its
-//                    speech frames of the last 16, [31:24] its pitch lag
+//   0x03 EVENT    R  [7:0] frames judged (wraps), [8] detected (a beam has >= K speech frames
+//                    of the last 16), [9] speech in this frame, [15:12] the direction: the
+//                    beam with the most energy above its floor, among those hearing speech in
+//                    this frame if any, [20:16] the most speech frames of the last 16 any beam
+//                    has, [31:24] the direction beam's pitch lag
 //   0x04 FRAMES   R  frames judged
 //   0x08..0x0B LAGMASK RW 128 bits, bit i: lag 24 + i is never a pitch (the rotors' periods)
 //   0x10..0x1F NOTCH_C RW [17:0] notch k: 2 cos(2 pi f / 12207.03125) in Q14 (signed)
@@ -112,7 +117,7 @@ module vd_core import vd_pkg::*; (
     logic        bsnr [NB], bvoi [NB], bsp [NB], binit [NB], pvoi [NB];
     logic [7:0]  seq;
     logic [31:0] nframes;
-    logic        ev_det;
+    logic        ev_det, ev_sp;
     logic [3:0]  ev_beam;
     logic [4:0]  ev_cnt;
     logic [7:0]  ev_lag;
@@ -129,7 +134,7 @@ module vd_core import vd_pkg::*; (
             7'h00: rd_dat = {16'd0, 8'(NB), 7'd0, on};
             7'h01: rd_dat = {4'd0, rise, 3'd0, kmin, rho, thr};
             7'h02: rd_dat = {16'd0, nen};
-            7'h03: rd_dat = {ev_lag, 3'd0, ev_cnt, ev_beam, 3'd0, ev_det, seq};
+            7'h03: rd_dat = {ev_lag, 3'd0, ev_cnt, ev_beam, 2'd0, ev_sp, ev_det, seq};
             7'h04: rd_dat = nframes;
             [7'h08:7'h0B]: rd_dat = lmask[32 * adr[1:0] +: 32];
             [7'h10:7'h1F]: rd_dat = 32'(signed'(nc[adr[3:0]]));
@@ -164,8 +169,10 @@ module vd_core import vd_pkg::*; (
         end
     end
     // a pass is ~80 clocks and samples come every 2048: one is never still pending
+`ifndef SYNTHESIS
     always_ff @(posedge clk) if (rst_n && in_v && in_ch == 3'd7 && pend48 && !bf_take)
         $error("vd_core: 48.8 kHz pass overrun");
+`endif
 
     // ---- the MAC pipeline ------------------------------------------------------------------
     typedef enum logic [2:0] {K_BF, K_DEC, K_BQ, K_R0, K_AC} kind_t;
@@ -179,7 +186,9 @@ module vd_core import vd_pkg::*; (
         logic [17:0] k;         // coefficient (or delay fraction)
     } tok_t;
 
-    tok_t iss, t1, t2, t3;
+    /* verilator lint_off UNUSEDSIGNAL */
+    tok_t iss, t1, t2, t3;            // (t3 keeps only what the accumulate stage needs)
+    /* verilator lint_on UNUSEDSIGNAL */
     // read addresses, set with iss
     logic [7:0]  a_mh0, a_mh1;
     logic [9:0]  a_bh;
@@ -264,7 +273,7 @@ module vd_core import vd_pkg::*; (
     always_comb begin
         acc_n = t3.first ? '0 : acc;
         case (t3.kind)
-            K_BF:    acc_n = acc_n + 48'(x0_3) + 48'(prod >>> VD_DLY_FRAC);
+            K_BF:    acc_n = acc_n + 48'(x0_3) + (48'(prod) >>> VD_DLY_FRAC);
             default: acc_n = acc_n + 48'(prod);
         endcase
         rac_n = (ac_first ? 40'sd0 : rac_3) + 40'(prod);
@@ -318,8 +327,8 @@ module vd_core import vd_pkg::*; (
     // best-beam search across the frame's decisions
     logic [3:0]  bb;
     logic [4:0]  bc;
-    logic [31:0] bbE, bbN;
-    logic        bcv;
+    logic signed [32:0] bbx;
+    logic        bcv, bbsp;
     // decision temporaries
     logic [31:0] dE, dNold, dNn;
     logic        dsnr, dvoi, dsp;
@@ -336,7 +345,7 @@ module vd_core import vd_pkg::*; (
                 default: return 18'(VD_HPF_K4);
             endcase
         end
-        c = s_nc[s - 5'd1];
+        c = s_nc[4'(s - 5'd1)];
         case (j)
             3'd0: return 18'sd16384;
             3'd1: return -c;
@@ -362,11 +371,11 @@ module vd_core import vd_pkg::*; (
         logic signed [10:0] d;
         d = 11'(a) - 11'(bv);
         if (d < 0) d = -d;
-        return d <= 11'(bv >> 3);
+        return d <= 11'(bv) >> 3;
     endfunction
 
     logic signed [19:0] yq;
-    assign yq = (sec == 5'd0 || s_nen[sec - 5'd1]) ? sat20((res + 48'sd8192) >>> CF) : xq;
+    assign yq = (sec == 5'd0 || s_nen[4'(sec - 5'd1)]) ? sat20((res + 48'sd8192) >>> CF) : xq;
 
     logic [4:0] dly_k;
     logic [7:0] dly_f;
@@ -380,7 +389,9 @@ module vd_core import vd_pkg::*; (
 
     assign bf_take = (st == S_IDLE || st == S_NEXT) && pend48;
     // testbench taps: the decimator's output (xq, beam b) / the chain's output
+    /* verilator lint_off UNUSEDSIGNAL */
     logic mon_dec, mon_y;
+    /* verilator lint_on UNUSEDSIGNAL */
     assign mon_dec = st == S_BQ && sec == '0 && ic == '0;
     assign mon_y   = st == S_Y;
 
@@ -394,7 +405,7 @@ module vd_core import vd_pkg::*; (
             a_mh0 <= '0; a_mh1 <= '0; a_bh <= '0; a_z <= '0; a_ah <= '0; a_rac <= '0;
             xq <= '0; ycur <= '0;
             seq <= '0; nframes <= '0; ev_det <= 1'b0; ev_beam <= '0; ev_cnt <= '0; ev_lag <= '0;
-            bb <= '0; bc <= '0; bbE <= '0; bbN <= '0; bcv <= 1'b0;
+            bb <= '0; bc <= '0; bbx <= '0; bcv <= 1'b0; bbsp <= 1'b0; ev_sp <= 1'b0;
             frame_done <= 1'b0; s12_done <= 1'b0;
             s_thr <= '0; s_rho <= '0; s_k <= '0; s_rise <= '0; s_nen <= '0; s_lmask <= '0;
             for (int i = 0; i < 16; i++) s_nc[i] <= '0;
@@ -425,6 +436,7 @@ module vd_core import vd_pkg::*; (
                     ac_first <= sidx == '0;
                     decide <= sidx == '0 && have_prev && on;
                     bcv <= 1'b0;
+                    bc <= '0;
                 end else begin
                     st <= S_IDLE;
                 end
@@ -448,7 +460,9 @@ module vd_core import vd_pkg::*; (
                 if (phase == 2'd3) begin
                     pend12 <= 1'b1;
                     dec_new <= bwp;
+`ifndef SYNTHESIS
                     if (pend12 || in12) $error("vd_core: 12.2 kHz pass overrun");
+`endif
                 end
                 st <= in12 ? S_NEXT : S_IDLE;
             end
@@ -511,7 +525,7 @@ module vd_core import vd_pkg::*; (
                 e = (r0old >>> VD_FRAME_LOG2) > 40'sh00FFFFFFFF ? 32'hFFFF_FFFF : 32'(r0old >>> VD_FRAME_LOG2);
                 dE <= e;
                 dNold <= binit[b] ? bN[b] : e;
-                dlag <= 8'(VD_LAG0) + 8'(bestv ? bestli : 7'd0);
+                dlag <= 8'(VD_LAG0) + (bestv ? 8'(bestli) : 8'd0);
                 dvoi <= bestv && bestr > 0 &&
                         (64'(bestr) <<< 8) >= 64'(s_rho) * 64'(r0old);
                 st <= S_D2;
@@ -523,7 +537,7 @@ module vd_core import vd_pkg::*; (
                 dsnr <= 64'(dE) * 64'd16 > 64'(s_thr) * 64'(dNold);
                 if (!binit[b])            dNn <= dE;
                 else if (dE < dNold)      dNn <= dNold - ((dNold - dE) >> 2);
-                else                      dNn <= (33'(dNold) + 33'(dNold >> s_rise) + 33'd1) > 33'hFFFF_FFFF ?
+                else                      dNn <= (33'(dNold) + (33'(dNold) >> s_rise) + 33'd1) > 33'hFFFF_FFFF ?
                                                  32'hFFFF_FFFF : dNold + (dNold >> s_rise) + 32'd1;
                 dsp <= st_ok;                    // ANDed with snr and voiced in S_D3
                 st <= S_D3;
@@ -532,14 +546,18 @@ module vd_core import vd_pkg::*; (
                 logic sp;
                 logic [15:0] h;
                 logic [4:0]  c;
+                logic signed [32:0] ex;
                 sp = dsnr && dvoi && dsp;
                 h  = {bhist[b][14:0], sp};
                 c  = popc(h);
                 bE[b] <= dE; bN[b] <= dNn; bsnr[b] <= dsnr; bvoi[b] <= dvoi; bsp[b] <= sp;
                 blag[b] <= dlag; bhist[b] <= h; binit[b] <= 1'b1;
                 pvoi[b] <= dvoi; plag[b] <= dlag;
-                if (!bcv || c > bc || (c == bc && 64'(dE) * 64'(bbN) > 64'(bbE) * 64'(dNold))) begin
-                    bcv <= 1'b1; bb <= b; bc <= c; bbE <= dE; bbN <= dNold;
+                ex = 33'(dE) - 33'(dNold);
+                if (c > bc) bc <= c;
+                // the direction: most energy above the floor, beams hearing speech now first
+                if (!bcv || (sp && !bbsp) || (sp == bbsp && ex > bbx)) begin
+                    bcv <= 1'b1; bb <= b; bbx <= ex; bbsp <= sp;
                 end
                 st <= S_NEXT_B;
             end
@@ -551,6 +569,7 @@ module vd_core import vd_pkg::*; (
                 seq <= seq + 1'b1;
                 nframes <= nframes + 1'b1;
                 ev_det <= bc >= s_k;
+                ev_sp <= bbsp;
                 ev_beam <= bb;
                 ev_cnt <= bc;
                 ev_lag <= blag[bb];

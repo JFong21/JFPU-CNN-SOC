@@ -303,7 +303,8 @@ static void vd_poll(void) {
     uint32_t e = VD_EVENT;
     if ((e & 0xFF) == vd_seq) return;          // a new frame every 21 ms
     vd_seq = e & 0xFF;
-    if (!(e & 0x100) || !pose_fresh() || now_ms - vd_ms < VOICE_MS) return;
+    // detected, and speech in this very frame: its beam is where the voice is now
+    if ((e & 0x300) != 0x300 || !pose_fresh() || now_ms - vd_ms < VOICE_MS) return;
     vd_ms = now_ms;
     sar_voice(&st, &cfg, &pose, (int)((e >> 12) & 15), (int)((e >> 16) & 31), 0x40000000u | ++voice_n, now_ms);
     alert_new();

@@ -204,7 +204,8 @@ def _bins():
     b += ['track_soc:swing', 'track_soc:off', 'track_soc:ring_home', 'track_soc:ring_swing', 'track_soc:ring_off']
     b += ['sar_soc:heartbeat', 'sar_soc:finds', 'sar_soc:arm', 'sar_soc:drop', 'sar_soc:drop_refused',
           'sar_soc:beacon', 'sar_soc:config', 'sar_soc:not_ours', 'sar_soc:bench',
-          'sar_soc:zoom2_sweep', 'sar_soc:zoom2_finds', 'sar_soc:zoom4_sweep']
+          'sar_soc:zoom2_sweep', 'sar_soc:zoom2_finds', 'sar_soc:zoom4_sweep',
+          'sar_soc:voice_plan', 'sar_soc:voice_alert']
     b += [f'snd:servo:{k}' for k in ('on', 'slew_up', 'slew_down', 'clamp', 'lo_gt_hi', 'off_mid_pulse')]
     b += xstp_bins()
     b += xsnd_bins()

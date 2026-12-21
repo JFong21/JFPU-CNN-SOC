@@ -102,6 +102,7 @@ car engine, a sunny rock). Together:
 | `P` person | a colour box alone | 3 sightings |
 | `T` heat only | body-band pixels, no colour box there (night, under trees) | 4 sightings |
 | `F` fire | any pixel over the fire threshold | 2 sightings |
+| `V` voice | a shout heard by the mic ring, placed where its beam meets the ground ([guide 23](23-voice-detector.md)) | 3 sightings, 250 ms apart, within 30 m |
 
 A tile with more than 60 body-band pixels is a roof or a car, not a person seen from 20–60 m
 up. A **sighting** counts once per camera frame, however many boxes land on it. Sightings
