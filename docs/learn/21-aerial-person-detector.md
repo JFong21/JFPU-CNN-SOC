@@ -92,8 +92,8 @@ picks the best epoch.
 (guide 20, `sar/plan.py`), 23 cm per pixel. A standing person seen at an angle is then about 7
 pixels tall, and from straight above about 2. `test_d2` and `test_d3`'s people are 5-8 px:
 roughly what the drone sees at 25-40 m with the camera tilted forward. Straight down from 40 m is
-below what any 160x120 detector can do; that is the thermal camera's job, or a lower search
-altitude (§21.8).
+below what any 160x120 picture of the whole view can show; that is the thermal camera's job, or
+the zoom scan (§21.8).
 
 ## 21.4 Two scores: boxes and finds
 
@@ -204,13 +204,90 @@ Read these honestly:
   weights sometimes box a head or a leg instead. A drone searching from 20-40 m doesn't see
   that, and the ground weights are still there for the ground cameras.
 
-## 21.8 What would help more
+## 21.8 Zoom scan: more pixels per person from 40 m
 
-- **Fly lower or zoom.** The single biggest factor is pixels per person. The OV7670 can send a
-  cropped window of its full 640x480 sensor instead of a shrunk whole picture; at 40 m that is
-  6 cm per pixel, and a standing person is 25+ pixels. Scanning the four quarters in turn
-  trades frame rate for 2x the resolution, with no RTL change (`cam_dvp.sv` already keeps the top
-  left 160x120 when DECIM is off; the sensor's HSTART/VSTART registers move the window).
+The weights can only do so much with 4 pixels. At 40 m the OV7670's whole view is 37 m wide,
+23 cm per pixel, and a person is 3-6 pixels tall. But the sensor has 640x480 pixels; the
+QVGA mode the smart camera uses shrinks them 2x, and `cam_dvp.sv` keeps every other one of
+those. `fw/zoom.h` instead reads a **window** of the full-resolution sensor:
+
+| zoom | sensor mode | window | FPGA | ground per pixel at 40 m | windows per sweep |
+|---|---|---|---|---|---|
+| 1 | QVGA (shrunk) | 640x480 | DECIM | 23 cm | 1 |
+| 2 | VGA | 320x240 | DECIM | 12 cm | 4 |
+| 4 | VGA | 160x120 | keep all | 6 cm | 16 |
+
+No RTL change: `cam_dvp.sv` already keeps the first 160x120 pixels it receives when DECIM is off,
+and with DECIM on every other pixel of a 320x240 window. The window is set with six sensor
+registers (HSTART/HSTOP/VSTART/VSTOP, whose low bits live in HREF and VREF). The firmware visits
+the windows row by row, every other row backwards, so the window always steps to a neighbour:
+
+```
+ zoom 2:  0 → 1        zoom 4:   0 →  1 →  2 →  3
+               ↓                                ↓
+          3 ← 2                   7 ←  6 ←  5 ←  4
+                                  ↓
+                                  8 → ...
+```
+
+Each frame's boxes are in the window's pixels. Before geotagging, `sar_unzoom2()` turns them
+back into the whole view's: `u = ox + x / z`. So a find is in the same place whatever the zoom,
+and the thermal fusion still lines up. The camera block starts a capture at a frame boundary,
+and the firmware asks for the next one only after it has copied the last frame out and moved
+the window, by which time the next boundary has gone: so a window takes two VGA frames, about
+0.26 s. (The capture always starts after the move, so no frame is half old window, half new.
+If the real sensor needs a frame to settle, `ZOOM_SKIP` drops one more.)
+
+Two guards for the real sensor, whose window edges are only nominal: each window is opened 8
+pixels and 4 lines past its tile (`cam_dvp.sv` keeps the top-left 160x120 and ignores the rest,
+but a frame even one pixel short never completes), and if no frame comes for 2 s the firmware
+says `SAR cam: no frames, zoom 1` and falls back to the whole view.
+
+**Recall at 40 m** (`python3 ml/zoom_eval.py`): VisDrone test-dev photos scaled so their median
+person is 1.0 m tall on the ground (--person changes it), then seen the way each zoom's camera
+chain sees them: the sensor's pixels average the scene, DECIM (zoom 1 and 2) keeps every other
+pixel of a picture with twice the detail, everything goes through RGB565, and the photo is cut
+into 160x120 tiles that don't overlap (grey past the photo's edge), through the int8 weights and
+the firmware's decode. "On their own" means nobody else within 3 m, a lost hiker rather than a
+crowd (crowds are capped by one box per 16x15 cell and 8 per frame, at any zoom). 524 photos,
+11,851 people, 1,684 of them on their own:
+
+| | zoom 1 | zoom 2 | zoom 4 |
+|---|---|---|---|
+| person height | 4.3 px | 8.6 px | 16.6 px |
+| people on their own found, drone weights | 15% | **44%** | **63%** |
+| all people found, drone weights | 5% | 19% | 41% |
+| detections that are people | 50% | 51% | 39% |
+| people on their own found, ground weights | 0.7% | 6% | 22% |
+
+With people 0.7 m on the ground instead (seen straight down): 7% / 28% / 55%.
+Zoom 4 has more false alarms per sweep because it looks at 16 frames of clutter;
+the 3-sightings rule weeds most of them out.
+
+**The cost is time.** A ground point must stay in view for 3 sweeps to be confirmed.
+`python3 -m sar.plan ... --zoom 2` checks this: at 40 m the view is 28 m long, so
+
+| zoom | sweep | fastest for 3 sightings |
+|---|---|---|
+| 1 | 0.13 s | no limit |
+| 2 | 1.0 s | 9.2 m/s |
+| 4 | 4.1 s | 2.3 m/s |
+
+Zoom 2 is the default: it fits a normal 5 m/s search and triples the people found. Zoom 4 is for
+a slow, careful pass over a likely spot: `MAV_CMD_USER_3` (31012) param4 = 4.
+
+**How it's tested.** `python3 fw/test_sar.py` checks on the PC that the windows tile the sensor
+exactly, that the sweep only steps to neighbours, and that 600 random people seen through a zoom
+are geotagged about as well as at zoom 1 or better (mean error 0.09 m at zoom 1, 0.05-0.06 m
+zoomed). `make -C dv sar_soc` runs `test_zoom_camera`: a model OV7670
+(`dv/tb/ov7670_model.sv`: SCCB registers, a window cut from a 640x480 world picture) is driven by
+the real firmware on the SoC; the people in one window come out as a find exactly where
+`sarcore.h` on the PC puts them, then zoom 4 by command gives sixteen 160x120 windows (plus the margin), and zoom 3
+is refused. What it can't check: the real sensor's window offsets (taken from the Linux driver)
+and how long it takes to settle after a move. Both need the camera on a board.
+
+## 21.9 What else would help
+
 - **Wilderness data.** HERIDAL and SARD are photos of people in forests and mountains taken for
   exactly this; adding them would close the gap between "street from above" and "hiker".
 - **A finer output grid.** One box per 16x15-pixel cell means two people in one cell are one
@@ -228,4 +305,6 @@ Read these honestly:
 4. Cross-layer equalization divides channel `c` of layer 1 by `s_c`. Why must layer 1's bias for
    that channel be divided too, and why does this only work across a ReLU (not, say, a sigmoid)?
 5. At what altitude does a standing person seen at 45° become 8 pixels tall for the OV7670 at
-   160x120 (37 m wide strip at 40 m)?
+   160x120 (37 m wide strip at 40 m)? And with zoom 4?
+6. Why does each zoom window take two camera frames, not one, and what does that cost? Work out
+   the fastest speed at 60 m with zoom 2.

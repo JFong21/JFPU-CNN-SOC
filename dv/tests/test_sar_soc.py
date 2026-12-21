@@ -19,6 +19,12 @@ MAVLink serial pins (make -C dv sar_soc).
   test_bench_detect  SW13 (bench mode, no camera): the golden frame from the frame RAM runs
                      through the detector as if the camera had sent it; with a position, the
                      people in it come out as P finds after 3 frames
+  test_zoom_camera   SW12: a model OV7670 (dv/tb/ov7670_model.sv) whose world has the golden
+                     frame's people, 2x enlarged, in its upper-left quarter, 40 m up. The firmware's
+                     default 2x zoom sweeps the four 320x240 windows in serpentine order with
+                     DECIM on; the people come out as finds exactly where fw/sarcore.h, run on
+                     the PC with the boxes the integer model gives for each window, puts them.
+                     Then zoom 4 by command: sixteen 160x120 windows, DECIM off; zoom 3 is DENIED
 """
 import os
 import sys
@@ -36,7 +42,9 @@ from sar import geo as G             # noqa: E402
 from sar import mavlink_lite as ML   # noqa: E402
 
 MAV_DIV = 100                        # 1 Mbaud at 100 MHz (the bench's MAV_BAUD)
-SW_SIM, SW_BENCH = 1 << 15, 1 << 13
+SW_SIM, SW_BENCH, SW_CAM = 1 << 15, 1 << 13, 1 << 12
+GREY = 114                           # the world's background
+ZOOM_ALT = 40000                     # mm, test_zoom_camera's altitude
 LAT0, LON0, ALT_MM, HDG_CD = 374219983, -1220840000, 20000, 9000
 TH_PITCH, TH_TQ = 9000, 8896
 FIRE_PX, PERSON_PX = (50, 37, 3), (128, 97, 2)     # each inside one tile
@@ -48,10 +56,74 @@ def scene():
     return L.scene(g, people=[PERSON_PX], fires=[FIRE_PX], bg_c=12.0)
 
 
+def world():
+    """640x480 RGB888 for the model OV7670: grey, with the aerial golden frame's picture 2x
+    enlarged (each pixel 2x2) in the upper-left quarter, so 2x zoom's tile 0 shows it exactly.
+    (Upper left: from ZOOM_ALT that is 20 m from the thermal scene's warm person, too far for
+    the two to merge into one find.)"""
+    import numpy as np
+    g = np.load(os.path.join(ROOT, 'golden', 'det_aerial_golden.npz'))['frame'].astype(np.int64)   # 3,120,160 = px >> 1
+    w = np.full((480, 640, 3), GREY, np.int64)
+    rgb = np.transpose(g, (1, 2, 0)) << 1
+    w[:240, :320] = rgb.repeat(2, 0).repeat(2, 1)
+    return w
+
+
+def rgb565(w):
+    return (w[..., 0] >> 3) << 11 | (w[..., 1] >> 2) << 5 | (w[..., 2] >> 3)
+
+
+def cam_frame(w565, x, y, z):
+    """what rtl/cam_dvp.sv writes to the frame RAM for zoom z's window at (x, y): int8 [3][120][160]"""
+    import numpy as np
+    win = w565[y:y + 480 // z, x:x + 640 // z]
+    if z == 2:
+        win = win[::2, ::2]
+    elif z == 1:
+        win = w565[::4, ::4]                          # QVGA (the model's 2x shrink), then DECIM
+    r5, g6, b5 = win >> 11 & 31, win >> 5 & 63, win & 31
+    return np.stack(((r5 << 2) | (r5 >> 3), (g6 << 1) | (g6 >> 5), (b5 << 2) | (b5 >> 3))).astype(np.int8)
+
+
+def zoom_expected(z, sweeps):
+    """The P alerts fw/sar.c must send: each tile's frame through the integer model and the
+    firmware's decode, then fw/sarcore.h (compiled for the PC by fw/test_sar.py) with the same
+    tiles in the same order -> [(lat, lon)]"""
+    import importlib.util
+    import det_export as dx
+    import det_netdef as nd
+    spec = importlib.util.spec_from_file_location('fw_test_sar', os.path.join(ROOT, 'fw', 'test_sar.py'))
+    ts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ts)
+    import json
+    q = dx.load_q(os.path.join(ROOT, 'ml', 'build', 'det_aerial_qparams.npz'))
+    meta = json.load(open(os.path.join(ROOT, 'mem', 'det_aerial', 'meta.json')))
+    t = nd.box_tables(meta['s_out'], meta['box_conf'])
+    w565 = rgb565(world())
+    boxes = []
+    for i in range(z * z):
+        r, c = i // z, i % z
+        c = z - 1 - c if r & 1 else c
+        boxes.append(nd.decode_int(dx.run_int(q, cam_frame(w565, c * 640 // z, r * 480 // z, z))[-1], t))
+    fw = ts.Fw()
+    fw.cmd(ts.cfg_line(ts.CFG))
+    alerts, stamp = [], 1
+    for _ in range(sweeps):
+        for i in range(z * z):
+            b = boxes[i]
+            out = fw.cmd(f'V {z} {i} {LAT0} {LON0} {ZOOM_ALT} {HDG_CD} {stamp} {stamp * 100} {len(b)} ' +
+                         ' '.join(' '.join(map(str, x)) for x in b), until='N ')[-1]
+            stamp += 1
+            alerts += [a.split() for a in out.split('|')[1:]]
+    return [(float(a[2]), float(a[3])) for a in alerts], boxes
+
+
 def gen(out):
     """dv/Makefile: python3 tests/test_sar_soc.py --gen DIR. One frame; the stream loops, so
     the camera shows it again and again (each loop is a new frame to the receiver)."""
     os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, 'world.hex'), 'w') as fh:
+        fh.write(''.join(f'{v:04x}\n' for v in rgb565(world()).ravel()))
     pk, sync = L.frame_packets(scene(), n_discard=2, repeats=1)
     L.stream_hex(pk, os.path.join(out, 'lep.hex'))
     with open(os.path.join(out, 'lep_sync.txt'), 'w') as fh:
@@ -362,6 +434,106 @@ async def test_bench_detect(dut):
     assert texts, f'no person find in bench mode; got {[g[1] for g in fc.named("STATUSTEXT")]}'
     cocotb.log.info('bench: ' + ' | '.join(texts))
     c.hit('sar_soc:bench')
+    c.save()
+
+
+
+
+async def windows_seen(dut, n):
+    """the model camera's next n frames: (vga, x, y, w, h, DECIM) at each frame's start"""
+    out = []
+    f = int(dut.cam_frames.value)
+    while len(out) < n:
+        await Timer(200, 'us')
+        g = int(dut.cam_frames.value)
+        if g != f:
+            f = g
+            out.append((int(dut.cam_vga.value), int(dut.cam_x.value), int(dut.cam_y.value),
+                        int(dut.cam_w.value), int(dut.cam_h.value), int(dut.cam_ctrl.value) >> 2 & 1))
+    return out
+
+
+def sweep_order(z):
+    out = []
+    for i in range(z * z):
+        r, c = i // z, i % z
+        c = z - 1 - c if r & 1 else c
+        out.append((c * 640 // z, r * 480 // z))
+    return out
+
+
+def dedup(seq):
+    return [x for k, x in enumerate(seq) if k == 0 or x != seq[k - 1]]
+
+
+@cocotb.test()
+async def test_zoom_camera(dut):
+    c = cov()
+    want, boxes = zoom_expected(2, 3)
+    assert want and len(boxes[0]) >= 2 and not any(boxes[i] for i in (1, 2, 3)), boxes
+    fc = await boot(dut, SW_SIM | SW_CAM)
+    stop = [False]
+
+    async def fly():
+        while not stop[0]:
+            await fc.heartbeat(False)                     # the firmware takes positions from its autopilot
+            await fc.position(ZOOM_ALT)
+            await Timer(2, 'ms')
+    cocotb.start_soon(fly())
+    # the default 2x zoom: 320x240 windows of the VGA sensor, DECIM on, in serpentine order
+    for _ in range(200):                                  # the probe, QVGA, then VGA and a window
+        await Timer(1, 'ms')
+        if int(dut.cam_writes.value) >= 30:
+            break
+    assert int(dut.cam_writes.value) >= 30, f'SCCB writes seen: {int(dut.cam_writes.value)}'
+    await windows_seen(dut, 1)                            # the frame the writes landed in
+    seen = await windows_seen(dut, 12)
+    vga = [s for s in seen if s[0]]
+    assert vga and all(s[3:] == (328, 244, 1) for s in vga), seen    # the tile and the margin
+    order = dedup([s[1:3] for s in vga])
+    sw = sweep_order(2)
+    k = sw.index(order[0])
+    assert len(order) >= 3 and order == [sw[(k + j) % 4] for j in range(len(order))], order
+    c.hit('sar_soc:zoom2_sweep')
+    # the people in the upper-left window come out as finds where sarcore.h puts them
+    texts = []
+    for _ in range(120):
+        await Timer(5, 'ms')
+        texts = [g[1]['text'] for g in fc.named('STATUSTEXT') if g[1]['text'][:5] in ('SAR P', 'SAR W')]
+        if len(texts) >= len(want):
+            break
+    assert len(texts) == len(want), f'{texts} vs {want}'
+    for t in texts:
+        p = t.split()
+        d = min(G.dist_m(float(p[2]), float(p[3]), la, lo) for la, lo in want)
+        assert d < 0.05, f'{t}: {d:.2f} m from the PC model'
+    cocotb.log.info('zoom 2 finds: ' + ' | '.join(texts))
+    c.hit('sar_soc:zoom2_finds')
+    # zoom 4 by command: sixteen 160x120 windows, DECIM off
+    n = len(fc.got)
+    await fc.command(31012, (0, 0, 0, 4))
+    assert await fc.ack(31012, n) == 0
+    seen = []
+    for _ in range(12):                                   # until a whole sweep, ~5 frames a tile
+        seen += await windows_seen(dut, 10)
+        if len(set(s[1:3] for s in seen if s[0] and s[3:5] == (168, 124))) >= 16:
+            break
+    z4 = [s for s in seen if s[0] and s[3:5] == (168, 124)]
+    assert z4 and all(s[5] == 0 for s in z4[1:]), seen
+    order = dedup([s[1:3] for s in z4[1:]])
+    sw = sweep_order(4)
+    k = sw.index(order[0])
+    assert order == [sw[(k + j) % 16] for j in range(len(order))] and len(order) >= 16, order
+    c.hit('sar_soc:zoom4_sweep')
+    # anything but 1, 2 or 4 is refused, and the zoom stays
+    n = len(fc.got)
+    await fc.command(31012, (0, 0, 0, 3))
+    assert await fc.ack(31012, n) == 2
+    seen = await windows_seen(dut, 3)
+    # still zoom 4 (a frame can start between the six window writes, when the window is half
+    # moved; the firmware never captures that one, it ARMs after the last write)
+    assert all(s[0] and s[5] == 0 and s[4] == 124 for s in seen), seen
+    stop[0] = True
     c.save()
 
 

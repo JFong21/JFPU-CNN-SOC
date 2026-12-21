@@ -1,5 +1,6 @@
 // The detector SoC (soc_top, BIG) running fw/sar.c, the search-and-rescue payload, with a model
-// FLIR Lepton (lepton_model.sv, +LEP / +LEP_SYNC) on its SPI pins: dv/tests/test_sar_soc.py.
+// FLIR Lepton (lepton_model.sv, +LEP / +LEP_SYNC) on its SPI pins and a model OV7670
+// (ov7670_model.sv, +WORLD) on its camera pins: dv/tests/test_sar_soc.py.
 // cocotb plays the flight controller on the MAVLink serial pins, works the safety switch, and
 // reads the release servo, strobe and siren through the monitors here.
 //
@@ -40,7 +41,12 @@ module sar_soc_tb #(
     output logic [1:0]  sar_drop_state,     // taps into rtl/sar_io.sv
     output logic [15:0] sar_band_lo,
     output logic [15:0] sar_band_hi,
-    output logic [15:0] sar_fire_thr
+    output logic [15:0] sar_fire_thr,
+    output int          cam_frames,         // the model OV7670: frames sent, SCCB writes,
+    output int          cam_writes,         // the last frame's mode and window
+    output logic        cam_vga,
+    output int          cam_x, cam_y, cam_w, cam_h,
+    output logic [4:0]  cam_ctrl            // rtl/cam_dvp.sv CTRL (bit 2: DECIM)
 );
     initial clk = 1'b0;
     always #5 clk = !clk;
@@ -59,8 +65,8 @@ module sar_soc_tb #(
         .clk, .rst_n, .leds, .sw, .btn (5'd0), .seg_n, .an_n, .uart_rxd (1'b1), .uart_txd (),
         .eth_clk, .rmii_crs_dv (1'b0), .rmii_rxd (2'd0), .rmii_tx_en (), .rmii_txd (), .phy_rst_n,
         .mdc (), .mdio_o (), .mdio_oe (), .mdio_i (1'b1),
-        .cam_pclk (1'b0), .cam_href (1'b0), .cam_vsync (1'b0), .cam_d (8'd0), .cam_xclk (),
-        .cam_rst_n (), .cam_pwdn (), .cam_sioc (), .cam_siod_oe (), .cam_siod_i (1'b1),
+        .cam_pclk, .cam_href, .cam_vsync, .cam_d, .cam_xclk (),
+        .cam_rst_n, .cam_pwdn (), .cam_sioc, .cam_siod_oe, .cam_siod_i,
         .vga_r (), .vga_g (), .vga_b (), .vga_hs (), .vga_vs (), .vga_sof (),
         .pdm_clk (), .pdm_dat (4'd0), .servo (), .stp_step (), .stp_dir (), .stp_en_n (), .stp_home (1'b1),
         .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
@@ -70,6 +76,15 @@ module sar_soc_tb #(
     assign sar_band_lo    = dut.u_fabric.g_sar.u_sar.band_lo;
     assign sar_band_hi    = dut.u_fabric.g_sar.u_sar.band_hi;
     assign sar_fire_thr   = dut.u_fabric.g_sar.u_sar.fire_thr;
+    assign cam_ctrl       = dut.u_fabric.g_video.u_video.u_cam.ctrl;
+
+    logic cam_pclk, cam_href, cam_vsync, cam_rst_n, cam_sioc, cam_siod_oe, cam_siod_i;
+    logic [7:0] cam_d;
+    ov7670_model u_ov (
+        .sioc (cam_sioc), .siod_oe (cam_siod_oe), .siod_i (cam_siod_i), .xclk_on (cam_rst_n),
+        .pclk (cam_pclk), .href (cam_href), .vsync (cam_vsync), .d (cam_d),
+        .frames (cam_frames), .sccb_writes (cam_writes), .cur_vga (cam_vga),
+        .cur_x (cam_x), .cur_y (cam_y), .cur_w (cam_w), .cur_h (cam_h));
 
     lepton_model #(.RESYNC_MIN (RESYNC)) u_cam (
         .clk, .sck (lep_sck), .cs_n (lep_cs_n), .miso (lep_miso), .pkt (lep_pkt),
