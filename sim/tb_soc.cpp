@@ -316,6 +316,7 @@ int main(int argc, char **argv) {
     if (uart.fd == 0) uart.open_pty();
     if (tcp_port) uart.open_tcp(tcp_port);
     top->sw = sw;
+    top->mav_rxd = 1;                 // the SAR slot's MAVLink line idles high
     top->mdio_i = 1;
     uint8_t digits[8];
     memset(digits, 0xFF, sizeof digits);

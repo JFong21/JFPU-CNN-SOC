@@ -9,6 +9,7 @@
 #   make -C dv snd             the sound tracker (mic array direction + pan servo + stepper)
 #   make -C dv snd_ring        the same with the circular mic array (72 beams, 360 degrees)
 #   make -C dv stepper         the stepper pan drive on its own
+#   make -C dv sar             the search-and-rescue payload slot (Lepton, MAVLink UART, drop, beacon)
 #   make -C dv vga | cam | video_sys   the smart camera's VGA output, camera input, and both on
 #                              the frame RAM with Ethernet
 #   make -C dv board            the Nexys A7 tops' clocking / reset / pins (board_base,
@@ -18,6 +19,7 @@
 #                              -j: every Verilator run writes ./coverage.dat)
 #   make -C dv det_soc         the detector SoC on fw/detect.c: RMII, UART frames (~15 min)
 #   make -C dv track_soc       the detector SoC with mics and servo: a sound turns the servo
+#   make -C dv sar_soc         the detector SoC running fw/sar.c: thermal finds, MAVLink, release
 #   make -C dv cov-regress     every block + fabric + board + the firmware SoC runs and the
 #                              UART protocol suites (make uart-proto) with coverage,
 #                              then both reports (build/cov/*.json, COVERAGE.md has the numbers)
@@ -26,7 +28,8 @@
 # Every run writes its functional coverage to build/fcov/<block>.json. SEED replays a
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load video_eth video_eth_50 vga cam video_sys snd snd_ring stepper \
+, := ,
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load video_eth video_eth_50 vga cam video_sys snd snd_ring stepper sar \
           bus_big fabric_big board_base board_mmcm board_det
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
@@ -49,6 +52,8 @@ SND_SRCS := beamformer/rtl/bf_pkg.sv beamformer/rtl/pdm_rx.sv beamformer/rtl/cic
 SND_INC  := -I$(ROOT)/beamformer/rtl
 SND_MEMS := -GSND_COEF='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GSND_DELAY='\"$(ROOT)/beamformer/mem/delay_tab.hex\"'
 SND_MEMS_RING := -GSND_COEF='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GSND_DELAY='\"$(ROOT)/beamformer/mem/delay_tab_ring.hex\"'
+# the SAR payload slot's own files (uart.sv and servo_pwm.sv are already in the lists above)
+SAR_FABRIC_SRCS := rtl/lepton_vospi.sv rtl/thermal_stats.sv rtl/drop_guard.sv rtl/beacon.sv rtl/sar_io.sv
 VIDEO_SRCS := rtl/video_eth.sv rtl/cam_dvp.sv rtl/vga_overlay.sv rtl/video_sys.sv
 ACCEL_SRCS := rtl/tdp_ram.sv rtl/accel/pe.sv rtl/accel/pe_array.sv rtl/accel/pe_array_pipe.sv rtl/accel/requant.sv \
               rtl/accel/act_buf.sv rtl/accel/accel_engine.sv rtl/accel/accel_top.sv
@@ -77,7 +82,7 @@ accel:
 	$(call run,accel,accel_top,test_accel,$(ACCEL_SRCS))
 fabric:
 	$(call run,fabric,soc_fabric,test_fabric,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv \
-		rtl/gpio.sv rtl/image_rom.sv $(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) $(SND_SRCS) rtl/soc_fabric.sv,\
+		rtl/gpio.sv rtl/image_rom.sv $(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) $(SND_SRCS) $(SAR_FABRIC_SRCS) rtl/soc_fabric.sv,\
 		$(SND_INC) -GIMAGE_INIT='\"$(ROOT)/mem/images.hex\"' -GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8 -GUART_DIV=16)
 
 # the detector's array width; ml/det_netdef.py COLS and board/nexys_a7_det_top.sv must agree
@@ -86,12 +91,12 @@ export COLS
 # the detector build's map and its one-access-late memories, at the bus level
 fabric_big:
 	$(call run,fabric_big,soc_fabric,test_fabric_big,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv \
-		rtl/gpio.sv rtl/image_rom.sv $(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) $(SND_SRCS) rtl/soc_fabric.sv,\
+		rtl/gpio.sv rtl/image_rom.sv $(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) $(SND_SRCS) $(SAR_FABRIC_SRCS) rtl/soc_fabric.sv,\
 		$(SND_INC) $(SND_MEMS) -GBIG=1 -GCOLS=$(COLS) -GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8 -GUART_DIV=16)
 # the board tops with stand-ins for the Xilinx primitives, running fw/boardtest.c:
 # board_base (direct 100 MHz), board_mmcm (the CLK_MHZ=50 MMCM fallback), board_det
 BOARD_SRCS = rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv rtl/gpio.sv rtl/image_rom.sv \
-	$(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) $(SND_SRCS) rtl/soc_fabric.sv rtl/soc_top.sv dv/tb/xilinx_stubs.sv
+	$(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) $(SND_SRCS) $(SAR_FABRIC_SRCS) rtl/soc_fabric.sv rtl/soc_top.sv dv/tb/xilinx_stubs.sv
 BOARD_FW = $(SND_INC) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GFW_HEX='\"$(ROOT)/fw/hex/boardtest.hex\"'
 board: board_base board_mmcm board_det
 board_base:
@@ -140,6 +145,19 @@ snd_ring:
 		-GCOEF_INIT='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GDELAY_INIT='\"$(ROOT)/beamformer/mem/delay_tab_ring.hex\"',\
 		SND_RING=1 SND_PDM=$(abspath build/snd_ring/pdm.hex) PLUSARGS="+PDM=$(abspath build/snd_ring/pdm.hex) +BLOCKS=$(abspath build/snd_ring/blocks.txt)")
 
+# the search-and-rescue payload slot: a model Lepton streams sar/lepton.py frames; the
+# test_thermal_errors run gets its own stream (a CRC error and a missing packet)
+SAR_SRCS := rtl/uart.sv rtl/servo_pwm.sv rtl/lepton_vospi.sv rtl/thermal_stats.sv rtl/drop_guard.sv rtl/beacon.sv \
+            rtl/sar_io.sv dv/tb/lepton_model.sv dv/tb/sar_io_tb.sv
+sar:
+	python3 tests/test_sar_io.py --gen $(abspath build/sar)
+	$(call run,sar,sar_io_tb,test_sar_io,$(SAR_SRCS),--timing,\
+		TESTCASE=test_regs$(,)test_thermal_frames$(,)test_mavlink_uart$(,)test_drop$(,)test_beacon \
+		PLUSARGS="+LEP=$(abspath build/sar/clean.hex) +LEP_SYNC=$(abspath build/sar/clean_sync.txt)")
+	$(call run,sar_err,sar_io_tb,test_sar_io,$(SAR_SRCS),--timing,\
+		TESTCASE=test_thermal_errors \
+		PLUSARGS="+LEP=$(abspath build/sar/errors.hex) +LEP_SYNC=$(abspath build/sar/errors_sync.txt)")
+
 bus_big:
 	$(call run,bus_big,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv,-GBIG=1)
 
@@ -182,9 +200,19 @@ track_soc_ring:
 		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
 		SND_RING=1 TRACK_PDM=$(abspath build/track_ring/pdm.hex) PLUSARGS="+PDM=$(abspath build/track_ring/pdm.hex)")
 
+# the search-and-rescue firmware on the SoC: a model thermal camera and flight controller
+sar_soc:
+	@mkdir -p build/sar_soc
+	python3 tests/test_sar_soc.py --gen $(abspath build/sar_soc)
+	$(call run,sar_soc,sar_soc_tb,test_sar_soc,$(shell cat ../rtl/soc.f) dv/tb/lepton_model.sv dv/tb/sar_soc_tb.sv,\
+		--timing $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
+		-GFW_HEX='\"$(ROOT)/fw/hex/sar.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
+		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
+		PLUSARGS="+LEP=$(abspath build/sar_soc/lep.hex) +LEP_SYNC=$(abspath build/sar_soc/lep_sync.txt)")
+
 cov-regress:
 	rm -rf build/cov build/fcov results
-	$(MAKE) --no-print-directory $(BLOCKS) det_soc track_soc track_soc_ring VCOV=1
+	$(MAKE) --no-print-directory $(BLOCKS) det_soc track_soc track_soc_ring sar_soc VCOV=1
 	$(MAKE) --no-print-directory -C $(ROOT) soc-cov
 	$(MAKE) --no-print-directory -C $(ROOT) uart-proto VCOV=1
 	$(MAKE) --no-print-directory cov-report
@@ -197,4 +225,4 @@ cov-report:
 clean:
 	rm -rf sim_build results results.xml build __pycache__ tests/__pycache__ tb/__pycache__
 
-.PHONY: all clean cov-regress cov-report board track_soc track_soc_ring $(BLOCKS)
+.PHONY: all clean cov-regress cov-report board track_soc track_soc_ring sar_soc $(BLOCKS)

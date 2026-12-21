@@ -1,0 +1,23 @@
+# lepton_vospi: the Lepton SPI receiver keeps the VoSPI rules whatever comes in on MISO
+#   prove   every property in vospi_formal.sv, any length of run, any MISO bits
+#   cover   a resync after an error, and a segment that starts
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 16
+cover: mode cover
+cover: depth 120
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL lepton_vospi.sv vospi_formal.sv --top vospi_formal
+prep -top vospi_formal
+
+[files]
+../../rtl/lepton_vospi.sv
+vospi_formal.sv
