@@ -24,7 +24,8 @@ module nexys_a7_det_top #(
     parameter bit SND_RING    = 1'b0,       // scripts/build.tcl builds the ring (with delay_tab_ring.hex)
     parameter int CLK_MHZ     = 100,
     parameter int UART_BAUD   = 4_000_000,
-    parameter int COLS        = 16          // must match ml/det_netdef.py COLS
+    parameter int COLS        = 16,         // must match ml/det_netdef.py COLS
+    parameter int MEM_WORDS   = 8192        // CPU memories, words each: fw/sar.c links for 32 KiB
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,
@@ -141,7 +142,8 @@ module nexys_a7_det_top #(
         .BIG         (1'b1),
         .COLS        (COLS),
         .CLK_HZ      (CLK_MHZ * 1_000_000),
-        .UART_BAUD   (UART_BAUD)
+        .UART_BAUD   (UART_BAUD),
+        .MEM_WORDS   (MEM_WORDS)
     ) u_soc (
         .clk          (clk),
         .rst_n        (rst_n),

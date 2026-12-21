@@ -99,7 +99,7 @@ def simulate(name, mic, writes=(), gap=1024):
 
 
 def frame_row(fr, seq):
-    row = [seq & 0xFF, seq, fr["det"], fr["best"], fr["cnt"], fr["lag"]]
+    row = [seq & 0xFF, seq, fr["det"], fr["sp"], fr["best"], fr["cnt"], fr["lag"]]
     for bd in fr["beams"]:
         row += [bd["E"], bd["N"], bd["snr"], bd["voiced"], bd["speech"], bd["lag"], bd["hist"]]
     return row

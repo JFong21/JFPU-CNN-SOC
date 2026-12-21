@@ -91,7 +91,7 @@ module vd_tb;
         if (u.mon_dec) $fwrite(fdec, "%0d %0d %0d\n", n12, u.b, u.xq);
         if (u.mon_y) $fwrite(fy, "%0d %0d %0d\n", n12, u.b, u.xq);
         if (frame_done) begin
-            $fwrite(ffr, "F %0d %0d %0d %0d %0d %0d", u.seq, u.nframes, u.ev_det, u.ev_beam, u.ev_cnt, u.ev_lag);
+            $fwrite(ffr, "F %0d %0d %0d %0d %0d %0d %0d", u.seq, u.nframes, u.ev_det, u.ev_sp, u.ev_beam, u.ev_cnt, u.ev_lag);
             for (int b = 0; b < 9; b++)
                 $fwrite(ffr, " %0d %0d %0d %0d %0d %0d %0d", u.bE[b], u.bN[b], u.bsnr[b], u.bvoi[b], u.bsp[b], u.blag[b], u.bhist[b]);
             $fwrite(ffr, "\n");

@@ -161,25 +161,25 @@ def syllable(n, f0a, f0b, vowel, rng):
     return y
 
 
-def shout_wave(n, rng, start=0.5, stop=None, f0=(220, 330)):
-    """Calls for help from start to stop seconds: syllables 0.3-0.55 s long, 0.25-0.6 s apart.
+def shout_wave(n, rng, start=0.5, stop=None, f0=(220, 330), dur=(0.3, 0.55), gap=(0.25, 0.6)):
+    """Calls for help from start to stop seconds: syllables dur s long, gap s apart.
     Unit RMS over the voiced syllables; returns (wave, mask of samples inside a call)."""
     stop = n / FS if stop is None else stop
     w = np.zeros(n)
     mask = np.zeros(n, dtype=bool)
     t = start
     while True:
-        dur = rng.uniform(0.3, 0.55)
-        if t + dur > stop:
+        d = rng.uniform(*dur)
+        if t + d > stop:
             break
         a = int(t * FS)
-        m = int(dur * FS)
+        m = int(d * FS)
         lo, hi = f0
         f0a = rng.uniform(lo, hi)
         f0b = f0a * rng.uniform(0.8, 1.15)
         w[a:a + m] += syllable(m, f0a, f0b, rng.choice(list(VOWELS)), rng)
         mask[a:a + m] = True
-        t += dur + rng.uniform(0.25, 0.6)
+        t += d + rng.uniform(*gap)
     if mask.any():
         w /= _rms(w[mask])
     return w, mask
@@ -209,7 +209,8 @@ def esc_reports(tracks, rng, rate_hz=10, latency_s=0.05, err=0.005):
 
 
 def scene(seconds, voice_db=None, az=90, off=40, seed=1, manoeuvre=False, rotor_db=None,
-          wash_db=None, f0=(220, 330), voice_start=0.6, voice_stop=None, gusts=False):
+          wash_db=None, f0=(220, 330), voice_start=0.6, voice_stop=None, gusts=False,
+          dur=(0.3, 0.55), gap=(0.25, 0.6)):
     """Returns dict(mic=(n, 8) int16 samples after the DC blocker, mask=voice active,
     esc=RPM reports, tracks=true RPMs)."""
     import sys, os
@@ -241,7 +242,7 @@ def scene(seconds, voice_db=None, az=90, off=40, seed=1, manoeuvre=False, rotor_
                 t += rng.uniform(0.5, 1.2)
         mask = np.zeros(n, dtype=bool)
         if voice_db is not None:
-            w, mask = shout_wave(n, rng, voice_start, voice_stop, f0)
+            w, mask = shout_wave(n, rng, voice_start, voice_stop, f0, dur, gap)
             x += plane_wave(w * lsb_rms(voice_db), az, off)
         esc = esc_reports(tracks, rng)
     finally:

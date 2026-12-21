@@ -22,8 +22,9 @@ under the drone. Then, per audio sample:
     -> frame decision per beam: voiced (R(best L) >= RHO/256 * R0, lags the rotors make
        masked out), louder than the noise floor (16 * E > THR * N), the same pitch as the
        last frame (or an octave off), noise floor update, a 16-frame history of "speech"
-    -> event: the beam with the most speech frames in the last 16 (ties: the higher E/N),
-       detected if >= K
+    -> event: detected if a beam has >= K speech frames of the last 16; the direction is the
+       beam with the most energy above its floor (E - N) this frame, among those hearing
+       speech now if any
 """
 import math
 import numpy as np
@@ -36,7 +37,7 @@ except ImportError:                     # still bit-exact, just ~50x slower
             return a[0]
         return lambda f: f
 
-# ---- configuration (gen.py writes rtl/vd_cfg.svh and the ROM images from these) ----------
+# ---- configuration (gen.py writes rtl/vd_pkg.sv from these) -------------------------------
 FS_IN     = 100_000_000 / 32 / 16 / 4     # 48828.125 Hz, beamformer/model/bfmodel.FS
 NMIC      = 8
 RING_R    = 0.06
@@ -315,7 +316,7 @@ def decide(R0, R, thr=THR_DEF, rho=RHO_DEF, k=K_DEF, rise=RISE_DEF, cfg_at=None,
         if not on:
             continue
         beams = []
-        best, bE, bN, bc = 0, 0, 0, -1
+        best, bx, bsp, bc = -1, 0, 0, 0
         for b in range(nb):
             r0 = int(R0[f, b])
             li = best_lag_masked(R[f, b], lagmask)
@@ -341,9 +342,13 @@ def decide(R0, R, thr=THR_DEF, rho=RHO_DEF, k=K_DEF, rise=RISE_DEF, cfg_at=None,
             cnt = bin(hist[b]).count("1")
             beams.append(dict(E=E, N=Nn, Nold=Nold, lag=LAG0 + li, rb=rb, r0=r0, snr=int(snr),
                               voiced=int(voiced), speech=int(sp), hist=hist[b], cnt=cnt))
-            if cnt > bc or (cnt == bc and E * bN > bE * Nold):
-                best, bE, bN, bc = b, E, Nold, cnt
-        out.append(dict(beams=beams, best=best, cnt=bc, det=int(bc >= k),
+            bc = max(bc, cnt)
+            # the direction: the most energy above its floor, among the beams hearing speech
+            # in this frame if any (lowest beam on ties)
+            ex = E - Nold
+            if best < 0 or (sp and not bsp) or (sp == bsp and ex > bx):
+                best, bx, bsp = b, ex, int(sp)
+        out.append(dict(beams=beams, best=best, cnt=bc, det=int(bc >= k), sp=bsp,
                         lag=beams[best]["lag"]))
     return out
 
@@ -367,7 +372,7 @@ def run(mic, sched=None, cfg_at=None, **kw):
 
 def event_word(fr, seq):
     """VD_EVENT as the RTL shows it after frame decision fr (seq = frames decided, wrapped)."""
-    return (seq & 0xFF) | (fr["det"] << 8) | (fr["best"] << 12) | (fr["cnt"] << 16) | \
+    return (seq & 0xFF) | (fr["det"] << 8) | (fr["sp"] << 9) | (fr["best"] << 12) | (fr["cnt"] << 16) | \
         ((fr["lag"] & 0xFF) << 24)
 
 
