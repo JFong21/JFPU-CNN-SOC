@@ -1,0 +1,26 @@
+# drop_guard: the payload release can't open unless the safety switch is on, the guard was
+# armed with the key, and fire came with its key while armed; it opens for a bounded time,
+# closes by itself, and needs a new ARM for the next drop.
+#   prove   every property in drop_formal.sv, any length of run
+#   cover   a whole drop (arm, fire, open, close), and an arm that times out
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 24
+cover: mode cover
+cover: depth 300
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL servo_pwm.sv drop_guard.sv drop_formal.sv --top drop_formal
+prep -top drop_formal
+
+[files]
+../../rtl/servo_pwm.sv
+../../rtl/drop_guard.sv
+drop_formal.sv

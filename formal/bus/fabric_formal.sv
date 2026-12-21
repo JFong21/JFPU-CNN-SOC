@@ -84,9 +84,9 @@ module fabric_formal
     end
 
     // one read and one write to each window, to show none of this is vacuous
-    // (slot 8, the sound tracker, exists only in the detector build)
+    // (slot 8, the sound tracker, and slot 9, the SAR payload I/O, exist only in the detector build)
     for (genvar i = 0; i < N_SLAVES; i++) begin : g_c
-        if (BIG || i != S_SND) begin : g_on
+        if (BIG || (i != S_SND && i != S_SAR)) begin : g_on
             always @(*) c_rd: cover(rst_n && !init && dut.s_ack[i] && !we);
         end
     end

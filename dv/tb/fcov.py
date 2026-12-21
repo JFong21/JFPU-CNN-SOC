@@ -29,8 +29,8 @@ import os
 
 SLAVES = ['gpio', 'csr', 'act0', 'act1', 'wbuf', 'rom', 'bias', 'uart']
 WIN_BITS = [12, 12, 13, 13, 13, 17, 8, 8]
-WIN_BITS_BIG = [12, 12, 16, 16, 19, 20, 11, 8, 8]  # the detector build (soc_pkg WIN_BITS_BIG, 8x16: 512 KB weights)
-SLAVES_BIG = SLAVES + ['snd']                       # slot 8, the sound tracker, only in the detector build
+WIN_BITS_BIG = [12, 12, 16, 16, 19, 20, 11, 8, 8, 12]  # the detector build (soc_pkg WIN_BITS_BIG, 8x16: 512 KB weights)
+SLAVES_BIG = SLAVES + ['snd', 'sar']                # slot 8 the sound tracker, slot 9 the SAR payload I/O: detector build only
 TARGETS = SLAVES + ['default']
 
 GPIO_REGS = ['leds', 'cycles', 'seg7', 'blank', 'switches', 'buttons', 'scratch', 'console',
@@ -202,6 +202,8 @@ def _bins():
                                     'polarity', 'home_fail', 'set_pos', 'fast')]
     b += ['snd:unmapped', 'snd:block', 'snd:peak_kept', 'snd:peak_clear', 'snd:peak_stale_clear', 'snd:peak_clear_same_clock', 'snd:moved_block']
     b += ['track_soc:swing', 'track_soc:off', 'track_soc:ring_home', 'track_soc:ring_swing', 'track_soc:ring_off']
+    b += ['sar_soc:heartbeat', 'sar_soc:finds', 'sar_soc:arm', 'sar_soc:drop', 'sar_soc:drop_refused',
+          'sar_soc:beacon', 'sar_soc:config', 'sar_soc:not_ours', 'sar_soc:bench']
     b += [f'snd:servo:{k}' for k in ('on', 'slew_up', 'slew_down', 'clamp', 'lo_gt_hi', 'off_mid_pulse')]
     b += xstp_bins()
     b += xsnd_bins()
