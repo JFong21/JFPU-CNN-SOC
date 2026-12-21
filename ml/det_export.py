@@ -79,8 +79,11 @@ def main():
     ap.add_argument('--golden', type=int, default=None, help='validation image index; default first with a person')
     ap.add_argument('--set', default='', help="weight set: '' the ground detector, 'aerial' the drone's")
     ap.add_argument('--box-conf', type=float, default=None,
-                    help='the firmware\'s box confidence for this set (meta.json box_conf, det_fw_tables.py); default BOX_CONF')
+                    help='the firmware\'s box confidence for this set (meta.json box_conf, det_fw_tables.py); '
+                         'default BOX_CONF, AERIAL_BOX_CONF for --set aerial')
     a = ap.parse_args()
+    if a.box_conf is None and a.set == 'aerial':
+        a.box_conf = nd.AERIAL_BOX_CONF
     tag = f'det_{a.set}' if a.set else 'det'
     mem, params_h = f'mem/{tag}', f'fw/{tag}_params.h'
     q = load_q(os.path.join(ROOT, 'ml', 'build', f'{tag}_qparams.npz'))

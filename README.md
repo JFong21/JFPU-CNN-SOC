@@ -440,8 +440,9 @@ vivado -mode batch -source scripts/build.tcl -tclargs -prog sar -top nexys_a7_de
 python3 ml/aerial_eval.py --cache J:/cnn_soc/aerial_cache   # ground vs aerial weights from the air
 ```
 
-How they were trained and how much they help (AP50 for people 6+ px tall 0.047 to 0.109,
-people found 9% to 44% on held-out VisDrone test-dev): `docs/learn/21-aerial-person-detector.md`.
+How they were trained and how much they help (held-out VisDrone test-dev: AP50 for people 6+ px
+tall 0.047 to 0.109; at the same confidence about twice the people found with fewer false
+alarms): `docs/learn/21-aerial-person-detector.md`.
 VisDrone is CC BY-NC-SA 3.0, so the drone's weights are for non-commercial use.
 
 | | |
