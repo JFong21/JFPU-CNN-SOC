@@ -1,6 +1,6 @@
 # Code-coverage waivers for the CNN SoC, read by scripts/cov_report.py.
 # Each line takes a set of points out of the denominator; the report still lists them.
-# Format: <file>:<line|*> <page> <comment-regex>  # why
+# Format: <file>:<line|first-last|*> <page> <comment-regex>  # why
 # The core (ip/riscv-core) is left out of this report: its own dv/ closes it.
 #
 # --- structurally constant bits: the value can never reach them -----------------------------
@@ -63,6 +63,7 @@ vga_overlay.sv:*   v_toggle  ^frames\[([4-9]|1[0-5])\]$              # frames sh
 # snd_track reuses beamformer/rtl; make cov-report also reads beamformer/dv/coverage_waivers.txt
 # for that front end's own unreachable bits (CIC LSB, power bits 30/31, ...).
 beamformer.sv:*    v_toggle  ^audio_(sel|beam)\[\d\]$                # snd_track ties audio_sel to the middle beam (no audio tap); the beamformer's own tests sweep it
+beamformer.sv:*    v_toggle  ^prd\[(3[89]|4[0-2])\]$                 # the block power sum (2^L squares of at most 2^30): snd_track_tb / track_soc_tb run L = 8, where bits 38, 39 need every sample at -32768; 40..42 exist only in L = 11 instances, which hear only ordinary test sounds here (beamformer/dv/test_bf.py::test_full_block_size reaches 2^40 at L = 11)
 snd_track.sv:*     v_toggle  ^cic_out\[\d\]\[0\]$                    # the CIC output is always even (see cic_decim.sv in beamformer/dv/coverage_waivers.txt)
 snd_track.sv:*     v_toggle  ^(doa_pow|pow_q|peak_p|peak_snap)\[3[01]\]$  # a block's mean power stays below 2^30 (beamformer.sv waiver); 2^29 is reached (test_direction)
 snd_track.sv:*     v_toggle  ^nblk\[[4-7]\]$                         # block counter: the longest test hears ~10 blocks (2048 samples = 42 ms each); a plain incrementer, wraps checked by the model

@@ -148,7 +148,7 @@ module nexys_a7_net_top #(
             default: shown <= {stats.udp_rx, stats.udp_drop};
         endcase
     end
-    logic [SCAN_LOG2+2:0] scan;          // a digit every 2^16 clocks: ~95 Hz for all eight
+    logic [SCAN_LOG2+2:0] scan;          // a digit every 2^SCAN_LOG2 clocks: ~95 Hz for all eight at 16
     always_ff @(posedge eth_clk or negedge rst_n)
         if (!rst_n) scan <= '0;
         else        scan <= scan + 1'b1;

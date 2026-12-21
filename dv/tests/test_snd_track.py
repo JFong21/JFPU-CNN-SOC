@@ -187,7 +187,7 @@ def direction_scene():
              ([(A.voice(seed=5), ANGS[2])], 0.5)]
     # then two quiet blocks, which must not displace PEAK, and a ~3 kHz square wave on every
     # mic: one block at 60% (PDM density 80/20 %: mean power between 2^28 and 2^29), then one
-    # at full scale, the loudest a block gets (mean power above 2^29)
+    # at full scale, the loudest a block gets (mean power above 2^29 on the line array)
     scene.append(([(A.noise_band(500, 4000, seed=6), ANGS[0])], 0.1))
     i = np.arange(seg)
     hi = i // 512 % 2 == 1
@@ -274,7 +274,10 @@ async def test_direction(dut):
     # the angles themselves, and the full-scale block at the end
     angs = [M.beam_angles()[d] for d in ref['doa']]
     assert (angs[1], angs[3], angs[5]) == ANGS, angs
-    assert max(ref['doa_pow']) >= 1 << 29, max(ref['doa_pow'])
+    # (the line only: the same signal on every mic is a sound from overhead to the ring, which
+    # no azimuth beam lines up with; there the square blocks stay near 2^26)
+    if not RING:
+        assert max(ref['doa_pow']) >= 1 << 29, max(ref['doa_pow'])
     assert c.bins['snd:peak_kept'] >= 1
     c.save()
 
@@ -471,15 +474,19 @@ async def test_stepper(dut):
     assert int(dut.shaft.value) == sh + 100
     c.hit('snd:stp:set_pos')
     # POS and TGT take any 32-bit value: with the limits wide open, set both to bit patterns
-    # (no motion: the target is where it is)
+    # (no motion: the target is where it is). The driver is off meanwhile: with it on, a
+    # speed update landing between the TGT and the POS write would start a crawl, and POS
+    # can't be set while moving.
     await bus.write(S_LO, 1 << 31)
     await bus.write(S_HI, (1 << 31) - 1)
+    await bus.write(S_CTRL, 0)
     sh = int(dut.shaft.value)
     for v in (0xAAAAAAAA, 0x55555555, 0x7FFFFFFF, 0x80000000, 0):
         await bus.write(S_TGT, v)
         await bus.write(S_POS, v)
         assert await bus.read(S_POS) == v and await bus.read(S_TGT) == v
         assert not await bus.read(S_STAT) & 1 and int(dut.shaft.value) == sh
+    await bus.write(S_CTRL, 0x1)                # on again (polarity 0, as above; no homing)
     # a fast move: VMAX all ones is clamped to the pulse timing's limit (250k steps/s at this
     # 10 MHz timebase), ACC all ones gets there in a few updates; VEL reads the speed
     await bus.write(S_VMAX, 0xFFFFF)

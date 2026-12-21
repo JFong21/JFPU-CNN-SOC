@@ -1,13 +1,13 @@
 # Coverage waivers for the beamformer (make -C beamformer cov). Format, as in dv/coverage_waivers.txt:
-#   <file>:<line|*> <page> <comment-regex>  # why
+#   <file>:<line|first-last|*> <page> <comment-regex>  # why
 # A waived point leaves the denominator and is listed in the report, never counted as hit.
 
 # ---- Verilator 5.020 artifacts (the code runs; the counter doesn't) ----
-bf_display.sv:* v_line ^case$  # digit(): Verilator drops the line counters of a function that returns from inside a case (as hex7 in dv/coverage_waivers.txt); disp:digit:* and disp:pow:* bins cover every digit
-bf_pkt.sv:* v_line ^case$  # hdr_byte(): returns from inside a case (same artifact); every header byte is checked bit-exact in every packet
-fir_dc.sv:* v_line ^(if|elsif|else)$  # sat16(): an if chain of returns in a function (same artifact); sat:fir_pos / sat:fir_neg bins and test_extremes_bitexact show both clamps
+bf_display.sv:23-28 v_line ^case$  # digit(): Verilator drops the line counters of a function that returns from inside a case (as hex7 in dv/coverage_waivers.txt); disp:digit:* and disp:pow:* bins cover every digit
+bf_pkt.sv:70-84 v_line ^case$  # hdr_byte(): returns from inside a case (same artifact); every header byte is checked bit-exact in every packet
+fir_dc.sv:126-130 v_line ^(if|elsif|else)$  # sat16(): an if chain of returns in a function (same artifact); sat:fir_pos / sat:fir_neg bins and test_extremes_bitexact show both clamps
 udp_tx.sv:103 v_branch ^if$  # rd_addr's clamp outside the payload runs (dv/tb/udp_tx_tb.sv asserts rd_addr = 0 there every clock), but Verilator 5.020 doesn't count the branch
-udp_tx.sv:* v_line ^block$  # make_hdr(): a constant function, run once at elaboration for HDR_BYTES; every header byte is checked bit-exact
+udp_tx.sv:44-69 v_line ^block$  # make_hdr(): a constant function, run once at elaboration for HDR_BYTES; every header byte is checked bit-exact
 
 # ---- structurally constant bits ----
 cic_decim.sv:* v_toggle ^out\[\d\]\[0\]$  # the CIC sums 2^16 (even) terms of +-1: its output is always even
@@ -20,7 +20,7 @@ beamformer.sv:* v_toggle ^(doa_pow|pow_q|r6|bestv)\[3[01]\]$  # a block's mean p
 bf_core.sv:* v_toggle ^(doa_pow|pow_q)\[3[01]\]$  # (same)
 bf_pkt.sv:* v_toggle ^pow_q\[3[01]\]$  # (same)
 bf_display.sv:* v_toggle ^pow\[3[01]\]$  # (same)
-beamformer.sv:* v_toggle ^prd\[(3[89]|4[0-2])\]$  # the block's power sum: 2^L squares of at most 2^30 -> below 2^(29+L) unless a whole block is near full scale (L = 8: bits 38, 39; L = 11: 40..42)
+beamformer.sv:* v_toggle ^prd\[4[12]\]$  # the block's power sum: 2^L squares of at most 2^30, so below 2^(30+L); 2^(30+L) itself needs every sample at -32768. Bits 41, 42 exist only at L = 11; bits 38..40 are reached there (test_full_block_size's full-scale block); at L = 8 bits 38, 39 are unreachable but merge with the L = 11 ones
 bf_core.sv:* v_toggle ^pk_src\[6\]$  # {2'b00, beam} or {5'b10000, mic}: bit 6 is always 0
 bf_pkt.sv:* v_toggle ^(audio_src|h_beam)\[6\]$  # (same)
 bf_pkt.sv:* v_toggle ^h_doa\[[67]\]$  # a beam index < 37
