@@ -10,7 +10,8 @@
 #   make ml                     retrain, quantize and export (needs torch, torchvision)
 #   make export                 just re-export mem/, fw/model_params.h, golden/ from ml/build
 #   make TRACE=1 run PROG=...   also dump soc.fst
-#   make run PROG=detect        the person detector's golden frame through every layer
+#   make run PROG=detect        the person detector's golden frame through every layer, weights in
+#                               DDR2 (the model preloaded); WMEM=0: the block RAM build
 #   make run PROG=systest       the SoC system test (fw/systest.c), UART looped back
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
 #                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
@@ -36,9 +37,17 @@ endif
 RUN_ARGS_systest := +uart_loop
 # the detector (fw/detect.c) has its own memory images and the BIG configuration
 MEMDIR = $(if $(filter detect,$(PROG)),mem/det,mem)
+# the detector's weights live in DDR2 (WMEM=1, guide 21) unless WMEM=0 asks for the block RAM build
+WMEM ?= 1
+DET_WMEM = $(if $(filter detect,$(PROG)),$(WMEM),0)
+# $(call mdir,dir,prog): where that program's model is built (the DDR2 detector gets its own)
+mdir = $(1)/$(2)$(if $(and $(filter detect,$(2)),$(filter 1,$(WMEM))),_ddr)
+MODEL = $(call mdir,$(SIM_DIR),$(PROG))
 SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROOT)/$(MEMDIR)/bias.hex"' \
              -GIMAGE_INIT='"$(ROOT)/$(MEMDIR)/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
              $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16 $(SND_PARAMS)) \
+             $(if $(filter 1,$(DET_WMEM)),-GWMEM=1 -CFLAGS -DDDR_CLK) \
+             $(if $(filter detect,$(PROG)),-GMEM_WORDS=8192) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
 # the sound tracker's filter and delay tables (detector build only)
@@ -50,17 +59,17 @@ fw:
 	$(MAKE) -C fw
 
 # one model per program, since the firmware is baked in through a parameter
-$(SIM_DIR)/$(PROG)/Vsoc_top: $(RTL) sim/tb_soc.cpp fw/hex/$(PROG).hex $(MEMDIR)/weights.hex
-	@mkdir -p $(SIM_DIR)/$(PROG)
-	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(SIM_DIR)/$(PROG) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(SIM_DIR).$(PROG).log 2>&1 || (tail -40 $(SIM_DIR).$(PROG).log; false)
+$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp fw/hex/$(PROG).hex $(MEMDIR)/weights.hex
+	@mkdir -p $(MODEL)
+	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(MODEL).log 2>&1 || (tail -40 $(MODEL).log; false)
 
 fw/hex/%.hex: fw
 	@true
 
-sim: fw $(SIM_DIR)/$(PROG)/Vsoc_top
+sim: fw $(MODEL)/Vsoc_top
 
 run: sim
-	$(SIM_DIR)/$(PROG)/Vsoc_top $(if $(filter 1,$(TRACE)),+trace) $(RUN_ARGS_$(PROG)) $(RUN_ARGS)
+	$(MODEL)/Vsoc_top $(if $(filter 1,$(TRACE)),+trace) $(RUN_ARGS_$(PROG)) $(RUN_ARGS)
 
 test: fw
 	$(MAKE) run PROG=count
@@ -90,9 +99,9 @@ uart-proto: uart-proto-detect uart-proto-infer
 uart-proto-%: fw
 	@mkdir -p dv/build/cov dv/build/fcov
 	$(MAKE) --no-print-directory sim PROG=$* VCOV=
-	python3 scripts/uart_proto_sim.py sim/obj/$*/Vsoc_top --prog $* --suite main
+	python3 scripts/uart_proto_sim.py $(call mdir,sim/obj,$*)/Vsoc_top --prog $* --suite main
 	$(MAKE) --no-print-directory sim PROG=$* UART_DIV=$(FAST_DIV)
-	python3 scripts/uart_proto_sim.py $(SIM_DIR)_div$(FAST_DIV)/$*/Vsoc_top --prog $* --suite overrun \
+	python3 scripts/uart_proto_sim.py $(call mdir,$(SIM_DIR)_div$(FAST_DIV),$*)/Vsoc_top --prog $* --suite overrun \
 		--div $(FAST_DIV) $(if $(filter 1,$(VCOV)),--cov dv/build/cov/proto_$*_overrun.dat)
 
 # firmware runs with coverage; each run's "@cov <bin>" console lines become functional
@@ -115,7 +124,7 @@ export:
 	cd ml && python3 export.py
 
 clean:
-	rm -rf sim/obj sim/obj.*.log fw/build
+	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
 .PHONY: fw sim run test uart-sim uart-proto dv soc-cov ml export clean

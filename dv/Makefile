@@ -56,7 +56,8 @@ SND_MEMS_RING := -GSND_COEF='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GSND_DELA
 SAR_FABRIC_SRCS := rtl/lepton_vospi.sv rtl/thermal_stats.sv rtl/drop_guard.sv rtl/beacon.sv rtl/sar_io.sv
 VIDEO_SRCS := rtl/video_eth.sv rtl/cam_dvp.sv rtl/vga_overlay.sv rtl/video_sys.sv
 ACCEL_SRCS := rtl/tdp_ram.sv rtl/accel/pe.sv rtl/accel/pe_array.sv rtl/accel/pe_array_pipe.sv rtl/accel/requant.sv \
-              rtl/accel/act_buf.sv rtl/accel/accel_engine.sv rtl/accel/accel_top.sv
+              rtl/accel/act_buf.sv rtl/accel/accel_engine.sv rtl/accel/wcache.sv rtl/accel/accel_top.sv
+DDR_SRCS   := rtl/ddr/async_fifo.sv rtl/ddr/ddr_bridge.sv rtl/ddr/mig_ui_model.sv
 
 pe:
 	$(call run,pe,pe,test_pe,rtl/accel/pe.sv)
@@ -96,7 +97,7 @@ fabric_big:
 # the board tops with stand-ins for the Xilinx primitives, running fw/boardtest.c:
 # board_base (direct 100 MHz), board_mmcm (the CLK_MHZ=50 MMCM fallback), board_det
 BOARD_SRCS = rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv rtl/gpio.sv rtl/image_rom.sv \
-	$(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) $(SND_SRCS) $(SAR_FABRIC_SRCS) rtl/soc_fabric.sv rtl/soc_top.sv dv/tb/xilinx_stubs.sv
+	$(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) $(SND_SRCS) $(SAR_FABRIC_SRCS) rtl/soc_fabric.sv $(DDR_SRCS) rtl/soc_top.sv dv/tb/xilinx_stubs.sv
 BOARD_FW = $(SND_INC) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GFW_HEX='\"$(ROOT)/fw/hex/boardtest.hex\"'
 board: board_base board_mmcm board_det
 board_base:
@@ -178,7 +179,7 @@ video_eth_50:
 det_soc:
 	$(call run,det_soc,soc_top,test_det_soc,$(shell cat ../rtl/soc.f),\
 		$(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GBIG=1 -GCOLS=$(COLS) -GUART_DIV=16 -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 \
-		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
+		-GMEM_WORDS=8192 -GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
 		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"')
 
 # the detector SoC on fw/detect.c with the mics and the servo: a sound swings the servo
@@ -187,7 +188,7 @@ track_soc:
 	python3 tests/test_track_soc.py --pdm $(abspath build/track/pdm.hex)
 	$(call run,track_soc,track_soc_tb,test_track_soc,$(shell cat ../rtl/soc.f) dv/tb/track_soc_tb.sv,\
 		--timing $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
-		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
+		-GMEM_WORDS=8192 -GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
 		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
 		TRACK_PDM=$(abspath build/track/pdm.hex) PLUSARGS="+PDM=$(abspath build/track/pdm.hex)")
 # the same with the circular array and the stepper (homing, then a sound from behind)
@@ -196,7 +197,7 @@ track_soc_ring:
 	python3 tests/test_track_soc.py --ring --pdm $(abspath build/track_ring/pdm.hex)
 	$(call run,track_soc_ring,track_soc_tb,test_track_soc,$(shell cat ../rtl/soc.f) dv/tb/track_soc_tb.sv,\
 		--timing $(SND_INC) $(SND_MEMS_RING) -GSND_RING=1 -GSTEP_CLK_HZ=2500000 -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
-		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
+		-GMEM_WORDS=8192 -GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
 		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
 		SND_RING=1 TRACK_PDM=$(abspath build/track_ring/pdm.hex) PLUSARGS="+PDM=$(abspath build/track_ring/pdm.hex)")
 

@@ -14,6 +14,8 @@
 // Prints the firmware's console output, ends when firmware writes SCRATCH
 // (1 = pass, anything else = fail) or on timeout. Exit code 0 only on pass.
 // SVAs in wb_checker / accel_top stop the run with an error if they fire.
+// Built with -DDDR_CLK (the WMEM=1 detector, Makefile): ui_clk, the MIG's user clock that runs
+// the DDR2 model, toggles at 81.25 MHz between the 100 MHz clk edges (DDR_UI_HALF_PS).
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -329,6 +331,17 @@ int main(int argc, char **argv) {
 
     unsigned long long cyc = 0;
     int result = -1;
+#ifdef DDR_CLK
+    const unsigned long long DDR_UI_HALF_PS = 6154;     // 12.308 ns: 81.25 MHz
+    unsigned long long ui_next = DDR_UI_HALF_PS;
+    top->ui_clk = 0;
+    // every ui_clk edge up to and including time t (ps), before the clk edge at t
+    auto ui_until = [&](unsigned long long t) {
+        while (ui_next <= t) { top->ui_clk = !top->ui_clk; top->eval(); ui_next += DDR_UI_HALF_PS; }
+    };
+#else
+    auto ui_until = [](unsigned long long) {};
+#endif
     for (; cyc < max_cycles && !ctx->gotFinish(); cyc++) {
         if (cyc == 5) top->rst_n = 1;
         if (eth.rst && --eth.rst == 0) top->rst_n = 1;
@@ -340,12 +353,14 @@ int main(int argc, char **argv) {
             top->rmii_crs_dv = cyc >= 100 && cyc < 120;
             top->rmii_rxd = (cyc >= 100 && cyc < 120) ? ((cyc & 2) ? 1 : 2) : 0;
         }
+        ui_until(cyc * 10000ULL);
         top->clk = 1; top->eval();
         if (!(cyc & 1)) eth.tx_sample(top->rmii_tx_en, top->rmii_txd);
 #if VM_TRACE
         if (tfp) tfp->dump(ctx->time());
 #endif
         ctx->timeInc(5);
+        ui_until(cyc * 10000ULL + 5000);
         top->clk = 0; top->eval();
 #if VM_TRACE
         if (tfp) tfp->dump(ctx->time());

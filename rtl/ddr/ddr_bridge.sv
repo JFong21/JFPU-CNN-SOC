@@ -1,0 +1,155 @@
+// The accelerator's clock domain <-> the Xilinx MIG's native user interface (UG586 ch. 1,
+// "User Interface"), which runs on the MIG's own ui_clk (81.25 MHz on the Nexys A7: the
+// DDR2 runs at 325 MHz, and the MIG's 4:1 PHY hands the fabric four memory clocks' worth
+// of data, 128 bits, per ui_clk cycle).
+//
+// clk side: a simple command port and an in-order read response stream.
+//   c_valid/c_ready  one command: c_we, c_addr (a 128-bit word index), c_wdata, c_wbe
+//                    (byte enables, 1 = write that byte)
+//   r_valid/r_data   one 128-bit read result per cycle at most, in command order. There
+//                    is no backpressure: the user keeps at most RSP_DEPTH reads in flight
+//                    (wcache counts them), so the response FIFO can never overflow.
+//   calib            the MIG finished calibration: commands before it just wait in the FIFO
+//   link_rst_n       the clk side of the bridge is out of reset; whoever counts reads in
+//                    flight resets with it
+// ui_clk side: the MIG's app_* signals. Word w is app_addr = w << 3: a 128-bit word is one
+// BL8 burst on the 16-bit DDR2, eight column addresses.
+//
+// Both FIFOs reset whenever either domain does (the SoC's rst_n or the MIG's ui_clk_sync_rst),
+// so the two pointer halves never disagree. The ui side stays in reset DRAIN cycles longer, so a
+// read the MIG was still working on when the SoC reset lands in a FIFO that drops it.
+module ddr_bridge #(
+    parameter int AW        = 23,     // word address bits: 2^23 x 16 B = 128 MB
+    parameter int APP_AW    = 27,     // MIG app_addr width (rank + bank + row + column)
+    parameter int CMD_DEPTH = 16,
+    parameter int RSP_DEPTH = 32,
+    parameter int DRAIN     = 64
+)(
+    // accelerator side
+    input  logic          clk,
+    input  logic          rst_n,
+    input  logic          c_valid,
+    output logic          c_ready,
+    input  logic          c_we,
+    input  logic [AW-1:0] c_addr,
+    input  logic [127:0]  c_wdata,
+    input  logic [15:0]   c_wbe,
+    output logic          r_valid,
+    output logic [127:0]  r_data,
+    output logic          calib,
+    output logic          link_rst_n,
+    // MIG user interface
+    input  logic              ui_clk,
+    input  logic              ui_rst,              // ui_clk_sync_rst, active high
+    input  logic              init_calib_complete,
+    output logic [APP_AW-1:0] app_addr,
+    output logic [2:0]        app_cmd,
+    output logic              app_en,
+    input  logic              app_rdy,
+    output logic [127:0]      app_wdf_data,
+    output logic [15:0]       app_wdf_mask,         // 1 = don't write that byte
+    output logic              app_wdf_wren,
+    output logic              app_wdf_end,
+    input  logic              app_wdf_rdy,
+    input  logic [127:0]      app_rd_data,
+    input  logic              app_rd_data_valid
+);
+    localparam int CW = 1 + AW + 128 + 16;
+
+    // ---- resets: assert at once in both domains, release in each one's own time ----------
+    logic arst_n;
+    assign arst_n = rst_n && !ui_rst;
+    logic [2:0] c_rst_sr;
+    always_ff @(posedge clk or negedge arst_n) begin
+        if (!arst_n) c_rst_sr <= '0;
+        else         c_rst_sr <= {c_rst_sr[1:0], 1'b1};
+    end
+    assign link_rst_n = c_rst_sr[2];
+
+    logic [2:0] u_rst_sr;
+    logic [$clog2(DRAIN+1)-1:0] u_drain;
+    logic u_rst_n;
+    always_ff @(posedge ui_clk or negedge arst_n) begin
+        if (!arst_n) begin
+            u_rst_sr <= '0;
+            u_drain  <= '0;
+            u_rst_n  <= 1'b0;
+        end else begin
+            u_rst_sr <= {u_rst_sr[1:0], 1'b1};
+            if (u_rst_sr[2] && !u_rst_n) begin
+                u_drain <= u_drain + 1'b1;
+                if (u_drain == ($clog2(DRAIN+1))'(DRAIN)) u_rst_n <= 1'b1;
+            end
+        end
+    end
+
+    // ---- calibration flag into clk ----------------------------------------------------
+    (* ASYNC_REG = "TRUE" *) logic [1:0] cal_sr;
+    always_ff @(posedge clk or negedge link_rst_n) begin
+        if (!link_rst_n) cal_sr <= '0;
+        else             cal_sr <= {cal_sr[0], init_calib_complete};
+    end
+    assign calib = cal_sr[1];
+
+    // ---- command FIFO: clk -> ui_clk ---------------------------------------------------
+    logic          q_valid, q_pop, q_full;
+    logic [CW-1:0] q_data;
+    async_fifo #(.WIDTH(CW), .DEPTH(CMD_DEPTH)) u_cmd (
+        .w_clk (clk),    .w_rst_n (link_rst_n), .w_push (c_valid && c_ready),
+        .w_data ({c_we, c_addr, c_wdata, c_wbe}), .w_full (q_full),
+        .r_clk (ui_clk), .r_rst_n (u_rst_n), .r_pop (q_pop), .r_data (q_data), .r_valid (q_valid)
+    );
+    assign c_ready = !q_full && link_rst_n;
+
+    logic          q_we;
+    logic [AW-1:0] q_addr;
+    logic [127:0]  q_wdata;
+    logic [15:0]   q_wbe;
+    assign {q_we, q_addr, q_wdata, q_wbe} = q_data;
+
+    // ---- the MIG side: command and write data each handshake on their own ---------------
+    // UG586: app_en/app_cmd/app_addr hold until app_rdy; app_wdf_* hold until app_wdf_rdy.
+    // Write data may go before, with or after its command; here both go out together and
+    // the FIFO entry pops once both have been taken.
+    logic cmd_taken, wdf_taken;      // this entry's half already handed over
+    logic go;
+    assign go           = q_valid && u_rst_n && init_calib_complete;
+    assign app_en       = go && !cmd_taken;
+    assign app_cmd      = q_we ? 3'b000 : 3'b001;
+    assign app_addr     = APP_AW'({q_addr, 3'b000});
+    assign app_wdf_wren = go && q_we && !wdf_taken;
+    assign app_wdf_end  = app_wdf_wren;
+    assign app_wdf_data = q_wdata;
+    assign app_wdf_mask = ~q_wbe;
+
+    logic cmd_ok, wdf_ok;
+    assign cmd_ok = cmd_taken || (app_en && app_rdy);
+    assign wdf_ok = !q_we || wdf_taken || (app_wdf_wren && app_wdf_rdy);
+    assign q_pop  = go && cmd_ok && wdf_ok;
+
+    always_ff @(posedge ui_clk or negedge u_rst_n) begin
+        if (!u_rst_n) begin
+            cmd_taken <= 1'b0;
+            wdf_taken <= 1'b0;
+        end else if (q_pop) begin
+            cmd_taken <= 1'b0;
+            wdf_taken <= 1'b0;
+        end else begin
+            if (app_en && app_rdy)             cmd_taken <= 1'b1;
+            if (app_wdf_wren && app_wdf_rdy)   wdf_taken <= 1'b1;
+        end
+    end
+
+    // ---- read data FIFO: ui_clk -> clk -------------------------------------------------
+    logic rsp_full;
+    async_fifo #(.WIDTH(128), .DEPTH(RSP_DEPTH)) u_rsp (
+        .w_clk (ui_clk), .w_rst_n (u_rst_n), .w_push (app_rd_data_valid && u_rst_n),
+        .w_data (app_rd_data), .w_full (rsp_full),
+        .r_clk (clk), .r_rst_n (link_rst_n), .r_pop (r_valid), .r_data (r_data), .r_valid (r_valid)
+    );
+
+`ifndef SYNTHESIS
+    always @(posedge ui_clk) if (u_rst_n && app_rd_data_valid && rsp_full)
+        $error("ddr_bridge: read data with the response FIFO full (more than RSP_DEPTH reads in flight)");
+`endif
+endmodule
