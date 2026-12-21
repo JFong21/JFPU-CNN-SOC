@@ -7,7 +7,7 @@
 #                                                     JXADC 10  SIREN     to a small audio amplifier
 # Everything is slow (SPI 12.5 MHz, UART 115200, servo 50 Hz), so no timing on these pins matters
 # beyond the clock that makes them. The Lepton's I2C control port isn't used: the 3.5 powers up
-# radiometric with TLinear on, which is what fw/thermal.h expects.
+# radiometric with TLinear on, which is what rtl/thermal_stats.sv and fw/sarcore.h expect.
 set_property -dict { PACKAGE_PIN A13 IOSTANDARD LVCMOS33 } [get_ports LEP_SCK]
 set_property -dict { PACKAGE_PIN A15 IOSTANDARD LVCMOS33 } [get_ports LEP_CS_N]
 set_property -dict { PACKAGE_PIN B16 IOSTANDARD LVCMOS33 } [get_ports MAV_TX]

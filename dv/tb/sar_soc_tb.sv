@@ -36,7 +36,11 @@ module sar_soc_tb #(
     output int          pwm_n,
     output int          strobe_rises,
     output int          siren_edges,
-    output logic [31:0] scratch
+    output logic [31:0] scratch,
+    output logic [1:0]  sar_drop_state,     // taps into rtl/sar_io.sv
+    output logic [15:0] sar_band_lo,
+    output logic [15:0] sar_band_hi,
+    output logic [15:0] sar_fire_thr
 );
     initial clk = 1'b0;
     always #5 clk = !clk;
@@ -62,6 +66,10 @@ module sar_soc_tb #(
         .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
         .scratch_we (), .console_we (), .scratch, .console_data (), .accel_busy ());
     assign seg7 = dut.u_fabric.u_gpio.seg7_r;
+    assign sar_drop_state = dut.u_fabric.g_sar.u_sar.drop_state;
+    assign sar_band_lo    = dut.u_fabric.g_sar.u_sar.band_lo;
+    assign sar_band_hi    = dut.u_fabric.g_sar.u_sar.band_hi;
+    assign sar_fire_thr   = dut.u_fabric.g_sar.u_sar.fire_thr;
 
     lepton_model #(.RESYNC_MIN (RESYNC)) u_cam (
         .clk, .sck (lep_sck), .cs_n (lep_cs_n), .miso (lep_miso), .pkt (lep_pkt),
