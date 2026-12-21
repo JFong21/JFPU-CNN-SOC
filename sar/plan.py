@@ -43,6 +43,25 @@ def sweep_width(alt_m, cameras=('ov7670', 'lepton'), detect=0.8):
     return min(footprint(alt_m, *CAMERAS[c])[0] for c in cameras) * detect
 
 
+# The colour camera's zoom scan (fw/zoom.h): tiles a second. rtl/cam_dvp.sv starts a capture
+# at a frame boundary, and the firmware ARMs the next one only after copying the last frame out
+# (and moving the window), which misses the boundary right after it: a tile every 2 frames.
+# Zoom 1 is the QVGA picture at ~15 frames/s, zoom 2 and 4 VGA windows at ~7.8 frames/s.
+ZOOM_TILES_PER_S = {1: 15.0 / 2, 2: 7.8 / 2, 4: 7.8 / 2}
+
+
+def sweep_time(zoom):
+    """seconds for the zoom scan to look at the whole view once"""
+    return zoom * zoom / ZOOM_TILES_PER_S[zoom]
+
+
+def max_speed(alt_m, zoom, sightings=3):
+    """Fastest ground speed at which a person stays in the colour camera's view for `sightings`
+    sweeps (fw/sar.c alerts after 3 sightings of a person), m/s"""
+    along = footprint(alt_m, *CAMERAS['ov7670'])[1]
+    return along / (sightings * sweep_time(zoom))
+
+
 def to_latlon(lat0, lon0, north, east):
     """Local metres -> degrees (flat earth around the start point; fine for a few km)."""
     lat = lat0 + math.degrees(north / EARTH_R)
@@ -221,6 +240,8 @@ def main(argv=None):
     ap.add_argument('--speed', type=float, default=5.0, help='m/s (slow enough for 8 fps thermal)')
     ap.add_argument('--detect', type=float, default=0.8, help='chance the detector fires on a person in view')
     ap.add_argument('--overlap', type=float, default=0.0, help='strip overlap, 0..0.9')
+    ap.add_argument('--zoom', type=int, default=2, choices=(1, 2, 4),
+                    help="the colour camera's zoom scan (fw/zoom.h; MAV_CMD_USER_3 param4), for the speed check")
     ap.add_argument('-o', '--out', help='QGroundControl .plan file')
     ap.add_argument('--wpl', help='QGC WPL 110 waypoint file')
     a = ap.parse_args(argv)
@@ -230,6 +251,9 @@ def main(argv=None):
           f"{p['time_s'] / 60:.1f} min at {a.speed} m/s, sweep {p['sweep_m']:.1f} m, "
           f"strips {p['spacing_m']:.1f} m apart, area {p['area_m2'] / 1e4:.2f} ha, "
           f"POD {100 * p['pod']:.0f}%")
+    vmax = max_speed(a.alt, a.zoom)
+    print(f"zoom {a.zoom}: a sweep of the view every {sweep_time(a.zoom):.1f} s; at most {vmax:.1f} m/s "
+          f"for 3 sightings of each person" + (' - TOO FAST, slow down or zoom out' if a.speed > vmax else ''))
     if a.out:
         with open(a.out, 'w') as f:
             json.dump(qgc_plan(a.lat, a.lon, a.alt, p['latlon'], a.speed), f, indent=1)

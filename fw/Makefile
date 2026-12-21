@@ -15,6 +15,8 @@ $(BUILD)/detect.elf: CFLAGS += -msave-restore
 $(BUILD)/sar.elf: CFLAGS += -msave-restore
 # gp-relative relaxation of crt0's _stack_top load overflows in this layout (ld 2.42)
 $(BUILD)/sar.elf: LDFLAGS += -Wl,--no-relax-gp
+# its deepest call path takes 928 bytes of stack (-fstack-usage, see rgb_boxes in sar.c)
+$(BUILD)/sar.elf: LDFLAGS += -Wl,--defsym=STACK_MIN=1024
 LDFLAGS := -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 
 # hex/ is committed, so the Vivado build works on a machine without the RISC-V
@@ -25,7 +27,7 @@ hex/%.hex: $(BUILD)/%.hex
 	@mkdir -p hex
 	cp $< $@
 
-$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h det_boxes.h det_aerial_params.h det_aerial_boxes.h boxes.h smartcam.h counter.h people.h tracker.h soundcam.h ov7670.h geo.h mavlink.h sarcore.h link.ld $(CORE)/sw/crt0.S
+$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h det_boxes.h det_aerial_params.h det_aerial_boxes.h boxes.h smartcam.h counter.h people.h tracker.h soundcam.h ov7670.h geo.h mavlink.h sarcore.h zoom.h link.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1

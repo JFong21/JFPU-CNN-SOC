@@ -47,6 +47,7 @@ SECTIONS {
     /DISCARD/ : { *(.comment) *(.note*) *(.riscv.attributes) *(.eh_frame*) }
 }
 
-/* leave the top 256 bytes for the stack to grow down into */
+/* leave the top 256 bytes for the stack to grow down into (a program can ask for more:
+   -Wl,--defsym=STACK_MIN=n, fw/Makefile) */
 ASSERT(_etext <= ORIGIN(RAM) + LENGTH(RAM), "text overflows instruction memory")
-ASSERT(_end <= _stack_top - 256, "image runs into the stack")
+ASSERT(_end <= _stack_top - (DEFINED(STACK_MIN) ? STACK_MIN : 256), "image runs into the stack")
