@@ -147,6 +147,13 @@ static void cam_regs(const uint8_t (*r)[2], uint32_t n) {
     }
 }
 
+// capture the next whole frame, unless a capture is still armed or under way: a second ARM
+// would be kept in reserve and make the captures run back to back, each frame then started
+// before its window moved
+static void cam_arm(void) {
+    if (!(CAM_STATUS & 3)) CAM_ARM = 1;
+}
+
 // set the camera up for zoom z, on the sweep's first tile
 static void cam_zoom(uint32_t z) {
     zoom_z = z;
@@ -162,13 +169,14 @@ static void cam_zoom(uint32_t z) {
     }
     CAM_CTRL = CAM_XCLK | CAM_RESET_N | CAM_OWN | (z == 4 ? 0 : CAM_DECIM);
     // an ARM while a capture is under way would be taken at that frame's end and keep the
-    // camera capturing back to back: let the one in flight finish first (a VGA frame ~130 ms)
+    // camera capturing back to back: let the one in flight finish first (a VGA frame ~130 ms,
+    // and one left short by the mode change is retried), serving MAVLink and the Lepton meanwhile
     uint32_t t0 = now_ms;
-    while ((CAM_STATUS & 3) && now_ms - t0 < 300) { tick(); mav_rx_drain(); }
+    while ((CAM_STATUS & 3) && now_ms - t0 < 500) sar_idle();
     ETH_STATUS = ST_FRAME;                     // that frame was the old mode's
     zoom_skip = ZOOM_SKIP + 1;                 // a new mode may take an extra frame to settle
     cam_ms = now_ms;
-    CAM_ARM = 1;
+    cam_arm();
 }
 
 // the frame just copied out was tile zoom_i: point the camera at the next tile, then capture
@@ -180,7 +188,7 @@ static void cam_next(void) {
         cam_regs(r, 6);
         zoom_skip = ZOOM_SKIP;
     }
-    CAM_ARM = 1;
+    cam_arm();
 }
 
 static int infer(void) {
@@ -208,8 +216,9 @@ static int golden_test(void) {
     return cksum(buf, layer_bytes[N_LAYERS - 1]) == golden_ck[N_LAYERS - 1];
 }
 
-// Stack: 16 KB holds code, data and stack, so the big locals live in functions of their own,
-// off the deepest path (rgb_frame -> infer -> sar_idle -> th_poll -> alert_new -> mav_send).
+// Stack: 16 KB holds code, data and stack, so the big locals live in functions of their own
+// and are gone before the calls that nest deepest (rgb_frame -> infer -> sar_idle -> th_poll
+// -> th_read is now the deepest path, 928 bytes; fw/Makefile makes the link keep 1 KB).
 static __attribute__((noinline)) int rgb_boxes(box_t *b) {
     static int8_t g[GRID_BYTES];
     volatile uint8_t *src = (volatile uint8_t *)ACT_BUF0;
@@ -220,7 +229,7 @@ static __attribute__((noinline)) int rgb_boxes(box_t *b) {
 static void rgb_frame(void) {
     if (cam_on && zoom_skip) {                 // a frame to drop: a new mode settling (ZOOM_SKIP)
         zoom_skip--;
-        CAM_ARM = 1;
+        cam_arm();
         return;
     }
     sar_view_t v;
@@ -385,7 +394,11 @@ void main(void) {
         tick();
         mav_poll();
         th_poll();
-        if (zoom_want) { cam_zoom(zoom_want); zoom_want = 0; }
+        if (zoom_want) {                       // cleared first: cam_zoom serves commands too
+            uint32_t z = zoom_want;
+            zoom_want = 0;
+            cam_zoom(z);
+        }
         if (cam_on && now_ms - cam_ms >= 2000) {   // no frame: a window the sensor won't send?
             if (zoom_z > 1) mav_text(4, "SAR cam: no frames, zoom 1");
             cam_zoom(1);

@@ -529,10 +529,12 @@ async def test_zoom_camera(dut):
     n = len(fc.got)
     await fc.command(31012, (0, 0, 0, 3))
     assert await fc.ack(31012, n) == 2
-    seen = await windows_seen(dut, 3)
-    # still zoom 4 (a frame can start between the six window writes, when the window is half
-    # moved; the firmware never captures that one, it ARMs after the last write)
-    assert all(s[0] and s[5] == 0 and s[4] == 124 for s in seen), seen
+    seen = await windows_seen(dut, 8)
+    # still zoom 4: no other window size, DECIM off (a frame can start between the six window
+    # writes, half moved; the firmware never captures that one, it ARMs after the last write)
+    z4 = [s for s in seen if s[0] and s[3:5] == (168, 124)]
+    assert len(z4) >= 5 and all(s[5] == 0 for s in seen), seen
+    assert not any(s[3:5] in ((328, 244), (640, 480)) for s in seen), seen
     stop[0] = True
     c.save()
 
