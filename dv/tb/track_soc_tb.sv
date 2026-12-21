@@ -60,6 +60,8 @@ module track_soc_tb #(
         .cam_rst_n (), .cam_pwdn (), .cam_sioc (), .cam_siod_oe (), .cam_siod_i (1'b1),
         .vga_r (), .vga_g (), .vga_b (), .vga_hs (), .vga_vs (), .vga_sof (),
         .pdm_clk, .pdm_dat, .servo, .stp_step, .stp_dir, .stp_en_n, .stp_home,
+        .lep_sck (), .lep_cs_n (), .lep_miso (1'b0), .mav_rxd (1'b1), .mav_txd (), .drop_safe (1'b0),
+        .drop_pwm (), .strobe (), .siren (),
         .scratch_we (), .console_we (), .scratch (), .console_data (), .accel_busy ());
     assign seg7 = dut.u_fabric.u_gpio.seg7_r;
 

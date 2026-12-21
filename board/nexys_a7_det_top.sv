@@ -6,6 +6,10 @@
 // the pan servo's signal on Pmod JB pin 2, and the 360-degree stepper driver on Pmod JB pins
 // 3/4/7 (STEP, DIR, EN, active low) with its home switch on pin 8.
 // Pins: constraints/nexys_a7_track.xdc.
+// The search-and-rescue payload (rtl/sar_io.sv) on Pmod JXADC used as plain digital pins: a FLIR
+// Lepton 3.5 (SPI), the flight controller's MAVLink serial port, the release servo, a strobe
+// and a siren. SW14 stands in for the payload's safety switch (up = drops allowed).
+// Pins: constraints/nexys_a7_sar.xdc.
 // One MMCM makes the 100 MHz system clock, the 50 MHz Ethernet clock, and the PHY's 50 MHz
 // reference at 306 degrees (3 ns early), which the pin sees ~8 ns late through BUFG/ODDR/OBUF.
 // That balances the RMII windows in nexys_a7_eth.xdc: RX sampled a cycle later, setup +3.2 /
@@ -66,7 +70,16 @@ module nexys_a7_det_top #(
     output logic        STP_STEP,
     output logic        STP_DIR,
     output logic        STP_EN_N,
-    input  logic        STP_HOME            // hall switch, active low by default (STP_CTRL[3])
+    input  logic        STP_HOME,           // hall switch, active low by default (STP_CTRL[3])
+    // search-and-rescue payload on Pmod JXADC
+    output logic        LEP_SCK,
+    output logic        LEP_CS_N,
+    input  logic        LEP_MISO,
+    input  logic        MAV_RX,             // from the flight controller's TELEM TX
+    output logic        MAV_TX,             // to its TELEM RX
+    output logic        DROP_PWM,
+    output logic        STROBE,
+    output logic        SIREN
 );
     logic clkfb, clk_m, eth_m, ref_m, clk, eth_clk, locked;
     MMCME2_BASE #(
@@ -172,6 +185,15 @@ module nexys_a7_det_top #(
         .stp_dir      (STP_DIR),
         .stp_en_n     (STP_EN_N),
         .stp_home     (STP_HOME),
+        .lep_sck      (LEP_SCK),
+        .lep_cs_n     (LEP_CS_N),
+        .lep_miso     (LEP_MISO),
+        .mav_rxd      (MAV_RX),
+        .mav_txd      (MAV_TX),
+        .drop_safe    (SW[14]),
+        .drop_pwm     (DROP_PWM),
+        .strobe       (STROBE),
+        .siren        (SIREN),
         .scratch_we   (),
         .console_we   (),
         .scratch      (),

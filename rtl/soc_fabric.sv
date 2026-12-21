@@ -15,6 +15,9 @@ module soc_fabric
     parameter int    STEP_UPD_HZ = 1_000,   // stepper speed updates per second
     parameter int    STEP_CLK_HZ = 0,       // the stepper's idea of clk; 0 = CLK_HZ (tests: lower = faster)
     parameter int    SERVO_PERIOD_US = 20_000,
+    parameter int    MAV_BAUD        = 115_200,  // the flight controller's MAVLink port (sar_io)
+    parameter int    LEP_RESYNC      = 0,        // Lepton resync hold, clocks; 0 = 185 ms (tests: shorter)
+    parameter int    SAR_TIME_DIV    = 1,        // tests: payload/beacon timers this many times faster
     parameter bit    BIG         = 0,       // the detector build: see accel_top, video_eth
     parameter int    COLS        = 8,       // accelerator array columns
     parameter int    CLK_HZ      = 100_000_000,
@@ -78,6 +81,16 @@ module soc_fabric
     output logic        stp_dir,
     output logic        stp_en_n,
     input  logic        stp_home,
+    // search-and-rescue payload, BIG only (sar_io.sv)
+    output logic        lep_sck,
+    output logic        lep_cs_n,
+    input  logic        lep_miso,
+    input  logic        mav_rxd,
+    output logic        mav_txd,
+    input  logic        drop_safe,
+    output logic        drop_pwm,
+    output logic        strobe,
+    output logic        siren,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -187,6 +200,25 @@ module soc_fabric
         assign pdm_clk      = 1'b0;
         assign servo        = 1'b0;
         assign {stp_step, stp_dir, stp_en_n} = 3'b001;
+    end
+
+    if (BIG) begin : g_sar
+        sar_io #(.CLK_HZ (CLK_HZ), .MAV_BAUD (MAV_BAUD),
+                 .LEP_RESYNC (LEP_RESYNC != 0 ? LEP_RESYNC : CLK_HZ / 1000 * 185),
+                 .DROP_ARM_MS (10_000 / SAR_TIME_DIV), .DROP_OPEN_MS (1_500 / SAR_TIME_DIV),
+                 .DROP_PERIOD_US (SERVO_PERIOD_US),
+                 .BEACON_CLK_HZ (CLK_HZ / SAR_TIME_DIV)) u_sar (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_SAR]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_SAR]), .dat_r (s_dat[S_SAR]),
+            .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren
+        );
+    end else begin : g_no_sar
+        // slot 9 is the default slave here too
+        assign s_ack[S_SAR] = 1'b0;
+        assign s_dat[S_SAR] = '0;
+        assign {lep_sck, lep_cs_n, mav_txd} = 3'b111;
+        assign {drop_pwm, strobe, siren}    = 3'b000;
     end
 
     accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS)) u_accel (

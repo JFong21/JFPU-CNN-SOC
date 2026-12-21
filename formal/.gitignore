@@ -14,3 +14,5 @@ systolic/gemm/
 systolic/gemm_*/
 servo/servo/
 stepper/stepper/
+drop/drop/
+vospi/vospi/

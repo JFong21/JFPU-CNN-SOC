@@ -17,6 +17,11 @@ beamformer/rtl/beamformer.sv
 rtl/servo_pwm.sv
 rtl/stepper_ctl.sv
 rtl/snd_track.sv
+rtl/lepton_vospi.sv
+rtl/thermal_stats.sv
+rtl/drop_guard.sv
+rtl/beacon.sv
+rtl/sar_io.sv
 rtl/accel/pe.sv
 rtl/accel/pe_array.sv
 rtl/accel/pe_array_pipe.sv

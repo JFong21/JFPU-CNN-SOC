@@ -5,13 +5,16 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase systest detect boardtest
+PROGS   := count memtest infer swbase systest detect boardtest sar
 CLK_MHZ ?= 100
 CFLAGS  := -march=rv32i -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
            -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I. -DCLK_HZ=$(CLK_MHZ)000000u
 # detect (the smart camera + people counter + sound tracker) is the one near the 16 KiB
 # limit: shared prologue/epilogue routines save it ~600 bytes, for a few cycles per call
 $(BUILD)/detect.elf: CFLAGS += -msave-restore
+$(BUILD)/sar.elf: CFLAGS += -msave-restore
+# gp-relative relaxation of crt0's _stack_top load overflows in this layout (ld 2.42)
+$(BUILD)/sar.elf: LDFLAGS += -Wl,--no-relax-gp
 LDFLAGS := -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 
 # hex/ is committed, so the Vivado build works on a machine without the RISC-V
@@ -22,7 +25,7 @@ hex/%.hex: $(BUILD)/%.hex
 	@mkdir -p hex
 	cp $< $@
 
-$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h det_boxes.h boxes.h smartcam.h counter.h people.h tracker.h soundcam.h link.ld $(CORE)/sw/crt0.S
+$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h det_boxes.h boxes.h smartcam.h counter.h people.h tracker.h soundcam.h ov7670.h geo.h mavlink.h sarcore.h link.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1
