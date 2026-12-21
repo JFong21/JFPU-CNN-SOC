@@ -276,7 +276,7 @@ just costs frame rate. Weight memory caps model size.
 
 **Weights in DDR2** (`WMEM=1`, the default for `-prog detect`; `docs/learn/22-weights-in-ddr2.md`).
 The 256 KB of weights now live in the board's 128 MB DDR2 behind the Xilinx MIG, and a 32 KB ring
-(`rtl/accel/wcache.sv`) streams them on chip ahead of the engine: +56 cycles a frame (0.004%),
+(`rtl/accel/wcache.sv`) streams them on chip ahead of the engine: +61 cycles a frame (0.004%),
 and the weights' 64 block RAMs are free (the ring takes 8). DDR2 is empty at power-up, so
 after programming run `python host/load_weights.py` (LED14 until then; the script ends with
 the golden self-test, `T`). `scripts/build.tcl -wmem 0` builds the block-RAM version.

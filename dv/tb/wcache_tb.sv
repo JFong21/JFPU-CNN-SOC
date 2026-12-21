@@ -66,12 +66,14 @@ module wcache_tb #(
     );
     logic [3:0] por = '0;
     always_ff @(posedge ui_clk) if (!(&por)) por <= por + 4'd1;
-    mig_ui_model #(.STALL_PCT (STALL_PCT), .PATTERN (1), .REF_INTERVAL (300)) u_mig (
+    mig_ui_model #(.STALL_PCT (STALL_PCT), .PATTERN (1), .REF_INTERVAL (300),
+                   .RD_LAT (60)) u_mig (           // longer than the bridge's DRAIN: a reset must wait for reads
         .ui_clk, .sys_rst_n (&por), .ui_clk_sync_rst (ui_rst), .init_calib_complete,
         .app_addr, .app_cmd, .app_en, .app_rdy, .app_wdf_data, .app_wdf_mask, .app_wdf_wren,
         .app_wdf_end, .app_wdf_rdy, .app_rd_data, .app_rd_data_valid,
         .n_reads, .n_writes, .n_row_miss, .n_refresh
     );
-    assign cmd_stalled = app_en && !app_rdy && init_calib_complete;
-    assign wdf_stalled = app_wdf_wren && !app_wdf_rdy && init_calib_complete;
+    // a command waiting for the MIG (a write is only offered once both readies are up)
+    assign cmd_stalled = u_bridge.go && !app_rdy;
+    assign wdf_stalled = u_bridge.go && u_bridge.q_we && !app_wdf_rdy;
 endmodule

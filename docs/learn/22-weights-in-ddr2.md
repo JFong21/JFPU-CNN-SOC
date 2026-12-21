@@ -69,8 +69,8 @@ The SoC runs at 100 MHz; the MIG's user side at 81.25 MHz. `ddr_bridge` has two 
 FIFOs:
 
 - **commands** (clk to ui_clk): `{write?, address, 128 data bits, 16 byte enables}`, 16 deep.
-  The ui side pops one when the MIG has taken both the command (`app_rdy`) and, for writes, the
-  data (`app_wdf_rdy`). These are two separate handshakes in the MIG; the bridge tracks each.
+  A read waits on `app_rdy`. A write is offered only when both `app_rdy` and `app_wdf_rdy` are
+  high, so its command and data go into the MIG in the same cycle.
 - **read data** (ui_clk to clk): 32 deep, **no backpressure**. The MIG can't be told to wait
   with read data, so the cache never has more than 32 reads in flight (its *credits*), and the
   FIFO can't overflow.
@@ -82,8 +82,8 @@ Vivado this: `set_max_delay -datapath_only` of one period between the two clocks
 limit on the Gray pointers.
 
 Resets cross too. The bridge holds both sides in reset while either the SoC or the MIG is in
-reset, lets the ui side drain whatever the MIG still returns (64 cycles), and only then reports
-`calib` to the SoC. An earlier version reported calibration a few cycles before the ui side was
+reset, keeps the ui side in reset until every read the MIG had already taken has come back
+(their words are dropped), and only then reports `calib` to the SoC. An earlier version reported calibration a few cycles before the ui side was
 out of reset, and the first write was lost: the dv test for reset with requests in flight found it.
 
 ## 4. Hiding the latency: a stream buffer, not a cache
@@ -122,18 +122,18 @@ tile's biases, 16 cycles anyway): `wreq` with `wreq_base`, `wreq_len`. `wcache` 
 `wgnt_addr` and `wcache` moves `lo` up to the block, freeing the old one.
 
 A request outside the window (behind `lo`, as at the start of every frame, when the engine goes
-back to layer c1) is a **miss**: in-flight reads are dropped (a 3-bit generation tag on every read
-tells stale ones apart), and the window restarts at the requested block.
+back to layer c1) is a **miss**: in-flight reads are marked dead (a live bit per read in flight; DDR
+answers in order, so the oldest read's bit says whether to keep the word that arrives), and the window restarts at the requested block.
 
 ### What it costs
 
 | golden frame (`make run PROG=detect`) | cycles |
 |---|---|
-| weights in block RAM (`WMEM=0`) | 1,428,959 |
-| weights in DDR2 behind the ring (`WMEM=1`) | 1,429,015 |
-| difference | **+56 (0.004%)** |
+| weights in block RAM (`WMEM=0`) | 1,428,974 |
+| weights in DDR2 behind the ring (`WMEM=1`) | 1,429,035 |
+| difference | **+61 (0.004%)** |
 
-`WSTALL` reports 55: the first block of the frame (one restart) and nothing after it. `WFILL`
+`WSTALL` reports 56: the first block of the frame (one restart) and nothing after it. `WFILL`
 reports 16,384: every weight was fetched exactly once.
 
 The first design was different and taught the lesson: two fixed slots, "current block" and "next
@@ -146,6 +146,24 @@ where blocks begin and end, so it can always run ahead by everything that isn't 
 The weights' 64 RAMB36 are gone; the ring adds 8. The detector firmware outgrew 16 KB with the new
 commands, so its two CPU memories doubled (8 more RAMB36 between them). Net: about **48 RAMB36
 fewer** (the Vivado report on the board build is the real number; see "On the PC" below).
+
+### What the review changed
+
+An AI review of the first version found three ways the DDR2 path could go wrong that no test
+had hit yet, all now fixed and tested (`test_restart_storm`, a 60-cycle model latency):
+
+- **Dropped reads coming back late.** Reads dropped by a restart were told apart by a 3-bit
+  generation number, which wraps after 8 restarts. Eight bus writes and a miss within one DDR
+  latency would have let a stale word into the ring. Now each read in flight has a live bit, and
+  a restart clears the bits of every older read of its kind.
+- **A SoC reset with reads inside the MIG.** The bridge used to wait a fixed 64 cycles. It now
+  counts the reads the MIG has taken and not answered, and waits until that count is zero.
+- **Half a write.** The MIG takes a write's command (`app_rdy`) and data (`app_wdf_rdy`)
+  separately. A reset between the two could leave it holding a command without data. The
+  bridge now offers a write only when both readies are up, so it goes in whole or not at all.
+
+The firmware also stopped trusting DDR2 blindly: if it never calibrates, inference and the
+self-test report failure instead of waiting forever for weights.
 
 ## 5. Writes and readback
 
@@ -219,7 +237,7 @@ Compare `build/detect/utilization.rpt` (Block RAM Tile) with the block-RAM build
 ## Things to try
 
 1. Shrink the ring (`WDEPTH` 1024): which layers start to stall, and why exactly those?
-2. The miss at the start of every frame costs ~55 cycles. Could the ring prefetch layer c1's
+2. The miss at the start of every frame costs ~56 cycles. Could the ring prefetch layer c1's
    first block while the last layer runs? (Hint: what has to be true about `lo`?)
 3. Put the frame buffer or the activations in DDR2 too. What is different about their access
    pattern, and what would the cache have to look like?

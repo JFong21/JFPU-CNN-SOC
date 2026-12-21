@@ -11,8 +11,8 @@
 // Pixels are int8 (pixel >> 1), planar: all R, all G, all B. sum8 is their sum mod 256. Errors:
 // 1 bad checksum, 2 timeout (100 ms without a byte), 3 receive overrun (bytes lost because the
 // frame arrived while an Ethernet frame was being inferred), 4 unknown command, 5 no DDR2 (the
-// block RAM build, or it never calibrated), a word range past the weight space, or a DDR2 write
-// dropped.
+// block RAM build, or it never calibrated: 'F' too then, since the weights are out of reach), a
+// word range past the weight space, or a DDR2 write dropped.
 //
 // Weights in DDR2 (accel_top WMEM = 1, guide 22): DDR2 powers up empty, so on the board the
 // power-up self-test fails (LED14) until host/load_weights.py has sent mem/det/weights.hex with
@@ -83,6 +83,14 @@ static int ddr_start(void) {
     return 1;
 }
 
+// the accelerator can run: its weights are in block RAM, or DDR2 has calibrated (it may still
+// do after ddr_start gave up). Without this a layer would wait for weights forever
+static int weights_ok(void) {
+    if (!(ACC_DDR_STAT & DDR_PRESENT)) return 1;
+    if (ACC_DDR_STAT & DDR_CALIB) ddr_up = 1;
+    return ddr_up;
+}
+
 static uint32_t cksum(uint32_t base, uint32_t bytes) {
     volatile uint32_t *p = (volatile uint32_t *)base;
     uint32_t h = 0;
@@ -106,6 +114,7 @@ static int infer_frame(int from_frame_ram, uint32_t *ck) {
         if (cam_on) CAM_ARM = 1;            // the next frame is captured while this one runs
     }
     wstall = 0;
+    if (!weights_ok()) { run_cycles = 0; return 1; }
     for (int l = 0; l < N_LAYERS; l++) {
         if (run_layer(&layers[l])) err = 1;
         wstall += ACC_WSTALL;               // DDR2 build: cycles the layer waited for weights
@@ -213,7 +222,7 @@ static void uart_poll(void) {
         }
         uint32_t word = hdr & 0xFFFF, n = hdr >> 16;
         // refused before any data: the host waits for this answer before it sends the words
-        if (!ddr_up || word + n > WEIGHT_WORDS) { uart_err(5); return; }
+        if (!(ACC_DDR_STAT & DDR_PRESENT) || !weights_ok() || word + n > WEIGHT_WORDS) { uart_err(5); return; }
         uart_putc('+');
         // straight into the weight window as the bytes come: four bytes make a 32-bit write,
         // four of those a 16-byte DDR2 word (wcache gathers them)
@@ -249,6 +258,7 @@ static void uart_poll(void) {
         if (getc_to(&c)) { uart_timeout(); return; }
         if (UART_STATUS & UART_RX_OVERRUN) { UART_STATUS = UART_RX_OVERRUN; uart_err(3); return; }
         if ((sum & 0xFF) != c) { uart_err(1); return; }
+        if (!weights_ok()) { uart_err(5); return; }
         infer_frame(0, 0);
         frames++;
         frame_src = "uart";
@@ -329,6 +339,7 @@ static void eth_poll(void) {
 // The frame RAM powers up holding the golden frame; each layer has to match the integer model.
 static int golden_test(int verbose) {
     uint32_t ck[N_LAYERS];
+    for (int l = 0; l < N_LAYERS; l++) ck[l] = 0;
     int ok = !infer_frame(1, ck);
     for (int l = 0; l < N_LAYERS; l++) {
         if (ck[l] != golden_ck[l]) ok = 0;

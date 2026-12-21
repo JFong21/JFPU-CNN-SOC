@@ -91,7 +91,6 @@ module wcache #(
     // ---- the window ----------------------------------------------------------------------
     logic          act;                      // the window holds something (a miss started it)
     logic [PW-1:0] lo, fptr, iptr;
-    logic [2:0]    gen;                      // bumped at every restart: older reads are dropped
     logic [PW-1:0] b, e;                     // the request: [b, e)
     assign b = PW'(req_base);
     assign e = PW'(req_base) + PW'(req_len);
@@ -108,7 +107,6 @@ module wcache #(
     logic [15:0]   pw_be;
     logic          rb_pend;
     logic [DAW-1:0] rb_a;
-    logic [2:0]    rb_gen;                   // a readback restarted before its word came back
     logic [CW-1:0] inflight;
     logic          credit, fill_more;
     assign credit    = inflight < CW'(CREDITS);
@@ -132,16 +130,17 @@ module wcache #(
     assign fire_rb = issue_rb && c_ready;
     assign fire_f  = issue_f  && c_ready;
 
-    // in-order tags of the reads in flight: {readback, generation}
+    // the reads in flight, oldest first (DDR answers in order): for each, readback or fill, and
+    // live. A restart (miss, bus write, new readback) marks every older read of its kind dead, so
+    // its word is dropped when it comes back, however many restarts happen meanwhile.
     localparam int TD = 1 << $clog2(CREDITS);
-    logic [3:0]  tq [TD];
+    logic [TD-1:0] tq_rb, tq_live;
     logic [$clog2(TD)-1:0] tq_h, tq_t;
-    logic [3:0]  rtag;
-    assign rtag = tq[tq_h];
+    logic        kill_f, kill_rb;
     logic        r_any, r_fill, r_rb;
     assign r_any  = r_valid && inflight != '0;
-    assign r_rb   = r_any &&  rtag[3] && rtag[2:0] == rb_gen;
-    assign r_fill = r_any && !rtag[3] && rtag[2:0] == gen && act;
+    assign r_rb   = r_any &&  tq_rb[tq_h] && tq_live[tq_h];
+    assign r_fill = r_any && !tq_rb[tq_h] && tq_live[tq_h] && act;
 
     // ---- ring RAM: port A written by arriving words, port B read by the engine ---------------
     tdp_ram #(.WIDTH(128), .DEPTH(DEPTH)) u_ram (
@@ -208,12 +207,11 @@ module wcache #(
     // ---- readback ------------------------------------------------------------------------------
     always_ff @(posedge clk or negedge lrst_n) begin
         if (!lrst_n) begin
-            rb_pend <= 1'b0; rb_valid <= 1'b0; rb_gen <= '0; rb_a <= '0;
+            rb_pend <= 1'b0; rb_valid <= 1'b0; rb_a <= '0;
         end else begin
             if (rb_start) begin
                 rb_pend  <= 1'b1;
                 rb_a     <= rb_addr;
-                rb_gen   <= rb_gen + 3'd1;
                 rb_valid <= 1'b0;
             end else if (fire_rb) begin
                 rb_pend  <= 1'b0;
@@ -226,12 +224,19 @@ module wcache #(
     // ---- reads in flight -------------------------------------------------------------------------
     always_ff @(posedge clk or negedge lrst_n) begin
         if (!lrst_n) begin
-            inflight <= '0; tq_h <= '0; tq_t <= '0;
+            inflight <= '0; tq_h <= '0; tq_t <= '0; tq_rb <= '0; tq_live <= '0;
         end else begin
-            if (fire_rb || fire_f) begin
-                tq[tq_t] <= fire_rb ? {1'b1, rb_gen} : {1'b0, gen};
-                tq_t     <= tq_t + 1'b1;
+            logic [TD-1:0] rb_n, live_n;
+            rb_n = tq_rb; live_n = tq_live;
+            if (fire_rb || fire_f) begin    // a read issued in a restart's cycle is an old one
+                rb_n[tq_t]   = fire_rb;
+                live_n[tq_t] = 1'b1;
+                tq_t <= tq_t + 1'b1;
             end
+            if (kill_f)  live_n = live_n &  rb_n;
+            if (kill_rb) live_n = live_n & ~rb_n;
+            tq_rb   <= rb_n;
+            tq_live <= live_n;
             if (r_any) tq_h <= tq_h + 1'b1;
             inflight <= inflight + CW'(fire_rb || fire_f) - CW'(r_any);
         end
@@ -239,10 +244,12 @@ module wcache #(
 
     // ---- the window: grant, miss, take ---------------------------------------------------------
     assign filling = fill_more;
+    assign kill_f  = bw_en || miss;
+    assign kill_rb = rb_start;
 
     always_ff @(posedge clk or negedge lrst_n) begin
         if (!lrst_n) begin
-            act <= 1'b0; lo <= '0; fptr <= '0; iptr <= '0; gen <= '0;
+            act <= 1'b0; lo <= '0; fptr <= '0; iptr <= '0;
             gnt <= 1'b0; gnt_addr <= '0;
             fill_words <= '0;
         end else begin
@@ -258,10 +265,8 @@ module wcache #(
 
             if (bw_en) begin
                 act <= 1'b0;                 // the weights changed: forget the window
-                gen <= gen + 3'd1;
             end else if (miss) begin
                 act  <= 1'b1;                // restart the window at the request
-                gen  <= gen + 3'd1;
                 lo   <= b;
                 fptr <= b;
                 iptr <= b;
