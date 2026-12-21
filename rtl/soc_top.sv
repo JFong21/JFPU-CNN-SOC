@@ -20,7 +20,7 @@ module soc_top
     parameter int    SAR_TIME_DIV    = 1,        // tests: payload/beacon timers this many times faster
     parameter bit    BIG         = 0,
     parameter int    COLS        = 8,
-    parameter bit    WMEM        = 0,          // 1: the accelerator's weights in DDR2 (guide 21)
+    parameter bit    WMEM        = 0,          // 1: the accelerator's weights in DDR2 (guide 22)
     parameter bit    DDR_MODEL   = 1,          // WMEM: 1 = mig_ui_model here, preloaded with WEIGHT_INIT
                                                // (simulation); 0 = the MIG outside (board top)
     parameter int    MEM_WORDS   = 4096,       // IMEM and DMEM each; fw/link.ld must match

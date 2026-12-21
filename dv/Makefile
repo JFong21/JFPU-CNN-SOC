@@ -6,7 +6,7 @@
 #   make -C dv                 every block below, then the fabric
 #   make -C dv pe | array | act_buf | requant | uart | gpio | rom | bus | accel | fabric
 #   make -C dv accel_big | video_eth | bus_big | fabric_big     the detector (BIG) build
-#   make -C dv accel_ddr | wcache   the detector's weights in DDR2 (guide 21)
+#   make -C dv accel_ddr | wcache   the detector's weights in DDR2 (guide 22)
 #   make -C dv snd             the sound tracker (mic array direction + pan servo + stepper)
 #   make -C dv snd_ring        the same with the circular mic array (72 beams, 360 degrees)
 #   make -C dv stepper         the stepper pan drive on its own
@@ -215,8 +215,8 @@ sar_soc:
 	python3 tests/test_sar_soc.py --gen $(abspath build/sar_soc)
 	$(call run,sar_soc,sar_soc_tb,test_sar_soc,$(shell cat ../rtl/soc.f) dv/tb/lepton_model.sv dv/tb/sar_soc_tb.sv,\
 		--timing $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
-		-GFW_HEX='\"$(ROOT)/fw/hex/sar.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
-		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
+		-GFW_HEX='\"$(ROOT)/fw/hex/sar.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det_aerial/weights.hex\"' \
+		-GBIAS_INIT='\"$(ROOT)/mem/det_aerial/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det_aerial/images.hex\"',\
 		PLUSARGS="+LEP=$(abspath build/sar_soc/lep.hex) +LEP_SYNC=$(abspath build/sar_soc/lep_sync.txt)")
 
 cov-regress:

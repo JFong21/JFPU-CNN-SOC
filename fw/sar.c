@@ -29,7 +29,9 @@
 //             run through the detector once a second as if the camera had sent it
 //   SW15 up   simulation: print the self-test, end the run's first phase (SCRATCH), don't
 //             probe for a camera, carry on
-#define MODEL_PARAMS_H "det_params.h"
+// the drone's own detector weights (ml/aerial_train.py): mem/det_aerial/, trained on drone views
+#define MODEL_PARAMS_H "det_aerial_params.h"
+#define BOX_TABLES_H "det_aerial_boxes.h"
 #include "soc.h"
 // a layer runs for milliseconds; meanwhile the flight controller keeps sending (115200 baud
 // fills the 64-byte FIFO in 5.6 ms), and thermal frames keep landing

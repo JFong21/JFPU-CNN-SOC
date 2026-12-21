@@ -113,9 +113,20 @@ def giou(cx, cy, w, h, t):
     return inter / union - (enc - union) / enc, (inter / union).detach()
 
 
-def loss_fn(p, boxes):
+def cells_of(t):
+    """the cells a box [x0, y0, x1, y1] is assigned to: its centre's and the nearest neighbour on each axis"""
+    gx, gy = (t[0] + t[2]) / 2 * nd.GRID_W, (t[1] + t[3]) / 2 * nd.GRID_H
+    i, j = int(gx), int(gy)
+    for r, c in ((j, i), (j, i - 1 if gx - i < 0.5 else i + 1), (j - 1 if gy - j < 0.5 else j + 1, i)):
+        if 0 <= r < nd.GRID_H and 0 <= c < nd.GRID_W:
+            yield r, c
+
+
+def loss_fn(p, boxes, ignore=None):
     """A box is assigned to its centre's cell and the nearest neighbouring cell on each axis.
-    A cell two boxes claim goes to the smaller one."""
+    A cell two boxes claim goes to the smaller one. ignore[k], if given, holds image k's boxes
+    that are neither targets nor background (too small to detect): their cells don't train
+    objectness unless a target claims them."""
     obj, cx, cy, w, h = decode_t(p)
     tobj = torch.zeros_like(obj)
     rows, cols, ims, ts = [], [], [], []
@@ -125,14 +136,15 @@ def loss_fn(p, boxes):
         order = np.argsort(-(b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1]))
         seen = {}
         for t in b[order].tolist():
-            gx, gy = (t[0] + t[2]) / 2 * nd.GRID_W, (t[1] + t[3]) / 2 * nd.GRID_H
-            i, j = int(gx), int(gy)
-            for r, c in ((j, i), (j, i - 1 if gx - i < 0.5 else i + 1), (j - 1 if gy - j < 0.5 else j + 1, i)):
-                if 0 <= r < nd.GRID_H and 0 <= c < nd.GRID_W:
-                    seen[(r, c)] = t
+            for r, c in cells_of(t):
+                seen[(r, c)] = t
         for (r, c), t in seen.items():
             rows.append(r); cols.append(c); ims.append(k); ts.append(t)
     lobj_w = torch.ones_like(obj)
+    for k, b in enumerate(ignore or []):
+        for t in b.tolist():
+            for r, c in cells_of(t):
+                lobj_w[k, r, c] = 0
     lbox = obj.sum() * 0
     if ts:
         ims_t, rows_t, cols_t = (torch.tensor(v, device=p.device) for v in (ims, rows, cols))

@@ -14,7 +14,7 @@
 // reference at 306 degrees (3 ns early), which the pin sees ~8 ns late through BUFG/ODDR/OBUF.
 // That balances the RMII windows in nexys_a7_eth.xdc: RX sampled a cycle later, setup +3.2 /
 // hold +1.0 ns, TX setup +12 / hold +0.9 ns (Vivado 2023.2, worst corners, LAN8720A datasheet).
-// WMEM = 1 (scripts/build.tcl's default for -prog detect, guide 21): the accelerator's weights
+// WMEM = 1 (scripts/build.tcl's default for -prog detect, guide 22): the accelerator's weights
 // live in the board's DDR2 (Micron MT47H64M16HR-25E, 128 MB, 16 bits), behind a Xilinx MIG that
 // scripts/mig/mig_ddr2.tcl generates (native interface, 325 MHz DDR2, ui_clk 81.25 MHz). The MMCM's
 // fourth output is the MIG's 200 MHz system clock (also its IDELAY reference); its pins are

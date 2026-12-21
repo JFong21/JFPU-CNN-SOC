@@ -5,7 +5,7 @@
 # The detector top's microphones: -mics ring (default: circular array, 72 beams, for the
 # 360-degree stepper pan head) or -mics line (straight array, 37 beams, for the servo).
 #
-# Detector weights (docs/learn/21-weights-in-ddr2.md): -wmem 1 keeps them in the board's DDR2
+# Detector weights (docs/learn/22-weights-in-ddr2.md): -wmem 1 keeps them in the board's DDR2
 # behind the Xilinx MIG (generated once into build/ip by scripts/mig/mig_ddr2.tcl), -wmem 0 in
 # block RAM as before. Default: 1 for -prog detect on the detector top, 0 for everything else.
 # After programming a -wmem 1 bitstream, run python host/load_weights.py (DDR2 starts empty).

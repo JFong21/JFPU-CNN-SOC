@@ -19,7 +19,7 @@
 // A rejected config sets ERR together with DONE, so a DONE poll still ends.
 // BIG: bus reads of the four memories come one read late (see act_buf): read twice.
 //
-// WMEM = 1 (the DDR2 build, guide 21): no weight buffer. The weights are in DDR2, reached
+// WMEM = 1 (the DDR2 build, guide 22): no weight buffer. The weights are in DDR2, reached
 // through the DDR port below (ddr_bridge.sv, then the MIG), and wcache.sv keeps the blocks the
 // engine is using. The weight window then only takes writes, which go to DDR2 (16 bytes per
 // DDR write, gathered by wcache); reads of it return 0. More CSRs:

@@ -39,7 +39,7 @@
 #define ACC_REQ_M   REG(ACC_BASE + 0x24)
 #define ACC_REQ_CFG REG(ACC_BASE + 0x28)
 #define ACC_SCORE(i) REG(ACC_BASE + 0x40 + 4 * (i))
-// the DDR2 build (accel_top WMEM = 1, guide 21); in the block RAM build these read 0
+// the DDR2 build (accel_top WMEM = 1, guide 22); in the block RAM build these read 0
 #define ACC_DDR_STAT  REG(ACC_BASE + 0x80)
 #define ACC_DDR_RADDR REG(ACC_BASE + 0x84)
 #define ACC_WSTALL    REG(ACC_BASE + 0x88)

@@ -223,7 +223,7 @@ def _bins():
                                        'err_timeout_sum', 'after_err', 'busy_queue',
                                        'overrun_before_frame_ignored', 'err_overrun', 'after_overrun',
                                        'end')]
-    # ---- ddr: the detector's weights in DDR2 (wcache, ddr_bridge, the MIG model; guide 21) ----
+    # ---- ddr: the detector's weights in DDR2 (wcache, ddr_bridge, the MIG model; guide 22) ----
     b += ddr_bins()
     return b
 
