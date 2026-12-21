@@ -1,5 +1,7 @@
 # Crossed-coverage testplan: netstack, beamformer, sound tracker, stepper, servo
 
+The whole chip's plan, with these crosses in it, is [testplan.md](testplan.md).
+
 The block coverage closed in PR #23 counts each feature once: every FSM arc, every register,
 every frame kind, every beam. This plan adds the next layer, which counts the features
 **together**: a register write while the motor is braking, a ping that arrives while the

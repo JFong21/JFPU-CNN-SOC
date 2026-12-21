@@ -12,6 +12,11 @@ CFLAGS  := -march=rv32i -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
 # detect (the smart camera + people counter + sound tracker) is the one near the 16 KiB
 # limit: shared prologue/epilogue routines save it ~600 bytes, for a few cycles per call
 $(BUILD)/detect.elf: CFLAGS += -msave-restore
+# its deepest path (main -> overlay -> decode_boxes -> a UDP report) takes 560 bytes of stack
+# (-fstack-usage, and the low-water mark dv/tests/test_cam_soc.py measures); the link fails if
+# .bss grows into that. It was 864 bytes before fw/boxes.h kept its candidates as cell numbers,
+# which ran the stack into the people counter's variables
+$(BUILD)/detect.elf: LDFLAGS += -Wl,--defsym=STACK_MIN=576
 $(BUILD)/sar.elf: CFLAGS += -msave-restore
 # the drone payload (thermal + colour + MAVLink + voice) outgrew 16 KiB: it links for 32 KiB
 # (link32.ld), the detector board top's MEM_WORDS = 8192
