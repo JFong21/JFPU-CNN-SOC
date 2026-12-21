@@ -129,9 +129,9 @@ answers in order, so the oldest read's bit says whether to keep the word that ar
 
 | golden frame (`make run PROG=detect`) | cycles |
 |---|---|
-| weights in block RAM (`WMEM=0`) | 1,428,974 |
-| weights in DDR2 behind the ring (`WMEM=1`) | 1,429,035 |
-| difference | **+61 (0.004%)** |
+| weights in block RAM (`WMEM=0`) | 1,428,975 |
+| weights in DDR2 behind the ring (`WMEM=1`) | 1,429,030 |
+| difference | **+55 (0.004%)** |
 
 `WSTALL` reports 56: the first block of the frame (one restart) and nothing after it. `WFILL`
 reports 16,384: every weight was fetched exactly once.
@@ -158,6 +158,13 @@ had hit yet, all now fixed and tested (`test_restart_storm`, a 60-cycle model la
   a restart clears the bits of every older read of its kind.
 - **A SoC reset with reads inside the MIG.** The bridge used to wait a fixed 64 cycles. It now
   counts the reads the MIG has taken and not answered, and waits until that count is zero.
+- **A reset in the middle of a ui_clk cycle** (second review). The SoC's reset used to reach the
+  ui side asynchronously, so `app_en` could fall just as the MIG sampled it, and the MIG and the
+  bridge could disagree on whether a read was taken. Resets now go through a handshake: the clk
+  side asks, the ui side goes into reset on its own clock edge, the clk side resets its FIFO
+  halves only once the ui side has, and both come out in order. A one-cycle reset pulse can't
+  be missed. (The cycle-level DDR2 model can't show this kind of bug: it is a clock-crossing
+  question, settled by reading the design, not by a test.)
 - **Half a write.** The MIG takes a write's command (`app_rdy`) and data (`app_wdf_rdy`)
   separately. A reset between the two could leave it holding a command without data. The
   bridge now offers a write only when both readies are up, so it goes in whole or not at all.

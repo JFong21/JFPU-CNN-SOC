@@ -40,6 +40,7 @@ class Engine:
         d = dut
         for s in ('req', 'take', 'rd_en', 'bw_en', 'rb_start', 'ovf_clr'):
             getattr(d, s).value = 0
+        d.mig_rst_n.value = 1
         d.req_base.value = 0
         d.req_len.value = 0
         d.rd_addr.value = 0
@@ -366,24 +367,58 @@ async def test_wdf_stall(dut):
 
 @cocotb.test()
 async def test_reset_inflight(dut):
-    """rst_n in the middle of a fill: the bridge drops what the MIG still returns, and the ring
-    then fills from scratch with the right words"""
+    """resets in the middle of a fill (DDR latency 60 cycles, so reads are always out): a long
+    SoC reset, a one-cycle rst_n pulse, a reset of the MIG itself. The bridge drops what the MIG
+    still returns, and the ring then fills from scratch with the right words"""
     rng = seed()
     eng, _ = await setup(dut)
     eng.rng = rng
     await wait_calib(eng)
-    for t in range(6):
+    for t in range(9):
         b = rng.randrange(0, SPACE - DEPTH)
         await eng.block(b, rng.randrange(1, 32), rng)
         # the filler is now running ahead: reset it in the middle
         for _ in range(rng.randrange(0, 30)):
             await eng.tick()
-        dut.rst_n.value = 0
-        await eng.tick(rng.randrange(1, 5))
-        dut.rst_n.value = 1
-        await eng.tick(rng.randrange(1, 200))
+        kind = ['soc', 'pulse', 'mig'][t % 3]
+        if kind == 'mig':
+            dut.mig_rst_n.value = 0
+            await eng.tick(rng.randrange(1, 20))
+            dut.mig_rst_n.value = 1
+            await wait_calib(eng)
+            cov().hit('ddr:link:before_calib')
+        else:
+            dut.rst_n.value = 0
+            await eng.tick(1 if kind == 'pulse' else rng.randrange(2, 5))
+            dut.rst_n.value = 1
+            await eng.tick(rng.randrange(1, 200))
         b = rng.randrange(0, SPACE - DEPTH)
         await eng.block(b, rng.randrange(1, DEPTH), rng)
+
+    # a reset in the middle of an upload: each word holds its old or its new value, never a mix
+    # of another word's, and the link works afterwards
+    await wait_calib(eng)
+    base = rng.randrange(SPACE - 64)
+    new = {}
+    for t in range(40):
+        w = base + t
+        for lane in range(4):
+            v = rng.randrange(1 << 32)
+            await bus_write(eng, w, lane, v)
+            new[w] = merge(new.get(w, MEM.get(w, pattern(w))), lane, v, 0xF)
+        if t == 25:
+            dut.rst_n.value = 0
+            await eng.tick(2)
+            dut.rst_n.value = 1
+            await wait_calib(eng)
+    for w in range(base, base + 40):
+        got = await readback(eng, w)
+        old_v = MEM.get(w, pattern(w))
+        lanes_ok = all(((got >> (32 * l)) & 0xFFFFFFFF) in ((old_v >> (32 * l)) & 0xFFFFFFFF,
+                                                           (new[w] >> (32 * l)) & 0xFFFFFFFF)
+                       for l in range(4))
+        assert lanes_ok, f'word {w} after a reset mid-upload: {got:#034x}'
+        MEM[w] = got
     cov().hit('ddr:link:reset_inflight')
     cov().save()
 

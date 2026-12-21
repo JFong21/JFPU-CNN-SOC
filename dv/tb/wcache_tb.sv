@@ -9,6 +9,7 @@ module wcache_tb #(
     input  logic           clk,
     input  logic           ui_clk,
     input  logic           rst_n,
+    input  logic           mig_rst_n,          // the MIG's own reset (sys_rst), as at power-up
     input  logic           req,
     input  logic [13:0]    req_base,
     input  logic [16:0]    req_len,
@@ -68,7 +69,7 @@ module wcache_tb #(
     always_ff @(posedge ui_clk) if (!(&por)) por <= por + 4'd1;
     mig_ui_model #(.STALL_PCT (STALL_PCT), .PATTERN (1), .REF_INTERVAL (300),
                    .RD_LAT (60)) u_mig (           // longer than the bridge's DRAIN: a reset must wait for reads
-        .ui_clk, .sys_rst_n (&por), .ui_clk_sync_rst (ui_rst), .init_calib_complete,
+        .ui_clk, .sys_rst_n (&por && mig_rst_n), .ui_clk_sync_rst (ui_rst), .init_calib_complete,
         .app_addr, .app_cmd, .app_en, .app_rdy, .app_wdf_data, .app_wdf_mask, .app_wdf_wren,
         .app_wdf_end, .app_wdf_rdy, .app_rd_data, .app_rd_data_valid,
         .n_reads, .n_writes, .n_row_miss, .n_refresh
