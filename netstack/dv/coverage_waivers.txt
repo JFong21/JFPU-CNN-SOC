@@ -1,12 +1,12 @@
 # Coverage waivers for the netstack (make -C netstack/dv cov). Format, as in dv/coverage_waivers.txt:
-#   <file>:<line|*> <page> <comment-regex>  # why
+#   <file>:<line|first-last|*> <page> <comment-regex>  # why
 # A waived point leaves the denominator and is listed in the report, never counted as hit.
 
 # ---- unreachable code ----
-net_engine.sv:* v_line ^case$  # the FSM's default arm: st only ever holds the 9 named states (formal/engine proves it)
-rmii_rx.sv:* v_line ^case$  # default arm: st is IDLE, PRE or DATA, the 4th code is never written
-rmii_tx.sv:* v_line ^case$  # default arm: st only holds the named states
-udp_echo.sv:* v_line ^case$  # default arm: st only holds the named states
+net_engine.sv:380 v_line ^case$  # the FSM's default arm: st only ever holds the 9 named states (formal/engine proves it)
+rmii_rx.sv:96 v_line ^case$  # default arm: st is IDLE, PRE or DATA, the 4th code is never written
+rmii_tx.sv:96 v_line ^case$  # default arm: st only holds the named states
+udp_echo.sv:84 v_line ^case$  # default arm: st only holds the named states
 
 # ---- addresses that can't hold a value by design ----
 net_echo.sv:* v_toggle ^my_mac\[40\]$  # the group bit of our own MAC: a host's address is unicast, a multicast one is a misconfiguration
@@ -14,8 +14,12 @@ net_stack.sv:* v_toggle ^my_mac\[40\]$  # (same)
 net_rx.sv:* v_toggle ^my_mac\[40\]$  # (same)
 net_engine.sv:* v_toggle ^my_mac\[40\]$  # (same)
 net_engine.sv:* v_toggle ^c_mac\[\d\]\[40\]$  # the ARP cache never learns a group MAC (l_ok; test_arp_poison sends them)
-net_rx.sv:* v_toggle ^desc\[\d\]\.smac\[40\]$  # a sender's MAC with the group bit: no real host sends from one
+net_rx.sv:* v_toggle ^desc\[\d\]\.smac\[40\]$  # net_rx drops frames from a group source MAC (and ARPs with a group sender MAC): test_drops_bad_fields
 net_engine.sv:* v_toggle ^desc\[\d\]\.smac\[40\]$  # (same)
+net_rx.sv:* v_toggle ^arp_desc\.smac\[40\]$  # (same: an ARP with a group sender MAC is dropped)
+net_engine.sv:* v_toggle ^(arp_desc|cd)\.smac\[40\]$  # (same)
+net_stack.sv:* v_toggle ^arp_desc\.smac\[40\]$  # (same)
+net_engine.sv:* v_toggle ^l_mac\[40\]$  # the MAC to learn comes from a descriptor (above); l_ok still refuses a group MAC as a second line of defence
 net_stack.sv:* v_toggle ^desc\[\d\]\.smac\[40\]$  # (same)
 nexys_a7_net_top.sv:* v_toggle ^my_mac\[(9|[1-4]\d)\]$  # 02:4a:46:50:00 + octet: only the octet (bits 7..0) is set by the switches
 nexys_a7_net_top.sv:* v_toggle ^my_mac\[8\]$  # (same)
@@ -29,8 +33,6 @@ net_engine.sv:* v_toggle ^l4_c_at\[  # two constant values (where the ICMP / UDP
 net_engine.sv:* v_toggle ^(ip_tot|ulen)\[1[1-5]\]$  # payload <= 1472, so the IP total length < 2048: bits 15..11 are 0
 net_engine.sv:* v_toggle ^arp_try\[2\]$  # ARP_TRIES = 3: the try count never reaches 4
 net_rx.sv:* v_toggle ^bn17\[1[1-6]\]$  # bn (11 bits) zero-extended to 17
-net_rx.sv:* v_toggle ^udp_end\[16\]$  # 34 + a 16-bit length never reaches 2^16
-net_rx.sv:* v_toggle ^ip_end\[16\]$  # 14 + a 16-bit length never reaches 2^16
 net_rx.sv:* v_toggle ^arp_desc\.kind\[2\]$  # only ARP kinds (1, 2) go in the ARP descriptor
 net_engine.sv:* v_toggle ^arp_desc\.kind\[2\]$  # (same)
 net_stack.sv:* v_toggle ^arp_desc\.kind\[2\]$  # (same)

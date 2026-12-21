@@ -302,10 +302,16 @@ def test_quiet_room():
 def test_full_block_size():
     """The board's real block size (2048 samples, 42 ms): bit-exact and right direction."""
     L = M.BLOCK_LOG2
-    bits = A.scene([(A.voice(), -35)], n=frames((1 << L) + 300))
+    n = frames(2 << L)
+    # then a full-scale ~3 kHz square wave on every mic (as in test_extremes_bitexact) for a
+    # whole block: a block's power sum at this size reaches 2^40 (bits 38..40 of the
+    # beamformer's prd exist only here, see dv/coverage_waivers.txt)
+    bits = np.vstack([A.scene([(A.voice(), -35)], n=frames((1 << L) + 300)),
+                      (np.arange(n)[:, None] // 512 % 2).repeat(M.NMIC, 1).astype(np.uint8)])
     rtl = simulate("full", bits, L)
     check_bitexact(bits, rtl, L)
     assert M.beam_angles()[rtl["doa"][0]] == -35
+    assert max(rtl["doa_pow"]) >= 1 << 29, max(rtl["doa_pow"])
 
 
 def test_board_top():
@@ -355,6 +361,7 @@ def test_udp_tx_unit():
             "-CFLAGS", "-DVTOP=Vudp_tx_tb", "-CFLAGS", "-DVTOP_H=Vudp_tx_tb.h",
             "--coverage-line", "--coverage-toggle", "--coverage-underscore"]
            if VCOV else ["--binary"])
+    os.makedirs(obj, exist_ok=True)             # Verilator makes --Mdir, but not its parents
     subprocess.run(["verilator"] + top + ["--timing", "-O3", "--assert", "-Wno-fatal", "-Wno-lint",
                     "-Wno-style", "--top-module", "udp_tx_tb", "--Mdir", obj, "-o", "Vudp_tx_tb"] + srcs,
                    check=True, stdout=subprocess.DEVNULL)

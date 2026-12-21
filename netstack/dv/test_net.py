@@ -232,7 +232,8 @@ async def test_arp_reply_buffers_full(dut):
 async def test_arp_poison(dut):
     """ARP packets claiming broadcast, multicast or the board's own IP aren't learned: the
     board still answers them (they ask for its IP) but its cache is unchanged. Nor are
-    replies from a broadcast, multicast, zero or the board's own MAC"""
+    replies from a broadcast, multicast, zero or the board's own MAC (net_rx already drops
+    the broadcast and multicast ones: a group source MAC)"""
     phy, mon = await setup(dut)
     evil = "66:66:66:66:66:66"
     for ip in ["255.255.255.255", "224.0.0.251", B.MY_IP, "0.0.0.0"]:
@@ -372,6 +373,15 @@ async def test_drops_bad_fields(dut):
         ("IP reserved flag", ip(flags=4)),
         ("IP all fragment bits", ip(flags=7, frag=0x1FFF)),
         ("IP DF with an offset", ip(flags="DF", frag=0x444)),
+        # longer than the IP datagram (and 34 + FFFF passes 2^16 in net_rx's udp_end)
+        ("UDP length FFFF", Ether(dst=B.MY_MAC, src=B.PC_MAC) / IP(src=B.PC_IP, dst=B.MY_IP) /
+                            UDP(sport=50000, dport=7, len=0xFFFF, chksum=0) / b"x"),
+        # a group (multicast) source MAC is never a valid sender: no reply goes to it
+        ("ping from a group source MAC", B.ping(b"x", src_mac="03:11:22:33:44:55")),
+        ("ARP from a group source MAC",
+         Ether(dst=B.BCAST, src="01:00:5e:00:00:01") /
+         ARP(op=1, hwsrc=B.PC_MAC, psrc=B.PC_IP, hwdst="00:00:00:00:00:00", pdst=B.MY_IP)),
+        ("ARP with a group sender MAC", arp(hwsrc="01:00:5e:00:00:01")),
     ]
     for name, pkt in cases:
         await phy.send(B.wire(pkt))

@@ -247,6 +247,7 @@ async def test_ping_overtakes_held_udp(dut):
     datagram goes out, and only then is the held datagram delivered."""
     phy, mon, app = await setup(dut)
     host_mac, host_ip = "00:0e:c6:01:02:03", "192.168.7.77"
+    n0 = fcov.cov().bins["eng:pick:newer_overtakes"]     # the count runs over the whole module
     out = b"to a new host"
     task = cocotb.start_soon(app.send(host_ip, 4000, 4001, out))
     assert await mon.get() == B.want_arp_request(host_ip)
@@ -257,7 +258,7 @@ async def test_ping_overtakes_held_udp(dut):
     got = await mon.get()
     assert got == B.want_ping_reply(req, B.ip_id_of(got)), "the ping didn't overtake"
     assert app.rx == [], "a datagram was delivered while the app waited to send"
-    assert fcov.cov().bins["eng:pick:newer_overtakes"] >= 1
+    assert fcov.cov().bins["eng:pick:newer_overtakes"] > n0, "the ping wasn't picked over the older slot"
     await phy.send(B.wire(B.arp_reply_to_board(host_mac, host_ip)))
     await task
     got = await mon.get()

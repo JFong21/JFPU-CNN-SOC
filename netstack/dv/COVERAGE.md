@@ -15,13 +15,14 @@ with no waivers.
 |---|---:|---:|
 | line | 93/113 (82.3%) | 109/109 (100%) |
 | branch | 198/200 (99.0%) | 200/200 (100%) |
-| toggle | 3614/5241 (69.0%) | 4564/4564 (100%) |
+| toggle | 3614/5241 (69.0%) | 4563/4563 (100%) |
 
-667 toggle points and 4 lines are waived, each with its reason in `coverage_waivers.txt`:
+664 toggle points and 4 lines are waived, each with its reason in `coverage_waivers.txt`:
 
 - **Unreachable code**: the four state machines' `default` arms.
-- **Bits that can't hold a value by design**: the group (multicast) bit of our own MAC and of
-  anything the ARP cache learns; the constant parts of the board's address (02:4a:46:50:00
+- **Bits that can't hold a value by design**: the group (multicast) bit of our own MAC, of
+  anything the ARP cache learns, and of a sender's MAC (`net_rx` drops a frame from a group
+  source MAC, added after the AI review found the stack answered one); the constant parts of the board's address (02:4a:46:50:00
   and 192.168.7, only the last octet comes from the switches).
 - **Structurally constant bits**: the echo app's source port (its PORT parameter), header
   offsets that take two constant values, IP lengths below 2048, the ARP try count (3 tries),
@@ -46,7 +47,7 @@ so a bin closes only when the hardware did it). All 58 are hit.
 |---|---|
 | `test_net.py::test_phy_errors` | carrier that ends inside the preamble (1, 3, 7 bytes), and a 2100-byte frame (the byte counter saturates, the frame counts as bad); the next ping is answered both times |
 | `test_net.py::test_identity` | the board with every bit of its MAC and IP flipped, eight peers whose MAC / IP / ports are complement pairs, through the four ARP cache entries twice and both receive slots |
-| `test_net.py::test_drops_bad_fields` | one header field at a time set to a value the stack must refuse (EtherType, ARP hardware type / lengths / operation, IP version / IHL / total length / flags / fragment offset) |
+| `test_net.py::test_drops_bad_fields` | one header field at a time set to a value the stack must refuse (EtherType, ARP hardware type / lengths / operation, IP version / IHL / total length / flags / fragment offset, UDP length) |
 | `test_stack.py::test_ping_overtakes_held_udp` | a ping arriving behind a UDP datagram, while the app waits for ARP to send: the ping is answered first, the datagram delivered after the app's own goes out |
 | `test_stack.py::test_arp_reply_beats_timeout` | the ARP timer runs out while the engine copies a long ping, and the host's reply has arrived: it is learned first, no third request |
 | `test_stack.py::test_give_up_many` | fifteen datagrams to a host that never answers (udp_drop 1..15, 45 requests), then a ping is still answered |
