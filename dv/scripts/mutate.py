@@ -29,6 +29,8 @@ MUTANTS = [
     ('wc_rb_overtakes_line', 'rtl/accel/wcache.sv',      # the bug test_writes found
      'assign issue_rb = !pw_v && !ln_v && rb_pend && credit;',
      'assign issue_rb = !pw_v && rb_pend && credit;', ['wcache']),
+    ('wc_short_write_queue', 'rtl/accel/wcache.sv',     # the cause of a random accel_ddr failure
+     'parameter int WQ      = 16,', 'parameter int WQ      = 2,', ['wcache']),
     ('wc_grant_before_arrival', 'rtl/accel/wcache.sv',
      'assign has  = act && b >= lo && e <= fptr;', 'assign has  = act && b >= lo && e <= iptr;', ['wcache']),
     ('wc_stale_fill_kept', 'rtl/accel/wcache.sv',

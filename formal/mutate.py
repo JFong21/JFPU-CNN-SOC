@@ -136,6 +136,9 @@ def run(name):
     sby, task = spec.split(":")
     tmp = tempfile.mkdtemp(prefix=f"mut_{name}_")
     shutil.copytree(os.path.join(ROOT, "rtl"), os.path.join(tmp, "rtl"))
+    # the fabric reads the sound tracker's beamformer sources and tables too
+    for d in ("rtl", "mem"):
+        shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*"))
     p = os.path.join(tmp, "rtl", f)

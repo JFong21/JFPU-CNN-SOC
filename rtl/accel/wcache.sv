@@ -42,6 +42,7 @@ module wcache #(
     parameter int DEPTH   = 2048,            // ring words, a power of 2 >= every layer's K
     parameter int CREDITS = 32,              // reads in flight at most: ddr_bridge RSP_DEPTH
     parameter int IDLE_FLUSH = 8,
+    parameter int WQ      = 16,              // lines waiting for the DDR port (a power of 2)
     localparam int RW     = $clog2(DEPTH)
 )(
     input  logic           clk,
@@ -101,10 +102,24 @@ module wcache #(
 
     // ---- DDR port: writes, then readback, then fills -------------------------------------
     logic          ln_v;                     // the line being gathered
-    logic          pw_v;                     // a line waiting to go out
+    // lines waiting to go out, oldest first. A queue, not one register: when the CPU starts
+    // writing, the port may still have DDR reads queued ahead of the first line (the filler
+    // runs ahead until the ring is full), and the CPU can store a new 16-byte word every 4
+    // cycles. Sixteen lines cover that backlog; OVF says if it ever didn't.
+    localparam int QW = $clog2(WQ);
+    logic [AW-1:0] wq_word [WQ];
+    logic [127:0]  wq_data [WQ];
+    logic [15:0]   wq_be   [WQ];
+    logic [QW-1:0] wq_h;
+    logic [QW:0]   wq_n;
+    logic          pw_v;
     logic [AW-1:0] pw_word;
     logic [127:0]  pw_data;
     logic [15:0]   pw_be;
+    assign pw_v    = wq_n != '0;
+    assign pw_word = wq_word[wq_h];
+    assign pw_data = wq_data[wq_h];
+    assign pw_be   = wq_be[wq_h];
     logic          rb_pend;
     logic [DAW-1:0] rb_a;
     logic [CW-1:0] inflight;
@@ -168,20 +183,32 @@ module wcache #(
     assign bw_d128 = {4{bw_data}};
     assign wr_idle = !ln_v && !pw_v;
 
+    logic          wq_push;
+    logic [AW-1:0] wq_in_word;
+    logic [127:0]  wq_in_data;
+    logic [15:0]   wq_in_be;
+    always_ff @(posedge clk) begin
+        if (wq_push) begin
+            wq_word[QW'(wq_h + wq_n[QW-1:0])] <= wq_in_word;
+            wq_data[QW'(wq_h + wq_n[QW-1:0])] <= wq_in_data;
+            wq_be  [QW'(wq_h + wq_n[QW-1:0])] <= wq_in_be;
+        end
+    end
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            ln_v <= 1'b0; pw_v <= 1'b0; ovf <= 1'b0; ln_idle <= '0;
+            ln_v <= 1'b0; wq_h <= '0; wq_n <= '0; ovf <= 1'b0; ln_idle <= '0;
         end else begin
             logic pw_free;
-            pw_free = !pw_v || fire_w;
-            if (fire_w) pw_v <= 1'b0;
+            pw_free = wq_n != (QW+1)'(WQ) || fire_w;
+            wq_n <= wq_n + (QW+1)'(wq_push) - (QW+1)'(fire_w);
+            if (fire_w) wq_h <= wq_h + 1'b1;
             if (ovf_clr) ovf <= 1'b0;
             if (bw_en) begin
                 ln_idle <= '0;
                 if (ln_v && bw_word != ln_word) begin
                     // a new word: the old line goes out first
                     if (pw_free) begin
-                        pw_v <= 1'b1; pw_word <= ln_word; pw_data <= ln_data; pw_be <= ln_be;
                         ln_word <= bw_word; ln_be <= bw_be16;
                         for (int i = 0; i < 16; i++) if (bw_be16[i]) ln_data[8*i +: 8] <= bw_d128[8*i +: 8];
                     end else begin
@@ -196,12 +223,21 @@ module wcache #(
             end else if (ln_v) begin
                 if (ln_idle != ($clog2(IDLE_FLUSH+1))'(IDLE_FLUSH)) ln_idle <= ln_idle + 1'b1;
                 // all 16 bytes, or quiet for a while: hand the line to the port
-                if ((ln_be == 16'hFFFF || ln_idle == ($clog2(IDLE_FLUSH+1))'(IDLE_FLUSH)) && pw_free) begin
-                    pw_v <= 1'b1; pw_word <= ln_word; pw_data <= ln_data; pw_be <= ln_be;
+                if ((ln_be == 16'hFFFF || ln_idle == ($clog2(IDLE_FLUSH+1))'(IDLE_FLUSH)) && pw_free)
                     ln_v <= 1'b0;
-                end
             end
         end
+    end
+    // the line goes into the queue: displaced by a new word, or complete / quiet
+    always_comb begin
+        logic pw_free;
+        pw_free    = wq_n != (QW+1)'(WQ) || fire_w;
+        wq_in_word = ln_word;
+        wq_in_data = ln_data;
+        wq_in_be   = ln_be;
+        if (bw_en) wq_push = ln_v && bw_word != ln_word && pw_free;
+        else       wq_push = ln_v && pw_free &&
+                             (ln_be == 16'hFFFF || ln_idle == ($clog2(IDLE_FLUSH+1))'(IDLE_FLUSH));
     end
 
     // ---- readback ------------------------------------------------------------------------------
