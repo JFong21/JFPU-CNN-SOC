@@ -505,6 +505,58 @@ def dedup(seq):
     return [x for k, x in enumerate(seq) if k == 0 or x != seq[k - 1]]
 
 
+# (before test_zoom_camera: its camera frames overwrite the image memory, so a reboot after
+# it fails the golden self-test, which infers on that memory)
+@cocotb.test()
+async def test_voice(dut):
+    import json
+    c = cov()
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('fw_test_sar', os.path.join(ROOT, 'fw', 'test_sar.py'))
+    ts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ts)
+    with open(os.environ['VOICE_JSON']) as f:
+        want = json.load(f)
+    assert want['beam'] == 4, want['beam']   # the scene's voice: azimuth 135, 40 degrees off: beam 1 + 135 / 45
+    fc = await boot(dut, SW_SIM)
+    armed, stop = [True], [False]
+    cocotb.start_soon(keep_flying(fc, armed, stop))
+
+    async def esc():
+        while not stop[0]:
+            await fc.send(291, dict(time_usec=1, rpm0=VOICE_RPM[0], rpm1=-VOICE_RPM[1], rpm2=VOICE_RPM[2],
+                                    rpm3=VOICE_RPM[3], index=0))
+            await Timer(5, 'ms')
+    cocotb.start_soon(esc())
+    # the notches and lag mask, as planned (rpm1 is negative: a motor turning the other way)
+    for _ in range(100):
+        await Timer(1, 'ms')
+        if int(dut.vd_en.value) == want['en']:
+            break
+    assert int(dut.vd_en.value) == want['en'], f"NOTCH_EN {int(dut.vd_en.value):#x}"
+    for k in range(16):
+        assert (int(dut.vd_nc.value) >> (18 * k)) & 0x3FFFF == want['cs'][k] & 0x3FFFF, f'notch {k}'
+    assert int(dut.vd_lmask.value) == want['lm'], 'lag mask'
+    c.hit('sar_soc:voice_plan')
+    # play the scene; the alert comes after three sightings 250 ms apart
+    dut.mic_go.value = 1
+    n0 = len(fc.got)
+    g = await fc.wait(lambda g: g[0] == 'STATUSTEXT' and g[1]['text'].startswith('SAR V'), 1100, n0, 'voice alert')
+    t = g[1]['text'].split()
+    fw = ts.Fw()
+    ok, lat, lon = map(int, fw.cmd(f"Y {want['beam']} {LAT0} {LON0} {ALT_MM} {HDG_CD}")[0].split())
+    # (find ids count across kinds: the thermal scene's fire and heat finds come first)
+    assert ok and t[1][0] == 'V' and t[2] == deg(lat) and t[3] == deg(lon), (t, deg(lat), deg(lon), want['beam'])
+    assert t[4].endswith('%') and 18 <= int(t[4][:-1]) <= 100, t
+    assert g[1]['severity'] == 2
+    played = int(dut.mic_n.value)
+    dut._log.info(f"voice alert {g[1]['text']!r} after {played} mic samples ({played / 48828:.2f} s of sound); "
+                  f"beam {want['beam']}, seed {want['seed']}")
+    stop[0] = True
+    c.hit('sar_soc:voice_alert')
+    c.save()
+
+
 @cocotb.test()
 async def test_zoom_camera(dut):
     c = cov()
@@ -575,55 +627,6 @@ async def test_zoom_camera(dut):
     assert len(z4) >= 5 and all(s[5] == 0 for s in seen), seen
     assert not any(s[3:5] in ((328, 244), (640, 480)) for s in seen), seen
     stop[0] = True
-    c.save()
-
-
-@cocotb.test()
-async def test_voice(dut):
-    import json
-    c = cov()
-    import importlib.util
-    spec = importlib.util.spec_from_file_location('fw_test_sar', os.path.join(ROOT, 'fw', 'test_sar.py'))
-    ts = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ts)
-    with open(os.environ['VOICE_JSON']) as f:
-        want = json.load(f)
-    assert want['beam'] == 4, want['beam']   # the scene's voice: azimuth 135, 40 degrees off: beam 1 + 135 / 45
-    fc = await boot(dut, SW_SIM)
-    armed, stop = [True], [False]
-    cocotb.start_soon(keep_flying(fc, armed, stop))
-
-    async def esc():
-        while not stop[0]:
-            await fc.send(291, dict(time_usec=1, rpm0=VOICE_RPM[0], rpm1=-VOICE_RPM[1], rpm2=VOICE_RPM[2],
-                                    rpm3=VOICE_RPM[3], index=0))
-            await Timer(5, 'ms')
-    cocotb.start_soon(esc())
-    # the notches and lag mask, as planned (rpm1 is negative: a motor turning the other way)
-    for _ in range(100):
-        await Timer(1, 'ms')
-        if int(dut.vd_en.value) == want['en']:
-            break
-    assert int(dut.vd_en.value) == want['en'], f"NOTCH_EN {int(dut.vd_en.value):#x}"
-    for k in range(16):
-        assert (int(dut.vd_nc.value) >> (18 * k)) & 0x3FFFF == want['cs'][k] & 0x3FFFF, f'notch {k}'
-    assert int(dut.vd_lmask.value) == want['lm'], 'lag mask'
-    c.hit('sar_soc:voice_plan')
-    # play the scene; the alert comes after three sightings 250 ms apart
-    dut.mic_go.value = 1
-    n0 = len(fc.got)
-    g = await fc.wait(lambda g: g[0] == 'STATUSTEXT' and g[1]['text'].startswith('SAR V'), 1100, n0, 'voice alert')
-    t = g[1]['text'].split()
-    fw = ts.Fw()
-    ok, lat, lon = map(int, fw.cmd(f"Y {want['beam']} {LAT0} {LON0} {ALT_MM} {HDG_CD}")[0].split())
-    assert ok and t[1] == 'V1' and t[2] == deg(lat) and t[3] == deg(lon), (t, deg(lat), deg(lon), want['beam'])
-    assert t[4].endswith('%') and 18 <= int(t[4][:-1]) <= 100, t
-    assert g[1]['severity'] == 2
-    played = int(dut.mic_n.value)
-    dut._log.info(f"voice alert {g[1]['text']!r} after {played} mic samples ({played / 48828:.2f} s of sound); "
-                  f"beam {want['beam']}, seed {want['seed']}")
-    stop[0] = True
-    c.hit('sar_soc:voice_alert')
     c.save()
 
 
