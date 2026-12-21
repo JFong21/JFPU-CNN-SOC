@@ -2,6 +2,8 @@
 """Fold batch norm, quantize, and measure AP50 on the exact integer pipeline.
 
   python ml/det_quant.py                 # ml/build/det_qparams.npz + the integer AP50
+  python ml/det_quant.py --set aerial --model J:/cnn_soc/aerial_float.pt --cache J:/cnn_soc/aerial_cache
+                                         # the drone's weights -> ml/build/det_aerial_qparams.npz
 
 Same scheme as quantize.py: per-tensor symmetric int8 weights, int32 biases, M/S per layer,
 activation scales calibrated on the integer pipeline. The input is pixel >> 1 at scale 1/128.
@@ -23,7 +25,7 @@ from quantize import choose_MS
 
 def fold(model):
     """-> [(w, b)] per layer as float64 numpy, with batch norm folded into the conv."""
-    mods, out, i = list(model), [], 0
+    mods, out, i = [m for m in model if not isinstance(m, torch.nn.ReLU)], [], 0
     while i < len(mods):
         conv = mods[i]
         w = conv.weight.detach().cpu().double()
@@ -33,7 +35,7 @@ def fold(model):
             k = bn.weight.detach().cpu().double() / (bn.running_var.cpu().double() + bn.eps).sqrt()
             w = w * k[:, None, None, None]
             b = b * k - bn.running_mean.cpu().double() * k + bn.bias.detach().cpu().double()
-            i += 3
+            i += 2
         else:
             i += 1
         out.append((w.numpy(), b.numpy()))
@@ -57,13 +59,32 @@ def int_head(u8, q):
     return x
 
 
-def calibrate_and_quantize(model, d, n_cal, pct=99.9):
+def equalize(layers, rounds=8):
+    """Cross-layer equalization (Nagel et al. 2019): ReLU(s x) = s ReLU(x) for s > 0, so output
+    channel c of one conv can be divided by s_c and input channel c of the next multiplied by it
+    without changing the float network. Picking s_c = sqrt(r1_c / r2_c), where r1_c and r2_c are the
+    channel's largest weights on each side, evens out the channel ranges, which is what one int8
+    scale per tensor needs. [(w, b)] -> [(w, b)], the same function."""
+    layers = [(w.copy(), b.copy()) for w, b in layers]
+    for _ in range(rounds):
+        for i in range(len(layers) - 1):
+            (w1, b1), (w2, b2) = layers[i], layers[i + 1]
+            r1 = np.abs(w1).max(axis=(1, 2, 3))
+            r2 = np.abs(w2).max(axis=(0, 2, 3))
+            s = np.where((r1 > 0) & (r2 > 0), np.sqrt(r1 / np.maximum(r2, 1e-12)), 1.0)
+            layers[i] = (w1 / s[:, None, None, None], b1 / s)
+            layers[i + 1] = (w2 * s[None, :, None, None], b2)
+    return layers
+
+
+def calibrate_and_quantize(model, d, n_cal, pct=99.9, cle=False):
     q = []
     s_in = 1.0 / 128
     xs = []
     for _, u in dt.val_batches(d, n=n_cal):
         xs.append((u >> 1).to(torch.int64))
-    for L, (w, b) in zip(nd.layout(), fold(model)):
+    layers = equalize(fold(model)) if cle else fold(model)
+    for L, (w, b) in zip(nd.layout(), layers):
         s_w = np.abs(w).max() / 127
         wq = np.clip(np.round(w / s_w), -127, 127).astype(np.int8)
         bq = np.clip(np.round(b / (s_in * s_w)), im.INT32_MIN, im.INT32_MAX).astype(np.int64)
@@ -105,15 +126,31 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--model', default='J:/cnn_soc/det_float.pt')
     ap.add_argument('--cache', default='J:/cnn_soc/det_cache')
-    ap.add_argument('--out', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build', 'det_qparams.npz'))
+    ap.add_argument('--out', default=None, help='default ml/build/det[_SET]_qparams.npz')
     ap.add_argument('--n', type=int, default=None, help='validation images for AP50, default all')
+    ap.add_argument('--pct', type=float, default=None, help='activation calibration percentile; '
+                    'default 99.9, 99.99 for --set aerial (the best of 99.5-100 on aerial val)')
+    ap.add_argument('--set', default='', help="'aerial': an aerial_train.py model (with or without batch norm), "
+                    'calibrated on every 10th aerial val window (the aerial cache has no train windows), '
+                    'with cross-layer equalization (equalize())')
     a = ap.parse_args()
-    tr, va = dt.Data(a.cache, 'train'), dt.Data(a.cache, 'val')
-    model = dt.make_model()
-    model.load_state_dict(torch.load(a.model, map_location='cpu'))
+    a.out = a.out or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build',
+                                  f'det_{a.set}_qparams.npz' if a.set else 'det_qparams.npz')
+    va = dt.Data(a.cache, 'val')
+    sd = torch.load(a.model, map_location='cpu')
+    if a.set == 'aerial':
+        import aerial_train
+        model = dt.make_model() if any('running_mean' in k for k in sd) else aerial_train.make_plain()
+        tr = dt.Data.__new__(dt.Data)
+        tr.x, tr.offs, tr.boxes = va.x[::10], None, None
+    else:
+        tr = dt.Data(a.cache, 'train')
+        model = dt.make_model()
+    model.load_state_dict(sd)
     model = model.to(dt.DEV).eval()
     print(f'float AP50 {dt.evaluate(model, va, a.n):.4f}', flush=True)
-    q = calibrate_and_quantize(model, tr, 1000)
+    pct = a.pct if a.pct is not None else (99.99 if a.set == 'aerial' else 99.9)
+    q = calibrate_and_quantize(model, tr, 1000, pct, cle=a.set == 'aerial')
     # the GPU integer pipeline must equal intmodel.py exactly, on real pixels
     _, u = next(dt.val_batches(va, bs=4))
     with torch.no_grad():
