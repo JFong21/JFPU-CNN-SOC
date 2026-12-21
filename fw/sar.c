@@ -288,6 +288,9 @@ static void th_poll(void) {
 static __attribute__((noinline)) void vd_rpm(const int32_t *rpm) {
     vd_plan_t p;
     vd_plan(rpm, &p);
+    // notches off while their frequencies change: one 12.2 kHz sample may go through without
+    // them, but never with a notch whose c is half old, half new (or 0: a 3 kHz notch)
+    VD_EN = 0;
     for (int k = 0; k < VD_NNOTCH; k++) VD_NC(k) = (uint32_t)p.c[k];
     for (int w = 0; w < 4; w++) VD_LMASK(w) = p.lm[w];
     VD_EN = p.en;

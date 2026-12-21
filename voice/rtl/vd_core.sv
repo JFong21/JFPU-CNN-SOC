@@ -14,10 +14,12 @@
 //        with the most energy above its floor (the ring is small: at voice frequencies the
 //        beams are wide, and a count of frames says little about where the voice is)
 //
-// One multiplier does everything, through a 4-stage pipeline (issue, read, multiply,
+// One multiplier does the signal work, through a 4-stage pipeline (issue, read, multiply,
 // accumulate). Per 12.2 kHz sample (8192 clocks) the work is about 4 x 80 (beams) + 9 x
 // (37 decimator + 170 biquads + 135 autocorrelation + 6 decision) = ~3400 clocks; a 48.8 kHz
-// beam pass (every 2048 clocks) may cut in between two beams.
+// beam pass (every 2048 clocks) may cut in between two beams. The once-a-frame decision has two
+// small multiplies of its own. The RAMs (filter state, histories) are zeroed at power-up only;
+// after rst_n the first frames see sound from before it.
 //
 // Registers (word offset adr[8:2] in the 512-byte window; whole-word writes only, anything
 // else reads 0):
@@ -395,6 +397,29 @@ module vd_core import vd_pkg::*; (
     assign mon_dec = st == S_BQ && sec == '0 && ic == '0;
     assign mon_y   = st == S_Y;
 
+    // RAM write ports for the sequencer's states, each in a plain clocked block (no reset)
+    // so synthesis can map them to block RAM:
+    //   S_BQ_W   biquad sec of beam b: z1 <- its input, z2 <- the old z1
+    //   S_BQ_END the chain's output values, at slot NSEC
+    //   S_Y      the y16 history
+    logic               z_we, ah_we;
+    logic [8:0]         z_wa;
+    logic signed [19:0] z1_wd, z2_wd;
+    always_comb begin
+        z_we  = rst_n && ((st == S_BQ_W && res_v) || st == S_BQ_END);
+        z_wa  = st == S_BQ_END ? {b, 5'(VD_NSEC)} : {b, sec};
+        z1_wd = xq;
+        z2_wd = st == S_BQ_END ? z1n : z1s;
+        ah_we = rst_n && st == S_Y;
+    end
+    always_ff @(posedge clk) begin
+        if (z_we) begin
+            z1[z_wa] <= z1_wd;
+            z2[z_wa] <= z2_wd;
+        end
+        if (ah_we) ah[{b, sidx}] <= sat16(xq >>> VD_AC_SHIFT);
+    end
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             st <= S_IDLE;
@@ -488,22 +513,17 @@ module vd_core import vd_pkg::*; (
                 if (ic == 8'd4) st <= S_BQ_W;
                 ic <= ic + 1'b1;
             end
-            S_BQ_W: if (res_v) begin
-                z1[{b, sec}] <= xq;
-                z2[{b, sec}] <= z1s;
+            S_BQ_W: if (res_v) begin             // (z1/z2 written by the RAM port below)
                 xq <= yq;
                 ic <= '0;
                 if (sec == 5'(VD_NSEC - 1)) st <= S_BQ_END;
                 else begin sec <= sec + 1'b1; st <= S_BQ; end
             end
             S_BQ_END: begin                      // the chain's output keeps its own two values
-                z1[{b, 5'(VD_NSEC)}] <= xq;
-                z2[{b, 5'(VD_NSEC)}] <= z1n;
                 st <= S_Y;
             end
             S_Y: begin
-                ycur <= sat16(xq >>> VD_AC_SHIFT);
-                ah[{b, sidx}] <= sat16(xq >>> VD_AC_SHIFT);
+                ycur <= sat16(xq >>> VD_AC_SHIFT);  // (and into ah, below)
                 ic <= '0;
                 st <= S_AC;
                 // R0 first

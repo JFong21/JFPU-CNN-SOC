@@ -25,7 +25,7 @@ module nexys_a7_det_top #(
     parameter int CLK_MHZ     = 100,
     parameter int UART_BAUD   = 4_000_000,
     parameter int COLS        = 16,         // must match ml/det_netdef.py COLS
-    parameter int MEM_WORDS   = 8192        // CPU memories, words each: fw/sar.c links for 32 KiB
+    parameter int MEM_WORDS   = 4096        // CPU memories, words each (build.tcl -prog sar: 8192, fw/sar.c is 32 KiB)
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,

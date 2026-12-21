@@ -187,6 +187,19 @@ module soc_fabric
     logic               mic_v;
     logic [2:0]         mic_ch;
     logic signed [15:0] mic_y;
+    logic               vd_v;
+    logic [2:0]         vd_ch;
+    logic signed [15:0] vd_y;
+`ifndef SYNTHESIS
+    // simulation only: a testbench (dv/tb/sar_soc_tb.sv) sets tb_mic_on and plays samples
+    // straight into the voice detector; the PDM mics would take minutes per second of sound
+    logic               tb_mic_on = 1'b0, tb_mic_v = 1'b0;
+    logic [2:0]         tb_mic_ch = '0;
+    logic signed [15:0] tb_mic_y = '0;
+    assign {vd_v, vd_ch, vd_y} = tb_mic_on ? {tb_mic_v, tb_mic_ch, tb_mic_y} : {mic_v, mic_ch, mic_y};
+`else
+    assign {vd_v, vd_ch, vd_y} = {mic_v, mic_ch, mic_y};
+`endif
 
     if (BIG) begin : g_snd
         snd_track #(.COEF_INIT (SND_COEF), .DELAY_INIT (SND_DELAY), .BLOCK_LOG2 (SND_BLOCK_LOG2),
@@ -219,7 +232,7 @@ module soc_fabric
             .stb (s_stb[S_SAR]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
             .ack (s_ack[S_SAR]), .dat_r (s_dat[S_SAR]),
             .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
-            .mic_v, .mic_ch, .mic_y
+            .mic_v (vd_v), .mic_ch (vd_ch), .mic_y (vd_y)
         );
     end else begin : g_no_sar
         // slot 9 is the default slave here too

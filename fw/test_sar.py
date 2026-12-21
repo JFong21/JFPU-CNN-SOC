@@ -588,8 +588,10 @@ def test_voice(fw, rng):
     import vdmodel as V
     # the notch plan and lag mask, bit for bit
     for i in range(4000):
-        base = rng.choice([0, rng.randint(1, 600), rng.randint(2000, 9000), rng.randint(9000, 65535)])
-        rpm = [max(0, int(base * (1 + rng.uniform(-0.03, 0.03)))) if rng.random() < 0.9 else 0 for _ in range(4)]
+        base = rng.choice([0, rng.randint(1, 600), rng.randint(2000, 9000), rng.randint(9000, 65535),
+                           rng.randint(60000, 2**31 - 1), -rng.randint(1, 2**31)])   # bad reports
+        rpm = [max(-2**31, min(2**31 - 1, int(base * (1 + rng.uniform(-0.03, 0.03))))) if rng.random() < 0.9 else 0
+               for _ in range(4)]
         if rng.random() < 0.2:
             rpm = [base] * 4
         en, cs, _ = V.plan_notches(rpm)
@@ -656,6 +658,15 @@ def test_voice(fw, rng):
     assert fw.cmd(f'U 99 8 {lat0} {lon0} 30000 0 5 5000')[-1] == 'N 0'
     assert fw.cmd(f'U 1 8 {lat0} {lon0} 0 0 6 6000')[-1] == 'N 0'
     # one find, four sightings
+    f = finds(fw)
+    assert [x[1] for x in f] == ['V'] and int(f[0][4]) == 4, f
+    # 100 m up, neighbouring beams meet the ground 64 m apart: the gate grows with altitude, so
+    # a voice whose best beam hops between them is still one find (and one alert)
+    fw.cmd(cfg_line(CFG))
+    out = []
+    for k in range(4):
+        out += fw.cmd(f'U {1 + k % 2} 10 {lat0} {lon0} 100000 0 {k + 1} {1000 * k}')
+    assert sum('|' in l for l in out) == 1, out
     f = finds(fw)
     assert [x[1] for x in f] == ['V'] and int(f[0][4]) == 4, f
     print('voice: notch plan and lag mask match the model (4000 RPM sets); beams geotag to '

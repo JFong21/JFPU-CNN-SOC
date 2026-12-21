@@ -129,16 +129,23 @@ A frame with all three is **speech**. Each beam keeps the last 16 answers; the d
 when some beam has K = 3 speech frames out of the last 16. The direction is the beam with the
 most energy above its floor among those hearing speech now.
 
-## 23.6 One multiplier
+## 23.6 One multiplier (almost)
 
 At 100 MHz there are 2048 clocks per 48.8 kHz sample and 8192 per 12.2 kHz sample, and the
 work per 12.2 kHz sample is about 3400 multiplies (beams, decimator, 17 biquads × 9 beams,
-128 lags × 9 beams). So `vd_core` uses **one** multiplier in a 4-stage pipeline (issue the
+128 lags × 9 beams). So `vd_core` uses **one** multiply-accumulate pipeline for all of it (two small multiplies
+by constants in the once-a-frame decision are the only others), with 4 stages (issue the
 operands' addresses, read the RAMs, multiply, accumulate) and a state machine that walks
 through the work; the 48.8 kHz beam pass has priority and runs between two beams. The
 autocorrelation is kept in a RAM of 9 × 128 running sums, one read-add-write per lag and
 sample. Everything is integer and the Python model does exactly the same arithmetic in the
 same order, so the tests compare them bit for bit, frame by frame.
+
+Two things the hardware assumes. The beam delays are for the ring (the default
+`build.tcl -mics ring`); with the straight-line array the directions are meaningless. And
+its RAMs (filter state, histories) are cleared at power-up, not by a CPU reset: after a reset
+the first frame or two are judged with sound from before it, which the 3-sightings rule
+absorbs.
 
 ## 23.7 How well does it work?
 
@@ -150,10 +157,11 @@ In short:
 * Under the body, a shout is detected when it is about 10 dB below the rotor noise at the
   mics, which a 90 dB shout is at 2.5 m. A boom in foam, or listening at low throttle,
   lowers the rotor noise by about 12 dB and multiplies the range by 4.
-* The beam it names is right 92–100% of the time when the shout is within 6 dB of the
+* The beam it names is right 75–100% of the time when the shout is within 6 dB of the
   rotors, but only 50–60% near the limit: with a small ring the beams overlap. Treat the
-  direction as "roughly that way".
-* One false detection in 15 minutes of no-voice scenes, during gusts of wind on the mics
+  direction as "roughly that way". (The firmware's gate for merging voice sightings grows
+  with altitude, so a voice whose best beam hops is still one find.)
+* One false detection in 7.6 minutes of no-voice scenes, during gusts of wind on the mics
   under the body. The firmware wants 3 detections 250 ms apart before it alerts, which
   filters most short ones. Lowering THR or RHO hears further and fires on gusts more often.
 

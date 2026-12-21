@@ -69,6 +69,7 @@ typedef struct {
     uint8_t    n_new;                    // finds that reached their confirmation this call
     uint8_t    new_idx[SAR_FINDS];
     uint32_t   n_hits, n_nofix;          // hits that got a ground position / that didn't
+    int32_t    gate_v_now;               // the voice gate for this sighting (grows with altitude)
     uint64_t   rgb_tiles;                // thermal tiles the last colour frame's people cover
 } sar_state_t;
 
@@ -77,6 +78,7 @@ static void sar_init(sar_state_t *s) {
     s->next_id = 1;
     s->n_new = 0;
     s->n_hits = s->n_nofix = 0;
+    s->gate_v_now = 0;
     s->rgb_tiles = 0;
 }
 
@@ -91,7 +93,7 @@ static int32_t iabs(int32_t v) { return v < 0 ? -v : v; }
 // sighting per frame (a person in a colour box and in its own thermal tile is one).
 static void sar_hit(sar_state_t *s, const sar_cfg_t *c, uint8_t kind, int32_t lat, int32_t lon,
                     uint8_t conf, int16_t temp_c, uint32_t stamp, uint32_t now_ms) {
-    int32_t g = geo_mm_to_lat(is_fire(kind) ? c->gate_f_mm : kind == 'V' ? c->gate_v_mm : c->gate_p_mm);
+    int32_t g = geo_mm_to_lat(is_fire(kind) ? c->gate_f_mm : kind == 'V' ? s->gate_v_now : c->gate_p_mm);
     int32_t gl = (int32_t)(((int64_t)g * geo_inv_cos(lat)) >> 14);
     int best = -1;
     int32_t bd = 0;
@@ -220,6 +222,9 @@ static void sar_voice(sar_state_t *s, const sar_cfg_t *c, const geo_pose_t *p, i
     int32_t lat, lon;
     if (beam >= VD_NBEAM || !vd_ground(p, beam, &lat, &lon)) { s->n_nofix++; return; }
     s->n_hits++;
+    // neighbouring beams meet the ground ~0.64 x altitude apart, and near the limit of hearing
+    // the best beam hops between them: the gate grows with height so one voice is one find
+    s->gate_v_now = p->alt_mm > c->gate_v_mm ? p->alt_mm : c->gate_v_mm;
     sar_hit(s, c, 'V', lat, lon, (uint8_t)(cnt * 100 / 16), 0, stamp, now_ms);
 }
 

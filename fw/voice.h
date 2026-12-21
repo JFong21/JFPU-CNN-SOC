@@ -20,6 +20,7 @@ static int32_t iabs_(int32_t v) { return v < 0 ? -v : v; }
 #define VD_FMAX16     (3800 * 16)     // no notch above 3.8 kHz (1/16 Hz units)
 #define VD_TOL16      (8 * 16)        // a harmonic within 8 Hz of a notch shares it
 #define VD_NNOTCH     16
+#define VD_RPM_MAX    60000           // more than this is a bad report: treated as unknown
 #define VD_LAG0       24
 #define VD_NLAG       128
 #define VD_NBEAM      9
@@ -33,9 +34,10 @@ typedef struct {
 
 // rpm: the four motors (0 or less: unknown / stopped; the sign is the direction of turning)
 static void vd_plan(const int32_t *rpm, vd_plan_t *p) {
-    int32_t f16[4], slot[VD_NNOTCH];
+    int32_t f16[4], slot[VD_NNOTCH], r[4];
     int n = 0;
-    for (int i = 0; i < 4; i++) f16[i] = rpm[i] > 0 ? geo_div(rpm[i] * VD_BLADES * 16, 60) : 0;
+    for (int i = 0; i < 4; i++) r[i] = rpm[i] > 0 && rpm[i] <= VD_RPM_MAX ? rpm[i] : 0;
+    for (int i = 0; i < 4; i++) f16[i] = r[i] ? geo_div(r[i] * VD_BLADES * 16, 60) : 0;
     for (int h = 1; h <= VD_HMAX; h++)
         for (int i = 0; i < 4; i++) {
             if (!f16[i] || n == VD_NNOTCH) continue;
@@ -50,8 +52,8 @@ static void vd_plan(const int32_t *rpm, vd_plan_t *p) {
         p->c[k] = k < n ? 2 * geo_cos_cd(geo_div(slot[k] * 576 + 1562, 3125)) : 0;
     for (int w = 0; w < 4; w++) p->lm[w] = 0;
     for (int i = 0; i < 4; i++) {
-        if (rpm[i] <= 0) continue;
-        int32_t p16 = geo_div(11718750, rpm[i] * VD_BLADES);   // period, 1/16 sample
+        if (!r[i]) continue;
+        int32_t p16 = geo_div(11718750, r[i] * VD_BLADES);   // period, 1/16 sample
         for (int m = 1; m <= 2; m++) {
             int32_t c16 = m * p16, tol16 = ((c16 >> 8) + 1) << 4;
             for (int l = 0; l < VD_NLAG; l++)
