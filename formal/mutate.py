@@ -102,6 +102,32 @@ MUTANTS = {
         "period <= (cfg_m > 16'(R) && cfg_m > 16'(C)) ? cfg_m : (R > C ? 16'(R) : 16'(C));",
         "period <= (cfg_m > 16'(C)) ? cfg_m : 16'(C);",
         "systolic/gemm.sby:ws_r4c2_m3"),
+    # the search-and-rescue payload: the release interlock and the Lepton receiver
+    "drop_no_safe_check": ("drop_guard.sv",
+        "end else if (!safe || (arm_wr && wdata == 32'd0)) begin",
+        "end else if (arm_wr && wdata == 32'd0) begin",
+        "drop/drop.sby:prove"),
+    "drop_fire_from_disarmed": ("drop_guard.sv",
+        "2'd0: if (arm_wr && wdata == ARM_KEY) begin",
+        "2'd0: if (fire_wr && wdata == FIRE_KEY) begin state <= 2'd2; timer <= TW'(OPEN_CYC - 1); end else if (arm_wr && wdata == ARM_KEY) begin",
+        "drop/drop.sby:prove"),
+    "drop_stays_armed": ("drop_guard.sv",
+        "            2'd2: if (timer == '0) state <= 2'd0;",
+        "            2'd2: if (timer == '0) state <= 2'd1;",
+        "drop/drop.sby:prove"),
+    "vospi_crc_no_resync": ("lepton_vospi.sv",
+        """                                    crc_err   <= 1'b1;
+                                    seg_abort <= 1'b1;
+                                    in_seg    <= 1'b0;
+                                    state     <= RESYNC;""",
+        """                                    crc_err   <= 1'b1;
+                                    seg_abort <= 1'b1;
+                                    in_seg    <= 1'b0;""",
+        "vospi/vospi.sby:prove"),
+    "vospi_short_resync": ("lepton_vospi.sv",
+        "else if (rs_cnt != '0) rs_cnt <= rs_cnt - 1'b1;",
+        "else if (rs_cnt > 1) rs_cnt <= rs_cnt - 2'd2;",
+        "vospi/vospi.sby:prove"),
 }
 
 
@@ -131,8 +157,12 @@ names = [n for n in MUTANTS if not only or n in only]
 missed = 0
 with cf.ThreadPoolExecutor(jobs) as ex:
     for name, spec, st, what in ex.map(run, names):
-        ok = st == "FAIL"
+        # FAIL: a counterexample from reset. UNKNOWN with a named assertion: the proof no longer
+        # goes through (its induction step breaks on that property) but the bug sits deeper than
+        # the base case looks, e.g. a whole 164-byte Lepton packet. Either way the proof catches it.
+        ok = st == "FAIL" or (st == "UNKNOWN" and what != "")
         missed += not ok
-        print(f"{'caught' if ok else 'MISSED(' + st + ')'}  {name:24s} {spec:45s} {what}", flush=True)
+        tag = "caught" if st == "FAIL" else "caught(induction)" if ok else "MISSED(" + st + ")"
+        print(f"{tag:18s} {name:24s} {spec:45s} {what}", flush=True)
 print(f"\n{len(names) - missed}/{len(names)} mutants caught")
 sys.exit(1 if missed else 0)

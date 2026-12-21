@@ -32,7 +32,7 @@ module soc_bus
     always_comb begin
         for (int i = 0; i < N_SLAVES; i++)
             hit[i] = (m_adr[27:24] == 4'(i)) && ((m_adr[23:0] >> (BIG ? WIN_BITS_BIG[i] : WIN_BITS[i])) == 24'd0)
-                     && (BIG || i != S_SND);
+                     && (BIG || (i != S_SND && i != S_SAR));
     end
 
     assign s_stb = {N_SLAVES{req}} & hit;

@@ -58,6 +58,7 @@ module board_det_tb #(
         .CLK100MHZ, .CPU_RESETN, .SW, .BTNC, .BTNU, .BTNL, .BTNR, .BTND, .LED,
         .CA, .CB, .CC, .CD, .CE, .CF, .CG, .DP, .AN, .UART_TXD_IN, .UART_RXD_OUT,
         .ETH_REFCLK, .ETH_RSTN, .ETH_CRSDV, .ETH_RXD, .ETH_TXEN, .ETH_TXD, .ETH_MDC,
-        .ETH_MDIO, .PDM_CLK0 (), .PDM_CLK1 (), .PDM_DAT (4'd0), .SERVO ()
+        .ETH_MDIO, .PDM_CLK0 (), .PDM_CLK1 (), .PDM_DAT (4'd0), .SERVO (),
+        .LEP_SCK (), .LEP_CS_N (), .LEP_MISO (1'b0), .MAV_RX (1'b1), .MAV_TX (), .DROP_PWM (), .STROBE (), .SIREN ()
     );
 endmodule

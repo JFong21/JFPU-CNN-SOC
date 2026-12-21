@@ -15,6 +15,9 @@ module soc_top
     parameter int    STEP_UPD_HZ     = 1_000,
     parameter int    STEP_CLK_HZ     = 0,
     parameter int    SERVO_PERIOD_US = 20_000,
+    parameter int    MAV_BAUD        = 115_200,  // the flight controller's MAVLink port (sar_io)
+    parameter int    LEP_RESYNC      = 0,        // Lepton resync hold, clocks; 0 = 185 ms (tests: shorter)
+    parameter int    SAR_TIME_DIV    = 1,        // tests: payload/beacon timers this many times faster
     parameter bit    BIG         = 0,
     parameter int    COLS        = 8,
     parameter int    MEM_WORDS   = 4096,       // IMEM and DMEM each; fw/link.ld must match
@@ -69,6 +72,16 @@ module soc_top
     output logic        stp_dir,
     output logic        stp_en_n,
     input  logic        stp_home,
+    // search-and-rescue payload, BIG only (sar_io.sv)
+    output logic        lep_sck,
+    output logic        lep_cs_n,
+    input  logic        lep_miso,
+    input  logic        mav_rxd,
+    output logic        mav_txd,
+    input  logic        drop_safe,
+    output logic        drop_pwm,
+    output logic        strobe,
+    output logic        siren,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -114,6 +127,9 @@ module soc_top
         .STEP_UPD_HZ     (STEP_UPD_HZ),
         .STEP_CLK_HZ     (STEP_CLK_HZ),
         .SERVO_PERIOD_US (SERVO_PERIOD_US),
+        .MAV_BAUD        (MAV_BAUD),
+        .LEP_RESYNC      (LEP_RESYNC),
+        .SAR_TIME_DIV    (SAR_TIME_DIV),
         .BIG             (BIG),
         .COLS            (COLS),
         .CLK_HZ          (CLK_HZ),
@@ -131,6 +147,7 @@ module soc_top
         .cam_pclk, .cam_href, .cam_vsync, .cam_d, .cam_xclk, .cam_rst_n, .cam_pwdn, .cam_sioc,
         .cam_siod_oe, .cam_siod_i, .vga_r, .vga_g, .vga_b, .vga_hs, .vga_vs, .vga_sof,
         .pdm_clk, .pdm_dat, .servo, .stp_step, .stp_dir, .stp_en_n, .stp_home,
+        .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
         .scratch_we (scratch_we), .console_we (console_we), .scratch (scratch),
         .console_data (console_data), .accel_busy (accel_busy)
     );
