@@ -99,7 +99,7 @@ def simulate(name, bits, block_log2=8, sw=0, board=False, swseq=None, swhold=200
     return res
 
 
-def check_bitexact(bits, rtl, block_log2, sw=0):
+def check_bitexact(bits, rtl, block_log2, sw=0, signal=None):
     """Every stage of the RTL equals the model, sample for sample.
 
     The testbench keeps clocking for a while after the last PDM frame so everything drains;
@@ -129,6 +129,8 @@ def check_bitexact(bits, rtl, block_log2, sw=0):
         want = M.eth_frame(p).hex()
         assert got == want, "Ethernet frame %d differs" % k
     sample(rtl, ref, sw)
+    fcov.sample_cross(M.beam_angles(), rtl["doa"], rtl["doa_pow"], rtl["quiet"], sw,
+                      [bytes.fromhex(f)[8 + 42 + 14] for f in rtl["eth"]], signal)
     return ref, pkts
 
 
@@ -463,3 +465,52 @@ def test_power_digits():
     check_bitexact(bits, rtl, L)
     lg = [p.bit_length() - 1 for p in rtl["doa_pow"]]
     assert lg[:16] == list(range(27, 11, -1)), lg
+
+
+# ---- crossed coverage -------------------------------------------------------------------------
+# Sources at -70, -30, -5, 0, +5, +30, +70 deg (two blocks each: every region of the line, and
+# the display's one-digit and zero angles), under each switch mode and level, and each kind of
+# sound in the automatic mode. Manual runs steer at a different beam each, so the steered beam
+# visits every region. Everything bit-exact against the model; in the automatic mode, the
+# second block of each segment must find the source within one beam step.
+CROSS_ANGLES = (-70, -30, -5, 0, 5, 30, 70)
+CROSS = ([("auto", sig, "normal", 0) for sig in ("tone", "noise", "voice")]
+         + [(mode, "noise", lvl, beam)
+            for (mode, lvl, beam) in (("auto", "quiet", 0), ("auto", "loud", 0),
+                                      ("manual", "quiet", 2), ("manual", "normal", 12),
+                                      ("manual", "loud", 18), ("manual", "normal", 26),
+                                      ("manual", "normal", 34), ("raw", "quiet", 3),
+                                      ("raw", "normal", 6), ("raw", "loud", 1),
+                                      ("manual_raw", "quiet", 17), ("manual_raw", "normal", 19),
+                                      ("manual_raw", "loud", 30))])
+
+
+@pytest.mark.parametrize("mode,signal,level,beam", CROSS,
+                         ids=["%s-%s-%s-%d" % c for c in CROSS])
+def test_cross(mode, signal, level, beam):
+    L = 8
+    seg = frames(2 << L)
+    sw = {"auto": 0, "manual": 1 << 15, "raw": 1 << 14, "manual_raw": 3 << 14}[mode]
+    sw |= (beam & 63) << 8
+    if level == "quiet":
+        sw |= 31                                         # every block below 2^31: quiet
+    scale = {"quiet": 0.3, "normal": 0.3, "loud": 1.0}[level]
+    src = {"tone": lambda k: A.tone(700 + 300 * k),
+           "noise": lambda k: A.noise_band(500, 4000, seed=100 + k),
+           "voice": lambda k: A.voice(f0=110 + 15 * k, seed=120 + k)}[signal]
+    bits = np.vstack([A.scene([(src(k), a)], n=seg, seed=140 + k, scale=scale)
+                      for k, a in enumerate(CROSS_ANGLES)] + [A.scene([(A.tone(1000), 0)], n=frames(40))])
+    if level == "loud":
+        # a full-scale square wave block too: power above 2^28 whatever the beam pattern
+        n = frames(1 << L)
+        bits = np.vstack([bits[:-frames(40)],
+                          (np.arange(n)[:, None] // 512 % 2).repeat(M.NMIC, 1).astype(np.uint8),
+                          bits[-frames(40):]])
+    rtl = simulate("cross_%s_%s_%s_%d" % (mode, signal, level, beam), bits, L, sw=sw)
+    check_bitexact(bits, rtl, L, sw=sw, signal=signal)
+    angs = M.beam_angles()
+    for k, a in enumerate(CROSS_ANGLES):
+        got = angs[rtl["doa"][2 * k + 1]]
+        assert abs(got - a) <= M.ANG_STEP, (mode, signal, k, a, got)
+    if level == "quiet":
+        assert all(rtl["quiet"]), rtl["quiet"]
