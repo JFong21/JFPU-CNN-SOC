@@ -32,7 +32,8 @@
 //                      A read also copies the power into PEAK_POW, so the two always match
 //                   W  clears it, but only if [15:8] is the sequence number now: firmware
 //                      writes back what it read, and a block that arrived in between survives
-//                      (as does one ending in the same clock as the write)
+//                      (as does one ending in the same clock as the write); a write whose byte
+//                      selects leave out [15:8] carries no sequence number and clears nothing
 //   0x10 PEAK_POW   R  the power of the block PEAK last returned
 //   0x14 POW_IDX    RW [6:0] beam to read in POW
 //   0x18 POW        R  that beam's power in the last block (0 past the last beam)
@@ -48,7 +49,7 @@
 //                   W  [1] = 1: start homing, towards + if [2] else towards - (reads 0)
 //   0x44 STP_STAT   R  [0] moving, [1] homing, [2] homed, [3] homing failed, [4] at home
 //                      (the switch, after [3]'s polarity and two synchronising flops)
-//   0x48 STP_POS    R  where the motor is   W  set it (only when stopped; e.g. after homing)
+//   0x48 STP_POS    R  where the motor is   W  set it (only at speed 0, not homing; e.g. after homing)
 //   0x4C STP_TGT    RW where to go (clamped to the limits)
 //   0x50 STP_VMAX   RW [19:0] top speed, steps/s (reset 9600: a turn a second)
 //   0x54 STP_ACC    RW [15:0] speed change per ms, steps/s (reset 48: full speed in 0.2 s)
@@ -128,7 +129,7 @@ module snd_track import bf_pkg::*; #(
     logic [31:0] peak_p, peak_snap;
     logic [7:0]  peak_seq;
     logic        clr;
-    assign clr = wr && off == 6'h03 && dat_w[15:8] == peak_seq;
+    assign clr = wr && off == 6'h03 && sel[1] && dat_w[15:8] == peak_seq;
     logic [11:0] tgt, step, lo, hi, cur;
 
     function automatic logic [31:0] merge(logic [31:0] old, logic [31:0] d, logic [3:0] s);
