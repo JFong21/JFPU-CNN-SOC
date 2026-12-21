@@ -20,7 +20,7 @@ module soc_fabric
     parameter int    SAR_TIME_DIV    = 1,        // tests: payload/beacon timers this many times faster
     parameter bit    BIG         = 0,       // the detector build: see accel_top, video_eth
     parameter int    COLS        = 8,       // accelerator array columns
-    parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 21)
+    parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 22)
     parameter int    CLK_HZ      = 100_000_000,
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
     parameter int    REFRESH_CYCLES  = CLK_HZ / 8000,

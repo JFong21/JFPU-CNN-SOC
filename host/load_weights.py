@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Load the detector's weights into the board's DDR2 and run the golden self-test.
 
-The WMEM=1 detector build keeps its 256 KB of weights in DDR2 (docs/learn/21-weights-in-ddr2.md).
+The WMEM=1 detector build keeps its 256 KB of weights in DDR2 (docs/learn/22-weights-in-ddr2.md).
 DDR2 forgets everything at power-off, so after programming the FPGA run:
 
     python host/load_weights.py                  # finds the Nexys A7's USB-UART

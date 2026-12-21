@@ -1,4 +1,4 @@
-# 21. Moving the weights to DDR2
+# 22. Moving the weights to DDR2
 
 The person detector's weights are 16,384 words of 16 bytes: 256 KB. Until now they sat in block
 RAM, and they were most of the reason the detector build used about 123 of the XC7A100T's 135

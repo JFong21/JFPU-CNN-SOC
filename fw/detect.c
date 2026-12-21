@@ -14,7 +14,7 @@
 // block RAM build, or it never calibrated), a word range past the weight space, or a DDR2 write
 // dropped.
 //
-// Weights in DDR2 (accel_top WMEM = 1, guide 21): DDR2 powers up empty, so on the board the
+// Weights in DDR2 (accel_top WMEM = 1, guide 22): DDR2 powers up empty, so on the board the
 // power-up self-test fails (LED14) until host/load_weights.py has sent mem/det/weights.hex with
 // 'W' and asked for 'T'. In simulation the DDR2 model starts out holding the weights.
 //

@@ -37,7 +37,7 @@
 // runs between two tiles; the old tile's bias is already in its sums, so that is safe.
 // Per tile: max(K, P_MIN) cycles instead of K + WAIT_CYC + COLS + 1.
 //
-// WCACHE = 1 (the DDR2 build, accel_top WMEM = 1, guide 21): the weights are not in a
+// WCACHE = 1 (the DDR2 build, accel_top WMEM = 1, guide 22): the weights are not in a
 // weight buffer but in DDR2 behind wcache.sv, a ring of WDEPTH words that streams them in.
 // At the end of BIAS the engine asks for its column tile's block (wreq: words wt_glob ..
 // +K-1) and waits there for the grant, which says where in the ring the block starts. The

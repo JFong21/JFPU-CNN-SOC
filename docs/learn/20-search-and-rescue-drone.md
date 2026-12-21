@@ -18,7 +18,9 @@ them, in the order the data flows:
 ```
 
 The research behind the feature list, the parts and the rules are in the project's report
-(market research, feature report, parts report). This guide is about how it works.
+(market research, feature report, parts report). This guide is about how it works. The
+person detector here runs the drone's own weights, trained on pictures taken from drones:
+[guide 21](21-aerial-person-detector.md).
 
 ## 1. Seeing heat: the Lepton's VoSPI stream
 

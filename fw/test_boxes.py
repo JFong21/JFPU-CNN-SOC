@@ -5,7 +5,9 @@ one (det_netdef.decode at the same confidence and IoU): rounding moves edges by 
 on grids crowded with overlapping boxes that can flip an NMS decision, so only grids with at
 most 3 candidate cells are scored.
 
-    python3 fw/test_boxes.py [-n 20000] [--seed 1]
+    python3 fw/test_boxes.py [-n 20000] [--seed 1] [--set aerial]
+
+--set aerial checks the drone's tables (fw/det_aerial_boxes.h, mem/det_aerial/meta.json) instead.
 """
 import argparse
 import json
@@ -39,11 +41,11 @@ int main(void) {
 '''
 
 
-def grids(rng, n):
+def grids(rng, n, tag='det', obj_q=-4):
     """random grids biased toward boxes: many cells over the threshold, overlapping boxes,
     the int8 extremes, plus the golden frame's real grid"""
     out = []
-    gold = os.path.join(ROOT, 'golden', 'det_golden.npz')
+    gold = os.path.join(ROOT, 'golden', f'{tag}_golden.npz')
     if os.path.exists(gold):
         d = np.load(gold)
         k = sorted(d.files)[-1]
@@ -51,12 +53,12 @@ def grids(rng, n):
     for i in range(n):
         g = rng.integers(-128, 128, 400)
         p = [0.02, 0.03, 0.1, 0.4, 0.9][i % 5]
-        obj = np.where(rng.random(80) < p, rng.integers(-6, 128, 80), rng.integers(-128, -4, 80))
+        obj = np.where(rng.random(80) < p, rng.integers(obj_q - 2, 128, 80), rng.integers(-128, obj_q, 80))
         g[:80] = obj
         if i % 7 == 0:
             g[80:] = rng.choice([-128, 127, 0, -1], 320)
         if i % 6 == 0:                               # equal scores: ties keep grid order
-            g[:80] = np.where(g[:80] >= -4, 40, g[:80])
+            g[:80] = np.where(g[:80] >= obj_q, 40, g[:80])
         out.append(g)
     return out
 
@@ -65,14 +67,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('-n', type=int, default=20000)
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--set', default='', help="weight set: '' the ground detector, 'aerial' the drone's")
     a = ap.parse_args()
-    s_out = json.load(open(os.path.join(ROOT, 'mem/det/meta.json')))['s_out']
-    t = nd.box_tables(s_out)
+    tag = f'det_{a.set}' if a.set else 'det'
+    meta = json.load(open(os.path.join(ROOT, 'mem', tag, 'meta.json')))
+    s_out, conf = meta['s_out'], meta.get('box_conf', nd.BOX_CONF)
+    t = nd.box_tables(s_out, conf)
     with tempfile.TemporaryDirectory() as td:
         src, exe = os.path.join(td, 'h.c'), os.path.join(td, 'h')
         open(src, 'w').write(HARNESS)
-        subprocess.run(['gcc', '-O2', '-Wall', '-Wextra', '-Werror', '-I', HERE, src, '-o', exe], check=True)
-        gs = grids(np.random.default_rng(a.seed), a.n)
+        subprocess.run(['gcc', '-O2', '-Wall', '-Wextra', '-Werror', '-I', HERE, f'-DBOX_TABLES_H="{tag}_boxes.h"',
+                        src, '-o', exe], check=True)
+        gs = grids(np.random.default_rng(a.seed), a.n, tag, t['OBJ_Q'])
         inp = '\n'.join(' '.join(str(int(v)) for v in g) for g in gs) + '\n'
         res = subprocess.run([exe], input=inp, capture_output=True, text=True, check=True).stdout.split('\n')
     bad, nboxes, agree, total_f = 0, 0, 0, 0
@@ -88,7 +94,7 @@ def main():
         # integer vs float decode: a float box with an integer box within 1.5 pixels on every edge
         if (np.asarray(g[:80]) >= t['OBJ_Q']).sum() > 3:
             continue                                 # only sparse grids: real frames have few people
-        fl = nd.decode(g, s_out, conf=nd.BOX_CONF, iou=nd.BOX_IOU_PCT / 100)[:nd.BOX_MAX]
+        fl = nd.decode(g, s_out, conf=conf, iou=nd.BOX_IOU_PCT / 100)[:nd.BOX_MAX]
         total_f += len(fl)
         for f in fl:
             fb = (0, min(max(f[1] * 160, 0), 159), min(max(f[2] * 120, 0), 119),

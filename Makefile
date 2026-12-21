@@ -37,7 +37,7 @@ endif
 RUN_ARGS_systest := +uart_loop
 # the detector (fw/detect.c) has its own memory images and the BIG configuration
 MEMDIR = $(if $(filter detect,$(PROG)),mem/det,mem)
-# the detector's weights live in DDR2 (WMEM=1, guide 21) unless WMEM=0 asks for the block RAM build
+# the detector's weights live in DDR2 (WMEM=1, guide 22) unless WMEM=0 asks for the block RAM build
 WMEM ?= 1
 DET_WMEM = $(if $(filter detect,$(PROG)),$(WMEM),0)
 # $(call mdir,dir,prog): where that program's model is built (the DDR2 detector gets its own)

@@ -128,6 +128,7 @@ if __name__ == '__main__':
 BOX_CONF = 0.4             # the host app's default confidence
 BOX_IOU_PCT = 45           # NMS: drop a box whose IoU with a kept one is >= 45%
 BOX_MAX = 8
+AERIAL_BOX_CONF = 0.15     # the drone's weights (mem/det_aerial/meta.json box_conf): the best F1 of finds on aerial val
 
 
 def box_tables(s_out, conf=BOX_CONF):

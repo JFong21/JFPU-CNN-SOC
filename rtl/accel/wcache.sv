@@ -1,4 +1,4 @@
-// Weight cache for the DDR2 build (accel_top WMEM = 1, guide 21): the accelerator's weights live
+// Weight cache for the DDR2 build (accel_top WMEM = 1, guide 22): the accelerator's weights live
 // in DDR2, and this keeps the ones the engine is using, and the ones it will use next, on chip.
 //
 // Why a stream buffer: a layer reads its weights one column tile (nt) at a time, the block of
