@@ -30,8 +30,13 @@ How to run (each also writes `build/fcov/*.json`; the totals are in the results 
 ## Stepper pan drive (`rtl/stepper_ctl.sv`): 85 bins, `xstp:*`
 
 Sampled by `dv/tb/stepper_tb.sv` (the x_* block), read by `dv/tests/test_stepper.py`
-`xsampler`. Driven by `test_cross`, checked by the testbench's protocol monitors (DIR setup,
-pulse widths, speed steps, vmax) and by arriving exactly on the target after every event.
+`xsampler`. An event is classified with the phase of the clock before it, so a vmax change
+can't reclassify its own phase. Driven by `test_cross`, checked by the testbench's protocol
+monitors (DIR setup, pulse widths, speed steps, vmax), the pos/model-motor tracker (lined up
+again after set_pos and homing, which move pos on purpose), coming to rest exactly on the
+target clamped to the limits after every event, and set_pos taking exactly when the speed is
+0 outside homing (in TURN too). The end-of-move bins count only moves that took a step, and
+the profile only when vmax/acc didn't change mid-move.
 
 | cross | bins | what it means |
 |---|---:|---|
@@ -48,7 +53,8 @@ flat profile (acc is 16 bits, the cap is 100k steps/s).
 
 Monitors in `dv/tests/test_snd_track.py` (`xs_bus`, `xs_servo`, `XBlock`). Tests
 `test_cross_regs` and `test_cross_blocks`, in both the line (`snd`) and ring (`snd_ring`)
-builds.
+builds; the run fails unless every bin of its build is hit. The servo monitor classifies each
+period with the inputs latched in the clock the period started (`snd_track_tb.sv` w_*).
 
 | cross | bins | checked by |
 |---|---:|---|
@@ -65,6 +71,9 @@ builds.
 Sampled in `netstack/dv/fcov.py` `sampler`. Driven by `test_stack.py` `test_cross_traffic`
 (everything at once in eight moods, with `Board`, a scoreboard that must explain every
 transmitted frame and agree with the stack's counters) and `test_arrive_during_sink`.
+`Board` allows a datagram to be given up only after three unanswered ARP requests for it
+(never a broadcast), accepts an ARP retry that leaves after the app moved on, checks the IP id
+counts up, and accounts for every received frame: answered, delivered, or in rx_drop.
 
 | cross | bins | what it means |
 |---|---:|---|

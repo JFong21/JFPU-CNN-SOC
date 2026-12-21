@@ -49,7 +49,7 @@
 //                   W  [1] = 1: start homing, towards + if [2] else towards - (reads 0)
 //   0x44 STP_STAT   R  [0] moving, [1] homing, [2] homed, [3] homing failed, [4] at home
 //                      (the switch, after [3]'s polarity and two synchronising flops)
-//   0x48 STP_POS    R  where the motor is   W  set it (only when stopped; e.g. after homing)
+//   0x48 STP_POS    R  where the motor is   W  set it (only at speed 0, not homing; e.g. after homing)
 //   0x4C STP_TGT    RW where to go (clamped to the limits)
 //   0x50 STP_VMAX   RW [19:0] top speed, steps/s (reset 9600: a turn a second)
 //   0x54 STP_ACC    RW [15:0] speed change per ms, steps/s (reset 48: full speed in 0.2 s)

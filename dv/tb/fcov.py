@@ -259,7 +259,10 @@ def xstp_name(code):
 
 
 def xstp_prof(code):
-    """the profile bin of a move that arrived (kind 2, why 0)"""
+    """the profile bin of a move that arrived (kind 2, why 0), or None if vmax/acc changed
+    during it (then it has no one profile)"""
+    if code >> 3 & 1:
+        return None
     cap, peak, flat = code >> 2 & 1, code >> 1 & 1, code & 1
     d = 'up' if code >> 4 & 1 else 'down'
     name = 'flat' if flat else ('cap_' if cap else '') + ('ramp_peak' if peak else 'ramp')

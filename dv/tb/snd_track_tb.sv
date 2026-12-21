@@ -131,4 +131,12 @@ module snd_track_tb #(
             end
         end
     end
+    // the servo's inputs at each period start, for test_snd_track.py xs_servo (classified
+    // against cur after that edge, so a bus write in the same clock can't confuse it)
+    logic [11:0] w_tgt, w_step, w_lo, w_hi, w_tc;
+    logic        w_en;
+    always @(posedge clk) if (dut.u_servo.wrap) begin
+        w_tgt <= dut.u_servo.tgt; w_step <= dut.u_servo.step; w_lo <= dut.u_servo.lo;
+        w_hi <= dut.u_servo.hi; w_tc <= dut.u_servo.tgt_c; w_en <= dut.u_servo.en;
+    end
 endmodule
