@@ -41,7 +41,8 @@ module sar_io_tb #(
              .DROP_ARM_MS (100), .DROP_OPEN_MS (40), .DROP_PERIOD_US (5_000),
              .BEACON_CLK_HZ (1_000_000)) dut (
         .clk, .rst_n, .stb, .we, .adr, .dat_w, .sel, .ack, .dat_r,
-        .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren);
+        .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
+        .mic_v (1'b0), .mic_ch (3'd0), .mic_y (16'sd0));   // the voice detector: voice/dv
 
     lepton_model #(.RESYNC_MIN (RESYNC)) u_cam (
         .clk, .sck (lep_sck), .cs_n (lep_cs_n), .miso (lep_miso), .pkt (lep_pkt),

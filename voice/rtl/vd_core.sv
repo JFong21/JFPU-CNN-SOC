@@ -36,10 +36,7 @@
 //                 last 16, [23:16] pitch lag; 3 [15:0] speech history (bit 0 = last frame)
 // The beam table and EVENT change together once a frame (every 21 ms); firmware that reads
 // across that moment can see two frames mixed.
-module vd_core #(
-    parameter DELAY_INIT = "vd_delay.hex",
-    parameter DEC_INIT   = "vd_dec.hex"
-)(
+module vd_core import vd_pkg::*; (
     input  logic        clk,
     input  logic        rst_n,
     // mic samples, channel 0..7 in order
@@ -55,7 +52,6 @@ module vd_core #(
     output logic        frame_done,
     output logic        s12_done         // a 12.2 kHz sample went through every beam
 );
-`include "vd_cfg.svh"
     localparam int NB  = VD_NBEAM;
     localparam int CF  = VD_COEF_FRAC;
 
@@ -65,19 +61,14 @@ module vd_core #(
     logic signed [19:0] z1  [512], z2 [512];          // {beam, signal[4:0]}: last two values
     logic signed [15:0] ah  [4096];                   // {beam, sample[7:0]}
     logic signed [39:0] rac [2048];                   // {beam, lag[6:0]}
-    logic        [12:0] dly [128];                    // {beam, mic}: Q5.8
     logic signed [39:0] r0acc [VD_NBEAM];             // R0 so far, per beam
-    logic signed [15:0] hdec [VD_DEC_TAPS];
     initial begin
         for (int i = 0; i < 256; i++)  mh[i] = '0;
         for (int i = 0; i < 1024; i++) bh[i] = '0;
         for (int i = 0; i < 512; i++)  begin z1[i] = '0; z2[i] = '0; end
         for (int i = 0; i < 4096; i++) ah[i] = '0;
         for (int i = 0; i < 2048; i++) rac[i] = '0;
-        for (int i = 0; i < 128; i++)  dly[i] = '0;
         for (int i = 0; i < NB; i++)   r0acc[i] = '0;
-        $readmemh(DELAY_INIT, dly);
-        $readmemh(DEC_INIT, hdec);
     end
 
     // ---- registers --------------------------------------------------------------------
@@ -95,7 +86,6 @@ module vd_core #(
     logic [15:0]        s_nen;
     logic signed [17:0] s_nc [16];
     logic [127:0]       s_lmask;
-    logic               s_on;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -231,7 +221,6 @@ module vd_core #(
     logic [6:0]         bestli;
     logic               bestv;
     logic [5:0]         bwp;              // beam history write pointer
-    logic [3:0]         bf_b;             // beamformer write beam (from t3)
 
     always_ff @(posedge clk) begin
         // stage 1 -> 2: operands
@@ -335,8 +324,6 @@ module vd_core #(
     logic [31:0] dE, dNold, dNn;
     logic        dsnr, dvoi, dsp;
     logic [7:0]  dlag;
-    logic [15:0] dh;
-    logic [4:0]  dcnt;
 
     function automatic logic signed [17:0] bq_k(logic [4:0] s, logic [2:0] j);
         logic signed [17:0] c;
@@ -383,8 +370,13 @@ module vd_core #(
 
     logic [4:0] dly_k;
     logic [7:0] dly_f;
-    assign dly_k = dly[{ib[3:0], ic[2:0]}][12:8];
-    assign dly_f = dly[{ib[3:0], ic[2:0]}][7:0];
+    logic [12:0] dly_v;
+    always_comb begin                     // ib < NB whenever it is used
+        dly_v = '0;
+        for (int i = 0; i < NB; i++) if (ib == 4'(i)) dly_v = VD_DLY[i][ic[2:0]];
+    end
+    assign dly_k = dly_v[12:8];
+    assign dly_f = dly_v[7:0];
 
     assign bf_take = (st == S_IDLE || st == S_NEXT) && pend48;
     // testbench taps: the decimator's output (xq, beam b) / the chain's output
@@ -404,7 +396,7 @@ module vd_core #(
             seq <= '0; nframes <= '0; ev_det <= 1'b0; ev_beam <= '0; ev_cnt <= '0; ev_lag <= '0;
             bb <= '0; bc <= '0; bbE <= '0; bbN <= '0; bcv <= 1'b0;
             frame_done <= 1'b0; s12_done <= 1'b0;
-            s_thr <= '0; s_rho <= '0; s_k <= '0; s_rise <= '0; s_nen <= '0; s_lmask <= '0; s_on <= 1'b0;
+            s_thr <= '0; s_rho <= '0; s_k <= '0; s_rise <= '0; s_nen <= '0; s_lmask <= '0;
             for (int i = 0; i < 16; i++) s_nc[i] <= '0;
             for (int i = 0; i < NB; i++) begin
                 bE[i] <= '0; bN[i] <= '0; bhist[i] <= '0; blag[i] <= '0; plag[i] <= '0;
@@ -428,7 +420,7 @@ module vd_core #(
                 end else if (pend12) begin
                     pend12 <= 1'b0; in12 <= 1'b1; b <= '0; ic <= '0; st <= S_DEC;
                     s_thr <= thr; s_rho <= rho; s_k <= kmin; s_rise <= rise; s_nen <= nen;
-                    s_lmask <= lmask; s_on <= on;
+                    s_lmask <= lmask;
                     for (int i = 0; i < 16; i++) s_nc[i] <= nc[i];
                     ac_first <= sidx == '0;
                     decide <= sidx == '0 && have_prev && on;
@@ -464,7 +456,7 @@ module vd_core #(
             S_DEC: begin
                 iss.v <= 1'b1; iss.kind <= K_DEC; iss.b <= b;
                 iss.first <= ic == 8'd0; iss.last <= ic == 8'(VD_DEC_TAPS - 1);
-                iss.k <= 18'(hdec[ic[4:0]]);
+                iss.k <= 18'(VD_DEC_H[ic[4:0]]);
                 a_bh <= {b, dec_new - 6'(ic[4:0])};
                 if (ic == 8'(VD_DEC_TAPS - 1)) st <= S_DEC_W;
                 ic <= ic + 1'b1;

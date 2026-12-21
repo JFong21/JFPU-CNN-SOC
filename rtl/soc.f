@@ -21,6 +21,8 @@ rtl/lepton_vospi.sv
 rtl/thermal_stats.sv
 rtl/drop_guard.sv
 rtl/beacon.sv
+voice/rtl/vd_pkg.sv
+voice/rtl/vd_core.sv
 rtl/sar_io.sv
 rtl/accel/pe.sv
 rtl/accel/pe_array.sv

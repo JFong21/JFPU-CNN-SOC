@@ -183,6 +183,11 @@ module soc_fabric
         assign {vga_r, vga_g, vga_b, vga_hs, vga_vs, vga_sof} = {12'd0, 1'b1, 1'b1, 1'b0};
     end
 
+    // the mic ring's samples, from the sound tracker's front end to the voice detector (sar_io)
+    logic               mic_v;
+    logic [2:0]         mic_ch;
+    logic signed [15:0] mic_y;
+
     if (BIG) begin : g_snd
         snd_track #(.COEF_INIT (SND_COEF), .DELAY_INIT (SND_DELAY), .BLOCK_LOG2 (SND_BLOCK_LOG2),
                     .CLK_HZ (CLK_HZ), .PERIOD_US (SERVO_PERIOD_US), .RING (SND_RING),
@@ -191,7 +196,8 @@ module soc_fabric
             .clk (clk), .rst_n (rst_n),
             .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
             .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]),
-            .pdm_clk, .pdm_dat, .servo, .stp_step, .stp_dir, .stp_en_n, .stp_home
+            .pdm_clk, .pdm_dat, .servo, .stp_step, .stp_dir, .stp_en_n, .stp_home,
+            .mic_v, .mic_ch, .mic_y
         );
     end else begin : g_no_snd
         // slot 8 is the default slave here (soc_bus), so nothing in it is ever selected
@@ -200,6 +206,7 @@ module soc_fabric
         assign pdm_clk      = 1'b0;
         assign servo        = 1'b0;
         assign {stp_step, stp_dir, stp_en_n} = 3'b001;
+        assign {mic_v, mic_ch, mic_y} = '0;
     end
 
     if (BIG) begin : g_sar
@@ -211,7 +218,8 @@ module soc_fabric
             .clk (clk), .rst_n (rst_n),
             .stb (s_stb[S_SAR]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
             .ack (s_ack[S_SAR]), .dat_r (s_dat[S_SAR]),
-            .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren
+            .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
+            .mic_v, .mic_ch, .mic_y
         );
     end else begin : g_no_sar
         // slot 9 is the default slave here too
