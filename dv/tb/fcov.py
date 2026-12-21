@@ -199,8 +199,8 @@ def _bins():
     b += [f'snd:reg:{a:02x}' for a in (0x00, 0x14, 0x20, 0x28, 0x2C, 0x40, 0x4C, 0x50, 0x54, 0x58,
                                         0x5C, 0x60, 0x64)]
     b += [f'snd:stp:{k}' for k in ('move', 'moved_block', 'limit', 'home_down', 'home_up',
-                                    'polarity', 'home_fail', 'set_pos')]
-    b += ['snd:unmapped', 'snd:block', 'snd:peak_clear', 'snd:peak_stale_clear', 'snd:peak_clear_same_clock', 'snd:moved_block']
+                                    'polarity', 'home_fail', 'set_pos', 'fast')]
+    b += ['snd:unmapped', 'snd:block', 'snd:peak_kept', 'snd:peak_clear', 'snd:peak_stale_clear', 'snd:peak_clear_same_clock', 'snd:moved_block']
     b += ['track_soc:swing', 'track_soc:off', 'track_soc:ring_home', 'track_soc:ring_swing', 'track_soc:ring_off']
     b += [f'snd:servo:{k}' for k in ('on', 'slew_up', 'slew_down', 'clamp', 'lo_gt_hi', 'off_mid_pulse')]
     # ---- the board tops: clocking, reset, pins (dv/tests/test_board.py) ----

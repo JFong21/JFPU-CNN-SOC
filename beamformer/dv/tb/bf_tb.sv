@@ -4,6 +4,8 @@
 //
 // Plusargs: +pdm=<file> one hex byte per PDM frame (bit m = mic m)
 //           +out=<dir>  where the logs go     +sw=<hex> switch value
+//           +swseq=<file> after the run: one hex switch value per line, each held for
+//                         +swhold=<n> clocks, then the LEDs and digits logged to swseq.txt
 // Logs: cic.txt, dc.txt, beam.txt, block.txt, audio.txt, eth.txt (one frame per line, hex
 //       bytes from the preamble on).
 //
@@ -63,6 +65,7 @@ module bf_tb;
     int nframes, fi = 0;
     string pdm_file, out_dir;
     int f_cic, f_dc, f_beam, f_blk, f_aud, f_eth;
+    bit log_on = 1'b1;
 
     initial begin
         if (!$value$plusargs("pdm=%s", pdm_file)) $fatal(1, "+pdm= missing");
@@ -81,6 +84,7 @@ module bf_tb;
             $fclose(fd);
         end
         f_cic  = $fopen({out_dir, "/cic.txt"}, "w");
+        f_dblk = $fopen({out_dir, "/dispblk.txt"}, "w");
         f_dc   = $fopen({out_dir, "/dc.txt"}, "w");
         f_beam = $fopen({out_dir, "/beam.txt"}, "w");
         f_blk  = $fopen({out_dir, "/block.txt"}, "w");
@@ -95,11 +99,11 @@ module bf_tb;
     // each changing 20 ns after its clock edge (a MEMS mic's output delay)
     always @(posedge pdm_clk) if (core_rst_n) begin
         #20;
-        for (int p = 0; p < 4; p++) pdm_dat[p] = pdm_mem[fi][2 * p];
+        for (int p = 0; p < 4; p++) pdm_dat[p] <= pdm_mem[fi][2 * p];
     end
     always @(negedge pdm_clk) if (core_rst_n && fi < nframes) begin
         #20;
-        for (int p = 0; p < 4; p++) pdm_dat[p] = pdm_mem[fi][2 * p + 1];
+        for (int p = 0; p < 4; p++) pdm_dat[p] <= pdm_mem[fi][2 * p + 1];
         fi = fi + 1;
     end
 
@@ -108,14 +112,41 @@ module bf_tb;
         wait (core_rst_n);
         wait (fi >= nframes);
         repeat (20000) @(posedge clk);
+        log_on = 1'b0;                    // the monitors stop before their files close
         $fclose(f_cic); $fclose(f_dc); $fclose(f_beam); $fclose(f_blk); $fclose(f_aud);
         $fclose(f_eth);
+        $fclose(f_dblk);
         begin
             int fd;
             fd = $fopen({out_dir, "/disp.txt"}, "w");
             for (int d = 7; d >= 0; d--) $fwrite(fd, "%02x ", disp[d]);
             $fwrite(fd, "\n");
             $fclose(fd);
+        end
+        // switches moved live, after the audio has stopped: the display and LEDs follow
+        begin
+            string seq_file;
+            int fi2, fo, r, hold;
+            int unsigned v;
+            if ($value$plusargs("swseq=%s", seq_file)) begin
+                if (!$value$plusargs("swhold=%d", hold)) hold = 2000;
+                fi2 = $fopen(seq_file, "r");
+                fo  = $fopen({out_dir, "/swseq.txt"}, "w");
+                while (!$feof(fi2)) begin
+                    r = $fscanf(fi2, "%h\n", v);
+                    if (r != 1) break;
+                    sw = 16'(v);
+                    repeat (hold / 2) @(posedge clk);
+                    $fwrite(fo, "%0d %0d ", `CORE.u_bf.doa_pow, `CORE.u_bf.doa);
+                    repeat (hold - hold / 2) @(posedge clk);
+                    $fwrite(fo, "%04x %04x %0d %0d %0d", sw, led, `CORE.audio_sel, `CORE.u_bf.doa_pow,
+                            `CORE.u_bf.doa);
+                    for (int d = 7; d >= 0; d--) $fwrite(fo, " %02x", disp[d]);
+                    $fwrite(fo, "\n");
+                end
+                $fclose(fi2);
+                $fclose(fo);
+            end
         end
         $display("bf_tb: %0d PDM frames done at %0t", nframes, $time);
         $finish;
@@ -128,7 +159,7 @@ module bf_tb;
     always @(posedge clk)
         for (int d = 0; d < 8; d++) if (an_n == ~(8'b1 << d)) disp[d] = seg_n;
 
-    always @(posedge clk) begin
+    always @(posedge clk) if (log_on) begin
         if (`CORE.u_cic.out_stb) begin
             for (int m = 0; m < 8; m++) $fwrite(f_cic, "%0d ", `CORE.u_cic.out[m]);
             $fwrite(f_cic, "\n");
@@ -142,7 +173,7 @@ module bf_tb;
     logic [7:0] blk_d = '0;
     always @(posedge clk) begin
         blk_d <= {blk_d[6:0], `CORE.u_bf.block_done};
-        if (blk_d[7]) begin
+        if (blk_d[7] && log_on) begin
             $fwrite(f_blk, "%0d %0d %0d %0d %h", `CORE.u_bf.doa, `CORE.u_bf.doa_pow, `CORE.quiet,
                     `CORE.manual, led);
             for (int b = 0; b < 37; b++) $fwrite(f_blk, " %0d", `CORE.u_bf.pres[b]);
@@ -150,11 +181,31 @@ module bf_tb;
         end
     end
 
+    // the display, read off its pins a while after each block (once every digit has been
+    // refreshed: 2^REFRESH_LOG2 clocks), with what it should be showing
+`ifdef BOARD
+    localparam int DISP_WAIT = (1 << 18) + 4096;    // the board scans every 2^18 clocks
+`else
+    localparam int DISP_WAIT = 9 << 6;              // REFRESH_LOG2 = 6 here
+`endif
+    int f_dblk, dwait = -1;
+    always @(posedge clk) begin
+        if (`CORE.u_bf.block_done) dwait = DISP_WAIT;
+        else if (dwait > 0) dwait = dwait - 1;
+        if (dwait == 0 && log_on) begin
+            dwait = -1;
+            $fwrite(f_dblk, "%0d %0d %0d %0d %04x", `CORE.audio_sel, `CORE.u_bf.doa_pow, `CORE.quiet,
+                    `CORE.manual, led);
+            for (int d = 7; d >= 0; d--) $fwrite(f_dblk, " %02x", disp[d]);
+            $fwrite(f_dblk, "\n");
+        end
+    end
+
     // RMII: collect dibits into bytes, LSB first, one line per frame
     int     nd = 0;
     logic [7:0] sh;
     logic   in_frame = 1'b0;
-    always @(posedge eth_clk_mon) begin
+    always @(posedge eth_clk_mon) if (log_on) begin
         if (tx_en) begin
             sh = {txd, sh[7:2]};
             nd = nd + 1;

@@ -14,10 +14,11 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge
 
-from scapy.layers.l2 import Ether
+from scapy.layers.l2 import ARP, Ether
 from scapy.layers.inet import IP, UDP
 
 import netbfm as B
+import fcov
 
 SEED = int(os.environ.get("SEED", "1"))
 ARP_TIMEOUT = int(os.environ.get("ARP_TIMEOUT", "3000"))   # dv/Makefile builds with this
@@ -33,6 +34,7 @@ async def setup(dut):
     await ClockCycles(dut.clk, 5)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 5)
+    cocotb.start_soon(fcov.sampler(dut.u_stack, dut.clk))
     if os.environ.get("TRACE"):
         cocotb.start_soon(trace(dut))
     return phy, mon
@@ -340,6 +342,50 @@ async def test_drops(dut):
 
 
 @cocotb.test()
+async def test_drops_bad_fields(dut):
+    """one header field at a time set to a value the stack must refuse (every bit of the
+    field flips on the way): a frame that is almost a good ARP request or ping is dropped
+    and counted in rx_drop, and the good ping behind it is answered"""
+    phy, mon = await setup(dut)
+    await learn_pc(phy, mon)
+    good = B.ping(b"ok")
+
+    def arp(**kw):
+        a = dict(op=1, hwsrc=B.PC_MAC, psrc=B.PC_IP, hwdst="00:00:00:00:00:00", pdst=B.MY_IP)
+        a.update(kw)
+        return Ether(dst=B.BCAST, src=B.PC_MAC) / ARP(**a)
+
+    def ip(**kw):
+        return B.ping(b"x", **kw)
+
+    cases = [
+        ("EtherType FFFF", Ether(dst=B.MY_MAC, src=B.PC_MAC, type=0xFFFF) / bytes(46)),
+        ("ARP hardware type FFFF", arp(hwtype=0xFFFF)),
+        ("ARP hardware length FF", arp(hwlen=0xFF)),
+        ("ARP protocol length FF", arp(plen=0xFF)),
+        ("ARP operation FFFF", arp(op=0xFFFF)),
+        ("ARP operation 3", arp(op=3)),
+        ("IP version 8, IHL 8", ip(version=8, ihl=8)),
+        ("IP version 4, IHL 15", ip(ihl=15)),
+        ("IP total length FFFF", ip(len=0xFFFF)),
+        ("IP total length D000", ip(len=0xD000)),
+        ("IP reserved flag", ip(flags=4)),
+        ("IP all fragment bits", ip(flags=7, frag=0x1FFF)),
+        ("IP DF with an offset", ip(flags="DF", frag=0x444)),
+    ]
+    for name, pkt in cases:
+        await phy.send(B.wire(pkt))
+        await phy.send(B.wire(good))
+        got = await mon.get()
+        assert got is not None, f"after {name}: no reply to the good ping"
+        assert got == B.want_ping_reply(good, B.ip_id_of(got)), f"after {name}: {got.hex()}"
+        await expect_none(mon, us=10)
+    s = B.stats(dut)
+    assert s["icmp_tx"] == len(cases) and s["rx_drop"] == len(cases) and s["arp_tx"] == 1, s
+    mon.check()
+
+
+@cocotb.test()
 async def test_udp_other_port(dut):
     """UDP to a port that isn't 7 reaches the app (udp_rx), which drops it: no reply"""
     phy, mon = await setup(dut)
@@ -364,6 +410,128 @@ async def test_phy_variants(dut):
         got = await mon.get()
         assert got is not None, kw
         assert got == B.want_ping_reply(req, B.ip_id_of(got)), kw
+    mon.check()
+
+
+@cocotb.test()
+async def test_phy_errors(dut):
+    """carrier that drops inside the preamble (no SFD: a false carrier), and a jabbering
+    frame longer than the byte counter (2047): neither may count as a frame or upset the
+    next one"""
+    phy, mon = await setup(dut)
+    await learn_pc(phy, mon)
+    s0 = B.stats(dut)
+    for pre in (1, 3, 7):
+        await phy.send(b"", pre_bytes=pre, sfd=0x55)          # 01 01 ... then nothing
+    req = B.ping(b"after a false carrier")
+    await phy.send(B.wire(req))
+    got = await mon.get()
+    assert got == B.want_ping_reply(req, B.ip_id_of(got))
+    s1 = B.stats(dut)
+    assert s1["rx_ok"] == s0["rx_ok"] + 1 and s1["rx_bad"] == s0["rx_bad"], (s0, s1)
+    # 2100 bytes: a good FCS over them, but no Ethernet frame is that long
+    big = bytes(B.ping(bytes(2100 - 42)))
+    await phy.send(big + B.fcs(big))
+    await expect_none(mon)
+    req = B.ping(b"after a jabber")
+    await phy.send(B.wire(req))
+    got = await mon.get()
+    assert got == B.want_ping_reply(req, B.ip_id_of(got))
+    s2 = B.stats(dut)
+    assert s2["rx_bad"] == s1["rx_bad"] + 1 and s2["rx_ok"] == s1["rx_ok"] + 1, (s1, s2)
+    mon.check()
+
+
+def _inv_mac(mac):
+    """every bit flipped, except the group bit (a host's own MAC is never multicast)"""
+    v = (~B.mac_int(mac) & (2 ** 48 - 1)) & ~(1 << 40)
+    return ":".join(f"{(v >> (8 * k)) & 0xFF:02x}" for k in range(5, -1, -1))
+
+
+def _inv_ip(ip):
+    v = ~B.ip_int(ip) & 0xFFFFFFFF
+    return ".".join(str((v >> (8 * k)) & 0xFF) for k in range(3, -1, -1))
+
+
+@cocotb.test()
+async def test_identity(dut):
+    """the board's own address and its peers' are data, not constants: the board runs with
+    every bit of my_mac / my_ip flipped (192.168.7.10 -> 63.87.248.245), and eight peers
+    whose MACs, IPs and ports are bit-complement pairs go through the four-entry ARP cache
+    twice over (each entry is replaced by its complement) and through both receive slots.
+    (First octets stay in 32..223 both ways: 224 and up is never learned.)
+    Every peer gets its ARP reply, its ping reply and its echo."""
+    phy, mon = await setup(dut)
+    me_mac, me_ip = _inv_mac(B.MY_MAC), _inv_ip(B.MY_IP)
+    dut.my_mac.value = B.mac_int(me_mac)
+    dut.my_ip.value = B.ip_int(me_ip)
+    await ClockCycles(dut.clk, 2)
+    base = [("02:11:22:33:44:55", "130.1.2.3", 0x1234),
+            ("a4:bb:6d:12:34:56", "192.168.7.1", 0x5A5A),
+            ("00:0e:c6:aa:bb:cc", "172.16.99.200", 0x0F0F),
+            ("12:34:56:78:9a:bc", "100.64.0.77", 0x3C3C)]
+    peers = base + [(_inv_mac(m), _inv_ip(i), ~p & 0xFFFF) for m, i, p in base]
+    for k, (mac, ip, port) in enumerate(peers):
+        # an ARP request whose (ignored) target MAC is the peer's own MAC, then a ping and
+        # an echo; the echo needs the cache entry the request just made
+        await phy.send(B.wire(Ether(dst=B.BCAST, src=mac) /
+                              ARP(op=1, hwsrc=mac, psrc=ip, hwdst=mac, pdst=me_ip)))
+        await expect(mon, B.pad60(bytes(Ether(dst=mac, src=me_mac) /
+                                        ARP(op=2, hwsrc=me_mac, psrc=me_ip, hwdst=mac, pdst=ip))),
+                     f"ARP reply to peer {k}")
+        req = Ether(dst=me_mac, src=mac) / IP(src=ip, dst=me_ip) / B.ICMP(type=8, id=port, seq=k) / b"id"
+        await phy.send(B.wire(req))
+        got = await mon.get()
+        e, i, c = req[Ether], req[IP], req[B.ICMP]
+        want = B.pad60(bytes(Ether(dst=mac, src=me_mac) /
+                             IP(src=me_ip, dst=ip, ttl=64, flags="DF", id=B.ip_id_of(got), tos=0) /
+                             B.ICMP(type=0, id=port, seq=k) / b"id"))
+        assert got == want, f"ping reply to peer {k}"
+        pay = bytes([k]) * (k + 1)
+        await phy.send(B.wire(Ether(dst=me_mac, src=mac) / IP(src=ip, dst=me_ip) /
+                              UDP(sport=port, dport=7) / pay))
+        got = await mon.get()
+        want = B.pad60(bytes(Ether(dst=mac, src=me_mac) /
+                             IP(src=me_ip, dst=ip, ttl=64, flags="DF", id=B.ip_id_of(got), tos=0) /
+                             UDP(sport=7, dport=port) / pay))
+        assert got == want, f"echo to peer {k}"
+    # both receive slots: back-to-back pings from complementary peers, both orders
+    for a, b in ((0, 4), (5, 1), (2, 6), (7, 3)):
+        reqs = []
+        for j in (a, b):
+            mac, ip, port = peers[j]
+            reqs.append((j, Ether(dst=me_mac, src=mac) / IP(src=ip, dst=me_ip) /
+                         B.ICMP(type=8, id=port, seq=j) / bytes(300)))
+        for _, r in reqs:
+            await phy.send(B.wire(r), gap=12)
+        for j, r in reqs:
+            got = await mon.get()
+            mac, ip, port = peers[j]
+            want = B.pad60(bytes(Ether(dst=mac, src=me_mac) /
+                                 IP(src=me_ip, dst=ip, ttl=64, flags="DF", id=B.ip_id_of(got), tos=0) /
+                                 B.ICMP(type=0, id=port, seq=j) / bytes(300)))
+            assert got == want, f"back-to-back ping from peer {j}"
+    # and back-to-back echoes (from the peers still in the cache), so both slots also hold
+    # UDP datagrams, the second slot a long one
+    for a, b in ((4, 5), (6, 7)):
+        reqs = []
+        for j, n in ((a, 300), (b, 600)):
+            mac, ip, port = peers[j]
+            reqs.append((j, Ether(dst=me_mac, src=mac) / IP(src=ip, dst=me_ip) /
+                         UDP(sport=port, dport=7) / (bytes([j]) * n)))
+        for _, r in reqs:
+            await phy.send(B.wire(r), gap=12)
+        for j, r in reqs:
+            got = await mon.get()
+            mac, ip, port = peers[j]
+            want = B.pad60(bytes(Ether(dst=mac, src=me_mac) /
+                                 IP(src=me_ip, dst=ip, ttl=64, flags="DF", id=B.ip_id_of(got), tos=0) /
+                                 UDP(sport=7, dport=port) / bytes(r[UDP].payload)))
+            assert got == want, f"back-to-back echo to peer {j}"
+    assert int(dut.echoed.value) == len(peers) + 4
+    # and the old identity is gone
+    await phy.send(B.wire(B.arp_request()))
+    await expect_none(mon, us=20)
     mon.check()
 
 

@@ -2,7 +2,7 @@
 """Merge the functional coverage JSONs (build/fcov/<run>.json) and score them against
 tb/fcov.py's ALL_BINS.
 
-    func_report.py [--json out.json] [--holes] build/fcov/*.json
+    func_report.py [--model fcov.py] [--json out.json] [--holes] build/fcov/*.json
 
 Bins are summed over every run, so a bin closes if any block, fabric or firmware run
 hit it. The per-group table also says which runs contributed to it.
@@ -14,8 +14,16 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tb"))
-from fcov import ALL_BINS  # noqa: E402
+
+
+def load_bins(model):
+    """ALL_BINS of a coverage model: the SoC's dv/tb/fcov.py by default, or another
+    subproject's (--model netstack/dv/fcov.py, beamformer/dv/fcov.py)"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fcov_model", model)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.ALL_BINS
 
 
 def main():
@@ -23,7 +31,11 @@ def main():
     ap.add_argument("files", nargs="+")
     ap.add_argument("--json")
     ap.add_argument("--holes", action="store_true")
+    ap.add_argument("--model", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                    "..", "tb", "fcov.py"),
+                    help="the fcov.py whose ALL_BINS to score against")
     a = ap.parse_args()
+    ALL_BINS = load_bins(a.model)
 
     hits = collections.Counter()
     by_run = collections.defaultdict(set)
