@@ -104,6 +104,15 @@ one bit-exact against `model/bfmodel.py`, and the source found within one beam s
 | every combination of the packet's quiet / manual / raw flags | 8 |
 | the display's angle form (-45, -5, 0, +5, +45) x automatic / manual | 10 |
 
-## Results
+## Results (2026-12-21)
 
-Filled in by the regressions on this branch: see the PR description.
+| block | crossed bins | all functional bins | code (line / branch / toggle, after waivers) |
+|---|---:|---:|---|
+| stepper | 85/85 | in `make -C dv cov-regress` | 100% in the block runs |
+| sound tracker + servo | 111/111 (line and ring builds) | in `make -C dv cov-regress` | 100% in the block runs |
+| netstack | 108/108 | 166/166 | 100% / 100% / 100% (0 holes) |
+| beamformer | 55/55 | 159/159 | 100% / 100% / 100% (0 holes) |
+
+Every new test also passed on seeds 1-3. With coverage on, the SoC-level runs (`det_soc`,
+`track_soc`, `track_soc_ring`) are 40x slower (hours each), so they were run without it on
+this branch: all pass with the real firmware.
