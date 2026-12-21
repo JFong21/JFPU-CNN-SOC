@@ -4,7 +4,10 @@
 // PC. No MMIO here: the caller copies the grid out of the act buffer first.
 #pragma once
 #include <stdint.h>
-#include "det_boxes.h"
+#ifndef BOX_TABLES_H
+#define BOX_TABLES_H "det_boxes.h"     // fw/sar.c uses the drone's det_aerial_boxes.h
+#endif
+#include BOX_TABLES_H
 
 #ifndef GRID_W
 #define GRID_W 10

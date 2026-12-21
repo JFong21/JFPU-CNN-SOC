@@ -431,6 +431,19 @@ find's latitude and longitude from the drone's position, and sends alerts the pi
 station reads aloud: `SAR W3 37.4219983 -122.0840000 87%`. Pins are on the JXADC Pmod
 (`constraints/nexys_a7_sar.xdc`); SW14 is the drop safety switch.
 
+The drone has its own detector weights, fine-tuned on drone photos (VisDrone): `mem/det_aerial/`,
+`fw/det_aerial_params.h`, `fw/det_aerial_boxes.h`. Same layers and memory layout as the ground
+detector, so only the bitstream's memory files differ:
+
+```sh
+vivado -mode batch -source scripts/build.tcl -tclargs -prog sar -top nexys_a7_det_top -mem mem/det_aerial -effort ExtraPostPlacementOpt
+python3 ml/aerial_eval.py --cache J:/cnn_soc/aerial_cache   # ground vs aerial weights from the air
+```
+
+How they were trained and how much they help (AP50 for people 6+ px tall 0.047 to 0.109,
+people found 9% to 44% on held-out VisDrone test-dev): `docs/learn/21-aerial-person-detector.md`.
+VisDrone is CC BY-NC-SA 3.0, so the drone's weights are for non-commercial use.
+
 | | |
 |---|---|
 | LEDs | 0 position fresh, 1 drone armed, 2 thermal frames arriving, 3 colour camera, 4 release armed, 5 safety switch on, 15 self-test passed |
@@ -440,6 +453,7 @@ station reads aloud: `SAR W3 37.4219983 -122.0840000 87%`. Pins are on the JXADC
 ```sh
 python3 fw/test_sar.py         # geotag (bit-exact vs sar/geo.py), MAVLink (vs pymavlink), fusion
 python3 -m pytest sar/tests    # Lepton model, search planner, ground station
+python3 fw/test_boxes.py --set aerial   # the drone's box tables, bit-exact vs decode_int
 make -C dv sar                 # the payload slot: Lepton frames and errors, UART, drop, beacon
 make -C dv sar_soc             # fw/sar.c on the SoC: thermal finds, commands, the drop
 make -C formal drop vospi      # the drop interlock and the Lepton receiver, proven

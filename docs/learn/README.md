@@ -32,6 +32,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 18 | [The sound-tracking camera](18-sound-tracking-camera.md) | mic array + pan servo on the detector SoC, ignoring the motor, hear/turn/look/follow state machine, closed-loop simulation, servo formal proof, parts and wiring |
 | 19 | [Turning all the way round](19-360-sound-tracking.md) | a ring of mics (72 beams, front from back), a stepper with a speed ramp and homing, phase accumulator, braking distance, wrapped angles, cable wrap and unwinding, the stepper's formal proof (2 bugs found), parts and wiring |
 | 20 | [A search-and-rescue payload for a drone](20-search-and-rescue-drone.md) | the Lepton thermal camera's VoSPI stream, summarising frames in hardware tiles, pixel to latitude/longitude in integers, fusing colour and heat, MAVLink 2 to the flight controller, a drop behind a hardware interlock, search patterns and POD |
+| 21 | [Teaching the detector to look down](21-aerial-person-detector.md) | a second set of weights for the drone, VisDrone, testing at a fixed ground scale, boxes vs finds, fine-tuning on a CPU from int8 weights, putting batch norm back, cross-layer equalization, results |
 
 ## Runnable examples (numpy only)
 
