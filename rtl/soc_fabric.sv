@@ -20,6 +20,7 @@ module soc_fabric
     parameter int    SAR_TIME_DIV    = 1,        // tests: payload/beacon timers this many times faster
     parameter bit    BIG         = 0,       // the detector build: see accel_top, video_eth
     parameter int    COLS        = 8,       // accelerator array columns
+    parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 21)
     parameter int    CLK_HZ      = 100_000_000,
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
     parameter int    REFRESH_CYCLES  = CLK_HZ / 8000,
@@ -96,7 +97,18 @@ module soc_fabric
     output logic        console_we,
     output logic [31:0] scratch,
     output logic [7:0]  console_data,
-    output logic        accel_busy
+    output logic        accel_busy,
+    // WMEM: the accelerator's DDR port, to ddr_bridge (soc_top)
+    input  logic        ddr_link_rst_n,
+    input  logic        ddr_calib,
+    output logic        ddr_c_valid,
+    input  logic        ddr_c_ready,
+    output logic        ddr_c_we,
+    output logic [22:0] ddr_c_addr,
+    output logic [127:0] ddr_c_wdata,
+    output logic [15:0] ddr_c_wbe,
+    input  logic        ddr_r_valid,
+    input  logic [127:0] ddr_r_data
 );
 
     logic [N_SLAVES-1:0] s_stb, s_ack;
@@ -221,7 +233,7 @@ module soc_fabric
         assign {drop_pwm, strobe, siren}    = 3'b000;
     end
 
-    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS)) u_accel (
+    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS), .WMEM(WMEM)) u_accel (
         .clk      (clk),
         .rst_n    (rst_n),
         .we       (we),
@@ -233,7 +245,9 @@ module soc_fabric
         .act1_stb (s_stb[S_ACT1]), .act1_ack (s_ack[S_ACT1]), .act1_dat (s_dat[S_ACT1]),
         .wbuf_stb (s_stb[S_WBUF]), .wbuf_ack (s_ack[S_WBUF]), .wbuf_dat (s_dat[S_WBUF]),
         .bias_stb (s_stb[S_BIAS]), .bias_ack (s_ack[S_BIAS]), .bias_dat (s_dat[S_BIAS]),
-        .busy     (accel_busy)
+        .busy     (accel_busy),
+        .ddr_link_rst_n, .ddr_calib, .ddr_c_valid, .ddr_c_ready, .ddr_c_we, .ddr_c_addr,
+        .ddr_c_wdata, .ddr_c_wbe, .ddr_r_valid, .ddr_r_data
     );
 
 `ifndef SYNTHESIS

@@ -39,6 +39,18 @@
 #define ACC_REQ_M   REG(ACC_BASE + 0x24)
 #define ACC_REQ_CFG REG(ACC_BASE + 0x28)
 #define ACC_SCORE(i) REG(ACC_BASE + 0x40 + 4 * (i))
+// the DDR2 build (accel_top WMEM = 1, guide 21); in the block RAM build these read 0
+#define ACC_DDR_STAT  REG(ACC_BASE + 0x80)
+#define ACC_DDR_RADDR REG(ACC_BASE + 0x84)
+#define ACC_WSTALL    REG(ACC_BASE + 0x88)
+#define ACC_WFILL     REG(ACC_BASE + 0x8C)
+#define ACC_DDR_RDATA(i) REG(ACC_BASE + 0x90 + 4 * (i))
+#define DDR_CALIB     0x1u
+#define DDR_WR_IDLE   0x2u
+#define DDR_RB_VALID  0x4u
+#define DDR_OVF       0x8u
+#define DDR_FILLING   0x10u
+#define DDR_PRESENT   0x80000000u
 
 #define CTRL_START    0x1u
 #define CTRL_SOFT_RST 0x2u

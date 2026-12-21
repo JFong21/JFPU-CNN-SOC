@@ -20,6 +20,9 @@ module soc_top
     parameter int    SAR_TIME_DIV    = 1,        // tests: payload/beacon timers this many times faster
     parameter bit    BIG         = 0,
     parameter int    COLS        = 8,
+    parameter bit    WMEM        = 0,          // 1: the accelerator's weights in DDR2 (guide 21)
+    parameter bit    DDR_MODEL   = 1,          // WMEM: 1 = mig_ui_model here, preloaded with WEIGHT_INIT
+                                               // (simulation); 0 = the MIG outside (board top)
     parameter int    MEM_WORDS   = 4096,       // IMEM and DMEM each; fw/link.ld must match
     parameter int    CLK_HZ      = 100_000_000,
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
@@ -87,7 +90,23 @@ module soc_top
     output logic        console_we,
     output logic [31:0] scratch,
     output logic [7:0]  console_data,
-    output logic        accel_busy
+    output logic        accel_busy,
+    // DDR2, WMEM only: the MIG's user interface (DDR_MODEL = 0), see ddr_bridge.sv.
+    // ui_clk also clocks the simulation model, so a testbench drives it either way
+    input  logic         ui_clk,
+    input  logic         ui_rst,
+    input  logic         ddr_calib_done,
+    output logic [26:0]  app_addr,
+    output logic [2:0]   app_cmd,
+    output logic         app_en,
+    input  logic         app_rdy,
+    output logic [127:0] app_wdf_data,
+    output logic [15:0]  app_wdf_mask,
+    output logic         app_wdf_wren,
+    output logic         app_wdf_end,
+    input  logic         app_wdf_rdy,
+    input  logic [127:0] app_rd_data,
+    input  logic         app_rd_data_valid
 );
     logic        cyc, stb, we, ack;
     logic [31:0] adr, dat_w, dat_r;
@@ -132,6 +151,7 @@ module soc_top
         .SAR_TIME_DIV    (SAR_TIME_DIV),
         .BIG             (BIG),
         .COLS            (COLS),
+        .WMEM            (WMEM),
         .CLK_HZ          (CLK_HZ),
         .DEBOUNCE_CYCLES (DEBOUNCE_CYCLES),
         .REFRESH_CYCLES  (REFRESH_CYCLES),
@@ -149,6 +169,58 @@ module soc_top
         .pdm_clk, .pdm_dat, .servo, .stp_step, .stp_dir, .stp_en_n, .stp_home,
         .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
         .scratch_we (scratch_we), .console_we (console_we), .scratch (scratch),
-        .console_data (console_data), .accel_busy (accel_busy)
+        .console_data (console_data), .accel_busy (accel_busy),
+        .ddr_link_rst_n, .ddr_calib, .ddr_c_valid, .ddr_c_ready, .ddr_c_we, .ddr_c_addr,
+        .ddr_c_wdata, .ddr_c_wbe, .ddr_r_valid, .ddr_r_data
     );
+
+    // ---- DDR2 ------------------------------------------------------------------------------
+    logic         ddr_link_rst_n, ddr_calib, ddr_c_valid, ddr_c_ready, ddr_c_we, ddr_r_valid;
+    logic [22:0]  ddr_c_addr;
+    logic [127:0] ddr_c_wdata, ddr_r_data;
+    logic [15:0]  ddr_c_wbe;
+    // the user interface as the bridge sees it: the MIG's pins, or the model's
+    logic         m_ui_rst, m_calib, m_app_rdy, m_app_wdf_rdy, m_app_rd_data_valid;
+    logic [127:0] m_app_rd_data;
+    if (WMEM) begin : g_ddr
+        ddr_bridge u_bridge (
+            .clk (clk), .rst_n (rst_n),
+            .c_valid (ddr_c_valid), .c_ready (ddr_c_ready), .c_we (ddr_c_we), .c_addr (ddr_c_addr),
+            .c_wdata (ddr_c_wdata), .c_wbe (ddr_c_wbe), .r_valid (ddr_r_valid), .r_data (ddr_r_data),
+            .calib (ddr_calib), .link_rst_n (ddr_link_rst_n),
+            .ui_clk (ui_clk), .ui_rst (m_ui_rst), .init_calib_complete (m_calib),
+            .app_addr, .app_cmd, .app_en, .app_rdy (m_app_rdy),
+            .app_wdf_data, .app_wdf_mask, .app_wdf_wren, .app_wdf_end, .app_wdf_rdy (m_app_wdf_rdy),
+            .app_rd_data (m_app_rd_data), .app_rd_data_valid (m_app_rd_data_valid)
+        );
+`ifndef SYNTHESIS
+        if (DDR_MODEL) begin : g_model
+            // power-on reset of the model's own (the MIG doesn't see the SoC's reset either)
+            logic [3:0] por = '0;
+            always_ff @(posedge ui_clk) if (!(&por)) por <= por + 4'd1;
+            mig_ui_model #(.INIT (WEIGHT_INIT)) u_mig (
+                .ui_clk (ui_clk), .sys_rst_n (&por),
+                .ui_clk_sync_rst (m_ui_rst), .init_calib_complete (m_calib),
+                .app_addr, .app_cmd, .app_en, .app_rdy (m_app_rdy),
+                .app_wdf_data, .app_wdf_mask, .app_wdf_wren, .app_wdf_end, .app_wdf_rdy (m_app_wdf_rdy),
+                .app_rd_data (m_app_rd_data), .app_rd_data_valid (m_app_rd_data_valid),
+                .n_reads (), .n_writes (), .n_row_miss (), .n_refresh ()
+            );
+        end else
+`endif
+        begin : g_mig
+            assign m_ui_rst            = ui_rst;
+            assign m_calib             = ddr_calib_done;
+            assign m_app_rdy           = app_rdy;
+            assign m_app_wdf_rdy       = app_wdf_rdy;
+            assign m_app_rd_data       = app_rd_data;
+            assign m_app_rd_data_valid = app_rd_data_valid;
+        end
+    end else begin : g_no_ddr
+        assign {ddr_link_rst_n, ddr_calib, ddr_c_ready, ddr_r_valid} = 4'b0000;
+        assign ddr_r_data = '0;
+        assign {app_addr, app_cmd, app_en, app_wdf_data, app_wdf_mask, app_wdf_wren, app_wdf_end} = '0;
+        assign {m_ui_rst, m_calib, m_app_rdy, m_app_wdf_rdy, m_app_rd_data_valid} = '0;
+        assign m_app_rd_data = '0;
+    end
 endmodule

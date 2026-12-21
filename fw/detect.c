@@ -6,9 +6,17 @@
 //   'F' + 57600 pixels + sum8              'R' + 400 grid bytes + cycles (u32 LE), or 'E' code
 //   'M' + reg                              'm' + PHY management register reg (u16 LE)
 //   'Z'                                    'z', ends a simulation run
+//   'W' + word (u16) + n (u16) + n*16 bytes + sum8     'w': weights into DDR2 (the WMEM=1 build)
+//   'T'                                    't' + ok (1 byte) + cycles (u32 LE): golden self-test again
 // Pixels are int8 (pixel >> 1), planar: all R, all G, all B. sum8 is their sum mod 256. Errors:
 // 1 bad checksum, 2 timeout (100 ms without a byte), 3 receive overrun (bytes lost because the
-// frame arrived while an Ethernet frame was being inferred), 4 unknown command.
+// frame arrived while an Ethernet frame was being inferred), 4 unknown command, 5 no DDR2 (the
+// block RAM build, or it never calibrated), a word range past the weight space, or a DDR2 write
+// dropped.
+//
+// Weights in DDR2 (accel_top WMEM = 1, guide 21): DDR2 powers up empty, so on the board the
+// power-up self-test fails (LED14) until host/load_weights.py has sent mem/det/weights.hex with
+// 'W' and asked for 'T'. In simulation the DDR2 model starts out holding the weights.
 //
 // Ethernet: board at 192.168.7.2, UDP port 5005. Video packets are handled by rtl/video_eth.sv.
 // When a frame completes, the same 'R' reply goes back to the sender. ARP is answered here.
@@ -50,7 +58,7 @@
 static const uint8_t my_ip[4]  = {192, 168, 7, 2};
 static const uint8_t my_mac[6] = {0x02, 0x4A, 0x46, 0x50, 0x55, 0x01};
 
-static uint32_t frames, run_cycles;
+static uint32_t frames, run_cycles, wstall;
 
 static uint32_t phy_ctl = 0x10;         // PHY out of reset, MDC low
 // .data is loaded with the bitstream and a reset doesn't reload it (crt0 only clears .bss)
@@ -61,6 +69,19 @@ static inline uint32_t rd32(const volatile uint32_t *p) { (void)*p; return *p; }
 static inline uint8_t  rd8(const volatile uint8_t *p)   { (void)*p; return *p; }
 
 #include "smartcam.h"
+
+// ---- weights in DDR2 ------------------------------------------------------------------------
+#define WEIGHT_WORDS 16384u             // 16-byte words in the weight space (W_BASE range)
+#define DDR_TIMEOUT  50000000u          // 0.5 s: calibration takes ~0.1 ms
+static int ddr_up;                      // the DDR2 build, calibrated
+
+static int ddr_start(void) {
+    if (!(ACC_DDR_STAT & DDR_PRESENT)) return 0;
+    uint32_t t0 = CYCLES;
+    while (!(ACC_DDR_STAT & DDR_CALIB))
+        if (CYCLES - t0 > DDR_TIMEOUT) return 0;
+    return 1;
+}
 
 static uint32_t cksum(uint32_t base, uint32_t bytes) {
     volatile uint32_t *p = (volatile uint32_t *)base;
@@ -84,8 +105,10 @@ static int infer_frame(int from_frame_ram, uint32_t *ck) {
         for (uint32_t i = 0; i < FRAME_BYTES / 4; i++) d[i] = rd32(s + i);
         if (cam_on) CAM_ARM = 1;            // the next frame is captured while this one runs
     }
+    wstall = 0;
     for (int l = 0; l < N_LAYERS; l++) {
         if (run_layer(&layers[l])) err = 1;
+        wstall += ACC_WSTALL;               // DDR2 build: cycles the layer waited for weights
         if (ck) {
             uint32_t buf = (l & 1) ? ACT_BUF0 : ACT_BUF1;
             zero_tail(buf, layer_bytes[l]);
@@ -163,6 +186,8 @@ static uint32_t phy_read(uint32_t reg) {
     return v;
 }
 
+static int golden_test(int verbose);
+
 static void uart_poll(void) {
     uint32_t st = UART_STATUS;
     if (!(st & UART_RX_VALID)) {
@@ -180,6 +205,38 @@ static void uart_poll(void) {
         if (getc_to(&c)) { uart_timeout(); return; }
         uint32_t v = phy_read(c & 31);
         uart_putc('m'); uart_putc((uint8_t)v); uart_putc((uint8_t)(v >> 8));
+    } else if (cmd == 'W') {
+        uint32_t hdr = 0;
+        for (int i = 0; i < 4; i++) {
+            if (getc_to(&c)) { uart_timeout(); return; }
+            hdr |= c << (8 * i);
+        }
+        uint32_t word = hdr & 0xFFFF, n = hdr >> 16;
+        // refused before any data: the host waits for this answer before it sends the words
+        if (!ddr_up || word + n > WEIGHT_WORDS) { uart_err(5); return; }
+        uart_putc('+');
+        // straight into the weight window as the bytes come: four bytes make a 32-bit write,
+        // four of those a 16-byte DDR2 word (wcache gathers them)
+        volatile uint32_t *d = (volatile uint32_t *)WBUF + 4 * word;
+        uint32_t sum = 0, v = 0;
+        for (uint32_t i = 0; i < 16 * n; i++) {
+            if (getc_to(&c)) { uart_timeout(); return; }
+            sum += c;
+            v |= c << (8 * (i & 3));
+            if ((i & 3) == 3) { d[i >> 2] = v; v = 0; }
+        }
+        if (getc_to(&c)) { uart_timeout(); return; }
+        if (UART_STATUS & UART_RX_OVERRUN) { UART_STATUS = UART_RX_OVERRUN; uart_err(3); return; }
+        while (!(ACC_DDR_STAT & DDR_WR_IDLE)) ;
+        if (ACC_DDR_STAT & DDR_OVF) { ACC_DDR_STAT = DDR_OVF; uart_err(5); return; }
+        if ((sum & 0xFF) != c) { uart_err(1); return; }
+        uart_putc('w');
+    } else if (cmd == 'T') {
+        int ok = golden_test(0);
+        selftest_ok = ok;
+        LEDS = (LEDS & ~0xC000u) | (ok ? 0x8000u : 0x4000u);
+        uart_putc('t'); uart_putc((uint8_t)ok);
+        uart_put32(run_cycles);
     } else if (cmd == 'F') {
         // straight into ACT_BUF0: video packets may be writing the frame RAM meanwhile
         volatile uint8_t *d = (volatile uint8_t *)ACT_BUF0;
@@ -287,11 +344,17 @@ void main(void) {
     int sim = (SWITCHES >> 15) & 1;
     // after a reset (CPU_RESETN) the frame RAM holds the last video frame, not the golden one,
     // so the power-up result stands
+    ddr_up = ddr_start();
     int ok = selftest_ok;
     if (cold_boot || sim) ok = selftest_ok = golden_test(sim);
     cold_boot = 0;
     if (sim) {
         puts_("cycles "); putdec(run_cycles); putc_('\n');
+        if (ACC_DDR_STAT & DDR_PRESENT) {
+            // the frame's weight stalls, and every DDR2 word the cache fetched so far
+            puts_("wstall "); putdec(wstall);
+            puts_(" wfill "); putdec(ACC_WFILL); putc_('\n');
+        }
         SCRATCH = ok ? SIM_PASS : SIM_FAIL;
         for (;;) ;
     }

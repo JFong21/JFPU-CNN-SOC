@@ -18,18 +18,36 @@
 //   0x40-0x7C SCORE R   raw int32 results of an OUT_RAW run, kernel order
 // A rejected config sets ERR together with DONE, so a DONE poll still ends.
 // BIG: bus reads of the four memories come one read late (see act_buf): read twice.
+//
+// WMEM = 1 (the DDR2 build, guide 21): no weight buffer. The weights are in DDR2, reached
+// through the DDR port below (ddr_bridge.sv, then the MIG), and wcache.sv keeps the blocks the
+// engine is using. The weight window then only takes writes, which go to DDR2 (16 bytes per
+// DDR write, gathered by wcache); reads of it return 0. More CSRs:
+//   0x80 DDR_STAT   R   [0] CALIB (DDR2 ready: wait for it before any weight write),
+//                       [1] WR_IDLE (every window write has gone to the DDR port), [2] RB_VALID,
+//                       [3] OVF (sticky: a window write was dropped), [4] FILLING,
+//                       [31] PRESENT (this is the DDR2 build; the block RAM build reads 0)
+//                   W   [3] write 1 to clear OVF
+//   0x84 DDR_RADDR  RW  a write fetches DDR word [22:0] (16 bytes) into DDR_RDATA, RB_VALID when there
+//   0x88 WSTALL     R   cycles the last run waited for weights (counted from START, like RUN_CYCLES)
+//   0x8C WFILL      R   words fetched from DDR2 into the weight cache since reset
+//   0x90-0x9C DDR_RDATA R  the fetched word, bits 31:0 first
 module accel_top #(
     parameter        WEIGHT_INIT = "",
     parameter        BIAS_INIT   = "",
     parameter bit    BIG         = 0,       // 64 KB act buffers, 256 KB weights, stride + padding
     parameter int    COLS        = 8,       // array columns: kernels computed side by side
     parameter bit    PIPE        = BIG,     // pipelined array, tiles back to back (accel_engine)
+    parameter bit    WMEM        = 0,       // 0: weights in block RAM; 1: in DDR2 (BIG only)
+    parameter int    WDEPTH      = 2048,    // WMEM: weight cache ring, words (every K must fit)
+    localparam int   DAW         = 23,      // WMEM: DDR word address bits (128 MB)
     localparam int   WB_DEPTH    = (BIG ? 32768 : 1024) * 8 / COLS,
     localparam int   ACT_AW      = BIG ? 16 : 13,
     localparam int   WB_AW       = $clog2(WB_DEPTH),
     localparam int   EB          = $clog2(COLS),   // a weight word sits at 2^EB bytes on the bus
     localparam int   B_AW        = BIG ? 9 : 6,
-    localparam int   BANKS       = BIG ? 16 : 8
+    localparam int   BANKS       = BIG ? 16 : 8,
+    localparam int   RD_AW       = WMEM ? $clog2(WDEPTH) : WB_AW
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -44,7 +62,18 @@ module accel_top #(
     input  logic        act1_stb, output logic act1_ack, output logic [31:0] act1_dat,
     input  logic        wbuf_stb, output logic wbuf_ack, output logic [31:0] wbuf_dat,
     input  logic        bias_stb, output logic bias_ack, output logic [31:0] bias_dat,
-    output logic        busy
+    output logic        busy,
+    // WMEM: the DDR port (ddr_bridge's clk side); unused otherwise
+    input  logic        ddr_link_rst_n,
+    input  logic        ddr_calib,
+    output logic        ddr_c_valid,
+    input  logic        ddr_c_ready,
+    output logic        ddr_c_we,
+    output logic [DAW-1:0] ddr_c_addr,
+    output logic [127:0] ddr_c_wdata,
+    output logic [15:0] ddr_c_wbe,
+    input  logic        ddr_r_valid,
+    input  logic [127:0] ddr_r_data
 );
     // ---- CSRs -----------------------------------------------------------------
     logic [31:0] shape_in, shape_k, mode, w_base, b_base, req_m, req_cfg;
@@ -59,6 +88,11 @@ module accel_top #(
     logic [5:0]  off;
     logic        csr_wr;
     logic        locked;
+    // WMEM
+    logic        rb_start, rb_valid, wr_idle, ovf, filling, eng_wwait;
+    logic [DAW-1:0] rb_addr;
+    logic [127:0] rb_data;
+    logic [31:0] wstall, wfill;
 
     assign off    = adr[7:2];
     assign locked = busy || start;
@@ -74,8 +108,11 @@ module accel_top #(
             done_st  <= 1'b0;
             err_st   <= 1'b0;
             run_cycles <= '0;
+            wstall   <= '0;
+            rb_addr  <= '0;
         end else begin
             csr_ack  <= csr_stb;
+            if (csr_wr && off == 6'h21) rb_addr <= DAW'(dat_w);
             // locked = busy || start: the cycle a START is in flight the engine is
             // still IDLE, but it is already committed to the config it is reading
             // a write with both bits set is a SOFT_RST only: the engine would drop the
@@ -99,8 +136,10 @@ module accel_top #(
                 done_st    <= 1'b0;
                 err_st     <= 1'b0;
                 run_cycles <= '0;
+                wstall     <= '0;
             end else if (busy) begin
                 run_cycles <= run_cycles + 32'd1;
+                if (eng_wwait) wstall <= wstall + 32'd1;
             end
             if (eng_done) begin
                 done_st <= 1'b1;
@@ -137,6 +176,14 @@ module accel_top #(
                 6'h08:   csr_dat <= b_base;
                 6'h09:   csr_dat <= req_m;
                 6'h0A:   csr_dat <= req_cfg;
+                6'h20:   csr_dat <= WMEM ? {1'b1, 26'd0, filling, ovf, rb_valid, wr_idle, ddr_calib} : 32'd0;
+                6'h21:   csr_dat <= WMEM ? 32'(rb_addr) : 32'd0;
+                6'h22:   csr_dat <= WMEM ? wstall : 32'd0;
+                6'h23:   csr_dat <= WMEM ? wfill  : 32'd0;
+                6'h24:   csr_dat <= WMEM ? rb_data[31:0]   : 32'd0;
+                6'h25:   csr_dat <= WMEM ? rb_data[63:32]  : 32'd0;
+                6'h26:   csr_dat <= WMEM ? rb_data[95:64]  : 32'd0;
+                6'h27:   csr_dat <= WMEM ? rb_data[127:96] : 32'd0;
                 default: csr_dat <= 32'd0;
             endcase
         end else begin
@@ -151,11 +198,15 @@ module accel_top #(
     logic [8*BANKS-1:0] act_rd_data, act0_q, act1_q;
     logic [63:0] act_wr_data;
     logic [8*COLS-1:0] wt_rd_data;
-    logic [WB_AW-1:0] wt_rd_addr;
+    logic [RD_AW-1:0] wt_rd_addr;
+    logic        wreq, wgnt, wtake;
+    logic [WB_AW-1:0] wreq_base;
+    logic [16:0] wreq_len;
+    logic [RD_AW-1:0] wgnt_addr;
     logic [B_AW-1:0]  bias_rd_addr;
     logic [31:0] bias_rd_data;
 
-    accel_engine #(.BIG(BIG), .COLS(COLS), .PIPE(PIPE)) u_engine (
+    accel_engine #(.BIG(BIG), .COLS(COLS), .PIPE(PIPE), .WCACHE(WMEM), .WDEPTH(WDEPTH)) u_engine (
         .clk          (clk),
         .rst_n        (rst_n),
         .start        (start),
@@ -189,6 +240,13 @@ module accel_top #(
         .wt_rd_en     (wt_rd_en),
         .wt_rd_addr   (wt_rd_addr),
         .wt_rd_data   (wt_rd_data),
+        .wreq         (wreq),
+        .wreq_base    (wreq_base),
+        .wreq_len     (wreq_len),
+        .wgnt         (wgnt),
+        .wgnt_addr    (wgnt_addr),
+        .wtake        (wtake),
+        .wwait        (eng_wwait),
         .bias_rd_en   (bias_rd_en),
         .bias_rd_addr (bias_rd_addr),
         .bias_rd_data (bias_rd_data),
@@ -238,19 +296,23 @@ module accel_top #(
     logic [8*COLS-1:0] wbuf_a_q;
     logic [EB-3:0]     wbuf_lane, wbuf_lane_q;
     assign wbuf_lane = adr[EB-1:2];
-    tdp_ram #(.WIDTH(8 * COLS), .DEPTH(WB_DEPTH), .INIT(WEIGHT_INIT)) u_wbuf (
-        .clk     (clk),
-        .a_en    (wbuf_stb),
-        .a_we    (we ? COLS'({{(COLS - 4){1'b0}}, sel} << (4 * wbuf_lane)) : '0),
-        .a_addr  (adr[WB_AW+EB-1:EB]),
-        .a_wdata ({(COLS / 4){dat_w}}),
-        .a_rdata (wbuf_a_q),
-        .b_en    (wt_rd_en),
-        .b_we    ('0),
-        .b_addr  (wt_rd_addr),
-        .b_wdata ('0),
-        .b_rdata (wt_rd_data)
-    );
+    if (!WMEM) begin : g_wbuf
+        tdp_ram #(.WIDTH(8 * COLS), .DEPTH(WB_DEPTH), .INIT(WEIGHT_INIT)) u_wbuf (
+            .clk     (clk),
+            .a_en    (wbuf_stb),
+            .a_we    (we ? COLS'({{(COLS - 4){1'b0}}, sel} << (4 * wbuf_lane)) : '0),
+            .a_addr  (adr[WB_AW+EB-1:EB]),
+            .a_wdata ({(COLS / 4){dat_w}}),
+            .a_rdata (wbuf_a_q),
+            .b_en    (wt_rd_en),
+            .b_we    ('0),
+            .b_addr  (wt_rd_addr),
+            .b_wdata ('0),
+            .b_rdata (wt_rd_data)
+        );
+    end else begin : g_no_wbuf
+        assign wbuf_a_q = '0;            // WMEM: window reads return 0
+    end
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin wbuf_ack <= 1'b0; wbuf_lane_q <= '0; end
         else        begin wbuf_ack <= wbuf_stb; if (wbuf_stb) wbuf_lane_q <= wbuf_lane; end
@@ -261,6 +323,61 @@ module accel_top #(
         always_ff @(posedge clk) wbuf_dat <= wbuf_word;
     end else begin : g_wbuf_comb
         assign wbuf_dat = wbuf_word;
+    end
+
+    if (WMEM) begin : g_wcache
+        // the weights in DDR2: window writes go out through the cache's write combiner
+        if (COLS != 16 || !BIG) begin : g_bad
+            $error("accel_top: WMEM = 1 needs the BIG build with COLS = 16 (128-bit DDR words)");
+        end
+        assign rb_start = csr_wr && off == 6'h21;
+        wcache #(.AW(WB_AW), .DAW(DAW), .DEPTH(WDEPTH)) u_wcache (
+            .clk        (clk),
+            .rst_n      (rst_n),
+            .req        (wreq),
+            .req_base   (wreq_base),
+            .req_len    (wreq_len),
+            .gnt        (wgnt),
+            .gnt_addr   (wgnt_addr),
+            .take       (wtake),
+            .rd_en      (wt_rd_en),
+            .rd_addr    (wt_rd_addr),
+            .rd_data    (wt_rd_data),
+            .bw_en      (wbuf_stb && we),
+            .bw_word    (adr[WB_AW+EB-1:EB]),
+            .bw_lane    (2'(wbuf_lane)),
+            .bw_data    (dat_w),
+            .bw_sel     (sel),
+            .rb_start   (rb_start),
+            .rb_addr    (DAW'(dat_w)),
+            .rb_valid   (rb_valid),
+            .rb_data    (rb_data),
+            .wr_idle    (wr_idle),
+            .ovf        (ovf),
+            .ovf_clr    (csr_wr && off == 6'h20 && dat_w[3]),
+            .filling    (filling),
+            .fill_words (wfill),
+            .link_rst_n (ddr_link_rst_n),
+            .c_valid    (ddr_c_valid),
+            .c_ready    (ddr_c_ready),
+            .c_we       (ddr_c_we),
+            .c_addr     (ddr_c_addr),
+            .c_wdata    (ddr_c_wdata),
+            .c_wbe      (ddr_c_wbe),
+            .r_valid    (ddr_r_valid),
+            .r_data     (ddr_r_data)
+        );
+    end
+    if (!WMEM) begin : g_no_ddr
+        assign ddr_c_valid = 1'b0;
+        assign ddr_c_we    = 1'b0;
+        assign ddr_c_addr  = '0;
+        assign ddr_c_wdata = '0;
+        assign ddr_c_wbe   = '0;
+        assign wgnt        = 1'b0;
+        assign wgnt_addr   = '0;
+        assign rb_valid = 1'b0; assign rb_data = '0; assign wr_idle = 1'b1;
+        assign ovf = 1'b0; assign filling = 1'b0; assign wfill = '0; assign rb_start = 1'b0;
     end
 
     // bias RAM: 64 x int32
