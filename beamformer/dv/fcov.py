@@ -38,7 +38,50 @@ def _bins():
     b += [f'disp:pow:{d}' for d in range(10)]
     b += ['disp:quiet', 'disp:manual']
     b += [f'led:{k}' for k in range(16)] + ['led:dark']
+    b += xbins()
     return b
+
+
+# ---- crossed coverage (x:*), from test_bf.py test_cross and every other run --------------
+REGIONS = ('far_left', 'left', 'center', 'right', 'far_right')
+MODES = ('auto', 'manual', 'raw', 'manual_raw')
+
+
+def region(angle):
+    return ('far_left' if angle <= -50 else 'left' if angle < -5 else 'center' if angle <= 5
+            else 'right' if angle < 50 else 'far_right')
+
+
+def xbins():
+    """the beam the audio follows (auto: the direction found; manual: SW13..8) x its region;
+    switch mode x the block's level (quiet: below the SW4..0 threshold, loud: power 2^28 and
+    up, else normal); the sound (tone, noise, voice) x the region it was found in; every
+    combination of the packet's three flag bits; the display's angle form x auto / manual."""
+    b = [f'x:mode_dir:{m}:{r}' for m in ('auto', 'manual') for r in REGIONS]
+    b += [f'x:mode_level:{m}:{l}' for m in MODES for l in ('quiet', 'normal', 'loud')]
+    b += [f'x:sig_dir:{g}:{r}' for g in ('tone', 'noise', 'voice') for r in REGIONS]
+    b += [f'x:flags:{q}{m}{r}' for q in 'q-' for m in 'm-' for r in 'r-']
+    b += [f'x:disp:{m}:{a}' for m in ('auto', 'manual')
+          for a in ('neg2', 'neg1', 'zero', 'pos1', 'pos2')]
+    return b
+
+
+def sample_cross(angles, doa, doa_pow, quiet, sw, flags, signal=None):
+    """one run's crossed bins: angles = the beam angle table, doa/doa_pow/quiet per block (the
+    RTL's), sw the switches held during the run, flags = each packet's flag byte"""
+    c = cov()
+    manual, raw = bool(sw >> 15 & 1), bool(sw >> 14 & 1)
+    mode = ('manual_raw' if manual and raw else 'manual' if manual else 'raw' if raw else 'auto')
+    man_beam = min(sw >> 8 & 63, len(angles) - 1)
+    for d, p, q in zip(doa, doa_pow, quiet):
+        beam = man_beam if manual else d
+        if not raw:
+            c.hit(f'x:mode_dir:{"manual" if manual else "auto"}:{region(angles[beam])}')
+        c.hit(f'x:mode_level:{mode}:' + ('quiet' if q else 'loud' if p >= 1 << 28 else 'normal'))
+        if signal and not manual and not raw:
+            c.hit(f'x:sig_dir:{signal}:{region(angles[d])}')
+    for f in flags:
+        c.hit('x:flags:' + ('q' if f & 1 else '-') + ('m' if f & 2 else '-') + ('r' if f & 4 else '-'))
 
 
 ALL_BINS = _bins()
@@ -93,8 +136,9 @@ def sample_display(disp, beam_angle=None, pow_digits=None, quiet=False, manual=F
     c.hit(f'disp:pow:{int(disp[3])}')
     if beam_angle is not None and not (quiet and not manual):
         a = beam_angle
-        c.hit('disp:angle:' + ('zero' if a == 0 else ('neg' if a < 0 else 'pos') +
-                               ('1' if abs(a) < 10 else '2')))
+        form = 'zero' if a == 0 else ('neg' if a < 0 else 'pos') + ('1' if abs(a) < 10 else '2')
+        c.hit('disp:angle:' + form)
+        c.hit(f'x:disp:{"manual" if manual else "auto"}:{form}')
         if abs(a) >= 10:
             c.hit(f'disp:digit:tens:{abs(a) // 10}')
         c.hit(f'disp:digit:ones:{abs(a) % 10}')
