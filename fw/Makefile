@@ -13,11 +13,15 @@ CFLAGS  := -march=rv32i -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
 # limit: shared prologue/epilogue routines save it ~600 bytes, for a few cycles per call
 $(BUILD)/detect.elf: CFLAGS += -msave-restore
 $(BUILD)/sar.elf: CFLAGS += -msave-restore
+# the drone payload (thermal + colour + MAVLink + voice) outgrew 16 KiB: it links for 32 KiB
+# (link32.ld), the detector board top's MEM_WORDS = 8192
+$(BUILD)/sar.elf: LDSCRIPT := link32.ld
 # gp-relative relaxation of crt0's _stack_top load overflows in this layout (ld 2.42)
 $(BUILD)/sar.elf: LDFLAGS += -Wl,--no-relax-gp
-# its deepest call path takes 928 bytes of stack (-fstack-usage, see rgb_boxes in sar.c)
-$(BUILD)/sar.elf: LDFLAGS += -Wl,--defsym=STACK_MIN=1024
-LDFLAGS := -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
+# its deepest call path takes ~1 KB of stack (-fstack-usage, see rgb_boxes in sar.c); 32 KiB leaves room
+$(BUILD)/sar.elf: LDFLAGS += -Wl,--defsym=STACK_MIN=2048
+LDSCRIPT ?= link.ld
+LDFLAGS = -T $(LDSCRIPT) -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 
 # hex/ is committed, so the Vivado build works on a machine without the RISC-V
 # toolchain. make keeps it in step with the sources.
@@ -27,7 +31,7 @@ hex/%.hex: $(BUILD)/%.hex
 	@mkdir -p hex
 	cp $< $@
 
-$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h det_boxes.h det_aerial_params.h det_aerial_boxes.h boxes.h smartcam.h counter.h people.h tracker.h soundcam.h ov7670.h geo.h mavlink.h sarcore.h zoom.h link.ld $(CORE)/sw/crt0.S
+$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h det_boxes.h det_aerial_params.h det_aerial_boxes.h boxes.h smartcam.h counter.h people.h tracker.h soundcam.h ov7670.h geo.h mavlink.h sarcore.h zoom.h voice.h link.ld link32.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1

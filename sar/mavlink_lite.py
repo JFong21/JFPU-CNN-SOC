@@ -1,7 +1,7 @@
 """MAVLink 2 for the search payload's ground tools and tests, no pymavlink needed.
 
 The same messages as fw/mavlink.h (HEARTBEAT, GLOBAL_POSITION_INT, COMMAND_LONG,
-COMMAND_ACK, STATUSTEXT) plus the parser the ground station uses on a telemetry stream.
+COMMAND_ACK, STATUSTEXT, ESC_STATUS, ESC_TELEMETRY_1_TO_4) plus the parser the ground station uses on a telemetry stream.
 fw/test_sar.py checks both against pymavlink when it is installed.
 """
 import struct
@@ -19,6 +19,13 @@ MSGS = {
     77: ('COMMAND_ACK', 143, '<HBBiBB', ('command', 'result', 'progress', 'result_param2',
                                         'target_system', 'target_component')),
     253: ('STATUSTEXT', 83, '<B50sHB', ('severity', 'text', 'id', 'chunk_seq')),
+    # the motors' RPM, for the voice detector's rotor notches (fw/voice.h)
+    291: ('ESC_STATUS', 10, '<Qiiiiffffffff' + 'B',
+          ('time_usec', 'rpm0', 'rpm1', 'rpm2', 'rpm3', 'voltage0', 'voltage1', 'voltage2',
+           'voltage3', 'current0', 'current1', 'current2', 'current3', 'index')),
+    11030: ('ESC_TELEMETRY_1_TO_4', 144, '<' + 'H' * 20 + 'BBBB',
+            tuple(f'{n}{i}' for n in ('voltage', 'current', 'totalcurrent', 'rpm', 'count')
+                  for i in range(4)) + tuple(f'temperature{i}' for i in range(4))),
 }
 IDS = {v[0]: k for k, v in MSGS.items()}
 

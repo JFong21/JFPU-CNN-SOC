@@ -25,6 +25,13 @@ MAVLink serial pins (make -C dv sar_soc).
                      DECIM on; the people come out as finds exactly where fw/sarcore.h, run on
                      the PC with the boxes the integer model gives for each window, puts them.
                      Then zoom 4 by command: sixteen 160x120 windows, DECIM off; zoom 3 is DENIED
+  test_voice         the flight controller reports the motors' RPM (ESC_STATUS): the firmware
+                     sets the voice detector's notches and lag mask exactly as
+                     voice/model/vdmodel.py plans them; then the mic ring hears the rotors and a
+                     person calling for help 40 degrees off straight down (+MIC, played twice as
+                     fast as real time into rtl/sar_io.sv's voice detector): one "SAR V1 <lat>
+                     <lon> <n>%" alert, at the ground point of the beam the bit-exact model
+                     hears the voice in (fw/voice.h's vd_ground, run on the PC)
 """
 import os
 import sys
@@ -118,10 +125,41 @@ def zoom_expected(z, sweeps):
     return [(float(a[2]), float(a[3])) for a in alerts], boxes
 
 
+VOICE_RPM = [5400, 5300, 5500, 5450]
+
+
+def voice_gen(out):
+    """test_voice's mic samples (mic.hex) and what the model hears in them (voice.json): a
+    person 40 degrees off straight down calling long "heeelp"s over the rotors. The first seed
+    whose every speech frame points the same beam (so the alert's place is exact)."""
+    import json
+    sys.path[:0] = [os.path.join(ROOT, 'voice', 'model'), os.path.join(ROOT, 'beamformer', 'model')]
+    import vdmodel as V
+    import drone_scene as S
+    en, cs, _ = V.plan_notches(VOICE_RPM)
+    lm = V.plan_lagmask(VOICE_RPM)
+    for seed in range(40, 80):
+        sc = S.scene(2.0, voice_db=98, az=135, off=40, seed=seed, rotor_db=88, voice_start=0.15,
+                     f0=(240, 320), dur=(0.6, 0.9), gap=(0.05, 0.12))
+        m = V.run(sc['mic'], sched={0: (en, cs)}, cfg_at={0: (V.THR_DEF, V.RHO_DEF, V.K_DEF, V.RISE_DEF, lm)})
+        heard = [i for i, f in enumerate(m['frames']) if f['det'] and f['sp']]
+        beams = {m['frames'][i]['best'] for i in heard}
+        if len(heard) >= 40 and len(beams) == 1:
+            break
+    else:
+        raise RuntimeError('no scene with one direction')
+    with open(os.path.join(out, 'mic.hex'), 'w') as fh:
+        for row in sc['mic']:
+            fh.write(' '.join('%04x' % (int(v) & 0xFFFF) for v in row) + '\n')
+    json.dump(dict(seed=seed, beam=beams.pop(), heard=heard, en=en, cs=cs, lm=lm,
+                   frames=len(m['frames'])), open(os.path.join(out, 'voice.json'), 'w'))
+
+
 def gen(out):
     """dv/Makefile: python3 tests/test_sar_soc.py --gen DIR. One frame; the stream loops, so
     the camera shows it again and again (each loop is a new frame to the receiver)."""
     os.makedirs(out, exist_ok=True)
+    voice_gen(out)
     with open(os.path.join(out, 'world.hex'), 'w') as fh:
         fh.write(''.join(f'{v:04x}\n' for v in rgb565(world()).ravel()))
     pk, sync = L.frame_packets(scene(), n_discard=2, repeats=1)
@@ -231,6 +269,7 @@ class Fc:
 
 
 async def boot(dut, sw):
+    dut.mic_go.value = 0
     dut.rst_n.value = 0
     dut.sw.value = sw
     dut.drop_safe.value = 0
@@ -464,6 +503,58 @@ def sweep_order(z):
 
 def dedup(seq):
     return [x for k, x in enumerate(seq) if k == 0 or x != seq[k - 1]]
+
+
+# (before test_zoom_camera: its camera frames overwrite the image memory, so a reboot after
+# it fails the golden self-test, which infers on that memory)
+@cocotb.test()
+async def test_voice(dut):
+    import json
+    c = cov()
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('fw_test_sar', os.path.join(ROOT, 'fw', 'test_sar.py'))
+    ts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ts)
+    with open(os.environ['VOICE_JSON']) as f:
+        want = json.load(f)
+    assert want['beam'] == 4, want['beam']   # the scene's voice: azimuth 135, 40 degrees off: beam 1 + 135 / 45
+    fc = await boot(dut, SW_SIM)
+    armed, stop = [True], [False]
+    cocotb.start_soon(keep_flying(fc, armed, stop))
+
+    async def esc():
+        while not stop[0]:
+            await fc.send(291, dict(time_usec=1, rpm0=VOICE_RPM[0], rpm1=-VOICE_RPM[1], rpm2=VOICE_RPM[2],
+                                    rpm3=VOICE_RPM[3], index=0))
+            await Timer(5, 'ms')
+    cocotb.start_soon(esc())
+    # the notches and lag mask, as planned (rpm1 is negative: a motor turning the other way)
+    for _ in range(100):
+        await Timer(1, 'ms')
+        if int(dut.vd_en.value) == want['en']:
+            break
+    assert int(dut.vd_en.value) == want['en'], f"NOTCH_EN {int(dut.vd_en.value):#x}"
+    for k in range(16):
+        assert (int(dut.vd_nc.value) >> (18 * k)) & 0x3FFFF == want['cs'][k] & 0x3FFFF, f'notch {k}'
+    assert int(dut.vd_lmask.value) == want['lm'], 'lag mask'
+    c.hit('sar_soc:voice_plan')
+    # play the scene; the alert comes after three sightings 250 ms apart
+    dut.mic_go.value = 1
+    n0 = len(fc.got)
+    g = await fc.wait(lambda g: g[0] == 'STATUSTEXT' and g[1]['text'].startswith('SAR V'), 1100, n0, 'voice alert')
+    t = g[1]['text'].split()
+    fw = ts.Fw()
+    ok, lat, lon = map(int, fw.cmd(f"Y {want['beam']} {LAT0} {LON0} {ALT_MM} {HDG_CD}")[0].split())
+    # (find ids count across kinds: the thermal scene's fire and heat finds come first)
+    assert ok and t[1][0] == 'V' and t[2] == deg(lat) and t[3] == deg(lon), (t, deg(lat), deg(lon), want['beam'])
+    assert t[4].endswith('%') and 18 <= int(t[4][:-1]) <= 100, t
+    assert g[1]['severity'] == 2
+    played = int(dut.mic_n.value)
+    dut._log.info(f"voice alert {g[1]['text']!r} after {played} mic samples ({played / 48828:.2f} s of sound); "
+                  f"beam {want['beam']}, seed {want['seed']}")
+    stop[0] = True
+    c.hit('sar_soc:voice_alert')
+    c.save()
 
 
 @cocotb.test()

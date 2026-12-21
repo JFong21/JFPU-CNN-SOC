@@ -4,6 +4,9 @@
 //
 //   colour camera   OV7670 (fw/ov7670.h) -> the person detector (the accelerator) -> boxes
 //   thermal camera  FLIR Lepton 3.5 -> rtl/thermal_stats.sv tiles -> fire and body heat
+//   microphones     the 8-mic ring -> voice/rtl/vd_core.sv -> someone shouting, and which
+//                   way; the rotors' hum notched out from the motor RPM the flight
+//                   controller reports (ESC_STATUS / ESC_TELEMETRY_1_TO_4, fw/voice.h)
 //   position        MAVLink GLOBAL_POSITION_INT from the flight controller (fw/mavlink.h)
 //   judgement       fw/sarcore.h: fuse, geotag (fw/geo.h), merge sightings into finds
 //   alerts          MAVLink STATUSTEXT "SAR W3 37.4219983 -122.0840000 87%" (QGroundControl and
@@ -65,6 +68,11 @@ static void mav_putc(uint8_t c);
 #define DROP_ARM    REG(SAR_BASE + 0x600)
 #define DROP_FIRE   REG(SAR_BASE + 0x604)
 #define BEACON      REG(SAR_BASE + 0x608)
+#define VD_CTRL     REG(SAR_BASE + 0x800)
+#define VD_EN       REG(SAR_BASE + 0x808)
+#define VD_EVENT    REG(SAR_BASE + 0x80C)
+#define VD_LMASK(i) REG(SAR_BASE + 0x820 + 4 * (i))
+#define VD_NC(i)    REG(SAR_BASE + 0x840 + 4 * (i))
 #define ARM_KEY     0xA5A55A5Au
 #define FIRE_KEY    0xF1BED20Bu
 
@@ -72,6 +80,8 @@ static void mav_putc(uint8_t c);
 #define DROP_MAX_MM 30000
 #define POSE_MS     1500              // a position older than this is no position
 #define TH_FRESH_MS 600               // thermal tiles this recent go with a colour frame
+#define ESC_MS      1000              // RPM older than this: notches off (they'd be wrong)
+#define VOICE_MS    250               // a voice counts as one sighting per this long
 
 #ifndef CLK_HZ
 #define CLK_HZ 100000000u
@@ -99,6 +109,7 @@ static uint32_t now_ms, ms_acc, last_cyc;
 static uint32_t fc_sysid;             // the vehicle we ride on: the first autopilot heard
 static uint32_t pose_ms, fc_armed, fc_hb_ms, th_seq, th_frames, th_ms, rgb_frames, alerts, bench_ms;
 static uint32_t cam_on;
+static uint32_t esc_ms, vd_seq, vd_ms, voice_n;   // voice detector (fw/voice.h)
 // zoom scan (fw/zoom.h): 1, 2 or 4; the tile the camera is on; frames to drop before the next
 // one shows it; a zoom a command asked for, applied in the main loop (not mid-command)
 #define ZOOM_DEFAULT 2
@@ -114,6 +125,7 @@ static sar_cfg_t cfg = {
     2, 60, 1,                         // heat-only person: 2..60 body pixels; fire: 1 pixel
     3, 4, 2,                          // sightings before an alert: person, heat-only, fire
     10000, 20000,                     // one find: within 10 m (people), 20 m (fire)
+    3, 30000,                         // voices: heard 3 times (0.75 s), one find within 30 m
 };
 
 // ---- time ---------------------------------------------------------------------------------
@@ -271,6 +283,36 @@ static void th_poll(void) {
     alert_new();
 }
 
+// ---- voices ----------------------------------------------------------------------------------
+// new motor RPM: notches and lag mask to match (vd_plan: ~2 ms of integer work, 10 times a second)
+static __attribute__((noinline)) void vd_rpm(const int32_t *rpm) {
+    vd_plan_t p;
+    vd_plan(rpm, &p);
+    // notches off while their frequencies change: one 12.2 kHz sample may go through without
+    // them, but never with a notch whose c is half old, half new (or 0: a 3 kHz notch)
+    VD_EN = 0;
+    for (int k = 0; k < VD_NNOTCH; k++) VD_NC(k) = (uint32_t)p.c[k];
+    for (int w = 0; w < 4; w++) VD_LMASK(w) = p.lm[w];
+    VD_EN = p.en;
+    esc_ms = now_ms ? now_ms : 1;
+}
+
+static void vd_poll(void) {
+    if (esc_ms && now_ms - esc_ms > ESC_MS) {  // RPM gone quiet: no notches beat wrong ones
+        VD_EN = 0;
+        for (int w = 0; w < 4; w++) VD_LMASK(w) = 0;
+        esc_ms = 0;
+    }
+    uint32_t e = VD_EVENT;
+    if ((e & 0xFF) == vd_seq) return;          // a new frame every 21 ms
+    vd_seq = e & 0xFF;
+    // detected, and speech in this very frame: its beam is where the voice is now
+    if ((e & 0x300) != 0x300 || !pose_fresh() || now_ms - vd_ms < VOICE_MS) return;
+    vd_ms = now_ms;
+    sar_voice(&st, &cfg, &pose, (int)((e >> 12) & 15), (int)((e >> 16) & 31), 0x40000000u | ++voice_n, now_ms);
+    alert_new();
+}
+
 // ---- MAVLink in --------------------------------------------------------------------------------
 static int drop_checks(void) {
     return fc_armed && now_ms - fc_hb_ms < 3000 && pose_fresh() && pose.alt_mm >= DROP_MIN_MM && pose.alt_mm <= DROP_MAX_MM;
@@ -343,6 +385,14 @@ static void mav_poll(void) {
         } else if (rx.msgid == MAV_MSG_HEARTBEAT && ours && p[5] != 8) {
             fc_armed = (p[6] & 0x80) != 0;     // MAV_MODE_FLAG_SAFETY_ARMED
             fc_hb_ms = now_ms;
+        } else if (rx.msgid == MAV_MSG_ESC_STATUS && ours && p[56] == 0) {
+            int32_t r[4];
+            for (int i = 0; i < 4; i++) { r[i] = (int32_t)mav_u32(p + 8 + 4 * i); if (r[i] < 0) r[i] = -r[i]; }
+            vd_rpm(r);
+        } else if (rx.msgid == MAV_MSG_ESC_TELEMETRY_1_TO_4 && ours) {
+            int32_t r[4];
+            for (int i = 0; i < 4; i++) r[i] = mav_u16(p + 24 + 2 * i);
+            vd_rpm(r);
         } else if (rx.msgid == MAV_MSG_COMMAND_LONG) {
             command();
         }
@@ -353,6 +403,7 @@ static void sar_idle(void) {
     tick();
     mav_poll();
     th_poll();
+    vd_poll();
 }
 
 // ---- board ------------------------------------------------------------------------------------------
@@ -382,6 +433,10 @@ void main(void) {
     SEG7_BLANK = 0;
     sar_init(&st);
     pose_ms = fc_armed = fc_sysid = th_seq = th_frames = rgb_frames = alerts = 0;
+    esc_ms = vd_ms = voice_n = 0;
+    vd_seq = VD_EVENT & 0xFF;
+    VD_EN = 0;                                 // no notches until the RPM is known
+    VD_CTRL = 1;
     last_cyc = CYCLES;
     TH_CTRL = 1;                               // the Lepton: resync, then frames
     // simulation has no camera unless SW12 says the testbench has a model one
@@ -394,6 +449,7 @@ void main(void) {
         tick();
         mav_poll();
         th_poll();
+        vd_poll();
         if (zoom_want) {                       // cleared first: cam_zoom serves commands too
             uint32_t z = zoom_want;
             zoom_want = 0;
