@@ -18,6 +18,7 @@ numbers in `mem/det_aerial/` differ. The bitstream for the drone loads them inst
  ml/aerial_train.py  ground weights   -> fine-tuned float model                (CPU, ~2.5 h)
  ml/det_quant.py --set aerial         -> ml/build/det_aerial_qparams.npz       (+ equalization)
  ml/det_export.py --set aerial        -> mem/det_aerial/*.hex, fw/det_aerial_params.h, golden
+                                         (confidence 0.15, det_netdef.AERIAL_BOX_CONF)
  ml/det_fw_tables.py --set aerial     -> fw/det_aerial_boxes.h                 (own confidence)
  ml/aerial_eval.py                    -> ground vs aerial weights on the aerial test sets
 ```
@@ -81,9 +82,10 @@ it into 160x120 windows:
 | `test_d2` | 2 | 34,901 | 8,016 | 38,228 | ~8 px |
 | `test_d3` | 3 | 14,806 | 5,442 | 36,656 | ~5 px |
 
-Windows tile each photo without gaps; the last one in each row and column is flush with the edge,
-so some overlap and a person in the overlap appears in two windows. A person belongs to the
-window that holds their centre. The training never sees test-dev; `val` (548 photos at `D = 2`)
+Windows cover each photo edge to edge with as few windows as fit, so neighbours overlap a little
+(30 px of 160 on a 680 px row), spread evenly. A person belongs to every window that holds their
+centre, which is why `test_d2` counts 38,228 people for test-dev's 27,382; someone cut off at a
+window's edge, centre outside, is not a target in that window. The training never sees test-dev; `val` (548 photos at `D = 2`)
 picks the best epoch.
 
 **What D means for the real camera.** At 40 m the OV7670 at 160x120 sees a strip about 37 m wide
@@ -101,9 +103,11 @@ pixels tall that means every edge within about a pixel. A search drone doesn't n
 
 - **AP50** for people at least 6 and 10 pixels tall (smaller ones are left out of the score, as
   in `det_eval.py`), the standard detector score.
-- **Finds**: a person is found when a detection's centre lands within 2 pixels of their box; a
-  detection is a false alarm when its centre is near nobody. Precision and recall of finds are
-  taken at the firmware's own confidence threshold.
+- **Finds**: a detection finds a person when its centre lands within 2 pixels of their box, one
+  person per detection (the nearest one not found yet). A detection near people who are all
+  found already is a duplicate, neither a find nor a false alarm (`sarcore.h` merges them); one
+  near nobody is a false alarm. Finds use the firmware's own decode (`decode_int`: integer
+  tables, at most 8 boxes) at a given confidence.
 
 ## 21.5 Fine-tuning on a CPU (`ml/aerial_train.py`)
 
@@ -122,8 +126,8 @@ float weight = w_int8 · s_w        float bias = b_int32 · s_in · s_w
 `from_qparams()` builds a plain conv + bias + ReLU network from that, which computes what the
 board computes, give or take rounding.
 
-**Putting batch norm back.** The plain network learned very slowly: after 4 epochs val AP50 had
-moved from 0.077 to 0.085. Batch norm (guide 2) is what makes deep networks easy to train, and
+**Putting batch norm back.** The plain network learned very slowly: in 4 epochs val AP50 went
+from 0.077 to at best 0.086. Batch norm (guide 2) is what makes deep networks easy to train, and
 it was folded away. `bn_from_plain()` puts it back without changing what the network computes:
 run a batch of aerial frames through, measure each channel's mean μ and standard deviation σ
 after the conv, and start that channel's batch norm with scale σ and shift μ + bias. On that
@@ -144,7 +148,8 @@ for seeing someone real but tiny.
 
 Batch 64, AdamW, one-cycle learning rate peaking at 2e-3, 80 epochs of 500 batches: 2.6 million
 pictures, about 2.5 hours on 4 cores. Val AP50 (people at least 6 px) went from 0.091
-(the ground weights) to 0.188, still climbing slowly at the end; the best epoch is kept.
+(the ground weights) to 0.188 at epoch 76, and was flat (0.186) by the end; the best epoch is
+kept. These are `aerial_train.py`'s defaults, so running it with no options repeats this run.
 
 ## 21.6 Quantizing it: cross-layer equalization
 
@@ -164,24 +169,28 @@ detector's weights stay bit-for-bit what they were.
 ## 21.7 Results
 
 Both weight sets, int8, exactly as the board runs them (`python3 ml/aerial_eval.py`), on
-test-dev windows the training never saw. Each at its own firmware confidence: 0.4 for the ground
-weights, 0.15 for the drone's (the best F1 of finds on val; `mem/det_aerial/meta.json box_conf`).
+test-dev windows the training never saw. Finds use the firmware's decode; each set is scored at
+both confidences, 0.4 (the ground firmware's) and 0.15 (the drone firmware's,
+`det_netdef.AERIAL_BOX_CONF`, the best F1 of finds on val).
 
 | | ground weights | drone weights |
 |---|---|---|
 | `test_d2` AP50, people ≥ 6 px | 0.047 | **0.109** |
 | `test_d2` AP50, people ≥ 10 px | 0.086 | **0.161** |
-| `test_d2` finds: recall / precision | 9% / 47% | **44%** / 38% |
+| `test_d2` finds at 0.15: recall / precision | 18% / 22% | **34% / 36%** |
+| `test_d2` finds at 0.4: recall / precision | 7% / 47% | **14% / 71%** |
 | `test_d3` AP50, people ≥ 6 px | 0.030 | **0.094** |
 | `test_d3` AP50, people ≥ 10 px | 0.068 | **0.157** |
-| `test_d3` finds: recall / precision | 6% / 46% | **37%** / 43% |
+| `test_d3` finds at 0.15: recall / precision | 14% / 23% | **28% / 41%** |
+| `test_d3` finds at 0.4: recall / precision | 5% / 46% | **11% / 77%** |
 
-On val, at the confidence where each does best, the ground weights find 40% of people at 39%
-precision and the drone's 50% at 53%: better on both counts, not just a lower threshold.
+At the same threshold the drone's weights find about twice as many people with fewer false
+alarms. As shipped (ground firmware at 0.4, drone firmware at 0.15) that is 7% → 34% of people
+found on `test_d2`.
 
 Read these honestly:
 
-- **2-3x better is still not good.** Two in five people at 5-8 px. AP50 stays low because a
+- **2-3x better is still not good.** One in three people at 5-8 px, per frame. AP50 stays low because a
   box for a 6-pixel person is rarely within a pixel on every edge; finds are the number that
   matters for a search.
 - **Precision is per frame.** 27,000 of the 35,000 `test_d2` windows have nobody in them (roads,

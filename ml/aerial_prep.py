@@ -18,8 +18,11 @@ pixel", like a camera that sees a smaller patch of ground (lower altitude or lon
   test_d2 160x120 windows of the test-dev photos at D = 2 (median person ~8 px tall)
   test_d3 the same at D = 3 (median ~5 px)
 
-The two test sets are the aerial benchmark; the training never sees test-dev. Windows tile each
-photo without overlap, the last row and column flush with the edge. Boxes are stored in units of
+The two test sets are the aerial benchmark; the training never sees test-dev. Windows cover each
+photo edge to edge with as few windows as fit, so neighbouring windows overlap a little (the
+overlap is spread evenly: 30 px of 160 on a 680 px row). A person belongs to every window that
+holds their centre, so test_d2 counts 38k people for test-dev's 27k; a person cut off at a
+window's edge, centre outside, is not a target there. Boxes are stored in units of
 the frame (0..1), like det_prep.py's cache, so det_train.Data reads the window caches unchanged.
 """
 import argparse

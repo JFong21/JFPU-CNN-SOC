@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Fine-tune the person detector for drone views, on the aerial_prep.py cache. Runs on a CPU.
 
-  python ml/aerial_train.py --epochs 30
+  python ml/aerial_train.py --cache J:/cnn_soc/aerial_cache --out J:/cnn_soc/aerial_float.pt
+
+The defaults are the run that made mem/det_aerial/: batch norm, 80 epochs of 500 batches of 64,
+peak learning rate 2e-3, about 2.5 hours on 4 CPU cores. Best val AP50 (people >= 6 px) 0.188.
 
 Same network, same layer shapes, same weight-buffer layout as the ground detector, so nothing in
 the RTL or the firmware's layer table changes: only the weights, biases and requant constants.
@@ -200,13 +203,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--cache', default='J:/cnn_soc/aerial_cache')
     ap.add_argument('--init', default=os.path.join(ROOT, 'ml', 'build', 'det_qparams.npz'))
-    ap.add_argument('--epochs', type=int, default=30)
-    ap.add_argument('--steps', type=int, default=400, help='batches per epoch')
+    ap.add_argument('--epochs', type=int, default=80)
+    ap.add_argument('--steps', type=int, default=500, help='batches per epoch')
     ap.add_argument('--bs', type=int, default=64)
-    ap.add_argument('--lr', type=float, default=1e-3)
+    ap.add_argument('--lr', type=float, default=2e-3)
     ap.add_argument('--out', default='J:/cnn_soc/aerial_float.pt')
     ap.add_argument('--threads', type=int, default=0)
-    ap.add_argument('--bn', action='store_true', help='fine-tune with batch norm (bn_from_plain), folded by det_quant.py')
+    ap.add_argument('--no-bn', dest='bn', action='store_false',
+                    help='fine-tune the plain network; the default puts batch norm back (bn_from_plain), det_quant.py folds it')
     ap.add_argument('--val-every', type=int, default=3, help='evaluate on every Nth val frame')
     a = ap.parse_args()
     if a.threads:
