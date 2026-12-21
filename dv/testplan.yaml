@@ -333,7 +333,7 @@ sections:
     stimulus: "a synthetic image with every word different"
     check: "ROM contents model"
     bins: ["soc:rom:*"]
-    tests: [dv/rom::test_random_reads]
+    tests: [dv/rom::test_random_reads, dv/fabric::FabricRandomTest]
     status: covered
   - id: BASE-13
     kind: feature
@@ -1161,7 +1161,7 @@ sections:
     stimulus: "board tops, fabric, accel, cam_soc"
     check: "as in BASE-26, BASE-31, BASE-18, DET-03, DET-16"
     bins: ["soc:board:btn_reset_async", "soc:board:lock_loss", "soc:soc:reset_mid_run", "soc:csr:soft_rst_in:*", "soc:cam_soc:reset:mid_run"]
-    tests: [dv/board_base::test_board, dv/fabric::FabricResetTest, dv/accel::test_soft_reset, dv/cam_soc::test_warm_reset]
+    tests: [dv/board_base::test_board, dv/board_mmcm::test_board, dv/fabric::FabricResetTest, dv/accel::test_soft_reset, dv/cam_soc::test_warm_reset]
     status: covered
   - id: SYS-06
     kind: error
@@ -1183,8 +1183,8 @@ sections:
     kind: system
     title: "firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest)"
     stimulus: "cam_soc drives every detect.c path: commands, Ethernet frames with people, camera mode, buttons, warm reset"
-    check: "the testbench's low-water mark of x2 (every register-file write of sp) is at or above _end from detect.elf, checked at the end of every cam_soc test; the link reserves STACK_MIN for it"
-    no_bins: "a check, not a bin: the low-water mark is compared with the ELF's _end"
+    check: "the testbench's low-water mark of x2 (every register-file write of sp) is at or above _end in fw/hex/detect.end (written by fw/Makefile with the image), checked at the end of every cam_soc test; the link reserves STACK_MIN for it"
+    no_bins: "a check, not a bin: the low-water mark is compared with _end"
     tests: [dv/cam_soc::test_counter_commands, dv/cam_soc::test_counter_crossing, dv/cam_soc::test_camera_zone, dv/cam_soc::test_warm_reset]
     status: closed
     closed_by: "bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack"

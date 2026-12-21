@@ -201,18 +201,9 @@ class Pc:
 
 
 def bss_end():
-    """fw/detect.c's _end (top of .bss), from the ELF if the RISC-V tools are here, else None"""
-    import shutil
-    import subprocess
-    elf = os.path.join(ROOT, 'fw', 'build', 'detect.elf')
-    nm = shutil.which('riscv64-unknown-elf-nm')
-    if not nm or not os.path.exists(elf):
-        return None
-    for ln in subprocess.run([nm, elf], capture_output=True, text=True).stdout.splitlines():
-        f = ln.split()
-        if len(f) == 3 and f[2] == '_end':
-            return int(f[0], 16)
-    return None
+    """fw/detect.c's _end (top of .bss), written by fw/Makefile beside the image the sim loads"""
+    with open(os.path.join(ROOT, 'fw', 'hex', 'detect.end')) as f:
+        return int(f.read(), 16)
 
 
 def check_stack(dut):
@@ -220,9 +211,6 @@ def check_stack(dut):
     numbers: the people counter's line and totals were overwritten every frame with a person)"""
     end = bss_end()
     sp = int(dut.sp_min.value)
-    if end is None:
-        dut._log.warning(f'no detect.elf / riscv64-unknown-elf-nm: stack low-water mark {sp:#x} not checked')
-        return
     dut._log.info(f'stack low-water mark {sp:#x}, .bss ends at {end:#x}: {sp - end} bytes to spare')
     assert sp >= end, f'the stack reached {sp:#x}, below the end of .bss {end:#x}'
 

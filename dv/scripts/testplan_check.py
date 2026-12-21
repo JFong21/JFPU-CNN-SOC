@@ -124,10 +124,14 @@ def target_exists(targets, name):
     return any('%' in t and fnmatch.fnmatchcase(name, t.replace('%', '*')) for t in targets)
 
 
-def defs(path):
-    """test functions and classes defined in a Python file"""
+def defs(path, cocotb_only=True):
+    """cocotb tests (@cocotb.test functions) and classes defined in a Python file: a helper
+    function could never show up in a result"""
     txt = open(rel(path)).read()
-    return {a or b for a, b in re.findall(r'^(?:async\s+)?def\s+(\w+)|^class\s+(\w+)', txt, re.M)}
+    tests = re.findall(r'^@cocotb\.test\b[^\n]*\n(?:@[^\n]*\n)*(?:async\s+)?def\s+(\w+)', txt, re.M)
+    if not cocotb_only:
+        tests = re.findall(r'^(?:async\s+)?def\s+(\w+)', txt, re.M)
+    return set(tests) | set(re.findall(r'^class\s+(\w+)', txt, re.M))
 
 
 def sby_tasks(path):
@@ -187,7 +191,7 @@ class Repo:
             path, _, fn = rest.partition('::')
             if not os.path.isfile(rel(path)):
                 return f'no file {path}'
-            if fn and fn not in defs(path):
+            if fn and fn not in defs(path, cocotb_only=False):
                 return f'no {fn!r} in {path}'
             return None
         return f'unknown reference kind {kind!r}'
@@ -251,9 +255,9 @@ def test_result(repo, xml, ref, runs=(), make_runs=None):
         tgt, _, test = rest.partition('::')
         runs = [r for r, _ in (repo.dv if kind == 'dv' else repo.net).get(tgt, [])]
         sts = [v for (stem, name), v in xml.items() if stem in runs and (not test or name == test)]
-    if not sts:
-        return 'not run'
-    return 'fail' if 'fail' in sts else 'pass'
+    if 'fail' in sts:
+        return 'fail'
+    return 'pass' if 'pass' in sts else 'not run'     # none, or only skipped
 
 
 # ---- the check ----------------------------------------------------------------------------------
@@ -344,15 +348,18 @@ def score(plan, bins, repo, hits, xml, runs=(), make_runs=None):
         failed = [t for t, r in tests.items() if r == 'fail']
         ran = [t for t, r in tests.items() if r == 'pass']
         n_hit = sum(1 for m, b in want if m in hits and hits[m][b])
-        # a hole counts only when one of the scenario's own cocotb tests ran (or it names
-        # none that the results can show): bins of a run that hasn't happened are NOT RUN
+        # a scenario is judged only once every test of it that the results can show has run
+        # (bins on disk from an unfinished or earlier run prove nothing on their own); a hole
+        # then means its tests all passed and still missed the bin
         tracked = [t for t, r in tests.items() if r is not None]
         if failed:
             res = 'FAIL'
-        elif holes and (ran or not tracked):
-            res = 'HOLE'
-        elif holes or (models and have != models) or (not models and not ran):
+        elif tracked and len(ran) < len(tracked):
             res = 'NOT RUN'
+        elif (models and have != models) or (not models and not tracked):
+            res = 'NOT RUN'
+        elif holes:
+            res = 'HOLE'
         else:
             res = 'PASS'
         rows.append({'id': s['id'], 'section': sec['id'], 'status': s['status'], 'result': res,
