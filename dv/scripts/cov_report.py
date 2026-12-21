@@ -4,14 +4,14 @@
 Copied from ip/riscv-core/dv/scripts/cov_report.py. The one change: the core's own
 rtl/ is left out, since the core repo closes its coverage on its own.
 
-    cov_report.py [--waivers dv/coverage_waivers.txt] [--json out.json] [--holes] a.dat b.dat ...
+    cov_report.py [--waivers dv/coverage_waivers.txt ...] [--json out.json] [--holes] a.dat b.dat ...
 
 Only points in this repo's rtl/ and board/ count; the cocotb toplevel and Verilator's own files are left out.
 A point is identified by (file, line, column, page, comment) so the same RTL line
 seen through different hierarchies (tdp_ram is instanced 20 times) merges into
 one point, hit if any instance hit it.
 
-Waivers: one per line, `<file>:<line|*> <page> <comment-regex>  # why`, where page is
+Waivers: one per line, `<file>:<line|first-last|*> <page> <comment-regex>  # why`, where page is
 v_line, v_branch or v_toggle and the regex is searched in the point's comment (for a
 toggle point, the signal and bit, e.g. `if_id_q.pc[1]`).
 A waived point is taken out of the denominator and listed separately, so the
@@ -85,8 +85,10 @@ def waived(key, waivers):
     for wf, wl, wp, ws, why in waivers:
         if wf != f:
             continue
-        if wl not in ("", "*") and int(wl) != l:
-            continue
+        if wl not in ("", "*"):
+            lo, _, hi = wl.partition("-")             # a line, or a range a-b
+            if not int(lo) <= l <= int(hi or lo):
+                continue
         if wp and not page.startswith(wp):
             continue
         if ws and not re.search(ws, comment):
@@ -98,13 +100,14 @@ def waived(key, waivers):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dat", nargs="+")
-    ap.add_argument("--waivers")
+    ap.add_argument("--waivers", action="append", default=[],
+                    help="waiver file; give it more than once to combine files")
     ap.add_argument("--json")
     ap.add_argument("--holes", action="store_true", help="list every uncovered point")
     a = ap.parse_args()
 
     pts = load(a.dat)
-    waivers = load_waivers(a.waivers)
+    waivers = [w for path in a.waivers for w in load_waivers(path)]
     per = collections.defaultdict(lambda: collections.Counter())
     holes, waived_pts = [], []
     for key, n in sorted(pts.items()):

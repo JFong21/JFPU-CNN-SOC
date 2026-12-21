@@ -45,11 +45,38 @@ counter and the pin wiring are under the same bit-exact checks.
 | `test_manual_steer_and_quiet` | SW15 + beam 5, threshold 2^31 | audio from beam 5 only, flags = quiet+manual, display shows `P-` and -65 deg |
 | `test_quiet_room` | mic noise only, threshold 2^20 | quiet flag, LEDs off, display `----` |
 | `test_full_block_size` | voice from -35 deg, the board's real 2048-sample block | bit-exact at the real configuration |
-| `test_raw_mic_wiring_check` | a tone on mic 3 only, SW14 + mic 3 | packets carry mic 3's own filtered samples, flagged raw |
-| `test_board_top` | noise from -60 deg, whole board top | bit-exact through the MMCM/reset wrapper; frames on the RMII pins |
+| `test_raw_mic_wiring_check[0..7]` | a tone on one mic only, SW14 + that mic, for each of the 8 | packets carry that mic's own filtered samples, flagged raw |
+| `test_board_top` | noise from -60 deg, whole board top | bit-exact through the MMCM/reset wrapper; frames on the RMII pins; then every switch pin both ways and a manual beam for each of the 16 LEDs, read off the pins |
+| `test_switches_live` | noise from -25 deg, then the switches moved live | every manual beam 0..63 (37..63 clamp to +90), the spare SW7..5, every quiet threshold: LEDs, digits and the selected beam each time |
+| `test_every_direction` | a source on each of the 37 beam angles in turn | each found exactly, except -85 / +85 (see below) |
+| `test_power_digits` | a source 3 dB quieter every block, 16 blocks | the power's log2 on the display steps 27 .. 12: every digit |
+| `test_udp_tx_unit` | `udp_tx` alone (`dv/tb/udp_tx_tb.sv`) | starts while a packet is going out are dropped and counted, a start the moment it is idle is sent; the RAM address is the next payload byte every clock |
+
+Every run also checks the display after every block (read off the segment pins once the
+display has scanned all eight digits) against what that block should show.
 
 The other tests use 256-sample blocks so they run 8x faster; the block size is a parameter, and
 `test_full_block_size` covers the real one.
+
+## Coverage
+
+`make cov` runs the same tests with Verilator's line, branch and toggle coverage, and scores
+104 functional bins (`dv/fcov.py`, taken from what the RTL logged): every beam found as the
+direction, every mode and raw mic, the saturations, each packet flag, the sender's drop path,
+every angle form and digit on the display, every LED. Both reach 100%; the waived points and
+their reasons are in `dv/coverage_waivers.txt` (mostly bits that are constant by arithmetic:
+the CIC output is always even, a square is never 2 mod 4, a power can't reach 2^31).
+
+Two things the coverage holes turned up:
+
+- **"-5" showed as "- 5"**: no test had a source at -5 deg, so the case where the angle has
+  no tens digit and a minus sign never ran. The sign sat one digit away from the 5. Fixed in
+  `bf_display.sv` ("-45o", " -5o"), checked by `test_switches_live`.
+- **-85 and +85 deg are never the direction found.** So close to endfire the beams are wide
+  and nearly the same, and the linear-interpolation fractional delays favour the endfire beams
+  0 and 36 by more than a 5-degree mismatch costs. The model does the same for any source
+  angle (-84 gives -90, -82 gives -80), so it is the design's resolution limit, inside the
+  documented 5-degree error, not an RTL fault. `test_every_direction` pins it down.
 
 ## Bugs it caught
 

@@ -7,7 +7,8 @@
 // is handed to the engine (pend) with a descriptor; otherwise the slot stays free and the
 // next frame overwrites it. The engine gives the slot back with rel when it's done.
 //
-// Accepted (anything else is counted in rx_drop):
+// Accepted (anything else is counted in rx_drop), only from a unicast source MAC (the group
+// bit set is never a valid source address, 802.3 3.2.3; an ARP's sender MAC likewise):
 //   ARP request or reply, Ethernet/IPv4 sizes, target protocol address = my_ip, sent to our
 //     MAC or broadcast. It goes to the ARP descriptor (arp_pend), not a slot, if that's free
 //   IPv4 to my_ip and our MAC, header without options (IHL 5), not a fragment, header
@@ -149,9 +150,9 @@ module net_rx (
     assign flen    = len - 11'd4;
     assign is_arp  = etype == ETH_ARP && a_htype == 16'd1 && a_ptype == ETH_IPV4 &&
                      a_hlen == 8'd6 && a_plen == 8'd4 && a_tpa == my_ip &&
-                     (dst_us || dst_bc) && flen >= 11'(ARP_END);
+                     (dst_us || dst_bc) && flen >= 11'(ARP_END) && !smac[40] && !a_sha[40];
     assign is_ip   = etype == ETH_IPV4 && vihl == 8'h45 && (frag & 16'hBFFF) == 16'd0 &&
-                     ip_acc == 16'hFFFF && dip == my_ip && dst_us &&
+                     ip_acc == 16'hFFFF && dip == my_ip && dst_us && !smac[40] &&
                      tot_len >= 16'(IP_HDR) && {1'b0, ip_end} <= {7'd0, flen};
     assign is_icmp = is_ip && proto == IP_ICMP && tot_len >= 16'(IP_HDR + 8) &&
                      w34 == 16'h0800 && l4_acc == 16'hFFFF;
