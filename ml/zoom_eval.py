@@ -129,8 +129,6 @@ def main():
             dist = np.sqrt(((c[:, None] - c[None]) ** 2).sum(-1)) + np.eye(len(c)) * 1e9
             lone = dist.min(1) * g_native >= LONE_M
             fr = frames_of(im, b, G / g_native, lone, decim=z < 4)
-            if not fr:                                  # the photo is smaller than one frame here
-                continue
             n_frames += len(fr)
             sizes += [(t[3] - t[1]) * nd.IMG_H for _, g, _ in fr for t in g]
             n_lone += sum(sum(l) for _, _, l in fr)

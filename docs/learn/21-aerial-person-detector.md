@@ -260,6 +260,8 @@ crowd (crowds are capped by one box per 16x15 cell and 8 per frame, at any zoom)
 | detections that are people | 50% | 51% | 39% |
 | people on their own found, ground weights | 0.7% | 6% | 22% |
 
+(Precision is rough: zoom 1's frames are partly grey past the photo's edge, so less clutter,
+and a zoomed box on a person whose centre is in the next tile counts as a false alarm.)
 With people 0.7 m on the ground instead (seen straight down): 7% / 28% / 55%.
 Zoom 4 has more false alarms per sweep because it looks at 16 frames of clutter;
 the 3-sightings rule weeds most of them out.

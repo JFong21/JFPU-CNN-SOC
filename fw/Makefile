@@ -15,6 +15,8 @@ $(BUILD)/detect.elf: CFLAGS += -msave-restore
 $(BUILD)/sar.elf: CFLAGS += -msave-restore
 # gp-relative relaxation of crt0's _stack_top load overflows in this layout (ld 2.42)
 $(BUILD)/sar.elf: LDFLAGS += -Wl,--no-relax-gp
+# its deepest call path takes 928 bytes of stack (-fstack-usage, see rgb_boxes in sar.c)
+$(BUILD)/sar.elf: LDFLAGS += -Wl,--defsym=STACK_MIN=1024
 LDFLAGS := -T link.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 
 # hex/ is committed, so the Vivado build works on a machine without the RISC-V
