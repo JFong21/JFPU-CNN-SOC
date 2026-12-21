@@ -130,7 +130,8 @@ def check_bitexact(bits, rtl, block_log2, sw=0, signal=None):
         assert got == want, "Ethernet frame %d differs" % k
     sample(rtl, ref, sw)
     fcov.sample_cross(M.beam_angles(), rtl["doa"], rtl["doa_pow"], rtl["quiet"], sw,
-                      [bytes.fromhex(f)[8 + 42 + 14] for f in rtl["eth"]], signal)
+                      [bytes.fromhex(f)[8 + 42 + 14] for f in rtl["eth"]], signal,
+                      rtl["audio_beam"])
     return ref, pkts
 
 

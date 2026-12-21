@@ -367,16 +367,19 @@ class Board:
         self.dut, self.mon, self.app, self.rng = dut, mon, app, rng
         self.arp_asked = {}          # want_arp_reply bytes -> count (requests sent to us)
         self.pings = []              # echo requests sent to us, not answered yet
-        self.outs = []               # the app's datagrams in order: [dip, dport, sport, pay]
-        self.cur_dip = None          # what the app is sending to now (ARP requests are for it)
+        self.outs = []               # the app's datagrams in order: [dip, dport, sport, pay,
+                                     # ARP requests seen for it]
         self.sent_udp = []           # UDP payloads sent to us (in order), (sip, sport, dport, pay)
-        self.n = {"arp_rep": 0, "arp_req": 0, "ping": 0, "udp": 0, "dropped": 0, "bad_fcs": 0}
+        self.n = {"arp_rep": 0, "arp_req": 0, "ping": 0, "udp": 0, "dropped": 0, "bad_fcs": 0,
+                  "good": 0, "not_us": 0, "arp_in": 0}
+        self.ip_id = None            # IPv4 frames out carry ids counting up by one
         self.errors = []
         self.replies = []            # ARP replies to send (host answers), priority over traffic
         cocotb.start_soon(self._run())
 
     def drop_ok(self, d):
-        return d[0] != "255.255.255.255"
+        """only a datagram whose ARP got ARP_TRIES requests unanswered (never a broadcast)"""
+        return d[0] != "255.255.255.255" and d[4] == 3
 
     async def _run(self):
         while True:
@@ -395,11 +398,22 @@ class Board:
                     return
             else:
                 ip = ".".join(str(x) for x in f[38:42])
-                if ip == self.cur_dip and f == B.want_arp_request(ip):
+                # for a datagram the app has offered and that hasn't gone out: a retry can
+                # leave after the app moved on (it waited in SEND behind a long frame)
+                d = next((d for d in self.outs if d[0] == ip and d[4] < 3), None)
+                if d is not None and f == B.want_arp_request(ip):
+                    d[4] += 1
                     self.n["arp_req"] += 1
                     if ip in HOSTS:                           # it answers, soon
                         self.replies.append(B.wire(B.arp_reply_to_board(HOSTS[ip], ip)))
                     return
+        if et == b"\x08\x00":
+            iid = B.ip_id_of(f)
+            if self.ip_id is not None and iid != (self.ip_id + 1) & 0xFFFF:
+                self.errors.append(f"IP id {iid} after {self.ip_id}")
+            self.ip_id = iid
+        if et == b"\x08\x06":
+            pass
         elif et == b"\x08\x00" and f[23] == 1:
             for k, req in enumerate(self.pings):
                 if f == B.want_ping_reply(req, B.ip_id_of(f)):
@@ -407,12 +421,13 @@ class Board:
                     self.n["ping"] += 1
                     return
         elif et == b"\x08\x00" and f[23] == 17:
-            for k, (dip, dport, sport, pay) in enumerate(self.outs):
+            for k, (dip, dport, sport, pay, _) in enumerate(self.outs):
                 mac = B.BCAST if dip == "255.255.255.255" else HOSTS.get(dip, "?")
                 if f == B.want_udp(pay[:1472], dip, dport, sport, B.ip_id_of(f), dst_mac=mac):
                     skipped = self.outs[:k]
                     if not all(self.drop_ok(d) for d in skipped):
-                        self.errors.append(f"a broadcast datagram went missing before {k}")
+                        self.errors.append(f"datagram dropped without 3 unanswered ARP "
+                                           f"requests: {[d[:3] + [d[4]] for d in skipped]}")
                     self.n["dropped"] += len(skipped)
                     del self.outs[:k + 1]
                     self.n["udp"] += 1
@@ -426,8 +441,7 @@ async def app_sender(app, board, rng, plan, stop):
             break
         pay = B.rand_payload(rng, size)
         dport, sport = rng.randrange(1, 65536), rng.randrange(1, 65536)
-        board.outs.append([dip, dport, sport, pay])
-        board.cur_dip = dip
+        board.outs.append([dip, dport, sport, pay, 0])
         await app.send(dip, dport, sport, pay, gaps=gaps)
         await ClockCycles(app.dut.clk, rng.choice((0, 0, 5, 200, 3000)))
 
@@ -438,6 +452,8 @@ async def phy_sender(phy, board, rng, n_frames, mood):
     while sent < n_frames or board.replies:
         if board.replies:
             await ClockCycles(phy.clk, rng.randrange(0, 600))
+            board.n["good"] += 1
+            board.n["arp_in"] += 1
             await phy.send(board.replies.pop(0), gap=rng.choice((12, 48)))
             continue
         sent += 1
@@ -457,6 +473,7 @@ async def phy_sender(phy, board, rng, n_frames, mood):
             if rng.random() < 0.3:
                 ip = rng.choice(("0.0.0.0", B.MY_IP, "239.1.2.3"))
             pkt = B.arp_reply_to_board(mac, ip)
+            board.n["arp_in"] += 1
         elif k < 0.45:                                           # ping
             pkt = B.ping(B.rand_payload(rng, size_pick(rng, 1472) % 1473), ident=rng.randrange(65536),
                          seq=rng.randrange(65536), src_mac=mac, src_ip=ip)
@@ -473,12 +490,14 @@ async def phy_sender(phy, board, rng, n_frames, mood):
             from scapy.layers.l2 import Ether
             pkt = (Ether(dst=B.MY_MAC, src=mac) / IP(src=ip, dst="192.168.7.99") /
                    UDP(sport=1, dport=2) / b"not for you")
+            board.n["not_us"] += 1
         else:                                                    # damaged on the wire
             w = bytearray(B.wire(B.ping(b"damaged", src_mac=mac, src_ip=ip)))
             w[-1] ^= 0x5A
             board.n["bad_fcs"] += 1
             await phy.send(bytes(w), gap=gap)
             continue
+        board.n["good"] += 1
         await phy.send(B.wire(pkt), gap=gap)
 
 
@@ -505,8 +524,8 @@ async def test_cross_traffic(dut):
               dict(gap=12, ready=1.0, n=60, sends=10, dests=GHOSTS, big=True, no_udp=True)]
     dests = ["255.255.255.255"] * 3 + list(HOSTS) * 2 + GHOSTS
     # the first datagram is a broadcast, looked up with the ARP cache still empty
+    board.outs.append(["255.255.255.255", 1, 2, b"first", 0])
     await app.send("255.255.255.255", 1, 2, b"first")
-    board.outs.append(["255.255.255.255", 1, 2, b"first"])
     while board.n["udp"] == 0:
         await ClockCycles(dut.clk, 100)
     for m in moods:
@@ -532,6 +551,14 @@ async def test_cross_traffic(dut):
     assert n["udp"] == s["udp_tx"] and dropped == s["udp_drop"], (n, s)
     assert n["arp_rep"] + n["arp_req"] == s["arp_tx"] and n["ping"] == s["icmp_tx"], (n, s)
     assert s["rx_bad"] == n["bad_fcs"], (n, s)
+    # received frames: each good one is counted; one that got no answer and wasn't delivered
+    # was dropped (counted in rx_drop). An ARP reply is learned with no trace, so up to all of
+    # them may also have been dropped (the ARP descriptor busy).
+    assert s["rx_ok"] == n["good"], (n, s)
+    base = (len(board.pings) + sum(board.arp_asked.values()) + len(board.sent_udp) - len(app.rx)
+            + n["not_us"])
+    assert base <= s["rx_drop"] <= base + n["arp_in"], (base, n, s)
+
     # delivered datagrams: in order, a subsequence of those sent to us
     assert s["udp_rx"] == len(app.rx)
     it = iter(board.sent_udp)

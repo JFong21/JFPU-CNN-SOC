@@ -29,6 +29,7 @@ timebase with a 3 ms period, so a servo period is 30,000 clocks. `make snd` buil
 array (RING=0, 37 beams); `make snd_ring` the circle (RING=1, 72 beams all the way round,
 beamformer/mem/delay_tab_ring.hex) and checks it against the model's ring geometry.
 """
+import collections
 import os
 import sys
 
@@ -538,7 +539,7 @@ if __name__ == '__main__':
 #   xs_block  every block end: what PEAK does with it, or which motor was heard; it keeps its
 #             own per-motor "moved during this block" flags and checks the RTL's moved bit
 #             against them
-from fcov import XSND_STP_REGS, XSND_SRV_REGS, XSND_WREGS     # noqa: E402
+from fcov import XSND_STP_REGS, XSND_SRV_REGS, XSND_WREGS, xsnd_bins     # noqa: E402
 from cocotb.triggers import Edge                             # noqa: E402
 
 ARR = 'ring' if RING else 'line'
@@ -546,6 +547,14 @@ ARR = 'ring' if RING else 'line'
 
 def _v(sig):
     return int(sig.value)
+
+
+XHITS = collections.Counter()      # every crossed bin of this run (cov() clears on save)
+
+
+def hit(name):
+    cov().hit(name)
+    XHITS[name] += 1
 
 
 async def xs_bus(dut):
@@ -557,15 +566,15 @@ async def xs_bus(dut):
             continue
         off, sel = _v(dut.adr) >> 2 & 0x3F, _v(dut.sel)
         if off in XSND_WREGS:
-            c.hit(f'xsnd:sel:{XSND_WREGS[off]}:{"full" if sel == 0xF else "partial"}')
+            hit(f'xsnd:sel:{XSND_WREGS[off]}:{"full" if sel == 0xF else "partial"}')
         st = 'homing' if _v(d.s_homing) else 'moving' if _v(d.s_moving) else 'idle'
         if off in XSND_STP_REGS:
             reg = XSND_STP_REGS[off]
             if off == 0x10 and sel & 1 and _v(dut.dat_w) & 2:
                 reg = 'home'
-            c.hit(f'xsnd:wr:stp:{reg}:{st}')
+            hit(f'xsnd:wr:stp:{reg}:{st}')
         if off in XSND_SRV_REGS:
-            c.hit(f'xsnd:wr:srv:{XSND_SRV_REGS[off]}:{"moving" if _v(d.moving) else "idle"}')
+            hit(f'xsnd:wr:srv:{XSND_SRV_REGS[off]}:{"moving" if _v(d.moving) else "idle"}')
 
 
 async def xs_servo(dut):
@@ -575,16 +584,17 @@ async def xs_servo(dut):
     while True:
         await Edge(s.period_tgl)
         await ReadOnly()
-        cur, tgt, lo, hi, step = _v(s.cur), _v(s.tgt), _v(s.lo), _v(s.hi), _v(s.step)
+        cur = _v(s.cur)
+        tgt, lo, hi, step, tc = (_v(getattr(dut, 'w_' + n)) for n in ('tgt', 'lo', 'hi', 'step', 'tc'))
         d = 'hold' if cur == prev else 'up' if cur > prev else 'down'
         if d == 'hold':
-            c.hit('xsnd:srv:step:hold')
+            hit('xsnd:srv:step:hold')
         else:
-            how = 'jump' if step == 0 else 'final' if cur == _v(s.tgt_c) else 'part'
-            c.hit(f'xsnd:srv:step:{d}:{how}')
+            how = 'jump' if step == 0 else 'final' if cur == tc else 'part'
+            hit(f'xsnd:srv:step:{d}:{how}')
         clamp = 'lo_gt_hi' if lo > hi else 'lo' if tgt < lo else 'hi' if tgt > hi else 'in'
-        c.hit(f'xsnd:srv:clamp:{clamp}:{d}')
-        c.hit(f'xsnd:srv:en:{"on" if _v(s.en_q) else "off"}:{d}')
+        hit(f'xsnd:srv:clamp:{clamp}:{d}')
+        hit(f'xsnd:srv:en:{"on" if _v(dut.w_en) else "off"}:{d}')
         prev = cur
 
 
@@ -622,11 +632,11 @@ class XBlock:
             valid = _v(d.peak_v) and not _v(d.clr)
             if moved:
                 m = 'both' if srv and stp else 'servo' if srv else 'stepper'
-                c.hit(f'xsnd:blk:{ARR}:moved_{m}:{"valid" if valid else "empty"}')
+                hit(f'xsnd:blk:{ARR}:moved_{m}:{"valid" if valid else "empty"}')
             elif not valid:
-                c.hit(f'xsnd:blk:{ARR}:first')
+                hit(f'xsnd:blk:{ARR}:first')
             else:
-                c.hit(f'xsnd:blk:{ARR}:{"louder" if _v(d.doa_pow) > _v(d.peak_p) else "quieter"}')
+                hit(f'xsnd:blk:{ARR}:{"louder" if _v(d.doa_pow) > _v(d.peak_p) else "quieter"}')
 
 
 def start_xsamplers(dut):
@@ -767,23 +777,25 @@ async def servo_mix(dut, bus, r):
         for tgt in (500, 1500, 2600):
             plan.append((1, 30, tgt, lim))
     r.shuffle(plan)
+    plan = [p + (4,) for p in plan]
     # then a window that moves past cur: a target below the new lo pulls cur up to it, one
-    # above the new hi pulls it down
-    plan += [(1, 0, 700, (600, 2400)), (1, 40, 500, (800, 1800)),
-             (1, 0, 2300, (600, 2400)), (1, 40, 2600, (800, 1800))]
-    for en, step, tgt, (lo, hi) in plan:
+    # above the new hi pulls it down; and lo > hi from below: up to hi, then holding there
+    plan += [(1, 0, 700, (600, 2400), 4), (1, 40, 500, (800, 1800), 4),
+             (1, 0, 2300, (600, 2400), 4), (1, 40, 2600, (800, 1800), 4),
+             (1, 0, 700, (600, 2400), 4), (1, 30, 1000, (1900, 1200), 20)]
+    for en, step, tgt, (lo, hi), periods in plan:
         await bus.write(CTRL, en)
         await bus.write(STEP, step)
         await bus.write(LIM, hi << 16 | lo)
         await bus.write(TGT, tgt)
-        cur = (await bus.read(CUR)) & 0xFFF           # a period may have started meanwhile
+        v = await bus.read(CUR)                      # cur and the period bit from one read
+        cur, t0 = v & 0xFFF, v >> 17 & 1
         tc = hi if lo > hi else min(max(tgt, lo), hi)
-        for _ in range(4):
-            t0 = (await bus.read(CUR)) >> 17 & 1
-            while (await bus.read(CUR)) >> 17 & 1 == t0:
+        for _ in range(periods):
+            while (v := await bus.read(CUR)) >> 17 & 1 == t0:
                 await Timer(50, units='us')
             want = tc if step == 0 else (min(cur + step, tc) if cur < tc else max(cur - step, tc))
-            cur = (await bus.read(CUR)) & 0xFFF
+            cur, t0 = v & 0xFFF, v >> 17 & 1
             assert cur == want, (en, step, tgt, lo, hi, cur, want)
         await Timer(r.randrange(0, 3000), units='us')     # off the period grid now and then
 
@@ -805,7 +817,21 @@ async def test_cross_blocks(dut):
     await bus.write(S_VMAX, 20000)
     await bus.write(S_ACC, 2000)
     await bus.write(S_CTRL, 0x9)
-    peak, seq = None, 0
+    # the PEAK model: (peak, seq), peak = (beam, power) or None
+    def take(m, beam, pw, moved):
+        peak, seq = m
+        if not moved and (peak is None or pw > peak[1]):
+            return (beam, pw), (seq + 1) & 0xFF
+        return m
+
+    def clear(m, ws, lane):
+        return (None, m[1]) if lane and ws == m[1] else m
+
+    def word(m, low7):
+        peak, seq = m
+        return (1 << 31 | seq << 8 | peak[0]) if peak else seq << 8 | low7
+
+    m = (None, 0)
     n = (await bus.read(DOA)) >> 8 & 0xFF
     for k in range(40):
         act = r.choice(('none', 'none', 'servo', 'stepper', 'both'))
@@ -814,26 +840,45 @@ async def test_cross_blocks(dut):
         if act in ('stepper', 'both'):
             pos = s32(await bus.read(S_POS))
             await bus.write(S_TGT, (pos + r.choice((-1, 1)) * r.randrange(100, 400)) & 0xFFFFFFFF)
-        clear = r.choice(('no', 'no', 'full', 'lane1', 'no_lane1', 'stale'))
+        clear_kind = r.choice(('no', 'no', 'full', 'lane1', 'no_lane1', 'stale'))
         p = await bus.read(PEAK)
-        assert p == ((1 << 31 | seq << 8 | peak[0]) if peak else seq << 8 | (p & 0x7F)), \
-            (k, hex(p), peak, seq)
-        if clear == 'full':
+        assert p == word(m, p & 0x7F), (k, hex(p), m)
+        ws, lane = p >> 8 & 0xFF, True
+        if clear_kind == 'full':
             await bus.write(PEAK, p)
-            peak = None
-        elif clear == 'lane1':
+        elif clear_kind == 'lane1':
             await bus.write(PEAK, p, sel=r.choice((0x2, 0x3, 0x6, 0xE)))
-            peak = None
-        elif clear == 'no_lane1':
-            await bus.write(PEAK, p, sel=r.choice((0x1, 0x4, 0x8, 0xD)))   # no sequence byte
-        elif clear == 'stale':
-            await bus.write(PEAK, p - 0x100)
-        n2, beam, moved = await wait_block(dut, bus, n)
+        elif clear_kind == 'no_lane1':
+            lane = False                                   # no sequence byte: no clear
+            await bus.write(PEAK, p, sel=r.choice((0x1, 0x4, 0x8, 0xD)))
+        elif clear_kind == 'stale':
+            ws = (ws - 1) & 0xFF
+            await bus.write(PEAK, ws << 8)
+        if clear_kind == 'no':
+            n2, beam, moved = await wait_block(dut, bus, n)
+            m = take(m, beam, await bus.read(DOA_POW), moved)
+        else:
+            v = await bus.read(DOA)
+            if v >> 8 & 0xFF != n:
+                # a block ended between the PEAK read and now: before or after the clear,
+                # PEAK must be one of the two outcomes
+                beam, moved = v & 0x7F, v >> 16 & 1
+                pw = await bus.read(DOA_POW)
+                ms = [take(clear(m, ws, lane), beam, pw, moved),
+                      clear(take(m, beam, pw, moved), ws, lane)]
+                p2 = await bus.read(PEAK)
+                ok = [x for x in ms if word(x, p2 & 0x7F) == p2]
+                assert ok, (k, hex(p2), ms)
+                m, n2 = ok[0], v >> 8 & 0xFF
+            else:
+                m = clear(m, ws, lane)
+                n2, beam, moved = await wait_block(dut, bus, n)
+                m = take(m, beam, await bus.read(DOA_POW), moved)
         assert n2 == (n + 1) & 0xFF
         n = n2
-        pw = await bus.read(DOA_POW)
-        if not moved and (peak is None or pw > peak[1]):
-            peak, seq = (beam, pw), (seq + 1) & 0xFF
-    blk = [b for b in cov().bins if b.startswith(f'xsnd:blk:{ARR}')]
-    assert len(blk) >= 6, blk
+    # every crossed bin of this build, over test_cross_regs and this test
+    other = 'line' if RING else 'ring'
+    want = [b for b in xsnd_bins() if not b.startswith(f'xsnd:blk:{other}')]
+    missing = [b for b in want if not XHITS[b]]
+    assert not missing, missing
     cov().save()

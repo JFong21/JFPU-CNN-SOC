@@ -66,13 +66,18 @@ def xbins():
     return b
 
 
-def sample_cross(angles, doa, doa_pow, quiet, sw, flags, signal=None):
+def sample_cross(angles, doa, doa_pow, quiet, sw, flags, signal=None, audio_beams=()):
     """one run's crossed bins: angles = the beam angle table, doa/doa_pow/quiet per block (the
     RTL's), sw the switches held during the run, flags = each packet's flag byte"""
     c = cov()
     manual, raw = bool(sw >> 15 & 1), bool(sw >> 14 & 1)
     mode = ('manual_raw' if manual and raw else 'manual' if manual else 'raw' if raw else 'auto')
     man_beam = min(sw >> 8 & 63, len(angles) - 1)
+    if manual and not raw:
+        # the beam the RTL really steered the audio to (its audio log), not the switches
+        steered = set(int(b) for b in audio_beams)
+        assert len(steered) == 1, steered
+        man_beam = steered.pop()
     for d, p, q in zip(doa, doa_pow, quiet):
         beam = man_beam if manual else d
         if not raw:
