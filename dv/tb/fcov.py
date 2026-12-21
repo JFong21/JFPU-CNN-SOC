@@ -203,6 +203,8 @@ def _bins():
     b += ['snd:unmapped', 'snd:block', 'snd:peak_kept', 'snd:peak_clear', 'snd:peak_stale_clear', 'snd:peak_clear_same_clock', 'snd:moved_block']
     b += ['track_soc:swing', 'track_soc:off', 'track_soc:ring_home', 'track_soc:ring_swing', 'track_soc:ring_off']
     b += [f'snd:servo:{k}' for k in ('on', 'slew_up', 'slew_down', 'clamp', 'lo_gt_hi', 'off_mid_pulse')]
+    b += xstp_bins()
+    b += xsnd_bins()
     # ---- the board tops: clocking, reset, pins (dv/tests/test_board.py) ----
     b += [f'board:{k}' for k in ('por_until_lock', 'direct_clock', 'mmcm_clock', 'sync_release',
                                  'sw_to_led', 'seg7', 'buttons', 'uart_echo', 'btn_reset_async',
@@ -217,6 +219,83 @@ def _bins():
                                        'err_timeout_sum', 'after_err', 'busy_queue',
                                        'overrun_before_frame_ignored', 'err_overrun', 'after_overrun',
                                        'end')]
+    return b
+
+
+# ---- crossed coverage of the stepper pan drive (dv/tests/test_stepper.py xsampler) ----
+XSTP_PHASES = ['idle', 'turn', 'accel', 'cruise', 'brake', 'crawl', 'home']
+XSTP_EVENTS = [None, 'tgt_ahead', 'tgt_behind', 'tgt_near', 'limit', 'en_off', 'home_go',
+               'set_pos', 'speed']
+XSTP_ENDS = ['arrived', 'at_limit', 'en_off']
+XSTP_HOMED = ['closed', 'found', 'fail', 'en_off']
+
+
+def xstp_bins():
+    """phase x input event (tgt_near only exists while really moving at speed), end of a move x
+    DIR, the profile of an arrived move x DIR, homing outcome x direction x started while moving.
+    Profiles: cap = vmax above the pulse-timing cap, peak = reached vlim, flat = acc >= vlim
+    (no ramp). flat needs peak (it starts at vlim) and can't be capped (acc is 16 bits)."""
+    b = [f'xstp:ph_ev:{p}:{e}' for p in XSTP_PHASES for e in XSTP_EVENTS[1:]
+         if not (e == 'tgt_near' and p in ('idle', 'turn', 'home'))]
+    b += [f'xstp:end:{r}:{d}' for r in XSTP_ENDS for d in ('down', 'up')]
+    b += [f'xstp:prof:{p}:{d}' for p in ('ramp', 'ramp_peak', 'flat', 'cap_ramp', 'cap_ramp_peak')
+          for d in ('down', 'up')]
+    b += [f'xstp:home:{o}:{d}:{m}' for o in XSTP_HOMED for d in ('down', 'up')
+          for m in ('stopped', 'moving')]
+    return b
+
+
+def xstp_name(code):
+    """the bin for one x_code of dv/tb/stepper_tb.sv (or None: a profile that isn't a bin)"""
+    kind, a, b, c = code >> 12 & 15, code >> 8 & 15, code >> 4 & 15, code & 15
+    if kind == 1:
+        return f'xstp:ph_ev:{XSTP_PHASES[b]}:{XSTP_EVENTS[a]}'
+    d = 'up' if b & 1 else 'down'
+    if kind == 2:
+        return f'xstp:end:{XSTP_ENDS[a]}:{d}'
+    if kind == 3:
+        return f'xstp:home:{XSTP_HOMED[a]}:{d}:{"moving" if c & 1 else "stopped"}'
+    raise ValueError(hex(code))
+
+
+def xstp_prof(code):
+    """the profile bin of a move that arrived (kind 2, why 0)"""
+    cap, peak, flat = code >> 2 & 1, code >> 1 & 1, code & 1
+    d = 'up' if code >> 4 & 1 else 'down'
+    name = 'flat' if flat else ('cap_' if cap else '') + ('ramp_peak' if peak else 'ramp')
+    return f'xstp:prof:{name}:{d}'
+
+
+# ---- crossed coverage of the sound tracker's bus side and its servo (test_snd_track.py) ----
+XSND_STP_REGS = {0x10: 'ctrl', 0x12: 'pos', 0x13: 'tgt', 0x14: 'vmax', 0x15: 'acc', 0x16: 'lo',
+                 0x17: 'hi', 0x18: 'vhome', 0x19: 'hmax'}            # + 'home': CTRL with [1]
+XSND_SRV_REGS = {0x00: 'ctrl', 0x08: 'tgt', 0x0A: 'step', 0x0B: 'lim'}
+XSND_WREGS = {0x00: 'ctrl', 0x03: 'peak', 0x05: 'pow_idx', 0x08: 'srv_tgt', 0x0A: 'srv_step',
+              0x0B: 'srv_lim', 0x10: 'stp_ctrl', 0x12: 'stp_pos', 0x13: 'stp_tgt',
+              0x14: 'stp_vmax', 0x15: 'stp_acc', 0x16: 'stp_lo', 0x17: 'stp_hi',
+              0x18: 'stp_vhome', 0x19: 'stp_hmax'}
+
+
+def xsnd_bins():
+    """stepper register write x the drive's state; servo register write x servo moving; every
+    writable register x whole-word / partial byte selects; each servo period: the step it took
+    x how (jump with STEP 0 / a slew-limited part / the final part), x where the target sits
+    (inside, clamped low, clamped high, lo > hi), x the output on or off; each block end, for
+    the line and the ring: PEAK first / taken by a louder block / kept over a quieter one, or
+    the block was heard moving (servo / stepper / both) x PEAK valid or empty."""
+    b = [f'xsnd:wr:stp:{r}:{st}' for r in list(XSND_STP_REGS.values()) + ['home']
+         for st in ('idle', 'moving', 'homing')]
+    b += [f'xsnd:wr:srv:{r}:{st}' for r in XSND_SRV_REGS.values() for st in ('idle', 'moving')]
+    b += [f'xsnd:sel:{r}:{k}' for r in XSND_WREGS.values() for k in ('full', 'partial')]
+    b += [f'xsnd:srv:step:{d}:{h}' for d in ('up', 'down') for h in ('jump', 'part', 'final')]
+    b += ['xsnd:srv:step:hold']
+    b += [f'xsnd:srv:clamp:{c}:{d}' for c in ('in', 'lo', 'hi', 'lo_gt_hi')
+          for d in ('up', 'down', 'hold')]
+    b += [f'xsnd:srv:en:{e}:{d}' for e in ('off', 'on') for d in ('up', 'down', 'hold')]
+    for arr in ('line', 'ring'):
+        b += [f'xsnd:blk:{arr}:{k}' for k in ('first', 'louder', 'quieter')]
+        b += [f'xsnd:blk:{arr}:moved_{m}:{v}' for m in ('servo', 'stepper', 'both')
+              for v in ('valid', 'empty')]
     return b
 
 

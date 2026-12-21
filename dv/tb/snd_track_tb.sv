@@ -29,6 +29,7 @@ module snd_track_tb #(
     output logic        ack,
     output logic [31:0] dat_r,
     input  logic        pdm_go,
+    input  logic        pdm_loop,      // start the file again when it runs out
     output logic        servo,
     output logic        pdm_clk,
     output int          n_frames,      // PDM frames in the file
@@ -91,6 +92,7 @@ module snd_track_tb #(
         #20;
         for (int p = 0; p < 4; p++) pdm_dat[p] = fi < n_frames ? pdm_mem[fi][2 * p + 1] : 1'b0;
         if (fi < n_frames) fi = fi + 1;
+        if (pdm_loop && fi >= n_frames) fi = 0;
     end
 
     // ---- block log: what the beamformer itself decided, for the register checks ------------

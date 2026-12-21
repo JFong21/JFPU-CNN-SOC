@@ -32,7 +32,8 @@
 //                      A read also copies the power into PEAK_POW, so the two always match
 //                   W  clears it, but only if [15:8] is the sequence number now: firmware
 //                      writes back what it read, and a block that arrived in between survives
-//                      (as does one ending in the same clock as the write)
+//                      (as does one ending in the same clock as the write); a write whose byte
+//                      selects leave out [15:8] carries no sequence number and clears nothing
 //   0x10 PEAK_POW   R  the power of the block PEAK last returned
 //   0x14 POW_IDX    RW [6:0] beam to read in POW
 //   0x18 POW        R  that beam's power in the last block (0 past the last beam)
@@ -128,7 +129,7 @@ module snd_track import bf_pkg::*; #(
     logic [31:0] peak_p, peak_snap;
     logic [7:0]  peak_seq;
     logic        clr;
-    assign clr = wr && off == 6'h03 && dat_w[15:8] == peak_seq;
+    assign clr = wr && off == 6'h03 && sel[1] && dat_w[15:8] == peak_seq;
     logic [11:0] tgt, step, lo, hi, cur;
 
     function automatic logic [31:0] merge(logic [31:0] old, logic [31:0] d, logic [3:0] s);
