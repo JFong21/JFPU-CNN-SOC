@@ -73,8 +73,16 @@ static void mav_putc(uint8_t c);
 #endif
 #define CLK_PER_MS (CLK_HZ / 1000u)
 
+// Bytes from the flight controller wait here while we send (a few alerts take tens of ms at
+// 115200 baud, and the UART's own FIFO holds 64 bytes, 5.6 ms)
+static uint8_t rxq[256];
+static uint8_t rxq_w, rxq_r;
+static void mav_rx_drain(void) {
+    while ((MAV_STATUS & UART_RX_VALID) && (uint8_t)(rxq_w + 1) != rxq_r) rxq[rxq_w++] = (uint8_t)MAV_DATA;
+}
+
 static void mav_putc(uint8_t c) {
-    while (MAV_STATUS & UART_TX_FULL) ;
+    while (MAV_STATUS & UART_TX_FULL) mav_rx_drain();
     MAV_DATA = c;
 }
 
@@ -83,6 +91,7 @@ static inline uint8_t  rd8(const volatile uint8_t *p)   { (void)*p; return *p; }
 
 static volatile uint32_t cold_boot = 1, selftest_ok = 1;   // .data isn't reloaded by a reset
 static uint32_t now_ms, ms_acc, last_cyc;
+static uint32_t fc_sysid;             // the vehicle we ride on: the first autopilot heard
 static uint32_t pose_ms, fc_armed, fc_hb_ms, th_seq, th_frames, th_ms, rgb_frames, alerts, bench_ms;
 static uint32_t cam_on;
 static geo_pose_t pose;
@@ -178,7 +187,7 @@ static void th_poll(void) {
 
 // ---- MAVLink in --------------------------------------------------------------------------------
 static int drop_checks(void) {
-    return fc_armed && pose_fresh() && pose.alt_mm >= DROP_MIN_MM && pose.alt_mm <= DROP_MAX_MM;
+    return fc_armed && now_ms - fc_hb_ms < 3000 && pose_fresh() && pose.alt_mm >= DROP_MIN_MM && pose.alt_mm <= DROP_MAX_MM;
 }
 
 static void command(void) {
@@ -186,6 +195,8 @@ static void command(void) {
     uint16_t cmd = mav_u16(p + 28);
     uint8_t tsys = p[30], tcomp = p[31];
     if ((tsys && tsys != mav_sysid) || (tcomp && tcomp != mav_compid)) return;
+    // the release only for a command addressed to this payload by name, never a broadcast
+    if ((cmd == 31010 || cmd == 211) && (tsys != mav_sysid || tcomp != mav_compid)) return;
     int32_t a1 = mav_f2i(p), a2 = mav_f2i(p + 4), a3 = mav_f2i(p + 8);
     uint8_t res = 0;                           // MAV_RESULT_ACCEPTED
     if (cmd == 31010) {                        // arm / disarm the release
@@ -223,20 +234,25 @@ static void command(void) {
 }
 
 static void mav_poll(void) {
-    while (MAV_STATUS & UART_RX_VALID) {
-        if (!mav_rx_byte(&rx, (uint8_t)MAV_DATA)) continue;
+    for (;;) {
+        mav_rx_drain();
+        if (rxq_r == rxq_w) break;
+        if (!mav_rx_byte(&rx, rxq[rxq_r++])) continue;
         const uint8_t *p = rx.pay;
-        if (rx.msgid == MAV_MSG_GLOBAL_POSITION_INT && rx.compid == 1) {
+        if (rx.msgid == MAV_MSG_HEARTBEAT && rx.compid == 1 && p[5] != 8 && !fc_sysid)
+            mav_sysid = fc_sysid = rx.sysid;   // join the vehicle's system
+        // only our own vehicle's autopilot: other drones' messages are forwarded to us too
+        int ours = rx.compid == 1 && fc_sysid && rx.sysid == fc_sysid;
+        if (rx.msgid == MAV_MSG_GLOBAL_POSITION_INT && ours) {
             pose.lat = (int32_t)mav_u32(p + 4);
             pose.lon = (int32_t)mav_u32(p + 8);
             pose.alt_mm = (int32_t)mav_u32(p + 16);
             uint16_t h = mav_u16(p + 26);
             if (h != 65535) pose.hdg_cd = h;   // UINT16_MAX: heading unknown, keep the last
             pose_ms = now_ms ? now_ms : 1;
-        } else if (rx.msgid == MAV_MSG_HEARTBEAT && rx.compid == 1 && p[5] != 8) {
+        } else if (rx.msgid == MAV_MSG_HEARTBEAT && ours && p[5] != 8) {
             fc_armed = (p[6] & 0x80) != 0;     // MAV_MODE_FLAG_SAFETY_ARMED
             fc_hb_ms = now_ms;
-            mav_sysid = rx.sysid;              // join the vehicle's system
         } else if (rx.msgid == MAV_MSG_COMMAND_LONG) {
             command();
         }
@@ -274,7 +290,7 @@ void main(void) {
     LEDS = ok ? 0x8000u : 0x4000u;
     SEG7_BLANK = 0;
     sar_init(&st);
-    pose_ms = fc_armed = th_seq = th_frames = rgb_frames = alerts = 0;
+    pose_ms = fc_armed = fc_sysid = th_seq = th_frames = rgb_frames = alerts = 0;
     last_cyc = CYCLES;
     TH_CTRL = 1;                               // the Lepton: resync, then frames
     cam_on = sim ? 0 : (uint32_t)cam_start();  // simulation has no camera: skip the probe

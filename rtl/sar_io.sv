@@ -6,7 +6,7 @@
 //                                  TELEM port), MAV_BAUD 8N1
 //   drop_guard                     the release servo, behind a hardware arm/fire interlock
 //   beacon                         strobe light and siren outputs
-// Firmware: fw/sar.c (fw/thermal.h, fw/mavlink.h, fw/geo.h, fw/sarcore.h).
+// Firmware: fw/sar.c (fw/sarcore.h's th_unpack reads the tiles, fw/mavlink.h, fw/geo.h).
 //
 // Registers (byte offsets in the 4 KB window; anything unlisted reads 0, writes are dropped):
 //   0x000 TH_CTRL   RW [0] read the camera (0: CS held high)

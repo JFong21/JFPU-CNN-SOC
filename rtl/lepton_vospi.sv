@@ -3,7 +3,8 @@
 // The Lepton 3.5 is a 160 x 120 long-wave infrared camera. With radiometry and TLinear on (the
 // Lepton 3.5's power-up defaults) every pixel is a temperature in hundredths of a kelvin:
 // 30515 = 305.15 K = 32.0 C. It sends its picture as 164-byte packets over SPI, mode 3
-// (clock idles high, the camera changes MISO after a falling edge, we sample on the rising one):
+// (clock idles high, the camera changes MISO after a falling edge; we take each bit just before
+// the next falling edge, so slow pads and wiring are fine):
 //
 //   byte  0..1   ID: [15:12] TTT (the segment number, only in packet 20), [11:0] packet number
 //                0..59. An ID of xFxx is a discard packet: the camera has nothing ready yet.
@@ -50,8 +51,11 @@ module lepton_vospi #(
     localparam int HW = $clog2(SCK_HALF * 2);
     localparam int RW = $clog2(RESYNC_CYCLES + 1);
 
-    // MISO through two flops: sampled at the rising edge, it shows what the camera put out
-    // two clocks earlier, well after the falling edge (SCK_HALF >= 3)
+    // MISO through two flops. The camera changes MISO after each falling SCK edge and holds it
+    // until the next one, so the bit is taken at the end of the SCK-high half (sample, the
+    // clock before the next fall): miso_s2 then shows the pin as it was 2*SCK_HALF-3 clocks
+    // after SCK went low at the pin (50 ns at SCK_HALF = 4), room for the pads, the camera's
+    // clock-to-out and the wiring, and still 2 clocks before the bit can change
     logic miso_s1, miso_s2;
     always_ff @(posedge clk) begin
         miso_s1 <= miso;
@@ -74,7 +78,7 @@ module lepton_vospi #(
     logic [11:0]   pkt;                       // this packet's number
 
     logic rise, sample_bit;
-    assign rise       = state == READ && ph == HW'(SCK_HALF);
+    assign rise       = state == READ && ph == HW'(2 * SCK_HALF - 1);   // the sample point
     assign sample_bit = miso_s2;
 
     // CRC-16-CCITT, one bit at a time, of the bit as the CRC sees it
@@ -87,7 +91,7 @@ module lepton_vospi #(
     logic [15:0] crc_next;
     assign crc_next = {crc[14:0], 1'b0} ^ ((crc[15] ^ crc_in) ? 16'h1021 : 16'h0000);
 
-    logic [7:0] byte_now;                     // the byte complete at this rising edge
+    logic [7:0] byte_now;                     // the byte complete at this sample point
     assign byte_now = {sh[6:0], sample_bit};
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -124,8 +128,8 @@ module lepton_vospi #(
                 end_now = 1'b0;
                 ph <= ph == HW'(2 * SCK_HALF - 1) ? '0 : ph + 1'b1;
                 if (ph == '0) sck <= 1'b0;                // the camera shifts out the next bit
+                if (ph == HW'(SCK_HALF)) sck <= 1'b1;     // mode 3: the camera's sample edge
                 if (rise) begin
-                    sck  <= 1'b1;
                     crc  <= crc_next;
                     sh   <= byte_now;
                     bitn <= bitn + 1'b1;

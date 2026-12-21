@@ -11,7 +11,8 @@ MAVLink serial pins (make -C dv sar_soc).
        tile (the tile stats are sar/lepton.py's, which test_sar_io checks against the RTL)
      - the release: refused without the safety switch, refused with the drone disarmed,
        armed when everything holds; release -> ACK, "SAR DROP <lat> <lon>", the servo pulse
-       goes 1000 -> 2000 us and closes by itself; a second release is refused (not armed)
+       goes 1000 -> 2000 us and closes by itself; a second release is refused (not armed);
+       a broadcast release is ignored, and another drone's position doesn't move ours
      - strobe and siren on and off; thresholds changed by command land in the registers
      - an unknown command to the payload is UNSUPPORTED, one broadcast is ignored, one for
        another system too
@@ -195,7 +196,7 @@ async def pwm_after(dut, n=2):
 
 
 def sar_reg(dut, name):
-    return int(getattr(dut.dut.u_fabric.g_sar.u_sar, name).value)
+    return int(getattr(dut, 'sar_' + name).value)        # the bench's taps into rtl/sar_io.sv
 
 
 @cocotb.test()
@@ -262,6 +263,16 @@ async def test_sar_payload(dut):
     assert int(dut.leds.value) & 0x32 == 0x32, f'LEDs {int(dut.leds.value):#x}: drone armed, release armed, switch'
     assert await pwm_after(dut) == 1000, 'hook still closed while armed'
     c.hit('sar_soc:arm')
+    # a broadcast release is ignored, and another drone's position (forwarded by the autopilot)
+    # must not move ours: the drop report still says where we are
+    n = len(fc.got)
+    await fc.command(211, (1, 0), target=(1, 0))
+    await fc.command(211, (1, 0), target=(0, 0))
+    await Timer(3, 'ms')
+    assert not fc.named('COMMAND_ACK', n) and pwm_us(dut) == 1000
+    await fc.send(33, dict(time_boot_ms=1, lat=LAT0 + 100000, lon=LON0, alt=50000, relative_alt=20000, hdg=0),
+                  compid=1, sysid=2)
+    await fc.send(0, dict(type=2, autopilot=3, base_mode=0, system_status=3, mavlink_version=3), compid=1, sysid=2)
     # release
     n = len(fc.got)
     await fc.command(211, (1, 0))
@@ -339,7 +350,7 @@ async def test_sar_payload(dut):
 async def test_bench_detect(dut):
     c = cov()
     fc = await boot(dut, SW_SIM | SW_BENCH)
-    armed, stop = [None], [False]
+    armed, stop = [False], [False]
     cocotb.start_soon(keep_flying(fc, armed, stop))
     texts = []
     for _ in range(80):

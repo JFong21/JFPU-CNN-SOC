@@ -9,7 +9,9 @@
 `timescale 1ns/1ps
 module lepton_model #(
     parameter int RESYNC_MIN = 1000,
-    parameter int MAXB       = 1 << 21
+    parameter int MAXB       = 1 << 21,
+    parameter int MISO_DELAY = 25   // ns from noticing the fall (a clock after it) to the new bit:
+                                    // a slow camera plus wiring, 35 ns after the edge in all
 )(
     input  logic clk,
     input  logic sck,
@@ -78,7 +80,7 @@ module lepton_model #(
             // falling edge: the next bit out, a little after the edge
             longint b;
             b = pos % (longint'(n_bytes) * 8);
-            miso <= #2 mem[int'(b / 8)][7 - int'(b % 8)];
+            miso <= #(MISO_DELAY) mem[int'(b / 8)][7 - int'(b % 8)];
             pos  <= b + 1;
         end
     end
