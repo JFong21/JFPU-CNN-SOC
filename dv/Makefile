@@ -190,7 +190,8 @@ cov-regress:
 	$(MAKE) --no-print-directory cov-report
 
 cov-report:
-	python3 scripts/cov_report.py --waivers coverage_waivers.txt --json build/cov/code_coverage.json \
+	python3 scripts/cov_report.py --waivers coverage_waivers.txt \
+		--waivers $(ROOT)/beamformer/dv/coverage_waivers.txt --json build/cov/code_coverage.json \
 		--holes build/cov/*.dat
 	python3 scripts/func_report.py --json build/cov/func_coverage.json --holes build/fcov/*.json
 

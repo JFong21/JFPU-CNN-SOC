@@ -4,7 +4,7 @@
 Copied from ip/riscv-core/dv/scripts/cov_report.py. The one change: the core's own
 rtl/ is left out, since the core repo closes its coverage on its own.
 
-    cov_report.py [--waivers dv/coverage_waivers.txt] [--json out.json] [--holes] a.dat b.dat ...
+    cov_report.py [--waivers dv/coverage_waivers.txt ...] [--json out.json] [--holes] a.dat b.dat ...
 
 Only points in this repo's rtl/ and board/ count; the cocotb toplevel and Verilator's own files are left out.
 A point is identified by (file, line, column, page, comment) so the same RTL line
@@ -98,13 +98,14 @@ def waived(key, waivers):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dat", nargs="+")
-    ap.add_argument("--waivers")
+    ap.add_argument("--waivers", action="append", default=[],
+                    help="waiver file; give it more than once to combine files")
     ap.add_argument("--json")
     ap.add_argument("--holes", action="store_true", help="list every uncovered point")
     a = ap.parse_args()
 
     pts = load(a.dat)
-    waivers = load_waivers(a.waivers)
+    waivers = [w for path in a.waivers for w in load_waivers(path)]
     per = collections.defaultdict(lambda: collections.Counter())
     holes, waived_pts = [], []
     for key, n in sorted(pts.items()):

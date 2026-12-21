@@ -89,8 +89,9 @@ module bf_display #(
         if (quiet_q && !manual_q) begin
             pat[3] = S_DASH; pat[2] = S_DASH; pat[1] = S_DASH; pat[0] = S_DASH;
         end else begin
-            pat[3] = bi.neg ? S_DASH : S_BLANK;
-            pat[2] = bi.tens == 0 ? S_BLANK : digit(bi.tens);
+            // the minus sign sits next to the first digit: "-45o", " -5o"
+            pat[3] = bi.neg && bi.tens != 0 ? S_DASH : S_BLANK;
+            pat[2] = bi.tens != 0 ? digit(bi.tens) : bi.neg ? S_DASH : S_BLANK;
             pat[1] = digit(bi.ones);
             pat[0] = S_DEG;
         end

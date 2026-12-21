@@ -1,0 +1,38 @@
+# Coverage waivers for the beamformer (make -C beamformer cov). Format, as in dv/coverage_waivers.txt:
+#   <file>:<line|*> <page> <comment-regex>  # why
+# A waived point leaves the denominator and is listed in the report, never counted as hit.
+
+# ---- Verilator 5.020 artifacts (the code runs; the counter doesn't) ----
+bf_display.sv:* v_line ^case$  # digit(): Verilator drops the line counters of a function that returns from inside a case (as hex7 in dv/coverage_waivers.txt); disp:digit:* and disp:pow:* bins cover every digit
+bf_pkt.sv:* v_line ^case$  # hdr_byte(): returns from inside a case (same artifact); every header byte is checked bit-exact in every packet
+fir_dc.sv:* v_line ^(if|elsif|else)$  # sat16(): an if chain of returns in a function (same artifact); sat:fir_pos / sat:fir_neg bins and test_extremes_bitexact show both clamps
+udp_tx.sv:103 v_branch ^if$  # rd_addr's clamp outside the payload runs (dv/tb/udp_tx_tb.sv asserts rd_addr = 0 there every clock), but Verilator 5.020 doesn't count the branch
+udp_tx.sv:* v_line ^block$  # make_hdr(): a constant function, run once at elaboration for HDR_BYTES; every header byte is checked bit-exact
+
+# ---- structurally constant bits ----
+cic_decim.sv:* v_toggle ^out\[\d\]\[0\]$  # the CIC sums 2^16 (even) terms of +-1: its output is always even
+bf_core.sv:* v_toggle ^cic_out\[\d\]\[0\]$  # (same, the CIC output seen from bf_core)
+fir_dc.sv:* v_toggle ^in\[\d\]\[0\]$  # (same, the FIR input)
+fir_dc.sv:* v_toggle ^(x_q|prod|acc)\[0\]$  # even input samples: x, x*h and their sum stay even
+beamformer.sv:* v_toggle ^sq\[1\]$  # a square is 0 or 1 mod 4: bit 1 is always 0
+beamformer.sv:* v_toggle ^sq\[31\]$  # a 16-bit sample squared is at most 2^30
+beamformer.sv:* v_toggle ^(doa_pow|pow_q|r6|bestv)\[3[01]\]$  # a block's mean power is at most 2^30, only if every sample is -32768: the DC blocker in front can't hold that for a block (2^29 is reached: sat:pow_2_29)
+bf_core.sv:* v_toggle ^(doa_pow|pow_q)\[3[01]\]$  # (same)
+bf_pkt.sv:* v_toggle ^pow_q\[3[01]\]$  # (same)
+bf_display.sv:* v_toggle ^pow\[3[01]\]$  # (same)
+beamformer.sv:* v_toggle ^prd\[(3[89]|4[0-2])\]$  # the block's power sum: 2^L squares of at most 2^30 -> below 2^(29+L) unless a whole block is near full scale (L = 8: bits 38, 39; L = 11: 40..42)
+bf_core.sv:* v_toggle ^pk_src\[6\]$  # {2'b00, beam} or {5'b10000, mic}: bit 6 is always 0
+bf_pkt.sv:* v_toggle ^(audio_src|h_beam)\[6\]$  # (same)
+bf_pkt.sv:* v_toggle ^h_doa\[[67]\]$  # a beam index < 37
+bf_pkt.sv:* v_toggle ^h_flags\[[3-7]\]$  # flags are 3 bits, the rest are 0
+bf_display.sv:* v_toggle ^bi\.ones\[[13]\]$  # the angle steps by 5: its ones digit is 0 or 5
+bf_display.sv:* v_toggle ^lgd\[[67]\]$  # the power's log2 is 0..31: its tens digit is 0..3
+bf_display.sv:* v_toggle ^pat\[7\]\[  # pat[7] is always 'P'
+bf_display.sv:* v_toggle ^pat\[6\]\[[0-5]\]$  # pat[6] is blank or '-': only bit 6 differs
+bf_display.sv:* v_toggle ^pat\[3\]\[[0-5]\]$  # pat[3] is blank or '-' (the minus sign)
+bf_display.sv:* v_toggle ^pat\[0\]\[[2-4]\]$  # pat[0] is the degree sign or '-': bits 2..4 are 0 in both
+nexys_a7_bf_top.sv:* v_toggle ^ETH_MDC$  # tied low: the PHY's defaults need no MDIO
+
+# ---- long counters ----
+bf_pkt.sv:* v_toggle ^(h_)?(seq|blocks)\[([5-9]|[12]\d|3[01])\]$  # 32-bit packet / block counters: a run sends a few dozen packets, the carry chain is the same adder all the way up
+udp_tx.sv:* v_toggle ^dropped\[([2-9]|1[0-5])\]$  # 16-bit count of dropped starts: test_udp_tx_unit drops 2
