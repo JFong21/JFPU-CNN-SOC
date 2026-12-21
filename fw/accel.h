@@ -6,6 +6,12 @@
 #endif
 #include MODEL_PARAMS_H
 
+// ACCEL_IDLE(): defined before this file by a program with work that can't wait for a whole
+// layer (fw/sar.c drains the flight controller's serial port, whose FIFO is 64 bytes)
+#ifndef ACCEL_IDLE
+#define ACCEL_IDLE() ((void)0)
+#endif
+
 // returns 0 on success, -1 if the accelerator rejected the descriptor
 static inline int run_layer(const layer_desc_t *d) {
     ACC_SHAPE_IN = d->shape_in;
@@ -17,6 +23,6 @@ static inline int run_layer(const layer_desc_t *d) {
     ACC_REQ_CFG  = d->req_cfg;
     ACC_CTRL     = CTRL_START;                  // clears DONE
     uint32_t st;
-    while (!((st = ACC_STATUS) & STATUS_DONE)) ;
+    while (!((st = ACC_STATUS) & STATUS_DONE)) ACCEL_IDLE();
     return (st & STATUS_ERR) ? -1 : 0;
 }

@@ -1,0 +1,314 @@
+// The search-and-rescue drone payload (rtl/sar_io.sv on the detector SoC): finds people and
+// fires from the air, works out where they are, and tells the pilot through the flight
+// controller.
+//
+//   colour camera   OV7670 (fw/ov7670.h) -> the person detector (the accelerator) -> boxes
+//   thermal camera  FLIR Lepton 3.5 -> rtl/thermal_stats.sv tiles -> fire and body heat
+//   position        MAVLink GLOBAL_POSITION_INT from the flight controller (fw/mavlink.h)
+//   judgement       fw/sarcore.h: fuse, geotag (fw/geo.h), merge sightings into finds
+//   alerts          MAVLink STATUSTEXT "SAR W3 37.4219983 -122.0840000 87%" (QGroundControl and
+//                   Mission Planner show and speak them; sar/gcs.py collects them as map points)
+//
+// Commands (MAVLink COMMAND_LONG to this component, MAV_COMP_ID_CAMERA = 100), each answered
+// with a COMMAND_ACK:
+//   MAV_CMD_USER_1 (31010)      param1 1: arm the payload release (needs the safety switch,
+//                               the drone armed and flying, a fresh position); 0: disarm
+//   MAV_CMD_DO_GRIPPER (211)    param2 0: release, only if armed here and the drone is armed
+//                               and between DROP_MIN_MM and DROP_MAX_MM above the ground
+//   MAV_CMD_USER_2 (31011)      param1 bit 0 strobe, bit 1 siren
+//   MAV_CMD_USER_3 (31012)      param1 camera tilt below the horizon (1..90 degrees),
+//                               param2 lowest body temperature (C), param3 fire threshold (C);
+//                               0 leaves a value as it is
+// The release itself is behind rtl/drop_guard.sv's hardware interlock: arming writes its key,
+// firing the other, and it closes by itself.
+//
+// Board: LED0 position fresh, LED1 drone armed, LED2 thermal frames arriving, LED3 colour
+// camera running, LED4 release armed, LED5 safety switch on, LED15 golden self-test passed
+// (LED14 failed). 7-seg digits 7-4: thermal frames, 3-0: alerts sent.
+//   SW13 up   bench mode, no camera: the frame RAM's picture (the golden frame at power-up) is
+//             run through the detector once a second as if the camera had sent it
+//   SW15 up   simulation: print the self-test, end the run's first phase (SCRATCH), don't
+//             probe for a camera, carry on
+#define MODEL_PARAMS_H "det_params.h"
+#include "soc.h"
+// a layer runs for milliseconds; meanwhile the flight controller keeps sending (115200 baud
+// fills the 64-byte FIFO in 5.6 ms), and thermal frames keep landing
+static void sar_idle(void);
+#define ACCEL_IDLE() sar_idle()
+#include "accel.h"
+
+#define FRAME_RAM  0x15000000u
+#define ETH_REGS   0x15080000u
+#define ETH_STATUS REG(ETH_REGS + 0x00)
+#define ST_FRAME   1u
+
+#include "ov7670.h"
+#define MAV_PUTC(c) mav_putc(c)
+static void mav_putc(uint8_t c);
+#include "mavlink.h"
+#include "sarcore.h"
+
+// ---- rtl/sar_io.sv -----------------------------------------------------------------------
+#define SAR_BASE    0x19000000u
+#define TH_CTRL     REG(SAR_BASE + 0x000)
+#define TH_STAT     REG(SAR_BASE + 0x004)
+#define TH_BAND     REG(SAR_BASE + 0x008)
+#define TH_FIRE     REG(SAR_BASE + 0x00C)
+#define TH_TAB(i)   REG(SAR_BASE + 0x200 + 4 * (i))
+#define MAV_DATA    REG(SAR_BASE + 0x400)
+#define MAV_STATUS  REG(SAR_BASE + 0x404)
+#define DROP_ARM    REG(SAR_BASE + 0x600)
+#define DROP_FIRE   REG(SAR_BASE + 0x604)
+#define BEACON      REG(SAR_BASE + 0x608)
+#define ARM_KEY     0xA5A55A5Au
+#define FIRE_KEY    0xF1BED20Bu
+
+#define DROP_MIN_MM 2000              // release only between 2 and 30 m above the ground
+#define DROP_MAX_MM 30000
+#define POSE_MS     1500              // a position older than this is no position
+#define TH_FRESH_MS 600               // thermal tiles this recent go with a colour frame
+
+#ifndef CLK_HZ
+#define CLK_HZ 100000000u
+#endif
+#define CLK_PER_MS (CLK_HZ / 1000u)
+
+// Bytes from the flight controller wait here while we send (a few alerts take tens of ms at
+// 115200 baud, and the UART's own FIFO holds 64 bytes, 5.6 ms)
+static uint8_t rxq[256];
+static uint8_t rxq_w, rxq_r;
+static void mav_rx_drain(void) {
+    while ((MAV_STATUS & UART_RX_VALID) && (uint8_t)(rxq_w + 1) != rxq_r) rxq[rxq_w++] = (uint8_t)MAV_DATA;
+}
+
+static void mav_putc(uint8_t c) {
+    while (MAV_STATUS & UART_TX_FULL) mav_rx_drain();
+    MAV_DATA = c;
+}
+
+static inline uint32_t rd32(const volatile uint32_t *p) { (void)*p; return *p; }
+static inline uint8_t  rd8(const volatile uint8_t *p)   { (void)*p; return *p; }
+
+static volatile uint32_t cold_boot = 1, selftest_ok = 1;   // .data isn't reloaded by a reset
+static uint32_t now_ms, ms_acc, last_cyc;
+static uint32_t fc_sysid;             // the vehicle we ride on: the first autopilot heard
+static uint32_t pose_ms, fc_armed, fc_hb_ms, th_seq, th_frames, th_ms, rgb_frames, alerts, bench_ms;
+static uint32_t cam_on;
+static geo_pose_t pose;
+static mav_rx_t rx;
+static sar_state_t st;
+static th_tile_t tiles[TH_TILES];
+static sar_cfg_t cfg = {
+    {9000, 7640}, {9000, 8896},       // straight down; colour 50 degrees wide, thermal 57
+    14071,                            // tan 25 / tan 28.5
+    2, 60, 1,                         // heat-only person: 2..60 body pixels; fire: 1 pixel
+    3, 4, 2,                          // sightings before an alert: person, heat-only, fire
+    10000, 20000,                     // one find: within 10 m (people), 20 m (fire)
+};
+
+// ---- time ---------------------------------------------------------------------------------
+static void tick(void) {
+    uint32_t now = CYCLES, d = now - last_cyc;
+    last_cyc = now;
+    ms_acc += d;
+    while (ms_acc >= CLK_PER_MS) { ms_acc -= CLK_PER_MS; now_ms++; }
+}
+
+static int pose_fresh(void) { return pose_ms && now_ms - pose_ms < POSE_MS; }
+
+// ---- alerts --------------------------------------------------------------------------------
+static void alert_new(void) {
+    for (int i = 0; i < st.n_new; i++) {
+        char t[52];
+        sar_alert_text(&st.f[st.new_idx[i]], t);
+        mav_text(2, t);                        // MAV_SEVERITY_CRITICAL: spoken by the GCS
+        puts_(t); putc_('\n');
+        alerts++;
+    }
+    st.n_new = 0;
+}
+
+// ---- detector ---------------------------------------------------------------------------------
+static int infer(void) {
+    volatile uint32_t *s = (volatile uint32_t *)FRAME_RAM, *d = (volatile uint32_t *)ACT_BUF0;
+    for (uint32_t i = 0; i < FRAME_BYTES / 4; i++) d[i] = rd32(s + i);
+    if (cam_on) CAM_ARM = 1;                   // the next frame is captured while this one runs
+    int err = 0;
+    for (int l = 0; l < N_LAYERS; l++) if (run_layer(&layers[l])) err = 1;
+    return err;
+}
+
+static uint32_t cksum(uint32_t base, uint32_t bytes) {
+    volatile uint32_t *p = (volatile uint32_t *)base;
+    uint32_t h = 0;
+    for (uint32_t i = 0; i < ((bytes + 3) >> 2); i++) h = ((h << 5) | (h >> 27)) ^ rd32(p + i);
+    return h;
+}
+
+// the last layer's output must match the integer model's for the golden frame
+static int golden_test(void) {
+    if (infer()) return 0;
+    uint32_t buf = ((N_LAYERS - 1) & 1) ? ACT_BUF0 : ACT_BUF1;
+    volatile uint8_t *p = (volatile uint8_t *)buf;
+    for (uint32_t i = layer_bytes[N_LAYERS - 1]; i & 3; i++) p[i] = 0;
+    return cksum(buf, layer_bytes[N_LAYERS - 1]) == golden_ck[N_LAYERS - 1];
+}
+
+static void rgb_frame(void) {
+    infer();
+    rgb_frames++;
+    static int8_t g[GRID_BYTES];
+    volatile uint8_t *src = (volatile uint8_t *)ACT_BUF0;
+    for (uint32_t i = 0; i < GRID_BYTES; i++) g[i] = (int8_t)rd8(src + i);
+    box_t b[BOX_MAX];
+    int n = decode_boxes(g, b);
+    if (!pose_fresh()) return;
+    sar_rgb_frame(&st, &cfg, &pose, b, n, now_ms - th_ms < TH_FRESH_MS && th_frames ? tiles : 0,
+                  rgb_frames, now_ms);
+    alert_new();
+}
+
+// ---- thermal ----------------------------------------------------------------------------------
+static void th_poll(void) {
+    uint32_t s = TH_STAT;
+    if ((s & 0xFFFF) == th_seq) return;
+    th_seq = s & 0xFFFF;
+    if (((s >> 16) & 0xF) != 0xF) return;      // part of it is an older frame's
+    uint32_t w[2 * TH_TILES];
+    for (int i = 0; i < 2 * TH_TILES; i++) w[i] = TH_TAB(i);
+    if ((TH_STAT & 0xFFFF) != th_seq) return;  // the next frame landed meanwhile: skip this one
+    th_unpack(w, tiles);
+    th_frames++;
+    th_ms = now_ms;
+    if (!pose_fresh()) return;
+    sar_th_frame(&st, &cfg, &pose, tiles, 0x80000000u | th_frames, now_ms);
+    alert_new();
+}
+
+// ---- MAVLink in --------------------------------------------------------------------------------
+static int drop_checks(void) {
+    return fc_armed && now_ms - fc_hb_ms < 3000 && pose_fresh() && pose.alt_mm >= DROP_MIN_MM && pose.alt_mm <= DROP_MAX_MM;
+}
+
+static void command(void) {
+    const uint8_t *p = rx.pay;
+    uint16_t cmd = mav_u16(p + 28);
+    uint8_t tsys = p[30], tcomp = p[31];
+    if ((tsys && tsys != mav_sysid) || (tcomp && tcomp != mav_compid)) return;
+    // the release only for a command addressed to this payload by name, never a broadcast
+    if ((cmd == 31010 || cmd == 211) && (tsys != mav_sysid || tcomp != mav_compid)) return;
+    int32_t a1 = mav_f2i(p), a2 = mav_f2i(p + 4), a3 = mav_f2i(p + 8);
+    uint8_t res = 0;                           // MAV_RESULT_ACCEPTED
+    if (cmd == 31010) {                        // arm / disarm the release
+        if (a1 == 0) DROP_ARM = 0;
+        else if (!(DROP_ARM & 4)) { res = 2; mav_text(4, "SAR drop: safety switch off"); }
+        else if (!drop_checks()) { res = 2; mav_text(4, "SAR drop: not flying in 2-30 m"); }
+        else DROP_ARM = ARM_KEY;
+    } else if (cmd == 211) {                   // MAV_CMD_DO_GRIPPER
+        if (a2 == 0) {
+            if ((DROP_ARM & 3) != 1) { res = 2; mav_text(4, "SAR drop: not armed"); }
+            else if (!drop_checks()) { res = 2; mav_text(4, "SAR drop: not flying in 2-30 m"); DROP_ARM = 0; }
+            else {
+                DROP_FIRE = FIRE_KEY;
+                char t[52];
+                const char *h = "SAR DROP ";
+                char *o = t;
+                while (*h) *o++ = *h++;
+                o = put_deg(o, pose.lat);
+                *o++ = ' ';
+                put_deg(o, pose.lon)[0] = 0;
+                mav_text(2, t);
+            }
+        }
+    } else if (cmd == 31011) {                 // strobe / siren
+        BEACON = (uint32_t)a1 & 3;
+    } else if (cmd == 31012) {                 // tilt, body band, fire threshold
+        if (a1 > 0 && a1 <= 90) cfg.rgb.pitch_cd = cfg.th.pitch_cd = a1 * 100;
+        if (a2) TH_BAND = (TH_BAND & 0xFFFF0000u) | (uint32_t)TL_C(a2);
+        if (a3) TH_FIRE = (uint32_t)TL_C(a3);
+    } else {
+        if (!tcomp) return;                    // a broadcast for someone else
+        res = 3;                               // MAV_RESULT_UNSUPPORTED
+    }
+    mav_ack(cmd, res, rx.sysid, rx.compid);
+}
+
+static void mav_poll(void) {
+    for (;;) {
+        mav_rx_drain();
+        if (rxq_r == rxq_w) break;
+        if (!mav_rx_byte(&rx, rxq[rxq_r++])) continue;
+        const uint8_t *p = rx.pay;
+        if (rx.msgid == MAV_MSG_HEARTBEAT && rx.compid == 1 && p[5] != 8 && !fc_sysid)
+            mav_sysid = fc_sysid = rx.sysid;   // join the vehicle's system
+        // only our own vehicle's autopilot: other drones' messages are forwarded to us too
+        int ours = rx.compid == 1 && fc_sysid && rx.sysid == fc_sysid;
+        if (rx.msgid == MAV_MSG_GLOBAL_POSITION_INT && ours) {
+            pose.lat = (int32_t)mav_u32(p + 4);
+            pose.lon = (int32_t)mav_u32(p + 8);
+            pose.alt_mm = (int32_t)mav_u32(p + 16);
+            uint16_t h = mav_u16(p + 26);
+            if (h != 65535) pose.hdg_cd = h;   // UINT16_MAX: heading unknown, keep the last
+            pose_ms = now_ms ? now_ms : 1;
+        } else if (rx.msgid == MAV_MSG_HEARTBEAT && ours && p[5] != 8) {
+            fc_armed = (p[6] & 0x80) != 0;     // MAV_MODE_FLAG_SAFETY_ARMED
+            fc_hb_ms = now_ms;
+        } else if (rx.msgid == MAV_MSG_COMMAND_LONG) {
+            command();
+        }
+    }
+}
+
+static void sar_idle(void) {
+    tick();
+    mav_poll();
+    th_poll();
+}
+
+// ---- board ------------------------------------------------------------------------------------------
+static uint32_t bcd4(uint32_t v) {
+    if (v > 9999) v = 9999;
+    uint32_t r = 0;
+    for (int i = 0; i < 4; i++) { r |= (v % 10u) << (4 * i); v /= 10u; }
+    return r;
+}
+
+static void show(void) {
+    uint32_t d = DROP_ARM;
+    LEDS = (LEDS & 0xC000u) | (pose_fresh() ? 1u : 0) | (fc_armed && now_ms - fc_hb_ms < 3000 ? 2u : 0) |
+           (th_frames && now_ms - th_ms < 1000 ? 4u : 0) | (cam_on ? 8u : 0) |
+           ((d & 3) == 1 ? 0x10u : 0) | (d & 4 ? 0x20u : 0);
+    SEG7 = bcd4(th_frames % 10000u) << 16 | bcd4(alerts);
+}
+
+void main(void) {
+    int sim = (SWITCHES >> 15) & 1;
+    int ok = selftest_ok;
+    if (cold_boot || sim) ok = selftest_ok = golden_test();
+    cold_boot = 0;
+    if (sim) { puts_(ok ? "selftest ok\n" : "selftest BAD\n"); SCRATCH = ok ? SIM_PASS : SIM_FAIL; }
+    LEDS = ok ? 0x8000u : 0x4000u;
+    SEG7_BLANK = 0;
+    sar_init(&st);
+    pose_ms = fc_armed = fc_sysid = th_seq = th_frames = rgb_frames = alerts = 0;
+    last_cyc = CYCLES;
+    TH_CTRL = 1;                               // the Lepton: resync, then frames
+    cam_on = sim ? 0 : (uint32_t)cam_start();  // simulation has no camera: skip the probe
+    uint32_t hb = (uint32_t)-1000, shown = 0;  // the first heartbeat goes out at once
+    bench_ms = (uint32_t)-1000;                // and so does the first bench frame
+    for (;;) {
+        tick();
+        mav_poll();
+        th_poll();
+        if (ETH_STATUS & ST_FRAME) {
+            ETH_STATUS = ST_FRAME;
+            if (cam_on) rgb_frame();
+        }
+        if (!cam_on && (SWITCHES >> 13) & 1 && now_ms - bench_ms >= 1000) {
+            bench_ms = now_ms;
+            rgb_frame();
+        }
+        if (now_ms - hb >= 1000) { hb = now_ms; mav_heartbeat(); }
+        if (now_ms - shown >= 100) { shown = now_ms; show(); }
+    }
+}

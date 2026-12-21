@@ -4,7 +4,7 @@
 #   make -C formal             every proof and cover below, then a summary
 #   make -C formal pe_array    one directory's tasks
 #   make -C formal clean
-#   python3 formal/mutate.py   inject 12 known bugs into a copy of the RTL, check each proof catches its own
+#   python3 formal/mutate.py   inject 17 known bugs into a copy of the RTL, check each proof catches its own
 #
 # Each directory has <name>.sby (the tasks) and <name>_formal.sv (the harness).
 # A task passes when sby prints DONE (PASS). The slow ones are marked; the rest take seconds.
@@ -38,6 +38,10 @@ TASKS := \
 	bus/fabric.sby:prove_big \
 	bus/fabric.sby:cover \
 	servo/servo.sby:prove \
+	drop/drop.sby:prove \
+	drop/drop.sby:cover \
+	vospi/vospi.sby:prove \
+	vospi/vospi.sby:cover \
 	servo/servo.sby:cover \
 	stepper/stepper.sby:prove \
 	stepper/stepper.sby:cover \
@@ -80,4 +84,4 @@ $(DIRS):
 	@python3 run.py $(filter $@/%,$(TASKS))
 
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo stepper/stepper pe_array/pe_array requant/requant uart/uart systolic/gemm_*/ results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart systolic/gemm_*/ results.txt

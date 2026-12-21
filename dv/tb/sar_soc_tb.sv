@@ -1,0 +1,93 @@
+// The detector SoC (soc_top, BIG) running fw/sar.c, the search-and-rescue payload, with a model
+// FLIR Lepton (lepton_model.sv, +LEP / +LEP_SYNC) on its SPI pins: dv/tests/test_sar_soc.py.
+// cocotb plays the flight controller on the MAVLink serial pins, works the safety switch, and
+// reads the release servo, strobe and siren through the monitors here.
+//
+// Faster than the board: MAVLink at 1 Mbaud, a short Lepton resync hold, payload timers
+// SAR_TIME_DIV (100) times faster, a 3 ms servo period. The firmware's own clock is real
+// (100 MHz), so its 1 s heartbeat is 1 s of simulated time.
+`timescale 1ns/1ps
+module sar_soc_tb #(
+    parameter     FW_HEX      = "",
+    parameter     WEIGHT_INIT = "",
+    parameter     BIAS_INIT   = "",
+    parameter     IMAGE_INIT  = "",
+    parameter     SND_COEF    = "",
+    parameter     SND_DELAY   = "",
+    parameter int COLS        = 16,
+    parameter int RESYNC      = 20_000,
+    parameter int MAV_BAUD    = 1_000_000
+)(
+    output logic        clk,
+    input  logic        rst_n,
+    input  logic [15:0] sw,
+    output logic [15:0] leds,
+    output logic [31:0] seg7,
+    output logic        phy_rst_n,
+    input  logic        mav_rxd,
+    output logic        mav_txd,
+    input  logic        drop_safe,
+    output logic        drop_pwm,
+    output logic        strobe,
+    output logic        siren,
+    output int          lep_pkt,
+    output int          lep_resyncs,
+    output int          pwm_width,      // the release servo's last pulse, clocks
+    output int          pwm_n,
+    output int          strobe_rises,
+    output int          siren_edges,
+    output logic [31:0] scratch,
+    output logic [1:0]  sar_drop_state,     // taps into rtl/sar_io.sv
+    output logic [15:0] sar_band_lo,
+    output logic [15:0] sar_band_hi,
+    output logic [15:0] sar_fire_thr
+);
+    initial clk = 1'b0;
+    always #5 clk = !clk;
+    logic eth_clk = 1'b0;
+    always #10 eth_clk = !eth_clk;
+
+    logic lep_sck, lep_cs_n, lep_miso;
+    int   lep_nbytes;
+    logic [7:0] an_n, seg_n;
+    soc_top #(
+        .FW_HEX (FW_HEX), .WEIGHT_INIT (WEIGHT_INIT), .BIAS_INIT (BIAS_INIT), .IMAGE_INIT (IMAGE_INIT),
+        .SND_COEF (SND_COEF), .SND_DELAY (SND_DELAY), .SERVO_PERIOD_US (3_000), .BIG (1'b1), .COLS (COLS),
+        .MAV_BAUD (MAV_BAUD), .LEP_RESYNC (RESYNC), .SAR_TIME_DIV (100),
+        .DEBOUNCE_CYCLES (4), .REFRESH_CYCLES (4), .UART_DIV (16)
+    ) dut (
+        .clk, .rst_n, .leds, .sw, .btn (5'd0), .seg_n, .an_n, .uart_rxd (1'b1), .uart_txd (),
+        .eth_clk, .rmii_crs_dv (1'b0), .rmii_rxd (2'd0), .rmii_tx_en (), .rmii_txd (), .phy_rst_n,
+        .mdc (), .mdio_o (), .mdio_oe (), .mdio_i (1'b1),
+        .cam_pclk (1'b0), .cam_href (1'b0), .cam_vsync (1'b0), .cam_d (8'd0), .cam_xclk (),
+        .cam_rst_n (), .cam_pwdn (), .cam_sioc (), .cam_siod_oe (), .cam_siod_i (1'b1),
+        .vga_r (), .vga_g (), .vga_b (), .vga_hs (), .vga_vs (), .vga_sof (),
+        .pdm_clk (), .pdm_dat (4'd0), .servo (), .stp_step (), .stp_dir (), .stp_en_n (), .stp_home (1'b1),
+        .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
+        .scratch_we (), .console_we (), .scratch, .console_data (), .accel_busy ());
+    assign seg7 = dut.u_fabric.u_gpio.seg7_r;
+    assign sar_drop_state = dut.u_fabric.g_sar.u_sar.drop_state;
+    assign sar_band_lo    = dut.u_fabric.g_sar.u_sar.band_lo;
+    assign sar_band_hi    = dut.u_fabric.g_sar.u_sar.band_hi;
+    assign sar_fire_thr   = dut.u_fabric.g_sar.u_sar.fire_thr;
+
+    lepton_model #(.RESYNC_MIN (RESYNC)) u_cam (
+        .clk, .sck (lep_sck), .cs_n (lep_cs_n), .miso (lep_miso), .pkt (lep_pkt),
+        .n_bytes (lep_nbytes), .n_resync (lep_resyncs));
+
+    int w;
+    logic pq, sq, hq;
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            w <= 0; pq <= 0; pwm_width <= 0; pwm_n <= 0; sq <= 0; hq <= 0; strobe_rises <= 0; siren_edges <= 0;
+        end else begin
+            pq <= drop_pwm;
+            if (drop_pwm) w <= pq ? w + 1 : 1;
+            if (!drop_pwm && pq) begin pwm_width <= w; pwm_n <= pwm_n + 1; end
+            sq <= strobe;
+            if (strobe && !sq) strobe_rises <= strobe_rises + 1;
+            hq <= siren;
+            if (siren != hq) siren_edges <= siren_edges + 1;
+        end
+    end
+endmodule

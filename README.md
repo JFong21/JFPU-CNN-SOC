@@ -45,6 +45,7 @@ for bit, image by image.
 | `netstack/` | a UDP/IP stack in pure RTL (RMII MAC, ARP, IPv4, ping, UDP) with its own board top, cocotb/scapy tests, formal proofs and a beginner's guide to the protocols. See `netstack/README.md` |
 | `rtl/video_sys.sv`, `cam_dvp.sv`, `vga_overlay.sv` | the smart camera's video subsystem (BIG build): camera in, VGA out, see below |
 | `rtl/snd_track.sv`, `servo_pwm.sv`, `fw/tracker.h` | the sound-tracking pan head (BIG build): the mic array finds a sound, a servo turns the camera, the detector keeps the person centred. See below and `docs/learn/18-sound-tracking-camera.md` |
+| `rtl/sar_io.sv`, `fw/sar.c`, `sar/` | the search-and-rescue drone payload (BIG build): FLIR Lepton thermal camera, MAVLink to the flight controller, geotagged finds, a drop release behind a hardware interlock, strobe and siren; ground tools for search plans and maps. See below and `docs/learn/20-search-and-rescue-drone.md` |
 
 ## Running it
 
@@ -419,6 +420,33 @@ make -C dv stepper             # the stepper drive: ramps, reversals, limits, ho
 make -C dv track_soc_ring      # fw/detect.c on the SoC: homes, then turns to a sound at +140 deg
 make -C formal stepper         # never loses count, DIR setup, pulse widths, limits, speed ramp
 ```
+
+## Search-and-rescue drone payload (the BIG build)
+
+The same bitstream also has a payload slot for a drone (`rtl/sar_io.sv`, bus slot 9): a FLIR
+Lepton 3.5 thermal camera read straight from its SPI stream, a serial port for the flight
+controller (MAVLink 2, 115200 baud), a release servo behind a hardware arm/fire interlock, and
+strobe and siren outputs. `fw/sar.c` fuses the colour detector with body heat, works out each
+find's latitude and longitude from the drone's position, and sends alerts the pilot's ground
+station reads aloud: `SAR W3 37.4219983 -122.0840000 87%`. Pins are on the JXADC Pmod
+(`constraints/nexys_a7_sar.xdc`); SW14 is the drop safety switch.
+
+| | |
+|---|---|
+| LEDs | 0 position fresh, 1 drone armed, 2 thermal frames arriving, 3 colour camera, 4 release armed, 5 safety switch on, 15 self-test passed |
+| 7-seg | digits 7-4 thermal frames, 3-0 alerts sent |
+| SW13 | bench mode: the frame RAM's picture goes through the detector once a second |
+
+```sh
+python3 fw/test_sar.py         # geotag (bit-exact vs sar/geo.py), MAVLink (vs pymavlink), fusion
+python3 -m pytest sar/tests    # Lepton model, search planner, ground station
+make -C dv sar                 # the payload slot: Lepton frames and errors, UART, drop, beacon
+make -C dv sar_soc             # fw/sar.c on the SoC: thermal finds, commands, the drop
+make -C formal drop vospi      # the drop interlock and the Lepton receiver, proven
+```
+
+Parts, prices, the airframe comparison and the rules for flying it are in the project report;
+the ground tools are in `sar/README.md`. Not built on hardware yet.
 
 ## People counter (the BIG build, standalone)
 
