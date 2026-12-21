@@ -154,12 +154,25 @@ static int32_t rgb_to_th(const sar_cfg_t *c, int32_t p2, int32_t mid) {
 }
 
 // One colour frame's boxes. th: the latest thermal tiles, or 0 if none is recent.
+// What a colour frame shows of the camera's whole view (fw/zoom.h): zoom z, and the tile's
+// top-left corner in the whole view's 160x120 pixels. first marks a sweep's first tile.
+typedef struct { int32_t z, ox, oy; uint8_t first; } sar_view_t;
+
+// a box edge sum (x0 + x1, in a tile's pixels) -> twice the whole view's pixel, rounded
+static int32_t sar_unzoom2(int32_t sum, int32_t o, int32_t z) {
+    return (2 * o * z + sum + z / 2) / z;
+}
+
+// One colour frame's boxes. v: what part of the view the frame shows (0 = all of it). The
+// thermal tiles the frame's people cover are remembered for sar_th_frame, for a whole sweep
+// when zoomed (one tile alone covers only part of the thermal picture).
 static void sar_rgb_frame(sar_state_t *s, const sar_cfg_t *c, const geo_pose_t *p,
                           const box_t *b, int n, const th_tile_t *th, uint32_t stamp,
-                          uint32_t now_ms) {
-    s->rgb_tiles = 0;
+                          uint32_t now_ms, const sar_view_t *v) {
+    if (!v || v->first) s->rgb_tiles = 0;
     for (int i = 0; i < n; i++) {
         int32_t u2 = b[i].x0 + b[i].x1, v2 = b[i].y0 + b[i].y1;
+        if (v && v->z > 1) { u2 = sar_unzoom2(u2, v->ox, v->z); v2 = sar_unzoom2(v2, v->oy, v->z); }
         int t = th_tile_of(rgb_to_th(c, u2, 160), rgb_to_th(c, v2, 120));
         s->rgb_tiles |= (uint64_t)1 << t;
         uint8_t kind = th && th[t].band >= c->warm_min ? 'W' : 'P';

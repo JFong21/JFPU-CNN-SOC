@@ -39,6 +39,7 @@ HARNESS = r'''
 #define MAV_PUTC(c) printf("%02x", (unsigned)(c))
 #include "mavlink.h"
 #include "sarcore.h"
+#include "zoom.h"
 static sar_state_t st;
 static sar_cfg_t cfg;
 static mav_rx_t rx;
@@ -101,8 +102,30 @@ int main(void) {
                 if (scanf("%d %d %d %d %d", &s, &x0, &y0, &x1, &y1) != 5) return 1;
                 b[i].score = s; b[i].x0 = x0; b[i].y0 = y0; b[i].x1 = x1; b[i].y1 = y1;
             }
-            sar_rgb_frame(&st, &cfg, &p, b, n, op[0] == 'W' ? tiles : 0, stamp, now);
+            sar_rgb_frame(&st, &cfg, &p, b, n, op[0] == 'W' ? tiles : 0, stamp, now, 0);
             news();
+        } else if (op[0] == 'V') {                     // colour frame of zoom z's tile i
+            geo_pose_t p; unsigned stamp, now; int n, z, ti;
+            if (scanf("%d %d %d %d %d %d %u %u %d", &z, &ti, &p.lat, &p.lon, &p.alt_mm, &p.hdg_cd, &stamp, &now,
+                      &n) != 9) return 1;
+            box_t b[16];
+            for (int i = 0; i < n; i++) {
+                int s, x0, y0, x1, y1;
+                if (scanf("%d %d %d %d %d", &s, &x0, &y0, &x1, &y1) != 5) return 1;
+                b[i].score = s; b[i].x0 = x0; b[i].y0 = y0; b[i].x1 = x1; b[i].y1 = y1;
+            }
+            sar_view_t v;
+            zoom_view(z, ti, &v);
+            sar_rgb_frame(&st, &cfg, &p, b, n, 0, stamp, now, &v);
+            news();
+        } else if (op[0] == 'K') {                     // zoom z's tile i: view and window registers
+            int z, ti; if (scanf("%d %d", &z, &ti) != 2) return 1;
+            sar_view_t v; uint8_t rg[6][2];
+            zoom_view(z, ti, &v);
+            zoom_window(z, ti, rg);
+            printf("K %d %d %d %d", (int)v.z, (int)v.ox, (int)v.oy, v.first);
+            for (int k = 0; k < 6; k++) printf(" %02x=%02x", rg[k][0], rg[k][1]);
+            printf("\n");
         } else if (op[0] == 'Z') {                     // thermal frame: 128 words
             geo_pose_t p; unsigned stamp, now;
             if (scanf("%d %d %d %d %u %u", &p.lat, &p.lon, &p.alt_mm, &p.hdg_cd, &stamp, &now) != 6) return 1;
@@ -467,6 +490,74 @@ def test_sarcore(fw, rng):
     print('sarcore: warm, heat-only, roof, double count, horizon and table-full cases ok')
 
 
+# ---------------------------------------------------------------------------- zoom scan
+def zoom_tile_of(z, col, row):
+    """fw/zoom.h's serpentine: the tile index of a column and row"""
+    return row * z + (z - 1 - col if row & 1 else col)
+
+
+def test_zoom(fw, rng, n=600):
+    """fw/zoom.h's windows tile the sensor exactly, the sweep only steps to a neighbour, and a
+    person seen in a zoomed tile is geotagged where they really are, closer than at zoom 1."""
+    for z in (1, 2, 4):
+        seen = set()
+        prev = None
+        for i in range(z * z):
+            k = fw.cmd(f'K {z} {i}')[-1].split()
+            vz, ox, oy, first = map(int, k[1:5])
+            rg = {int(a, 16): int(b, 16) for a, b in (t.split('=') for t in k[5:])}
+            hs, he = rg[0x17] << 3 | rg[0x32] & 7, rg[0x18] << 3 | rg[0x32] >> 3 & 7
+            vs, ve = rg[0x19] << 2 | rg[0x03] & 3, rg[0x1A] << 2 | rg[0x03] >> 2 & 3
+            assert rg[0x32] & 0xC0 == 0x80 and rg[0x03] & 0xF0 == 0, rg
+            x, y, w, h = (hs - 158) % 784, vs - 10, (he - hs) % 784, ve - vs
+            assert (w, h) == (640 // z + 8, 480 // z + 4), (z, i, w, h)    # the tile and the margin
+            assert (ox, oy) == (x // 4, y // 4) and vz == z and first == (i == 0), (z, i, ox, oy, x, y)
+            seen.add((x, y))
+            if prev:
+                assert abs(x - prev[0]) + abs(y - prev[1]) in (640 // z, 480 // z), f'zoom {z}: tile {i} jumps'
+            prev = (x, y)
+        assert seen == {(c * 640 // z, r * 480 // z) for c in range(z) for r in range(z)}, (z, seen)
+    # geotags: a random person under the drone, seen whole (zoom 1) and in its zoomed tile
+    lat0, lon0 = 374219983, -1220840000
+    err = {1: [], 2: [], 4: []}
+    for _ in range(n):
+        fw.cmd(cfg_line(dict(CFG, cp=1)))
+        alt, hdg = rng.uniform(20, 60), rng.randrange(360)
+        half = alt * math.tan(math.radians(25)) * 0.9
+        de, dn = rng.uniform(-half, half), rng.uniform(-half * 0.75, half * 0.75)
+        tlat = lat0 + round(dn / G.M_PER_E7_LAT)
+        tlon = lon0 + round(de / (G.M_PER_E7_LAT * math.cos(math.radians(lat0 / 1e7))))
+        px = pix_of(lat0, lon0, alt, hdg, 50, tlat, tlon)
+        if px is None:
+            continue
+        u, v = px[0] / 2, px[1] / 2                      # whole-view pixels
+        for z in (1, 2, 4):
+            tw, th = 160 // z, 120 // z
+            col, row = min(int(u // tw), z - 1), min(int(v // th), z - 1)
+            i = zoom_tile_of(z, col, row)
+            tx, ty = (u - col * tw) * z, (v - row * th) * z
+            bx, by = 2 * z, 4 * z                         # a person 4 x 8 whole-view pixels
+            x0, y0, x1, y1 = round(tx) - bx, round(ty) - by, round(tx) + bx, round(ty) + by
+            if x0 < 0 or y0 < 0 or x1 > 159 or y1 > 119:
+                continue                                  # cut by the tile's edge: centre moved
+            out = fw.cmd(f'V {z} {i} {lat0} {lon0} {round(alt * 1000)} {hdg * 100} {z} 0 1 200 {x0} {y0} {x1} {y1}',
+                         until='N ')[-1]
+            assert out.startswith('N 1 |SAR P'), (z, i, out)
+            p = out.split('|')[1].split()
+            err[z].append(G.dist_m(float(p[2]), float(p[3]), tlat / 1e7, tlon / 1e7))
+            fw.cmd(cfg_line(dict(CFG, cp=1)))
+    for z in (1, 2, 4):
+        e = sorted(err[z])
+        assert len(e) > n // 3, (z, len(e))
+        assert e[-1] < 0.12 * 60 / 40 + 0.2, (z, e[-1])       # half a whole-view pixel at 60 m, and change
+    m = {z: sum(err[z]) / len(err[z]) for z in err}
+    # zoom 2 and 4 are both limited by geo_project's half-pixel input (6 cm at 40 m), far
+    # finer than GPS; what matters is that they are no worse than the whole view
+    assert m[2] < m[1] and m[4] < m[1], m
+    print('zoom: windows tile the sensor, the sweep steps to neighbours; geotag error (mean, max): ' +
+          ', '.join(f'zoom {z} {m[z]:.2f} m {max(err[z]):.2f} m' for z in (1, 2, 4)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--seed', type=int, default=1)
@@ -477,6 +568,7 @@ def main():
     test_geo(fw, rng, a.n)
     test_mavlink(fw, rng)
     test_sarcore(fw, rng)
+    test_zoom(fw, rng)
     print('all ok')
 
 

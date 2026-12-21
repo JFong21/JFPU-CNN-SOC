@@ -204,11 +204,11 @@ track_soc_ring:
 sar_soc:
 	@mkdir -p build/sar_soc
 	python3 tests/test_sar_soc.py --gen $(abspath build/sar_soc)
-	$(call run,sar_soc,sar_soc_tb,test_sar_soc,$(shell cat ../rtl/soc.f) dv/tb/lepton_model.sv dv/tb/sar_soc_tb.sv,\
+	$(call run,sar_soc,sar_soc_tb,test_sar_soc,$(shell cat ../rtl/soc.f) dv/tb/lepton_model.sv dv/tb/ov7670_model.sv dv/tb/sar_soc_tb.sv,\
 		--timing $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
 		-GFW_HEX='\"$(ROOT)/fw/hex/sar.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det_aerial/weights.hex\"' \
 		-GBIAS_INIT='\"$(ROOT)/mem/det_aerial/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det_aerial/images.hex\"',\
-		PLUSARGS="+LEP=$(abspath build/sar_soc/lep.hex) +LEP_SYNC=$(abspath build/sar_soc/lep_sync.txt)")
+		PLUSARGS="+LEP=$(abspath build/sar_soc/lep.hex) +LEP_SYNC=$(abspath build/sar_soc/lep_sync.txt) +WORLD=$(abspath build/sar_soc/world.hex)")
 
 cov-regress:
 	rm -rf build/cov build/fcov results
