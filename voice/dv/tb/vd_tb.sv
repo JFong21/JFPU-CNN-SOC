@@ -4,8 +4,6 @@
 //   +mic=<hex: 8 x 4 hex digits per 48.8 kHz sample>  +wr=<lines "j addr data">  +out=<dir>
 //   +gap=<clocks between 48.8 kHz samples, default 1024 (the board: 2048)>
 module vd_tb;
-    parameter DELAY_INIT = "vd_delay.hex";
-    parameter DEC_INIT   = "vd_dec.hex";
     logic clk = 0, rst_n = 0;
     always #5 clk = ~clk;
 
@@ -17,7 +15,7 @@ module vd_tb;
     logic [31:0] dat_w = 0, rd_dat;
     logic        frame_done, s12_done;
 
-    vd_core #(.DELAY_INIT (DELAY_INIT), .DEC_INIT (DEC_INIT)) u (.*);
+    vd_core u (.*);
 
     string mic_fn, wr_fn, out;
     int    gap, fmic, fwr, fdec, fy, ffr, n12, nmic, wj, wa, done_all;

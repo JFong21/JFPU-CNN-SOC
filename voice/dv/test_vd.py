@@ -21,7 +21,7 @@ import vdmodel as V          # noqa: E402
 import drone_scene as S      # noqa: E402
 
 BUILD = os.path.join(HERE, "build")
-RTL = [os.path.join(ROOT, l.strip()) for l in open(os.path.join(ROOT, "rtl", "vd.f")) if l.strip()]
+RTL = [os.path.join(os.path.dirname(ROOT), l.strip()) for l in open(os.path.join(ROOT, "rtl", "vd.f")) if l.strip()]
 VCOV = os.environ.get("VD_VCOV") == "1"
 A_CTRL, A_CFG, A_EN, A_EVENT, A_FRAMES = 0x00, 0x01, 0x02, 0x03, 0x04
 
@@ -29,15 +29,13 @@ A_CTRL, A_CFG, A_EN, A_EVENT, A_FRAMES = 0x00, 0x01, 0x02, 0x03, 0x04
 def build():
     obj = os.path.join(BUILD, "obj" + ("_cov" if VCOV else ""))
     exe = os.path.join(obj, "Vvd_tb")
-    srcs = RTL + [os.path.join(HERE, "tb", "vd_tb.sv"), os.path.join(ROOT, "rtl", "vd_cfg.svh")]
+    srcs = RTL + [os.path.join(HERE, "tb", "vd_tb.sv")]
     if os.path.exists(exe) and all(os.path.getmtime(exe) > os.path.getmtime(s) for s in srcs):
         return exe
     extra = ["--coverage-line", "--coverage-toggle", "--coverage-underscore"] if VCOV else []
     cmd = ["verilator", "--binary", "--timing", "-j", "0", "-O3", "--assert", "-Wno-fatal",
-           "-Wno-lint", "-Wno-style", "-I" + os.path.join(ROOT, "rtl"), "--top-module", "vd_tb",
-           "--Mdir", obj, "-o", "Vvd_tb",
-           '-GDELAY_INIT="%s"' % os.path.join(ROOT, "mem", "vd_delay.hex"),
-           '-GDEC_INIT="%s"' % os.path.join(ROOT, "mem", "vd_dec.hex")] + extra + srcs[:-1]
+           "-Wno-lint", "-Wno-style", "--top-module", "vd_tb",
+           "--Mdir", obj, "-o", "Vvd_tb"] + extra + srcs
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
     return exe
 

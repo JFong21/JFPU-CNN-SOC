@@ -87,7 +87,11 @@ module snd_track import bf_pkg::*; #(
     output logic        stp_step,
     output logic        stp_dir,
     output logic        stp_en_n,
-    input  logic        stp_home
+    input  logic        stp_home,
+    // the mic samples after the front end's filters, for sar_io.sv's voice detector
+    output logic        mic_v,
+    output logic [2:0]  mic_ch,
+    output logic signed [15:0] mic_y
 );
     localparam int NB = RING ? BF_NBEAM_RING : BF_NBEAM;
     localparam int BW = $clog2(NB);
@@ -114,6 +118,9 @@ module snd_track import bf_pkg::*; #(
         .audio_sel (BW'(NB / 2)), .audio_v (), .audio_y (), .audio_beam (),
         .pass_done, .block_done, .doa (doa_b), .doa_pow, .pow_idx (pidx_b), .pow_q,
         .beam_v (), .beam_b (), .beam_y ());
+    assign mic_v  = dc_v;
+    assign mic_ch = 3'(dc_ch);
+    assign mic_y  = dc_y;
     assign doa    = 7'(doa_b);
     assign pidx_b = BW'(pow_idx);      // only read when pow_idx < NB (below)
 
