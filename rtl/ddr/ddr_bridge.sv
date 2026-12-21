@@ -17,14 +17,15 @@
 // BL8 burst on the 16-bit DDR2, eight column addresses.
 //
 // Both FIFOs reset whenever either domain does (the SoC's rst_n or the MIG's ui_clk_sync_rst),
-// so the two pointer halves never disagree. The ui side stays in reset DRAIN cycles longer, so a
-// read the MIG was still working on when the SoC reset lands in a FIFO that drops it.
+// so the two pointer halves never disagree. The ui side stays in reset at least DRAIN cycles and
+// until every read the MIG had already taken has come back, so none of their words can be
+// mistaken for the answer to a read issued after the reset.
 module ddr_bridge #(
     parameter int AW        = 23,     // word address bits: 2^23 x 16 B = 128 MB
     parameter int APP_AW    = 27,     // MIG app_addr width (rank + bank + row + column)
     parameter int CMD_DEPTH = 16,
     parameter int RSP_DEPTH = 32,
-    parameter int DRAIN     = 64
+    parameter int DRAIN     = 16      // ui cycles in reset at least
 )(
     // accelerator side
     input  logic          clk,
@@ -67,6 +68,16 @@ module ddr_bridge #(
     end
     assign link_rst_n = c_rst_sr[2];
 
+    // reads the MIG has taken and not yet answered. Only the MIG's own reset clears it: a SoC
+    // reset doesn't stop reads already inside the controller, and their words must not reach
+    // the reset response FIFO as answers to new reads
+    logic [7:0] u_out;
+    logic       rd_taken;
+    always_ff @(posedge ui_clk) begin
+        if (ui_rst) u_out <= '0;
+        else        u_out <= u_out + 8'(rd_taken) - 8'(app_rd_data_valid);
+    end
+
     logic [2:0] u_rst_sr;
     logic [$clog2(DRAIN+1)-1:0] u_drain;
     logic u_rst_n;
@@ -78,11 +89,13 @@ module ddr_bridge #(
         end else begin
             u_rst_sr <= {u_rst_sr[1:0], 1'b1};
             if (u_rst_sr[2] && !u_rst_n) begin
-                u_drain <= u_drain + 1'b1;
-                if (u_drain == ($clog2(DRAIN+1))'(DRAIN)) u_rst_n <= 1'b1;
+                if (u_drain != ($clog2(DRAIN+1))'(DRAIN)) u_drain <= u_drain + 1'b1;
+                // every read the MIG took before the reset has come back (and been dropped)
+                else if (u_out == '0) u_rst_n <= 1'b1;
             end
         end
     end
+
 
     // ---- calibration flag into clk ----------------------------------------------------
     // ready = calibrated and this side's ui half out of reset too (DRAIN cycles after a SoC
@@ -115,38 +128,23 @@ module ddr_bridge #(
     logic [15:0]   q_wbe;
     assign {q_we, q_addr, q_wdata, q_wbe} = q_data;
 
-    // ---- the MIG side: command and write data each handshake on their own ---------------
-    // UG586: app_en/app_cmd/app_addr hold until app_rdy; app_wdf_* hold until app_wdf_rdy.
-    // Write data may go before, with or after its command; here both go out together and
-    // the FIFO entry pops once both have been taken.
-    logic cmd_taken, wdf_taken;      // this entry's half already handed over
-    logic go;
+    // ---- the MIG side -------------------------------------------------------------------
+    // A read: app_en held until app_rdy (UG586). A write: command and data go in the same
+    // cycle, offered only when both app_rdy and app_wdf_rdy are high, so the MIG never holds
+    // half a write (a command without its data, or data that would join the next command),
+    // even if this side is reset in between.
+    logic go, wr_ok;
     assign go           = q_valid && u_rst_n && init_calib_complete;
-    assign app_en       = go && !cmd_taken;
+    assign wr_ok        = app_rdy && app_wdf_rdy;
+    assign app_en       = go && (!q_we || wr_ok);
     assign app_cmd      = q_we ? 3'b000 : 3'b001;
     assign app_addr     = APP_AW'({q_addr, 3'b000});
-    assign app_wdf_wren = go && q_we && !wdf_taken;
+    assign app_wdf_wren = go && q_we && wr_ok;
     assign app_wdf_end  = app_wdf_wren;
     assign app_wdf_data = q_wdata;
     assign app_wdf_mask = ~q_wbe;
-
-    logic cmd_ok, wdf_ok;
-    assign cmd_ok = cmd_taken || (app_en && app_rdy);
-    assign wdf_ok = !q_we || wdf_taken || (app_wdf_wren && app_wdf_rdy);
-    assign q_pop  = go && cmd_ok && wdf_ok;
-
-    always_ff @(posedge ui_clk or negedge u_rst_n) begin
-        if (!u_rst_n) begin
-            cmd_taken <= 1'b0;
-            wdf_taken <= 1'b0;
-        end else if (q_pop) begin
-            cmd_taken <= 1'b0;
-            wdf_taken <= 1'b0;
-        end else begin
-            if (app_en && app_rdy)             cmd_taken <= 1'b1;
-            if (app_wdf_wren && app_wdf_rdy)   wdf_taken <= 1'b1;
-        end
-    end
+    assign q_pop        = app_en && app_rdy;
+    assign rd_taken     = q_pop && !q_we;
 
     // ---- read data FIFO: ui_clk -> clk -------------------------------------------------
     logic rsp_full;
@@ -157,16 +155,17 @@ module ddr_bridge #(
     );
 
 `ifndef SYNTHESIS
-    // UG586: a command (write data) once presented stays until app_rdy (app_wdf_rdy), except
-    // that a reset of this side may drop it, before the MIG took it
-    logic en_wait, wdf_wait;
+    // UG586: a read once presented stays until app_rdy, except that a reset of this side may
+    // drop it before the MIG took it; a write goes in whole or not at all
+    logic en_wait;
     always @(posedge ui_clk) begin
-        en_wait  <= app_en && !app_rdy;
-        wdf_wait <= app_wdf_wren && !app_wdf_rdy;
+        en_wait <= app_en && !app_rdy;
         if (u_rst_n && en_wait && !app_en)
-            $error("ddr_bridge: command withdrawn before app_rdy");
-        if (u_rst_n && wdf_wait && !app_wdf_wren)
-            $error("ddr_bridge: write data withdrawn before app_wdf_rdy");
+            $error("ddr_bridge: read withdrawn before app_rdy");
+        if (app_en && app_cmd == 3'b000 && !(app_rdy && app_wdf_wren && app_wdf_rdy))
+            $error("ddr_bridge: half a write offered");
+        if (!ui_rst && app_rd_data_valid && u_out == '0)
+            $error("ddr_bridge: read data with no read outstanding");
     end
     always @(posedge ui_clk) if (u_rst_n && app_rd_data_valid && rsp_full)
         $error("ddr_bridge: read data with the response FIFO full (more than RSP_DEPTH reads in flight)");

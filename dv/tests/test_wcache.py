@@ -273,6 +273,12 @@ async def test_writes(dut):
     cov().hit('ddr:wr:ovf_clear')
     for w in range(5000, 5040):                 # whichever of those landed: ask DDR2
         mem[w] = await readback(eng, w)
+    # a readback straight after a partial write: it must wait for the line still gathering
+    for w, lane, sel in ((6000, 1, 0x5), (6001, 3, 0xF), (6002, 0, 0x8)):
+        await bus_write(eng, w, lane, 0xCAFEF00D, sel)
+        mem[w] = merge(mem.get(w, pattern(w)), lane, 0xCAFEF00D, sel)
+        got = await readback(eng, w)
+        assert got == mem[w], f'readback right after a write to {w}: {got:#034x}, want {mem[w]:#034x}'
 
     for t in range(int(os.environ.get('N_ITEMS') or 60)):
         kind = rng.choice(['line', 'partial', 'scatter'])
@@ -379,4 +385,42 @@ async def test_reset_inflight(dut):
         b = rng.randrange(0, SPACE - DEPTH)
         await eng.block(b, rng.randrange(1, DEPTH), rng)
     cov().hit('ddr:link:reset_inflight')
+    cov().save()
+
+
+@cocotb.test()
+async def test_restart_storm(dut):
+    """many restarts while reads are still out (DDR latency 60): misses, bus writes and new
+    readbacks every few cycles. Every dropped read must stay dropped however many restarts
+    happen before it returns (a 3-bit generation tag used to wrap after 8)"""
+    rng = seed()
+    eng, mem = await setup(dut)
+    eng.rng = rng
+    await wait_calib(eng)
+    d = dut
+    for t in range(8):
+        for _ in range(rng.randrange(8, 20)):
+            kind = rng.choice(['miss', 'write', 'rb'])
+            if kind == 'miss':                      # ask for a far block for a cycle or two
+                d.req.value = 1
+                d.req_base.value = rng.randrange(0, SPACE - DEPTH)
+                d.req_len.value = rng.randrange(1, 64)
+                await eng.tick(rng.randrange(1, 3))
+                d.req.value = 0
+            elif kind == 'write':
+                w = rng.randrange(SPACE)
+                lane, v = rng.randrange(4), rng.randrange(1 << 32)
+                await bus_write(eng, w, lane, v)
+                mem[w] = merge(mem.get(w, pattern(w)), lane, v, 0xF)
+            else:
+                d.rb_start.value = 1
+                d.rb_addr.value = rng.randrange(SPACE)
+                await eng.tick()
+                d.rb_start.value = 0
+            await eng.tick(rng.randrange(0, 3))
+        cov().hit('ddr:req:miss_far')
+        w = rng.choice(sorted(mem)) if mem and rng.random() < 0.5 else rng.randrange(SPACE)
+        got = await readback(eng, w)
+        assert got == mem.get(w, pattern(w)), f'storm {t}: readback {w}'
+        await eng.block(rng.randrange(0, SPACE - DEPTH), rng.randrange(1, 256), rng)
     cov().save()

@@ -155,6 +155,14 @@ module nexys_a7_det_top #(
     logic       pdm_clk;
     assign PDM_CLK0 = pdm_clk;      // two pins, so each drives four mics, not eight
     assign PDM_CLK1 = pdm_clk;
+    // the MIG's user interface (DDR2 below)
+    logic         ui_clk, ui_rst, ddr_calib_done, app_en, app_rdy, app_wdf_wren, app_wdf_end;
+    logic         app_wdf_rdy, app_rd_data_valid;
+    logic [26:0]  app_addr;
+    logic [2:0]   app_cmd;
+    logic [127:0] app_wdf_data, app_rd_data;
+    logic [15:0]  app_wdf_mask;
+
     soc_top #(
         .FW_HEX      (FW_HEX),
         .WEIGHT_INIT (WEIGHT_INIT),
@@ -245,12 +253,6 @@ module nexys_a7_det_top #(
     assign {DP, CG, CF, CE, CD, CC, CB, CA} = seg_n;
 
     // ---- DDR2 through the MIG ---------------------------------------------------------------
-    logic         ui_clk, ui_rst, ddr_calib_done, app_en, app_rdy, app_wdf_wren, app_wdf_end;
-    logic         app_wdf_rdy, app_rd_data_valid;
-    logic [26:0]  app_addr;
-    logic [2:0]   app_cmd;
-    logic [127:0] app_wdf_data, app_rd_data;
-    logic [15:0]  app_wdf_mask;
     if (WMEM) begin : g_mig
         logic mig_clk;
         BUFG u_bufg_mig (.I(mig_m), .O(mig_clk));

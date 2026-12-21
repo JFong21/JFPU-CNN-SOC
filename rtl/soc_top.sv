@@ -193,8 +193,8 @@ module soc_top
             .app_wdf_data, .app_wdf_mask, .app_wdf_wren, .app_wdf_end, .app_wdf_rdy (m_app_wdf_rdy),
             .app_rd_data (m_app_rd_data), .app_rd_data_valid (m_app_rd_data_valid)
         );
-`ifndef SYNTHESIS
         if (DDR_MODEL) begin : g_model
+`ifndef SYNTHESIS
             // power-on reset of the model's own (the MIG doesn't see the SoC's reset either)
             logic [3:0] por = '0;
             always_ff @(posedge ui_clk) if (!(&por)) por <= por + 4'd1;
@@ -206,9 +206,10 @@ module soc_top
                 .app_rd_data (m_app_rd_data), .app_rd_data_valid (m_app_rd_data_valid),
                 .n_reads (), .n_writes (), .n_row_miss (), .n_refresh ()
             );
-        end else
+`else
+            $error("soc_top: DDR_MODEL = 1 is simulation only; the board top sets 0");
 `endif
-        begin : g_mig
+        end else begin : g_mig
             assign m_ui_rst            = ui_rst;
             assign m_calib             = ddr_calib_done;
             assign m_app_rdy           = app_rdy;
