@@ -15,8 +15,10 @@ from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly
 from scapy.layers.inet import UDP
 
 import netbfm as B
+import fcov
 
 SEED = int(os.environ.get("SEED", "1"))
+ARP_TIMEOUT = int(os.environ.get("ARP_TIMEOUT", "3000"))   # dv/Makefile builds with this
 
 
 class App:
@@ -97,6 +99,7 @@ async def setup(dut, ready_prob=1.0):
     await ClockCycles(dut.clk, 5)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 5)
+    cocotb.start_soon(fcov.sampler(dut, dut.clk))
     return phy, mon, app
 
 
@@ -233,4 +236,101 @@ async def test_app_cannot_starve_rx(dut):
             break
     stop = True
     assert seen == {"arp", "ping"}, seen
+    mon.check()
+
+
+@cocotb.test()
+async def test_ping_overtakes_held_udp(dut):
+    """the app waits to send to a host that hasn't answered ARP yet (s_tvalid up). A datagram
+    arrives, then a ping: the datagram has to wait (nothing is delivered while the app waits
+    to send), but the newer ping must not wait behind it. When the ARP reply comes, the app's
+    datagram goes out, and only then is the held datagram delivered."""
+    phy, mon, app = await setup(dut)
+    host_mac, host_ip = "00:0e:c6:01:02:03", "192.168.7.77"
+    n0 = fcov.cov().bins["eng:pick:newer_overtakes"]     # the count runs over the whole module
+    out = b"to a new host"
+    task = cocotb.start_soon(app.send(host_ip, 4000, 4001, out))
+    assert await mon.get() == B.want_arp_request(host_ip)
+    held = b"held behind the app"
+    await phy.send(B.wire(B.udp(held, dport=3000, sport=3001)))
+    req = B.ping(b"me first")
+    await phy.send(B.wire(req))
+    got = await mon.get()
+    assert got == B.want_ping_reply(req, B.ip_id_of(got)), "the ping didn't overtake"
+    assert app.rx == [], "a datagram was delivered while the app waited to send"
+    assert fcov.cov().bins["eng:pick:newer_overtakes"] > n0, "the ping wasn't picked over the older slot"
+    await phy.send(B.wire(B.arp_reply_to_board(host_mac, host_ip)))
+    await task
+    got = await mon.get()
+    assert got == B.want_udp(out, host_ip, 4000, 4001, B.ip_id_of(got), dst_mac=host_mac)
+    await ClockCycles(dut.clk, 500)
+    assert [r[4] for r in app.rx] == [held]
+    assert not app.errors, app.errors[:5]
+    mon.check()
+
+
+@cocotb.test()
+async def test_arp_reply_beats_timeout(dut):
+    """the ARP timer runs out while the engine is busy (here: copying a long ping), and the
+    host's ARP reply has arrived meanwhile. Back in IDLE the reply must be learned first, so
+    the datagram goes out to the host instead of another request (or a give-up)."""
+    phy, mon, app = await setup(dut)
+    host_mac, host_ip = "00:0e:c6:04:05:06", "192.168.7.78"
+    out = b"answer arrived late"
+    n0 = fcov.cov().bins["eng:app:answer_first"]
+    task = cocotb.start_soon(app.send(host_ip, 4000, 0xF05E, out))
+    assert await mon.get() == B.want_arp_request(host_ip)
+    # Time a 1000-byte ping so that it ends ~650 clocks before the timer's *second* run-out:
+    # the engine copies it for 1000 clocks, the ARP reply right behind it lands ~300 clocks
+    # in, and the timer runs out during the copy. (The first run-out, while the ping is
+    # still arriving, just sends the second request.)
+    await FallingEdge(dut.clk)
+    left = int(dut.u_engine.arp_tmr.value)
+    req = B.ping(bytes(1000))
+    wire = B.wire(req)
+    dur = (8 + len(wire)) * 4 + 1                 # PhyDriver: one dibit a clock
+    await ClockCycles(dut.clk, left + ARP_TIMEOUT + 45 - 650 - dur)
+    await phy.send(wire, gap=12)
+    await phy.send(B.wire(B.arp_reply_to_board(host_mac, host_ip)))
+    await task
+    frames = []
+    while (got := await mon.get(timeout_us=200)) is not None:
+        frames.append(got)
+    reqs = [f for f in frames if f == B.want_arp_request(host_ip)]
+    pings = [f for f in frames if f[23] == 1 and f == B.want_ping_reply(req, B.ip_id_of(f))]
+    outs = [f for f in frames if f == B.want_udp(out, host_ip, 4000, 0xF05E, B.ip_id_of(f),
+                                                 dst_mac=host_mac)]
+    assert len(reqs) + len(pings) + len(outs) == len(frames), [f[:42].hex() for f in frames]
+    assert len(pings) == 1 and len(outs) == 1, [f[:42].hex() for f in frames]
+    # one request after the first (the first run-out's); another would mean the run-out
+    # during the copy asked again although the answer was waiting
+    assert len(reqs) == 1 and frames[-1] in outs, [f[:42].hex() for f in frames]
+    assert fcov.cov().bins["eng:app:answer_first"] > n0, "the timer didn't run out first"
+    s = B.stats(dut)
+    assert s["arp_tx"] == 1 + len(reqs) and s["udp_drop"] == 0, s
+    mon.check()
+
+
+@cocotb.test()
+async def test_give_up_many(dut):
+    """fifteen datagrams in a row to a host that never answers: each gets ARP_TRIES requests,
+    is then taken from the app and dropped (udp_drop counts 1..15), and the stack still
+    answers a ping afterwards"""
+    phy, mon, app = await setup(dut)
+    ghost = "192.168.7.250"
+    for k in range(15):
+        await app.send(ghost, 1000 + k, 2000 + k, bytes([k]) * (k + 1))
+        assert B.stats(dut)["udp_drop"] == k + 1
+    reqs = []
+    while (got := await mon.get(timeout_us=5)) is not None:
+        reqs.append(got)
+    assert reqs == [B.want_arp_request(ghost)] * 45, len(reqs)
+    s = B.stats(dut)
+    assert s["arp_tx"] == 45 and s["udp_tx"] == 0, s
+    await phy.send(B.wire(B.arp_request()))
+    assert await mon.get() == B.want_arp_reply()
+    req = B.ping(b"still here")
+    await phy.send(B.wire(req))
+    got = await mon.get()
+    assert got == B.want_ping_reply(req, B.ip_id_of(got))
     mon.check()

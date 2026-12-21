@@ -5,11 +5,12 @@ beamformer's bit-exact model (beamformer/model/bfmodel.py), and the pan servo's 
                    selects and read back; read-only registers ignore writes; the unused
                    offsets read 0
   test_direction   a simulated room (beamformer/model/acoustics.py): a source at +30 deg, a
-                   louder one at -45, a quieter one at +60. After every block, DOA, DOA_POW
+                   louder one at -45, a quieter one at +75 (beam 33). After every block, DOA, DOA_POW
                    and all 37 beam powers (through POW_IDX/POW) must equal the model's, the
                    block count must step by one, and PEAK must hold the loudest block since
                    it was last cleared (a write of the sequence number just read; a stale
-                   one doesn't clear), including a clear in the same clock as a block ends.
+                   one doesn't clear), including a clear in the same clock as a block ends,
+                   and quieter blocks that leave it alone; then a full-scale block.
                    The servo moves during one block (the loud -45 one): DOA flags it as
                    moved and PEAK skips it
   test_servo       pulse widths and period in clocks; off until CTRL[0], then on a period
@@ -20,7 +21,8 @@ beamformer's bit-exact model (beamformer/model/bfmodel.py), and the pan servo's 
   test_stepper     the 360-degree drive's registers: a move (STAT moving, VEL, POS, the
                    STEP/DIR pins against a model motor, DOA's moved bit for a block heard
                    while it turned), homing both ways onto the switch, its polarity bit, a
-                   homing that fails, setting POS, EN following STP_CTRL[0]
+                   homing that fails, setting POS (also to any 32-bit pattern), a move at
+                   full speed (VMAX clamped to the pulse timing), EN following STP_CTRL[0]
 
 dv/Makefile builds snd_track_tb with BLOCK_LOG2=8 (256-sample blocks) and a 10 MHz servo
 timebase with a 3 ms period, so a servo period is 30,000 clocks. `make snd` builds the line
@@ -171,21 +173,30 @@ async def wait_block(dut, bus, last_n, limit_us=60000):
     raise AssertionError('no new block')
 
 
-# line: +30, then a louder -45, then a quieter voice at +60. Ring: the same, but from behind
+# line: +30, then a louder -45, then a quieter voice at +75. Ring: the same, but from behind
 # and the sides: +150, a louder -100, a voice at -30.
-ANGS = (150, -100, -30) if RING else (30, -45, 60)
+ANGS = (150, -100, -30) if RING else (30, -45, 75)
 
 
 def direction_scene():
-    """PDM bits: the three ANGS sources, two blocks each, and a short tail so the last block
-    finishes."""
+    """PDM bits: the three ANGS sources, two blocks each, a quiet stretch and a full-scale
+    one, and a short tail so the last block finishes."""
     seg = FPB * (2 << BLOCK_LOG2)
     scene = [([(A.noise_band(500, 4000, seed=3), ANGS[0])], 1.0),
              ([(A.noise_band(500, 4000, seed=4), ANGS[1])], 2.0),
              ([(A.voice(seed=5), ANGS[2])], 0.5)]
+    # then two quiet blocks, which must not displace PEAK, and a ~3 kHz square wave on every
+    # mic: one block at 60% (PDM density 80/20 %: mean power between 2^28 and 2^29), then one
+    # at full scale, the loudest a block gets (mean power above 2^29 on the line array)
+    scene.append(([(A.noise_band(500, 4000, seed=6), ANGS[0])], 0.1))
+    i = np.arange(seg)
+    hi = i // 512 % 2 == 1
+    part = np.where(hi, i % 5 != 0, i % 5 == 0)
+    sq = np.where(i < seg // 2, part, hi)
+    square = sq[:, None].repeat(M.NMIC, 1).astype(np.uint8)
     return np.vstack([A.scene(src, n=seg, seed=20 + i, scale=0.3 * amp)
                       for i, (src, amp) in enumerate(scene)]
-                     + [A.scene([(A.tone(1000), 0)], n=FPB * 300)])
+                     + [square, A.scene([(A.tone(1000), 0)], n=FPB * 300)])
 
 
 def packed(bits):
@@ -221,6 +232,8 @@ async def test_direction(dut):
         if not moved and (peak is None or ref['doa_pow'][k] > peak[1]):
             peak = (ref['doa'][k], ref['doa_pow'][k])
             seq = (seq + 1) & 0xFF
+        elif not moved:
+            c.hit('snd:peak_kept')                 # a quieter block: PEAK keeps the old one
         p = await bus.read(PEAK)
         assert p == (1 << 31 | seq << 8 | peak[0]), f'block {k}: PEAK {p:#x} want {peak} seq {seq}'
         assert await bus.read(PEAK_POW) == peak[1]     # the power of the PEAK just read
@@ -258,9 +271,14 @@ async def test_direction(dut):
             dut.we.value = 0
             peak = None
             c.hit('snd:peak_clear_same_clock')
-    # the angles themselves
+    # the angles themselves, and the full-scale block at the end
     angs = [M.beam_angles()[d] for d in ref['doa']]
     assert (angs[1], angs[3], angs[5]) == ANGS, angs
+    # (the line only: the same signal on every mic is a sound from overhead to the ring, which
+    # no azimuth beam lines up with; there the square blocks stay near 2^26)
+    if not RING:
+        assert max(ref['doa_pow']) >= 1 << 29, max(ref['doa_pow'])
+    assert c.bins['snd:peak_kept'] >= 1
     c.save()
 
 
@@ -324,6 +342,10 @@ async def test_servo(dut):
         w, _ = await pulse(dut)
     assert w == 1000 * US
     c.hit('snd:servo:clamp')
+    await bus.write(TGT, 1001)                   # an odd width: the jump lands on it exactly
+    for _ in range(2):
+        w, _ = await pulse(dut)
+    assert w == 1001 * US and (await bus.read(CUR)) & 0xFFF == 1001
     await bus.write(LIM, 900 << 16 | 1800)       # lo > hi: hi wins
     for _ in range(2):
         w, _ = await pulse(dut)
@@ -451,9 +473,50 @@ async def test_stepper(dut):
     await stp_wait(bus)
     assert int(dut.shaft.value) == sh + 100
     c.hit('snd:stp:set_pos')
+    # POS and TGT take any 32-bit value: with the limits wide open, set both to bit patterns
+    # (no motion: the target is where it is). The driver is off meanwhile: with it on, a
+    # speed update landing between the TGT and the POS write would start a crawl, and POS
+    # can't be set while moving.
+    await bus.write(S_LO, 1 << 31)
+    await bus.write(S_HI, (1 << 31) - 1)
+    await bus.write(S_CTRL, 0)
+    sh = int(dut.shaft.value)
+    for v in (0xAAAAAAAA, 0x55555555, 0x7FFFFFFF, 0x80000000, 0):
+        await bus.write(S_TGT, v)
+        await bus.write(S_POS, v)
+        assert await bus.read(S_POS) == v and await bus.read(S_TGT) == v
+        assert not await bus.read(S_STAT) & 1 and int(dut.shaft.value) == sh
+    await bus.write(S_CTRL, 0x1)                # on again (polarity 0, as above; no homing)
+    # a fast move: VMAX all ones is clamped to the pulse timing's limit (250k steps/s at this
+    # 10 MHz timebase), ACC all ones gets there in a few updates; VEL reads the speed
+    await bus.write(S_VMAX, 0xFFFFF)
+    await bus.write(S_ACC, 0xFFFF)
+    await bus.write(S_TGT, 8000)
+    vmax_seen = 0
+    for _ in range(400):
+        vmax_seen = max(vmax_seen, await bus.read(S_VEL))
+        if not await bus.read(S_STAT) & 1:
+            break
+        await Timer(10, units='us')
+    assert vmax_seen == 250_000, vmax_seen
+    assert await bus.read(S_POS) == 8000 and int(dut.shaft.value) == sh + 8000
+    c.hit('snd:stp:fast')
+    await bus.write(S_VMAX, 9600)
+    await bus.write(S_ACC, 48)
     # off: EN high again
     await bus.write(S_CTRL, 0)
     assert int(dut.stp_en_n.value) == 1
+    # the braking test's products must hold the largest distance (2^32 - 1 steps) at the
+    # largest ACC: with EN off nothing moves, but the speed update still evaluates them
+    await bus.write(S_ACC, 0xFFFF)
+    for p, t in ((0x80000000, 0x7FFFFFFF), (0x7FFFFFFF, 0x80000000), (0, 0x55555555),
+                 (0, 0xAAAAAAAA), (0, 0x0F0F0F0F), (0, 0x33333333), (0, 0)):
+        await bus.write(S_POS, p)
+        await bus.write(S_TGT, t)
+        await Timer(300, units='us')
+        assert await bus.read(S_POS) == p and await bus.read(S_VEL) == 0
+        assert int(dut.shaft.value) == sh + 8000
+    await bus.write(S_ACC, 48)
     c.save()
 
 

@@ -15,7 +15,8 @@
 module nexys_a7_net_top #(
     parameter int PHY_RST_CYCLES = 50_000,       // 1 ms of PHY reset (the LAN8720A needs 100 us)
     parameter int ARP_TIMEOUT    = 5_000_000,    // 100 ms between ARP requests
-    parameter int FLASH_CYCLES   = 2_500_000     // 50 ms LED flash
+    parameter int FLASH_CYCLES   = 2_500_000,    // 50 ms LED flash
+    parameter int SCAN_LOG2      = 16            // clocks per display digit: 2^16 = 1.3 ms
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,
@@ -147,14 +148,14 @@ module nexys_a7_net_top #(
             default: shown <= {stats.udp_rx, stats.udp_drop};
         endcase
     end
-    logic [18:0] scan;                   // a digit every 2^16 clocks: ~95 Hz for all eight
+    logic [SCAN_LOG2+2:0] scan;          // a digit every 2^SCAN_LOG2 clocks: ~95 Hz for all eight at 16
     always_ff @(posedge eth_clk or negedge rst_n)
         if (!rst_n) scan <= '0;
         else        scan <= scan + 1'b1;
     logic [2:0] dig;
     logic [3:0] nib;
     logic [6:0] seg;                     // gfedcba, 1 = lit
-    assign dig = scan[18:16];
+    assign dig = scan[SCAN_LOG2+2:SCAN_LOG2];
     assign nib = shown[4*dig +: 4];
     always_comb begin
         case (nib)

@@ -22,7 +22,7 @@ Wireshark, the verification, and ten labs.
 | | |
 |---|---|
 | RTL | done: `rtl/` (`net.f` lists the files), `board/nexys_a7_net_top.sv`, `constraints/nexys_a7_net.xdc`. Verilator `-Wall` clean |
-| Simulation | 22 cocotb tests, every reply compared byte for byte with scapy: `make -C netstack/dv` |
+| Simulation | 29 cocotb tests, every reply compared byte for byte with scapy: `make -C netstack/dv`; coverage `make -C netstack/dv cov` (100% line / branch / toggle after waivers, 58/58 functional bins, [dv/COVERAGE.md](dv/COVERAGE.md)) |
 | Formal | SymbiYosys proves the CRC residue, the checksum adder, the RMII framing, the receive buffer bookkeeping, the engine's buffer/stream rules and the echo; a TX-to-RX loopback with a symbolic frame; 17/17 injected bugs caught: `make -C netstack/formal` |
 | Vivado | 2023.2, xc7a100t-1, 2026-12-18: timing met, worst setup slack 3.197 ns (an RMII input pin), worst hold 0.036 ns; 1687 LUTs (2.7%), 2069 flip-flops (1.6%), 2.5 block RAM tiles; no critical warnings. DRC warns (REQP-1839/1840) that block RAM addresses come from flip-flops with an asynchronous reset: harmless here, since nothing is written or read while reset is asserted |
 | Board | not yet run on hardware |

@@ -57,6 +57,10 @@ A network card throws away frames whose destination is neither its own address n
 (or a multicast group it joined). `net_rx` does the same: it compares each of the first six
 bytes to `my_mac` as it arrives.
 
+A *source* address is always one station, so its multicast bit is never set in a valid
+frame. `net_rx` drops a frame whose source MAC (or, in ARP, whose sender MAC) has that bit
+set: answering it would send a unicast reply to a group address.
+
 ### EtherType (2 bytes)
 
 What the payload is. Big-endian, like every multi-byte field in these protocols.

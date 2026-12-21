@@ -28,9 +28,19 @@ reference was written by other people from the RFCs.
 
 | suite | toplevel | tests |
 |---|---|---|
-| `test_net.py` | `net_echo` (stack + echo app) | ARP (broadcast, unicast, other hosts, not-for-us, malformed); ping with 0..1472 data bytes; UDP echo 1..1472 bytes with and without checksum; a UDP checksum that computes to 0 (sent as FFFF); ARP resolution when the board doesn't know the sender; an ARP request still answered while both receive buffers hold UDP; ARP replies to other hosts or from unusable addresses (IP 0.0.0.0, broadcast, multicast, the board's own; MAC broadcast, multicast, zero, the board's own) never enter the cache; ARP timeout (3 tries, drop, recover); 17 kinds of frame that must be ignored, each followed by a good ping; UDP to a port with no echo; PHY variants (lead-in, short preamble, CRS_DV toggling); line rate with equal-size replies (nothing dropped); bursts with mixed sizes (drops counted, replies in order except that ARP replies may overtake); random mixed traffic from 6 hosts against a Python model of the ARP cache |
-| `test_stack.py` | `net_stack`, app streams driven directly | send to broadcast; ARP then cached; a payload over 1472 bytes is cut; a slow app (tready random) gets every datagram whole and the stream obeys AXI-Stream; sending while receiving; an app that sends nonstop can't starve ping and ARP |
-| `test_board.py` | the Nexys A7 top, Xilinx primitives stubbed | MMCM clock, PHY reset pulse, ping and echo through the pins, LEDs, display counter selection, address switches |
+| `test_net.py` | `net_echo` (stack + echo app) | ARP (broadcast, unicast, other hosts, not-for-us, malformed); ping with 0..1472 data bytes; UDP echo 1..1472 bytes with and without checksum; a UDP checksum that computes to 0 (sent as FFFF); ARP resolution when the board doesn't know the sender; an ARP request still answered while both receive buffers hold UDP; ARP replies to other hosts or from unusable addresses (IP 0.0.0.0, broadcast, multicast, the board's own; MAC broadcast, multicast, zero, the board's own) never enter the cache; ARP timeout (3 tries, drop, recover); 17 kinds of frame that must be ignored, each followed by a good ping; UDP to a port with no echo; PHY variants (lead-in, short preamble, CRS_DV toggling); line rate with equal-size replies (nothing dropped); bursts with mixed sizes (drops counted, replies in order except that ARP replies may overtake); random mixed traffic from 6 hosts against a Python model of the ARP cache; false carrier and a jabber frame; one bad header field at a time (and a group source or ARP sender MAC); the board with every address bit flipped and eight complement-pair peers through the cache and both slots |
+| `test_stack.py` | `net_stack`, app streams driven directly | send to broadcast; ARP then cached; a payload over 1472 bytes is cut; a slow app (tready random) gets every datagram whole and the stream obeys AXI-Stream; sending while receiving; an app that sends nonstop can't starve ping and ARP; a ping overtaking a UDP datagram held while the app waits for ARP; an ARP reply learned before a timed-out request repeats; fifteen give-ups in a row |
+| `test_board.py` | the Nexys A7 top, Xilinx primitives stubbed | MMCM clock, PHY reset pulse, ping and echo through the pins, LEDs, display counter selection, address switches; the 7-segment display read off its pins (every counter pair, every glyph) |
+
+How much of the RTL those tests reach is measured, not guessed: `make -C netstack/dv cov`
+reruns all three with Verilator's line, branch and toggle coverage, and a monitor in
+`dv/fcov.py` samples 58 functional bins from the RTL every clock (every FSM transition, each
+scheduler decision, each drop reason, the ARP cache's new / refresh / replace / reject...).
+Both reach 100%; what is waived, and why, is in `dv/coverage_waivers.txt` and
+[dv/COVERAGE.md](../../dv/COVERAGE.md). A coverage hole is a question: "is this reachable, and
+if so, which test should reach it?" Here the holes found a scheduler path (a ping overtaking a
+held datagram) and a timer race (an ARP reply waiting when the timer runs out) that no test
+had driven.
 
 ## Formal: SymbiYosys
 
