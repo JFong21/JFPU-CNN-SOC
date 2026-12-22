@@ -89,10 +89,15 @@ SCENARIOS = {
     # ... and calibrated: one leg flown first, the boresight the firmware measured set (31014)
     'cool_40_fast_5deg_cal': dict(cond='cool_day', alt=40.0, speed=10.0, clutter=6.0, misalign=5.0,
                                   calibrate=True),
+    # people the colour detector can't see but who are warm: under a light canopy or in
+    # camouflage (a third of them), and dusk, when the picture is still bright enough to count
+    # as day but the detector finds no one
+    'cool_40_canopy': dict(cond='cool_day', alt=40.0, speed=5.0, clutter=6.0, hidden=0.3),
+    'dusk_40':        dict(cond='cool_day', alt=40.0, speed=5.0, clutter=6.0, hidden=1.0),
     'night_40':       dict(cond='night', alt=40.0, speed=5.0, clutter=6.0),
     'warm_40':        dict(cond='warm_day', alt=40.0, speed=5.0, clutter=6.0),
 }
-DEFAULTS = dict(misalign=0.0, lat_th=0.10, lat_rgb=0.15, zoom=2, people=4, calibrate=False)
+DEFAULTS = dict(misalign=0.0, lat_th=0.10, lat_rgb=0.15, zoom=2, people=4, calibrate=False, hidden=0.0)
 MODES = ('colour', 'thermal', 'old', 'new')
 
 HARNESS = r'''
@@ -170,7 +175,8 @@ int main(void) {
         } else if (op[0] == 'L') {
             for (int i = 0; i < SAR_FINDS; i++)
                 if (st.f[i].id && st.f[i].alerted)
-                    printf("a %u %c %d %d\n", st.f[i].id, st.f[i].kind, st.f[i].lat, st.f[i].lon);
+                    printf("a %u %c %d %d\n", st.f[i].id, st.f[i].alerted == 2 ? 'H' : st.f[i].kind,
+                           st.f[i].lat, st.f[i].lon);
             printf("end\n");
         }
         fflush(stdout);
@@ -216,7 +222,9 @@ class Firmware:
             if i % 8 == 7 or i == len(ops) - 1:
                 for ln in self.cmd('L', 'end')[:-1]:
                     _, fid, kind, lat, lon = ln.split()
-                    seen.setdefault(int(fid), (kind, int(lat), int(lon)))
+                    # a day-time candidate ('H') may become an alert later: keep the alert
+                    if int(fid) not in seen or (seen[int(fid)][0] == 'H' and kind != 'H'):
+                        seen[int(fid)] = (kind, int(lat), int(lon))
         self.cal = tuple(map(int, self.cmd('J', 'J')[-1].split()[1:]))
         return list(seen.values())
 
@@ -290,6 +298,11 @@ class World:
         self.rand_fp = 0.05 if c['light'] else 0.02   # one-off false boxes per colour frame
         self.np_rng = np.random.default_rng(rng.randrange(2**31))
         self.paint_seed = rng.randrange(2**31)
+        # hidden from the colour detector (its own generator: the other scenarios' worlds stay
+        # the same)
+        hr = random.Random(self.paint_seed)
+        for p in self.people:
+            p['hidden'] = sc['hidden'] > 0 and hr.random() < sc['hidden']
         self._paint()
 
     def _paint(self):
@@ -365,7 +378,7 @@ class World:
             real.append(is_person)
         if self.c['light']:
             for p in self.people:
-                if rng.random() < p_detect(p['size'] * k * z):
+                if not p['hidden'] and rng.random() < p_detect(p['size'] * k * z):
                     add(p['x'], p['y'], p['size'], True)
             for q in self.clutter:
                 if rng.random() < q['p']:
@@ -414,8 +427,12 @@ def trial_ops(world, rng):
 
 def score(world, alerts):
     """people found (an alert within FOUND_M), false alarms (alerts farther from everyone),
-    and the kinds of the alerts that found people"""
+    and the kinds of the alerts that found people. Day-time heat candidates ('H', fw/sarcore.h)
+    aren't alerts: they are scored apart, as (people only they found, candidates far from
+    everyone)."""
     found, false, kinds = set(), 0, []
+    cands = [a for a in alerts if a[0] == 'H']
+    alerts = [a for a in alerts if a[0] != 'H']
     for kind, lat, lon in alerts:
         y = (lat - LAT0) / PER_M
         x = (lon - LON0) / PER_M * COS0
@@ -427,7 +444,17 @@ def score(world, alerts):
             found.add(i)
         else:
             false += 1
-    return len(found), false, kinds
+    cfound, cfalse = set(), 0
+    for _, lat, lon in cands:
+        y = (lat - LAT0) / PER_M
+        x = (lon - LON0) / PER_M * COS0
+        d = [math.hypot(x - p['x'], y - p['y']) for p in world.people]
+        i = int(np.argmin(d))
+        if d[i] <= FOUND_M:
+            cfound.add(i)
+        else:
+            cfalse += 1
+    return len(found), false, kinds, (len(cfound - found), cfalse)
 
 
 def evaluate(names, trials, seed, log=print):
@@ -445,7 +472,7 @@ def evaluate(names, trials, seed, log=print):
         sc = dict(DEFAULTS, **SCENARIOS[name])
         # the world's seed leaves out the alignment errors: those scenarios fly the same legs
         rng = random.Random(f"{seed}:{sc['cond']}:{sc['alt']}:{sc['speed']}:{sc['clutter']}")
-        r = {m: dict(found=0, false=0, kinds={}) for m in fws}
+        r = {m: dict(found=0, false=0, kinds={}, cand_found=0, cand_false=0) for m in fws}
         people = 0
         nreal = nfalse = 0
         cal = (0, 0)
@@ -467,16 +494,19 @@ def evaluate(names, trials, seed, log=print):
                 ops = {'colour': rgb, 'thermal': th}.get(m, both)
                 # dark: thermal alone may alert (night, or the colour camera unplugged)
                 dark = m == 'thermal' or not w.c['light']
-                f, fa, kinds = score(w, fw.run(ops, dark, cal if m == 'new' else (0, 0)))
+                f, fa, kinds, (cf, cfa) = score(w, fw.run(ops, dark, cal if m == 'new' else (0, 0)))
                 r[m]['found'] += f
                 r[m]['false'] += fa
+                r[m]['cand_found'] += cf
+                r[m]['cand_false'] += cfa
                 for k in kinds:
                     r[m]['kinds'][k] = r[m]['kinds'].get(k, 0) + 1
         km = trials * LEG_M / 1000
         res = dict(scenario=sc, people=people, km=km, boresight=cal,
                    colour_precision=nreal / max(1, nreal + nfalse),
                    modes={m: dict(recall=r[m]['found'] / people, false_per_km=r[m]['false'] / km,
-                                  found=r[m]['found'], false=r[m]['false'], kinds=r[m]['kinds'])
+                                  found=r[m]['found'], false=r[m]['false'], kinds=r[m]['kinds'],
+                                  cand_found=r[m]['cand_found'], cand_false_per_km=r[m]['cand_false'] / km)
                           for m in fws})
         results[name] = res
         log(f'{name}: {people} people over {km:.1f} km; colour boxes that are people (per frame) '
@@ -485,7 +515,9 @@ def evaluate(names, trials, seed, log=print):
             if m in res['modes']:
                 x = res['modes'][m]
                 log(f'  {m:8s} found {x["found"]:3d}/{people} ({x["recall"]:4.0%})  false alarms '
-                    f'{x["false"]:3d} ({x["false_per_km"]:.1f}/km)  kinds {x["kinds"]}')
+                    f'{x["false"]:3d} ({x["false_per_km"]:.1f}/km)  kinds {x["kinds"]}' +
+                    (f'  + H candidates: {x["cand_found"]} more people, {x["cand_false_per_km"]:.0f}/km elsewhere'
+                     if x['cand_found'] or x['cand_false_per_km'] else ''))
     for fw in fws.values():
         fw.close()
     return results

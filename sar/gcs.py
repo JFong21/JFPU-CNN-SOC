@@ -29,12 +29,16 @@ import xml.sax.saxutils as su
 
 from . import mavlink_lite as ML
 
-ALERT = re.compile(r'^SAR ([WPTF])(\d+) (-?\d+\.\d{7}) (-?\d+\.\d{7}) (-?\d+)([%C])$')
+ALERT = re.compile(r'^SAR ([WPTHFV])(\d+) (-?\d+\.\d{7}) (-?\d+\.\d{7}) (-?\d+)([%C])$')
 DROP = re.compile(r'^SAR DROP (-?\d+\.\d{7}) (-?\d+\.\d{7})$')
 KIND_NAME = {'P': 'person (colour camera)', 'W': 'warm person (both cameras)',
-             'T': 'heat source (thermal only)', 'F': 'fire'}
-KIND_RANK = {'F': 3, 'W': 2, 'P': 1, 'T': 0}
-COT_TYPE = {'P': 'a-u-G', 'W': 'a-u-G', 'T': 'a-u-G', 'F': 'a-h-G'}
+             'T': 'heat source (thermal only)', 'F': 'fire',
+             # by day a heat-only find is a candidate, not an alert (fw/sarcore.h): a NOTICE, shown
+             # as its own layer to check (someone under a canopy the colour camera can't see)
+             'H': 'heat candidate by day (thermal only: check)',
+             'V': 'voice (mic ring)'}
+KIND_RANK = {'F': 3, 'V': 3, 'W': 2, 'P': 1, 'T': 0, 'H': -1}
+COT_TYPE = {'P': 'a-u-G', 'W': 'a-u-G', 'T': 'a-u-G', 'H': 'a-u-G', 'F': 'a-h-G', 'V': 'a-u-G'}
 CMD_ARM, CMD_BEACON, CMD_CONFIG, CMD_GRIPPER = 31010, 31011, 31012, 211
 
 
@@ -72,11 +76,12 @@ class Finds:
 
     def add(self, f, sysid=1, t=None):
         t = time.time() if t is None else t
-        fire = f['kind'] == 'F'
+        # fires, voices and people are different things; a voice's place is as rough as a fire's
+        cls = lambda k: k if k in 'FV' else 'person'   # noqa: E731
         for it in self.items:
-            if (it['kind'] == 'F') != fire:
+            if cls(it['kind']) != cls(f['kind']):
                 continue
-            if dist_m(it['lat'], it['lon'], f['lat'], f['lon']) <= (self.fire_gate if fire else self.gate):
+            if dist_m(it['lat'], it['lon'], f['lat'], f['lon']) <= (self.fire_gate if cls(f['kind']) != 'person' else self.gate):
                 n = it['sightings']
                 it['lat'] = (it['lat'] * n + f['lat']) / (n + 1)
                 it['lon'] = (it['lon'] * n + f['lon']) / (n + 1)

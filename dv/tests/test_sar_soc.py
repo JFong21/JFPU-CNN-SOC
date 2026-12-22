@@ -18,8 +18,8 @@ MAVLink serial pins (make -C dv sar_soc).
        another system too
   test_bench_detect  SW13 (bench mode, no camera): the golden frame from the frame RAM runs
                      through the detector as if the camera had sent it. A daylight picture: the
-                     thermal scene's warm person is never reported by heat alone (fw/sarcore.h's
-                     day rule). Then, with the thermal camera given no vote (its scene is
+                     thermal scene's warm person is never an alert by heat alone (fw/sarcore.h's
+                     day rule), only one 'H' candidate notice. Then, with the thermal camera given no vote (its scene is
                      another place), the people in the frame come out as P finds after 3 frames
   test_zoom_camera   SW12: a model OV7670 (dv/tb/ov7670_model.sv) whose world has the golden
                      frame's people, 2x enlarged, in its upper-left quarter, 40 m up. The firmware's
@@ -489,15 +489,17 @@ async def test_bench_detect(dut):
     armed, stop = [False], [False]
     cocotb.start_soon(keep_flying(fc, armed, stop))
     # by day (the bench frame is a daylight picture: fw/sar.c light_update) heat alone never
-    # alerts: the warm person test_sar_payload sees as "SAR T2" after 4 thermal frames is
-    # never reported here
-    for _ in range(800):
+    # alerts: the warm person test_sar_payload sees as "SAR T2" after 4 thermal frames comes
+    # here only as an 'H' candidate, a NOTICE (severity 5) the GCS maps but doesn't read out
+    for _ in range(1200):
         await Timer(1, 'ms')
-        if int(dut.seg7.value) >> 16 >= 0x6:             # 6 thermal frames (BCD)
+        if int(dut.seg7.value) >> 16 >= 0x9:             # 9 thermal frames (BCD)
             break
     assert int(dut.seg7.value) >> 16 >= 0x6, f'{int(dut.seg7.value):#x}'
     heat = [g[1]['text'] for g in fc.named('STATUSTEXT') if g[1]['text'][:5] == 'SAR T']
     assert not heat, heat
+    cand = [g[1] for g in fc.named('STATUSTEXT') if g[1]['text'][:5] == 'SAR H']
+    assert len(cand) == 1 and cand[0]['severity'] == 5 and cand[0]['text'].endswith('C'), cand
     c.hit('sar_soc:day_no_heat_alone')
     await thermal_no_vote(fc)
     texts = []

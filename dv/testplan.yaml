@@ -1065,9 +1065,9 @@ sections:
     status: covered
   - id: SAR-18
     kind: system
-    title: "day rule on the SoC: a daylight colour picture (bench frame) sets day, and the thermal scene's warm person, reported by heat alone with no colour camera (SAR-07), is never reported"
+    title: "day rule on the SoC: a daylight colour picture (bench frame) sets day, and the thermal scene's warm person, reported by heat alone with no colour camera (SAR-07), is never an alert, only one 'H' candidate notice"
     stimulus: "SW13 bench frames with the model Lepton streaming"
-    check: "no 'SAR T' alert after 6 thermal frames; colour finds still come once the thermal camera has no vote"
+    check: "no 'SAR T' alert after 6-9 thermal frames, one 'SAR H' at severity 5 (notice, not spoken); colour finds still come once the thermal camera has no vote"
     bins: ["soc:sar_soc:day_no_heat_alone"]
     tests: [dv/sar_soc::test_bench_detect]
     status: covered

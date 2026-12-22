@@ -63,13 +63,13 @@ all in integers (the firmware has no floating point). `fw/test_sar.py` checks it
 `geo_project` to within 2 half pixels on 3,000 random poses, tilts and headings.
 
 **Boresight.** A misaimed thermal camera is the one error the map can't cancel. The 3 m gate
-takes about 4 degrees at 40 m; at 5 degrees the simulated day-time recall falls from 38-46% to
-5%. So the firmware measures it itself: every colour box with a warm spot of the last thermal
+takes about 4 degrees at 40 m; at 5 degrees the simulated day-time recall falls from 49-54% to
+8%. So the firmware measures it itself: every colour box with a warm spot of the last thermal
 frame within 10 m adds that pair's offset in thermal pixels to a running sum (`sar_cal_get`).
 Fly a few legs, ask for the result (MAVLink `31014` with param3 = 1, the answer is a STATUSTEXT
 `SAR cal n 23 du -1 dv 26`), and set it (`31014` with param1 = du, param2 = dv). Pairs of a
 person with a nearby rock add noise, so it wants a few real pairs: in the simulation one leg's 4
-pairs measured 27 half pixels for a true 26, and the setting brought recall back to 36%.
+pairs measured 27 half pixels for a true 26, and the setting brought recall back to 46%.
 
 ## Evidence in points
 
@@ -87,14 +87,23 @@ and a person find alerts at 12: two colour boxes on body heat; three colour boxe
 camera can't judge (exactly the old "3 sightings"); four thermal frames at night (the old rule);
 six colour boxes where the thermal camera looked at cool ground and saw nothing.
 
-**By day, heat alone never alerts.** Thermal points only count once a colour box has landed on
-one of the find's warm spots, and a heat-only sighting doesn't even start a find (a field of
-warm rocks would push the colour camera's unconfirmed finds out of the 16-entry table). One
-colour box on a body-warm spot, plus the thermal camera seeing it for a few frames, is enough:
-the colour detector only has to fire once, not three times. "Day" is measured: `fw/sar.c` takes
-the mean of 1,024 green samples of every colour frame (dark below 10 of 127, light again above
-16), and no colour frame for 2 s counts as dark. MAVLink `31012` param5 can pin it: 1 auto,
-2 day, 3 night.
+**By day, heat alone never alerts.** Thermal points only count towards an alert once a colour
+box has landed on one of the find's warm spots. One colour box on a body-warm spot, plus the
+thermal camera seeing it for a few frames, is enough: the colour detector only has to fire
+once, not three times. "Day" is measured: `fw/sar.c` takes the mean of 1,024 green samples of
+every colour frame (dark below 10 of 127, light again above 16), and no colour frame for 2 s
+counts as dark. MAVLink `31012` param5 can pin it: 1 auto, 2 day, 3 night.
+
+**But heat alone is never thrown away either.** A person under a light canopy, in camouflage,
+or searched for at dusk (the picture still bright enough to count as day, the detector already
+blind) is warm and invisible to the colour camera. So a heat-only find that gathers the points
+an alert would need is reported once as an **`H` candidate**: a STATUSTEXT at severity notice,
+which the ground station maps as its own layer but doesn't read out. If a colour box lands on
+it later it becomes a `W` alert. Heat-only finds are the first pushed out of the 16-entry table
+when it is full, so a field of warm rocks can't push out the colour camera's unconfirmed finds;
+and by day a thermal frame with no vote (below) makes no heat-only sightings at all. The
+candidate layer is noisy (in the simulation about 80 per km elsewhere than a person, the same
+rocks thermal alone alarms on), so it is for checking an area, not for watching live.
 
 **When thermal has no vote.** A tile with more than 40 body-band pixels isn't "cool ground"; a
 frame with more than 8 warm spots (a hot day, the ground itself in the body band in patches)
@@ -128,30 +137,35 @@ real (zoom_eval measured about half). The alignment errors (thermal frame 0.10 s
 So the table says what the logic does with these inputs. With 120 people per scenario a recall
 is good to about +-9 points.
 
-| scenario | colour | thermal | old fusion | **new fusion** |
-|---|---|---|---|---|
-| cool day, 40 m, 5 m/s | 38%, 3.0/km | 60%, 70/km | 62%, 71/km | **64%, 7.0/km** |
-| cool day, 30 m | 35%, 2.0/km | 68%, 72/km | 69%, 73/km | **70%, 5.9/km** |
-| cool day, 40 m, 2.5x the clutter | 40%, 7.6/km | 57%, 72/km | 60%, 72/km | **66%, 10.6/km** |
-| cool day, 40 m, 10 m/s, 2 degree misaim | 6%, 0.4/km | 57%, 63/km | 59%, 66/km | **38%, 5.2/km** |
-| same legs, no alignment error | 6%, 0.1/km | 63%, 57/km | 62%, 57/km | **46%, 4.0/km** |
-| same legs, 5 degree misaim | 6%, 0.4/km | 54%, 61/km | 56%, 63/km | **5%, 1.8/km** |
-| 5 degree misaim, boresight measured and set | 6%, 0.4/km | 54%, 61/km | 56%, 63/km | **36%, 6.0/km** |
-| night, 40 m | 0% | 98%, 7.1/km | 98%, 7.1/km | **98%, 7.1/km** |
-| hot day (ground 33 C), 40 m | 38%, 4.0/km | 0% | 38%, 4.0/km | **38%, 4.0/km** |
+| scenario | colour | thermal | old fusion | **new fusion** | + `H` candidates |
+|---|---|---|---|---|---|
+| cool day, 40 m, 5 m/s | 38%, 3.0/km | 60%, 70/km | 62%, 71/km | **68%, 6.8/km** | +15 people, 83/km |
+| cool day, 30 m | 35%, 2.0/km | 68%, 72/km | 69%, 73/km | **76%, 5.0/km** | +14, 72/km |
+| cool day, 40 m, 2.5x the clutter | 40%, 7.6/km | 57%, 72/km | 60%, 72/km | **68%, 9.4/km** | +22, 87/km |
+| cool day, 40 m, 10 m/s, 2 degree misaim | 6%, 0.4/km | 57%, 63/km | 59%, 66/km | **49%, 3.9/km** | +37, 83/km |
+| same legs, no alignment error | 6%, 0.1/km | 63%, 57/km | 62%, 57/km | **54%, 2.8/km** | +40, 82/km |
+| same legs, 5 degree misaim | 6%, 0.4/km | 54%, 61/km | 56%, 63/km | **8%, 1.4/km** | +74, 86/km |
+| 5 degree misaim, boresight measured and set | 6%, 0.4/km | 54%, 61/km | 56%, 63/km | **46%, 5.2/km** | +31, 83/km |
+| cool day, 40 m, a third of people hidden from colour (canopy) | 21%, 3.2/km | 61%, 74/km | 63%, 75/km | **54%, 5.1/km** | +29, 86/km |
+| dusk: bright enough to count as day, detector finds no one | 1%, 3.6/km | 55%, 73/km | 56%, 74/km | **2%, 4.9/km** | +88, 89/km |
+| night, 40 m | 0% | 98%, 7.1/km | 98%, 7.1/km | **98%, 7.1/km** | |
+| hot day (ground 33 C), 40 m | 38%, 4.0/km | 0% | 38%, 4.0/km | **38%, 4.0/km** | |
 
-(people found, false alarms per km of search leg)
+(people found, false alarms per km of search leg; the last column: people only an `H`
+candidate found, and candidates farther than 5 m from everyone, per km. "+15" of 120 is 13
+points of recall.)
 
 Reading it:
 
-- **By day the fused firmware finds as many people as thermal alone, with a tenth of the false
-  alarms**, and nearly twice as many as colour alone. The old fusion was thermal alone in
+- **By day the fused firmware finds as many people as thermal alone (a few more), with a tenth
+  of the false alarms**, and nearly twice as many as colour alone, as long as the colour camera
+  can see the people (the canopy and dusk rows are where it can't). The old fusion was thermal alone in
   practice: 60-71 of its finds were heat-only, and it labelled only 1-10 people 'W'.
-- **It costs more false alarms than colour alone** (7 vs 3 per km): a warm rock the detector
+- **It costs more false alarms than colour alone** (5-9 vs 2-8 per km): a warm rock the detector
   also mistakes for a person, or a deer it boxes, is exactly what both cameras agree on.
 - **Fast flight hurts colour most**: at 10 m/s a person is in view for 3 colour windows, and
   three detections at 28% each rarely happen. The fused rule needs one, and the thermal camera
-  supplies the rest, so it keeps 38-46% where colour gets 6%. Thermal alone finds more (57%)
+  supplies the rest, so it keeps 49-54% where colour gets 6%. Thermal alone finds more (57%)
   but at 60 false alarms per km, which would bury the operator.
 - **Alignment matters, and is fixable**: 2 degrees and the frame ages cost a few points; 5
   degrees breaks the day-time fusion (worse than either camera alone), and the self-measured
@@ -163,9 +177,14 @@ Reading it:
 - **Someone the thermal camera can't see by day is a colour-only find**, needing three boxes
   (or six on cool ground, where the thermal camera's silence counts against them). A person
   under a space blanket (it reflects heat) or a body that has cooled is one of those.
-- **Heat-only finds by day aren't reported at all**, even a real person under a light canopy the
-  colour camera can't see through. Pinning night mode (`31012` param5 = 3) brings heat-only
-  alerts back, with their false alarms.
+- **Heat-only finds by day are candidates, not alerts.** When the colour camera can't see a
+  person (canopy, camouflage, dusk) the spoken alerts miss them: a third hidden costs 9-14
+  points of recall against thermal alone, and at dusk the alerts find almost no one. The `H`
+  layer has them (in the dusk legs it holds 91 of 120 people), but among ~85 rocks per km.
+  Pinning night mode (`31012` param5 = 3) turns heat-only finds back into spoken alerts.
+- **The 16-entry find table limits thermal by day.** With this many warm objects, unconfirmed
+  heat-only finds push each other out before their fourth sighting: thermal alone with 64
+  entries finds 68-75% instead of 55-60% (and raises more false alarms).
 - **Cross-track misaim and rotation** are corrected as a pixel shift, fine for small angles.
 - The brightness threshold for day and night is a guess until a real OV7670 is flown at dusk.
 
@@ -175,10 +194,11 @@ Reading it:
 |---|---|
 | `fw/sarcore.h` | `sar_th_vote` (match on the map, the cool-ground check, the boresight pairs), `sar_hit` (points, the day rule), `sar_th_frame` (spots, the no-vote rules) |
 | `fw/geo.h` | `geo_unproject`, `geo_pose_copy` |
-| `fw/sar.c` | the position snapshot per colour frame, `light_update`, commands `31012` param5 and `31014` |
-| `fw/test_sar.py` | `test_fusion`: unproject, the matching across 4 m of flight, every vote, the day rule, boresight |
+| `fw/sar.c` | the position snapshot per colour frame, `light_update`, commands `31012` param5 and `31014`, `H` candidates sent as notices |
+| `fw/test_sar.py` | `test_fusion`: unproject, the matching across 4 m of flight, every vote, the day rule and `H` candidates, table eviction, boresight |
+| `sar/gcs.py` | parses `H` (and `V`) finds; `H` merges with people and is raised to `W` |
 | `sar/fusion_eval.py` | the simulation above; `sar/tests/test_fusion_eval.py` checks its geometry against `sar/geo.py` |
-| `dv/tests/test_sar_soc.py` | `test_bench_detect`: on the SoC, a daylight frame keeps the thermal scene's warm person from being reported by heat alone |
+| `dv/tests/test_sar_soc.py` | `test_bench_detect`: on the SoC, a daylight frame keeps the thermal scene's warm person from being an alert by heat alone: one `H` notice |
 
 ```sh
 python3 fw/test_sar.py                        # the firmware logic on the PC (~1 min)

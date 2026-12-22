@@ -654,30 +654,57 @@ def test_fusion(fw, rng, n=3000):
            f'{box_at(lat0, lon0, alt, 0, *person)}', until='N ')
     out = fw.cmd('L', until='end')
     assert len([x for x in out if x.startswith('f ')]) == 1 and out[-1].split()[3:] == ['1', '1'], out
-    # by day heat alone never alerts, and doesn't start a find (warm rocks would crowd the table)
+    # by day heat alone never alerts: with an alert's worth of points (4 frames) it is an 'H'
+    # candidate, once (fw/sar.c sends it as a notice, not spoken)
     fw.cmd(cfg_line(CFG))
     fw.cmd('D 0')
     sp = spot_at(lat0, lon0, alt, 0, *person)
     for k in range(8):
         out = fw.cmd(f'Z {lat0} {lon0} {mm} 0 {0x80000000 | k} {k * 100} {tiles_words(warm=[sp])}', until='N ')
-        assert out[-1] == 'N 0', out
-    assert finds(fw) == [], finds(fw)
-    # ... until a colour box lands on the warm spot: then the heat counts too (6 + 3 + 3 = 12)
+        if k == 3:
+            assert out[-1].startswith('N 1 |SAR H1 ') and out[-1].endswith('C'), out
+        else:
+            assert out[-1] == 'N 0', out
+    fs = finds(fw)
+    assert [(f[1], f[6]) for f in fs] == [('T', '2')], fs                # heat only, a candidate
+    # ... and a colour box landing on the warm spot makes it an alert: the heat counts now
     out = fw.cmd(f'B {lat0} {lon0} {mm} 0 1 800 1 {box_at(lat0, lon0, alt, 0, *person)}', until='N ')
-    assert out[-1] == 'N 0', out
+    assert out[-1].startswith('N 1 |SAR W1 '), out
     for k in range(8, 10):
         out = fw.cmd(f'Z {lat0} {lon0} {mm} 0 {0x80000000 | k} {k * 100} {tiles_words(warm=[sp])}', until='N ')
-    assert out[-1].startswith('N 1 |SAR W'), out
-    # by day a colour box 7 m off (in the 10 m gate, not on the spot) doesn't unlock the heat
+        assert out[-1] == 'N 0', out                                  # alerted once
+    # by day a colour box 7 m off (in the 10 m gate, not on the spot) doesn't unlock the heat:
+    # no alert, only the candidate
     fw.cmd(cfg_line(CFG))
     fw.cmd('D 0')
     off = (person[0] + 7 * per, person[1])
     out = fw.cmd(f'B {lat0} {lon0} {mm} 0 1 0 1 {box_at(lat0, lon0, alt, 0, *off)}', until='N ')   # starts a find
+    news = []
     for k in range(8):
         out = fw.cmd(f'Z {lat0} {lon0} {mm} 0 {0x80000000 | k} {k * 100 + 50} {tiles_words(warm=[sp])}', until='N ')
-        assert out[-1] == 'N 0', out
+        news += out[-1].split(' |')[1:]
+    assert len(news) == 1 and news[0].startswith('SAR H'), news
     fs = finds(fw)
-    assert len(fs) == 1 and fs[0][1] == 'W', fs                         # both saw it, but no alert
+    assert len(fs) == 1 and fs[0][1] == 'W' and fs[0][6] == '2', fs     # both saw it, no alert
+    # by day heat-only finds are the first out of a full table: 16 warm rocks seen after a
+    # colour box (unconfirmed) push each other out, never the colour find
+    fw.cmd(cfg_line(CFG))
+    fw.cmd('D 0')
+    fw.cmd(f'B {lat0} {lon0} {mm} 0 1 0 1 {box_at(lat0, lon0, alt, 0, *person)}', until='N ')
+    for j in range(20):
+        la = lat0 + (j + 1) * 50 * per                                 # 50 m apart, seen once each
+        r = spot_at(la, lon0, alt, 0, la, lon0)
+        fw.cmd(f'Z {la} {lon0} {mm} 0 {0x80000000 | j} {100 + j * 100} {tiles_words(warm=[r])}', until='N ')
+    fs = finds(fw)
+    assert len(fs) == 16 and '1' in [f[0] for f in fs], fs
+    # by day a thermal frame with no vote (9 warm spots: warm ground) makes no sightings at all
+    fw.cmd(cfg_line(CFG))
+    fw.cmd('D 0')
+    spots9 = [sp] + [(t, 5, 5, 27315 + 3100, 4) for t in (0, 7, 56, 63, 2, 5, 58, 61)]
+    for k in range(6):
+        out = fw.cmd(f'Z {lat0} {lon0} {mm} 0 {0x80000000 | k} {k * 100} {tiles_words(warm=spots9)}', until='N ')
+        assert out[-1] == 'N 0', out
+    assert finds(fw) == [], finds(fw)
     # a thermal frame with 9 warm spots (> spot_max 8: a hot day) has no vote
     fw.cmd(cfg_line(CFG))
     spots = [sp] + [(t, 5, 5, 27315 + 3100, 4) for t in (0, 7, 56, 63, 2, 5, 58, 61)]
@@ -705,7 +732,7 @@ def test_fusion(fw, rng, n=3000):
     assert m == ['6', '0'] and abs(int(j2[3]) - int(j[3])) <= 3, (m, j2)
     print(f'fusion: unproject within {worst} half pixels of {n} projections; matched across 4 m of flight; '
           'cool ground 6 frames, warm ground / too high / stale / no thermal 3; one vote per frame; '
-          'by day heat alone waits for a colour box on its spot; a crowded thermal frame has no vote; '
+          'by day heat alone is an H candidate until a colour box lands on its spot, and leaves a full table first; a crowded thermal frame has no vote; '
           f'a 5-degree boresight error measured as dv {j[3]} and corrected')
 
 

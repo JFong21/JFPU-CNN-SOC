@@ -29,8 +29,10 @@ python3 -m sar.gcs cmd arm; python3 -m sar.gcs cmd drop; python3 -m sar.gcs cmd 
 
 Alert text (STATUSTEXT, severity critical, so ground stations read it out):
 `SAR <kind><id> <lat> <lon> <confidence>%` or `... <temperature>C`, kinds `P` person (colour
-camera), `W` warm person (both cameras), `T` heat only (only at night or with no colour camera:
-by day heat alone never alerts), `F` fire. A drop reports `SAR DROP <lat> <lon>`.
+camera), `W` warm person (both cameras), `T` heat only (only at night or with no colour camera),
+`F` fire, `V` voice. By day heat alone never alerts: it comes as `H`, a candidate to check, at
+severity notice (on the map, not read out; `sar/gcs.py` keeps it as its own kind). A drop
+reports `SAR DROP <lat> <lon>`.
 The thermal camera's boresight: `SAR cal n <pairs> du <x> dv <y>` (MAVLink 31014, guide 27).
 
 How it all works: `docs/learn/20-search-and-rescue-drone.md`.

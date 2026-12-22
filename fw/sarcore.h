@@ -24,11 +24,18 @@
 // and a person find alerts at need_pts (12): two seen-by-both, three colour-only, four
 // heat-only, six colour boxes thermal saw nothing at.
 // By day (s->dark = 0: fw/sar.c measures the colour picture's brightness) the heat-only points
-// count only once a colour box has landed on one of the find's warm spots (a 'W' sighting):
-// sun-warmed rocks, car bonnets and animals are body-warm and stay in view for dozens of
-// frames, so no count of thermal sightings tells them from a person, and a colour box merely
-// somewhere in the find's 10 m gate isn't enough either. A body-warm spot the detector also
-// calls a person, once, is. At night (or with no colour camera) heat alone counts.
+// count towards an alert only once a colour box has landed on one of the find's warm spots (a
+// 'W' sighting): sun-warmed rocks, car bonnets and animals are body-warm and stay in view for
+// dozens of frames, so no count of thermal sightings tells them from a person, and a colour box
+// merely somewhere in the find's 10 m gate isn't enough either. A body-warm spot the detector
+// also calls a person, once, is. At night (or with no colour camera) heat alone counts.
+// But a heat-only find by day is never dropped: someone under a light canopy, in camouflage,
+// or at dusk while the picture still looks bright is warm and invisible to the detector. With
+// the points an alert would need, it is reported once as a candidate, 'H' (alerted = 2): a
+// quiet notice for the map, not a spoken alert (fw/sar.c), still upgraded to a 'W' alert if a
+// colour box lands on it later. Heat-only finds are the first pushed out of a full table, so
+// a field of warm rocks can't push out the colour camera's unconfirmed finds; and by day a
+// thermal frame with no vote (too many warm spots: warm ground) makes no heat-only sightings.
 // Boresight: the two cameras are never aimed exactly alike. 1 degree is 0.7 m at 40 m and the
 // match gate (3 m) takes a few degrees, but 5 degrees misses. th_du2 / th_dv2 (half thermal
 // pixels) say where the thermal camera shows a point relative to where the geometry puts it;
@@ -42,6 +49,7 @@
 //   'W'  seen by both cameras: a colour box and body heat in the same place
 //   'P'  only the person detector (no thermal frame, or nothing warm there)
 //   'T'  only the thermal camera: a small patch of body-temperature pixels (at night)
+//   'H'  the same by day: a candidate to look at, not an alert (alerted = 2; only in the text)
 //   'F'  fire: pixels at or above the fire threshold; a class of its own (counted in sightings)
 //   'V'  a voice: someone shouting, heard by the mic ring (voice/rtl/vd_core.sv); a class of
 //        its own too, with a wider gate (its place is only as good as a 40-degree beam)
@@ -105,7 +113,7 @@ typedef struct {
                                          // then a running average
     uint32_t last_ms, stamp;             // last seen; the frame it was last counted in
     uint16_t id;                         // 0 = free
-    uint8_t  kind, hits, conf, alerted;
+    uint8_t  kind, hits, conf, alerted;  // alerted: 0 not yet, 1 alert, 2 'H' candidate (by day)
     uint8_t  src;                        // people: 1 the colour camera saw it, 2 the thermal,
                                          // 4 a colour box on one of its warm spots
     uint8_t  pts, tpts, fpts;            // people: colour and heat-only evidence points;
@@ -182,9 +190,6 @@ static void sar_hit(sar_state_t *s, const sar_cfg_t *c, uint8_t kind, int32_t la
         int32_t d = dl + dn;                         // nearest, roughly: only picks among a few
         if (best < 0 || d < bd) { best = i; bd = d; }
     }
-    // by day heat alone can't confirm a find (see the top), so it doesn't start one either: a
-    // field of warm rocks would push the colour camera's unconfirmed finds out of the table
-    if (best < 0 && kind == 'T' && !s->dark) return;
     sar_find_t *f;
     if (best >= 0) {
         f = &s->f[best];
@@ -198,13 +203,16 @@ static void sar_hit(sar_state_t *s, const sar_cfg_t *c, uint8_t kind, int32_t la
         if (conf > f->conf) f->conf = conf;
         if (temp_c > f->temp_c) f->temp_c = temp_c;
     } else {
-        // a new find: a free slot, else the one seen longest ago (an unconfirmed one first)
+        // a new find: a free slot, else the one seen longest ago: a heat-only one not yet
+        // alerted (or only a candidate) first, then any unconfirmed one, then any
         int slot = -1;
         for (int i = 0; i < SAR_FINDS && slot < 0; i++) if (!s->f[i].id) slot = i;
         if (slot < 0) {
-            for (int pass = 0; pass < 2 && slot < 0; pass++)
+            for (int pass = 0; pass < 3 && slot < 0; pass++)
                 for (int i = 0; i < SAR_FINDS; i++) {
-                    if (pass == 0 && s->f[i].alerted) continue;
+                    const sar_find_t *e = &s->f[i];
+                    if (pass == 0 && !(sar_class(e->kind) == 0 && e->src == 2 && e->alerted != 1)) continue;
+                    if (pass == 1 && e->alerted) continue;
                     if (slot < 0 || (int32_t)(s->f[i].last_ms - s->f[slot].last_ms) < 0) slot = i;
                 }
         }
@@ -227,7 +235,12 @@ static void sar_hit(sar_state_t *s, const sar_cfg_t *c, uint8_t kind, int32_t la
         }
         f->src |= kind_src(kind);
         f->kind = src_kind(f->src);
-        if (!f->alerted && (uint32_t)f->pts + (s->dark || (f->src & 4) ? f->tpts : 0) >= c->need_pts) goto confirmed;
+        if (f->alerted != 1 && (uint32_t)f->pts + (s->dark || (f->src & 4) ? f->tpts : 0) >= c->need_pts) goto confirmed;
+        // by day: heat alone, as much as an alert would take, is a candidate (see the top)
+        if (!f->alerted && !(f->src & 4) && f->tpts >= c->need_pts) {
+            f->alerted = 2;
+            s->new_idx[s->n_new++] = (uint8_t)(f - s->f);
+        }
         return;
     }
     need = is_fire(kind) ? c->confirm_f : c->confirm_v;
@@ -352,6 +365,7 @@ static void sar_th_frame(sar_state_t *s, const sar_cfg_t *c, const geo_pose_t *p
         int32_t lat, lon;
         if (!geo_project(p, &c->th, u2, v2, &lat, &lon)) { s->n_nofix++; continue; }
         s->n_hits++;
+        if (kind == 'T' && !vote && !s->dark) continue;   // by day, warm ground: not a person
         if (kind == 'T' && vote) {
             s->spot[s->spot_w].lat = lat;
             s->spot[s->spot_w].lon = lon;
@@ -396,14 +410,15 @@ static int sar_alert_text(const sar_find_t *f, char *buf) {
     char *o = buf;
     const char *h = "SAR ";
     while (*h) *o++ = *h++;
-    *o++ = (char)f->kind;
+    uint8_t k = f->alerted == 2 ? 'H' : f->kind;
+    *o++ = (char)k;
     o = put_u(o, f->id, 0);
     *o++ = ' ';
     o = put_deg(o, f->lat);
     *o++ = ' ';
     o = put_deg(o, f->lon);
     *o++ = ' ';
-    if (f->kind == 'F' || f->kind == 'T') {
+    if (k == 'F' || k == 'T' || k == 'H') {
         if (f->temp_c < 0) { *o++ = '-'; o = put_u(o, (uint32_t)-f->temp_c, 0); }
         else o = put_u(o, (uint32_t)f->temp_c, 0);
         *o++ = 'C';

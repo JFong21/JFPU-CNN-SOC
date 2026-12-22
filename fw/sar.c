@@ -24,8 +24,8 @@
 //                               param4 colour camera zoom: 1 (whole view), 2 or 4 (a sweep of
 //                               4 or 16 windows of the full sensor, fw/zoom.h); param5 day or
 //                               night for the fusion: 1 auto (the colour picture's brightness),
-//                               2 day (heat alone never alerts), 3 night (it does); 0 leaves a
-//                               value as it is. Anything else is DENIED
+//                               2 day (heat alone is only an 'H' candidate), 3 night (it
+//                               alerts); 0 leaves a value as it is. Anything else is DENIED
 //   MAV_CMD_USER_4 (31013)      the serial link's health, as a STATUSTEXT (severity 6, info):
 //                               "SAR link rx 1234 lost 0 ovr 0 txw 0ms": bytes received, bytes
 //                               lost (ring full), receive FIFO overruns, time spent waiting to send
@@ -271,7 +271,9 @@ static void alert_new(void) {
     for (int i = 0; i < st.n_new; i++) {
         char t[52];
         sar_alert_text(&st.f[st.new_idx[i]], t);
-        mav_text(2, t);                        // MAV_SEVERITY_CRITICAL: spoken by the GCS
+        // MAV_SEVERITY_CRITICAL, spoken by the GCS; a day-time heat-only candidate ('H',
+        // fw/sarcore.h) is a NOTICE: on the map, not read out
+        mav_text(st.f[st.new_idx[i]].alerted == 2 ? 5 : 2, t);
         puts_(t); putc_('\n');
         alerts++;
     }

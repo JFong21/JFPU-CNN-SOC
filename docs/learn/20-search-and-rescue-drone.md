@@ -105,7 +105,7 @@ car engine, a sunny rock). Together:
 | `V` voice | a shout heard by the mic ring, placed where its beam meets the ground ([guide 23](23-voice-detector.md)) | 3 sightings, 250 ms apart, within 30 m |
 
 How the two cameras are lined up (on the map, with each frame's own position), why heat alone
-never alerts by day, the thermal camera's boresight, and a simulated comparison of each camera
+never alerts by day (it is an `H` candidate, a quiet notice for the map), the thermal camera's boresight, and a simulated comparison of each camera
 alone against both: [guide 27](27-thermal-colour-fusion.md).
 
 A tile with more than 60 body-band pixels is a roof or a car, not a person seen from 20–60 m
