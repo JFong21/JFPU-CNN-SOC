@@ -68,6 +68,11 @@ typedef struct {
     int32_t tan_half_q14;      // tan(hfov / 2)
 } geo_cam_t;
 
+// a copy field by field: the firmware has no memcpy for a struct assignment to call
+static void geo_pose_copy(geo_pose_t *d, const geo_pose_t *p) {
+    d->lat = p->lat; d->lon = p->lon; d->alt_mm = p->alt_mm; d->hdg_cd = p->hdg_cd;
+}
+
 // 1e-7 degrees of longitude per 1e-7 degrees of latitude at this latitude: 1 / cos, Q14
 static int32_t geo_inv_cos(int32_t lat) {
     int32_t a = lat < 0 ? -lat : lat;
@@ -98,5 +103,35 @@ static int geo_project(const geo_pose_t *p, const geo_cam_t *cam, int32_t u2, in
     int32_t east  = (int32_t)((f_mm * sh + r_mm * ch) >> 14);
     *lat = p->lat + geo_mm_to_lat(north);
     *lon = p->lon + (int32_t)(((int64_t)geo_mm_to_lat(east) * geo_inv_cos(p->lat)) >> 14);
+    return 1;
+}
+
+// The other way: where in the picture does a ground point show? For matching what one camera
+// saw against another's picture (fw/sarcore.h: did the thermal camera look at the place a
+// colour box is?). Same flat ground, same camera model as geo_project; the ray's forward,
+// right and down parts (F, R, h) along the camera's axis (cos p, 0, sin p) give
+//   xn = R / (F cos p + h sin p),  yn = (h cos p - F sin p) / (F cos p + h sin p)
+// Returns 1 and half pixels in *u2, *v2 if the point is inside the 160 x 120 picture, else 0.
+static int geo_unproject(const geo_pose_t *p, const geo_cam_t *cam, int32_t lat, int32_t lon,
+                         int32_t *u2, int32_t *v2) {
+    if (p->alt_mm <= 0 || p->lat > GEO_MAX_LAT_E7 || p->lat < -GEO_MAX_LAT_E7) return 0;
+    int32_t dl = lat - p->lat, dn = lon - p->lon;
+    if (dl > 100000 || dl < -100000 || dn > 1000000 || dn < -1000000) return 0;   // > ~1 km
+    // 1e-7 degrees -> mm: 65536 / 5887 mm per unit of latitude (geo_mm_to_lat's inverse);
+    // longitude units are shorter by cos(latitude)
+    int32_t a = p->lat < 0 ? -p->lat : p->lat;
+    int64_t north = ((int64_t)dl << 16) / 5887;
+    int64_t east = ((((int64_t)dn << 16) / 5887) * geo_cos_cd(geo_div(a, 100000))) >> 14;
+    int32_t sh = geo_sin_cd(p->hdg_cd), ch = geo_cos_cd(p->hdg_cd);
+    int64_t f = (north * ch + east * sh) >> 14, r = (east * ch - north * sh) >> 14;
+    int32_t s = geo_sin_cd(cam->pitch_cd), c = geo_cos_cd(cam->pitch_cd);
+    int64_t h = p->alt_mm;
+    int64_t z = (f * c + h * s) >> 14, y = (h * c - f * s) >> 14;
+    if (z <= 0) return 0;
+    int64_t k = z * cam->tan_half_q14;            // u2 = 160 + 160 R / (z tan(hfov / 2))
+    int64_t u = 160 + ((r * 160) << 14) / k, v = 120 + ((y * 160) << 14) / k;
+    if (u < 0 || u >= 320 || v < 0 || v >= 240) return 0;
+    *u2 = (int32_t)u;
+    *v2 = (int32_t)v;
     return 1;
 }

@@ -17,8 +17,10 @@ MAVLink serial pins (make -C dv sar_soc).
      - an unknown command to the payload is UNSUPPORTED, one broadcast is ignored, one for
        another system too
   test_bench_detect  SW13 (bench mode, no camera): the golden frame from the frame RAM runs
-                     through the detector as if the camera had sent it; with a position, the
-                     people in it come out as P finds after 3 frames
+                     through the detector as if the camera had sent it. A daylight picture: the
+                     thermal scene's warm person is never an alert by heat alone (fw/sarcore.h's
+                     day rule), only one 'H' candidate notice. Then, with the thermal camera given no vote (its scene is
+                     another place), the people in the frame come out as P finds after 3 frames
   test_zoom_camera   SW12: a model OV7670 (dv/tb/ov7670_model.sv) whose world has the golden
                      frame's people, 2x enlarged, in its upper-left quarter, 40 m up. The firmware's
                      default 2x zoom sweeps the four 320x240 windows in serpentine order with
@@ -469,12 +471,47 @@ async def test_sar_payload(dut):
     c.save()
 
 
+async def thermal_no_vote(fc):
+    """The model Lepton's scene is somewhere else than the colour pictures (a fire and one warm
+    person on cold ground): its cold ground would vote against every colour person
+    (fw/sarcore.h, 'C': 2 points a frame instead of 4). A body band from -20 C puts the whole
+    thermal picture in it, as on a hot day: no tile is cool ground and there are no warm
+    spots, so the thermal camera has no vote and colour finds come as without it."""
+    # While the firmware sets the camera up (~100 ms of SCCB writes) it doesn't read MAVLink, and
+    # the flight controller's positions fill its 1 KB receive ring: a command sent then can be
+    # dropped with the overflow (counted as lost). Like a ground station, send again until ACKed.
+    for _ in range(5):
+        n = len(fc.got)
+        await fc.command(31012, (0, -20))
+        try:
+            assert await fc.ack(31012, n, ms=100) == 0
+            return
+        except AssertionError as e:
+            if 'no ACK' not in str(e):
+                raise
+    raise AssertionError('31012 never ACKed')
+
+
 @cocotb.test()
 async def test_bench_detect(dut):
     c = cov()
     fc = await boot(dut, SW_SIM | SW_BENCH)
     armed, stop = [False], [False]
     cocotb.start_soon(keep_flying(fc, armed, stop))
+    # by day (the bench frame is a daylight picture: fw/sar.c light_update) heat alone never
+    # alerts: the warm person test_sar_payload sees as "SAR T2" after 4 thermal frames comes
+    # here only as an 'H' candidate, a NOTICE (severity 5) the GCS maps but doesn't read out
+    for _ in range(1200):
+        await Timer(1, 'ms')
+        if int(dut.seg7.value) >> 16 >= 0x9:             # 9 thermal frames (BCD)
+            break
+    assert int(dut.seg7.value) >> 16 >= 0x6, f'{int(dut.seg7.value):#x}'
+    heat = [g[1]['text'] for g in fc.named('STATUSTEXT') if g[1]['text'][:5] == 'SAR T']
+    assert not heat, heat
+    cand = [g[1] for g in fc.named('STATUSTEXT') if g[1]['text'][:5] == 'SAR H']
+    assert len(cand) == 1 and cand[0]['severity'] == 5 and cand[0]['text'].endswith('C'), cand
+    c.hit('sar_soc:day_no_heat_alone')
+    await thermal_no_vote(fc)
     texts = []
     for _ in range(80):
         await Timer(50, 'ms')
@@ -590,6 +627,7 @@ async def test_zoom_camera(dut):
             break
     assert int(dut.cam_writes.value) >= 30, f'SCCB writes seen: {int(dut.cam_writes.value)}'
     await windows_seen(dut, 1)                            # the frame the writes landed in
+    await thermal_no_vote(fc)
     seen = await windows_seen(dut, 12)
     vga = [s for s in seen if s[0]]
     assert vga and all(s[3:] == (328, 244, 1) for s in vga), seen    # the tile and the margin

@@ -11,9 +11,11 @@ fw/sarcore.h against the Python models and pymavlink.
    noise between frames, a bad CRC, an unknown message, MAVLink 1) parsed by the C code;
    mav_f2i against round() on 20,000 floats.
 3. sarcore: a drone flying a search line over people and a fire: each person and the fire is
-   one find, alerted once after its confirmation count, within a few metres of the truth;
-   warm confirmation; heat-only people at night; a person covered by a colour box isn't
-   counted twice from heat; the table filling up; the alert text.
+   one find, alerted once after its confirmation, within a few metres of the truth;
+   warm confirmation; heat-only people at night; heat under a colour box joins its find;
+   the table filling up; the alert text.
+   fusion: geo_unproject against geo_project; the two cameras matched on the map across 4 m
+   of flight; cool, warm and stale thermal votes; one vote per frame.
 4. voice (fw/voice.h): the rotor notch plan and lag mask equal to voice/model/vdmodel.py's
    for 4,000 RPM sets; each beam's ground point against floating point; ESC_STATUS and
    ESC_TELEMETRY_1_TO_4 parsed (pymavlink makes the latter); heard voices becoming one
@@ -88,17 +90,18 @@ int main(void) {
             }
             printf("E %u %u\n", rx.n_ok, rx.n_bad);
         } else if (op[0] == 'C') {          // config
-            int a[14];
-            for (int i = 0; i < 14; i++) if (scanf("%d", &a[i]) != 1) return 1;
+            int a[24];
+            for (int i = 0; i < 24; i++) if (scanf("%d", &a[i]) != 1) return 1;
             cfg.rgb.pitch_cd = a[0]; cfg.rgb.tan_half_q14 = a[1];
-            cfg.th.pitch_cd = a[0]; cfg.th.tan_half_q14 = a[2]; cfg.rgb_to_th_q14 = a[3];
-            cfg.warm_min = a[4]; cfg.warm_max = a[5]; cfg.fire_min = a[6];
-            cfg.confirm_p = a[7]; cfg.confirm_t = a[8]; cfg.confirm_f = a[9];
-            cfg.gate_p_mm = a[10]; cfg.gate_f_mm = a[11];
-            cfg.confirm_v = a[12]; cfg.gate_v_mm = a[13];
+            cfg.th.pitch_cd = a[0]; cfg.th.tan_half_q14 = a[2];
+            cfg.warm_min = a[3]; cfg.warm_max = a[4]; cfg.fire_min = a[5]; cfg.confirm_f = a[6];
+            cfg.gate_p_mm = a[7]; cfg.gate_f_mm = a[8]; cfg.confirm_v = a[9]; cfg.gate_v_mm = a[10];
+            cfg.pts_w = a[11]; cfg.pts_p = a[12]; cfg.pts_c = a[13]; cfg.pts_t = a[14]; cfg.need_pts = a[15];
+            cfg.gate_w_mm = a[16]; cfg.spot_ms = a[17]; cfg.spot_max = a[18]; cfg.cool_max = a[19];
+            cfg.see_alt_mm = a[20]; cfg.th_du2 = a[21]; cfg.th_dv2 = a[22]; cfg.gate_cal_mm = a[23];
             sar_init(&st);
             printf("ok\n");
-        } else if (op[0] == 'B' || op[0] == 'W') {     // colour frame (W: with the last tiles)
+        } else if (op[0] == 'B' || op[0] == 'W') {     // colour frame (the thermal frames given so far vote)
             geo_pose_t p; unsigned stamp, now; int n;
             if (scanf("%d %d %d %d %u %u %d", &p.lat, &p.lon, &p.alt_mm, &p.hdg_cd, &stamp, &now, &n) != 7) return 1;
             box_t b[16];
@@ -107,7 +110,7 @@ int main(void) {
                 if (scanf("%d %d %d %d %d", &s, &x0, &y0, &x1, &y1) != 5) return 1;
                 b[i].score = s; b[i].x0 = x0; b[i].y0 = y0; b[i].x1 = x1; b[i].y1 = y1;
             }
-            sar_rgb_frame(&st, &cfg, &p, b, n, op[0] == 'W' ? tiles : 0, stamp, now, 0);
+            sar_rgb_frame(&st, &cfg, &p, b, n, stamp, now, 0);
             news();
         } else if (op[0] == 'V') {                     // colour frame of zoom z's tile i
             geo_pose_t p; unsigned stamp, now; int n, z, ti;
@@ -121,8 +124,21 @@ int main(void) {
             }
             sar_view_t v;
             zoom_view(z, ti, &v);
-            sar_rgb_frame(&st, &cfg, &p, b, n, 0, stamp, now, &v);
+            sar_rgb_frame(&st, &cfg, &p, b, n, stamp, now, &v);
             news();
+        } else if (op[0] == 'D') {                     // day (0) or night (1): fw/sar.c light_update
+            int d; if (scanf("%d", &d) != 1) return 1;
+            st.dark = (uint8_t)d;
+            printf("ok\n");
+        } else if (op[0] == 'J') {                     // the boresight measurement
+            int32_t du, dv; int n = sar_cal_get(&st, &cfg, &du, &dv);
+            printf("J %d %d %d\n", n, du, dv);
+        } else if (op[0] == 'Q') {                     // geo_unproject
+            geo_pose_t p; geo_cam_t c; int32_t lat, lon, u2 = 0, v2 = 0;
+            if (scanf("%d %d %d %d %d %d %d %d", &p.lat, &p.lon, &p.alt_mm, &p.hdg_cd, &c.pitch_cd,
+                      &c.tan_half_q14, &lat, &lon) != 8) return 1;
+            int ok = geo_unproject(&p, &c, lat, lon, &u2, &v2);
+            printf("%d %d %d\n", ok, u2, v2);
         } else if (op[0] == 'K') {                     // zoom z's tile i: view and window registers
             int z, ti; if (scanf("%d %d", &z, &ti) != 2) return 1;
             sar_view_t v; uint8_t rg[6][2];
@@ -162,7 +178,7 @@ int main(void) {
             for (int i = 0; i < SAR_FINDS; i++)
                 if (st.f[i].id) printf("f %u %c %d %d %u %u %u %d\n", st.f[i].id, st.f[i].kind, st.f[i].lat,
                                        st.f[i].lon, st.f[i].hits, st.f[i].conf, st.f[i].alerted, st.f[i].temp_c);
-            printf("end %u %u\n", st.n_hits, st.n_nofix);
+            printf("end %u %u %u %u\n", st.n_hits, st.n_nofix, st.n_w, st.n_c);
         }
         fflush(stdout);
     }
@@ -349,13 +365,14 @@ def test_mavlink(fw, rng):
 
 # ---------------------------------------------------------------------------- sarcore
 CFG = dict(pitch=9000, rgb_tq=G.tan_half_q14(50), th_tq=G.tan_half_q14(57),
-           warm_min=2, warm_max=60, fire_min=1, cp=3, ct=4, cf=2, gp=10000, gf=20000, cv=3, gv=30000)
+           warm_min=2, warm_max=60, fire_min=1, cf=2, gp=10000, gf=20000, cv=3, gv=30000,
+           pw=6, pp=4, pc=2, pt=3, need=12, gw=3000, sms=600, smax=8, cool=40, see=50000, du=0, dv=0, gcal=10000)
+CFG_KEYS = ('pitch', 'rgb_tq', 'th_tq', 'warm_min', 'warm_max', 'fire_min', 'cf', 'gp', 'gf', 'cv', 'gv',
+            'pw', 'pp', 'pc', 'pt', 'need', 'gw', 'sms', 'smax', 'cool', 'see', 'du', 'dv', 'gcal')
 
 
 def cfg_line(c):
-    k = round(math.tan(math.radians(25)) / math.tan(math.radians(28.5)) * 16384)
-    return (f"C {c['pitch']} {c['rgb_tq']} {c['th_tq']} {k} {c['warm_min']} {c['warm_max']} {c['fire_min']} "
-            f"{c['cp']} {c['ct']} {c['cf']} {c['gp']} {c['gf']} {c['cv']} {c['gv']}")
+    return 'C ' + ' '.join(str(c[k]) for k in CFG_KEYS)
 
 
 def pix_of(lat0, lon0, alt_m, hdg_deg, hfov, tlat, tlon):
@@ -423,20 +440,25 @@ def test_sarcore(fw, rng):
         out = fw.cmd(line, until='N ')
         stamp += 1
         alerts += [a for a in out[-1].split('|')[1:]]
-        # a thermal frame with the fire
+        # a thermal frame with the fire and the people's body heat (a few pixels each)
         px = pix_of(la, lo, alt, hdg, 57, *fire)
-        hot = []
+        hot, warm = [], []
+        for (pla, plo) in people:
+            q = pix_of(la, lo, alt, hdg, 57, pla, plo)
+            if q:
+                x, y = int(q[0] / 2), int(q[1] / 2)
+                warm.append(((y // 15) * 8 + x // 20, x % 20, y % 15, 27315 + 3100, 4))
         if px:
             x, y = int(px[0] / 2), int(px[1] / 2)
             # 130 C: hot embers; a Lepton in high gain saturates at about 140 C, so a fire reads
             # 130-140 C however hot it really is
             hot.append(((y // 15) * 8 + x // 20, x % 20, y % 15, 27315 + 13000, 3))
         out = fw.cmd(f'Z {la} {lo} {int(alt * 1000)} {hdg * 100} {0x80000000 | stamp} {k * 200 + 100} ' +
-                     tiles_words(hot=hot), until='N ')
+                     tiles_words(hot=hot, warm=warm), until='N ')
         stamp += 1
         alerts += [a for a in out[-1].split('|')[1:]]
     kinds = sorted(a.split()[1][0] for a in alerts)
-    assert kinds == ['F', 'P', 'P', 'P'], alerts
+    assert kinds == ['F', 'W', 'W', 'W'], alerts
     fs = finds(fw)
     for a in alerts:
         p = a.split()
@@ -485,7 +507,7 @@ def test_sarcore(fw, rng):
     out = fw.cmd(f'Z {lat0} {lon0} 30000 0 {0x80000001} 50 ' + tiles_words(warm=[(t, 1, 1, 27315 + 3300, 8)]),
                  until='N ')
     fs = finds(fw)
-    assert [f[1] for f in fs] == ['P'], f'heat under a colour box made a second find: {fs}'
+    assert [f[1] for f in fs] == ['W'], f'heat under a colour box should join its find: {fs}'
     # one frame counts a find once, however many hits land on it
     fw.cmd(cfg_line(CFG))
     for k in range(2):
@@ -498,9 +520,9 @@ def test_sarcore(fw, rng):
     fw.cmd(cfg_line(dict(CFG, pitch=500)))
     fw.cmd(f'B {lat0} {lon0} 30000 0 1 0 1 200 78 0 82 4', until='N ')
     out = fw.cmd('L', until='end')
-    assert out[-1] == 'end 0 1', out
+    assert out[-1] == 'end 0 1 0 0', out
     # the table: 16 slots; the 17th find pushes out the oldest unconfirmed one, never an alerted one
-    fw.cmd(cfg_line(dict(CFG, cp=2)))
+    fw.cmd(cfg_line(dict(CFG, need=8)))
     st = 1
     for k in range(3):                                   # find 1, alerted
         fw.cmd(f'B {lat0} {lon0} 30000 0 {st} {st} 1 200 78 58 82 62', until='N ')
@@ -512,6 +534,206 @@ def test_sarcore(fw, rng):
     ids = sorted(int(f[0]) for f in fs)
     assert len(fs) == 16 and 1 in ids and 2 not in ids, ids
     print('sarcore: warm, heat-only, roof, double count, horizon and table-full cases ok')
+
+
+# ---------------------------------------------------------------------------- fusion
+def box_at(la, lo, alt, hdg, tlat, tlon, score=200):
+    """A colour box (4 x 6 px) on a ground point, or None if it is out of the picture"""
+    px = pix_of(la, lo, alt, hdg, 50, tlat, tlon)
+    if px is None:
+        return None
+    x0, y0 = int(px[0] / 2) - 2, int(px[1] / 2) - 3
+    return f'{score} {max(0, x0)} {max(0, y0)} {min(159, x0 + 4)} {min(119, y0 + 6)}'
+
+
+def spot_at(la, lo, alt, hdg, tlat, tlon, n=4):
+    """A warm-spot tile entry (body heat, n pixels) on a ground point, or None"""
+    px = pix_of(la, lo, alt, hdg, 57, tlat, tlon)
+    if px is None:
+        return None
+    x, y = int(px[0] / 2), int(px[1] / 2)
+    return ((y // 15) * 8 + x // 20, x % 20, y % 15, 27315 + 3100, n)
+
+
+def test_fusion(fw, rng, n=3000):
+    """The two cameras matched on the map (fw/sarcore.h sar_th_vote): geo_unproject undoes
+    geo_project; a warm spot seen from where the drone was for its frame matches a colour box
+    seen 0.4 s and 4 m later; a colour box on cool, empty ground counts little; on warm ground,
+    too high, or with no recent thermal frame thermal has no vote; a spot 6 m away isn't the
+    same person; heat and colour sightings add up on one find."""
+    lat0, lon0 = 374219983, -1220840000
+    # geo_unproject(geo_project(pixel)) is the pixel again, any tilt and heading
+    worst = 0
+    for _ in range(n):
+        alt = rng.randint(5000, 120000)
+        hdg = rng.randrange(36000)
+        pitch = rng.choice([9000, rng.randint(3000, 9000)])
+        tq = rng.choice([G.tan_half_q14(50), G.tan_half_q14(57)])
+        la = lat0 + rng.randint(-10**6, 10**6) * rng.choice([1, 100])
+        u2, v2 = rng.randint(0, 319), rng.randint(0, 239)
+        ok, tlat, tlon = map(int, fw.cmd(f'G {la} {lon0} {alt} {hdg} {pitch} {tq} {u2} {v2}')[-1].split())
+        if not ok:
+            continue
+        ok, uu, vv = map(int, fw.cmd(f'Q {la} {lon0} {alt} {hdg} {pitch} {tq} {tlat} {tlon}')[-1].split())
+        # ~1 mm of rounding in the ground point is a fraction of a pixel, unless the ray is
+        # nearly level (GEO_MAX_RANGE 10: a pixel there spans metres, the rounding too)
+        if ok:
+            worst = max(worst, abs(uu - u2), abs(vv - v2))
+        else:
+            assert u2 in (0, 319) or v2 in (0, 239), (u2, v2)        # only at the very edge
+    assert worst <= 2, worst
+    for q in (f'Q {lat0} {lon0} 40000 0 9000 {G.tan_half_q14(57)} {lat0 + 40000} {lon0}',   # 445 m away
+              f'Q {lat0} {lon0} 40000 0 4500 {G.tan_half_q14(57)} {lat0 - 900} {lon0}'):    # behind a forward tilt
+        assert fw.cmd(q)[-1].startswith('0 '), q
+
+    alt, mm = 40.0, 40000
+    per = round(1.0 / G.M_PER_E7_LAT)                   # 1e-7 degrees per metre north
+    person = (lat0 + 5 * per, lon0 + 400)
+
+    def run(cfgd, frames, thermal, gap_ms=400, speed=10.0, alt_m=alt, spot_m=0.0, tiles_band=None):
+        """thermal frame at t, colour frame at t + gap_ms (drone flying north at speed);
+        returns the news lines of the colour frames, and the L listing"""
+        fw.cmd(cfg_line(cfgd))
+        out = []
+        for k in range(frames):
+            t = k * 1000
+            la = lat0 + round(speed * t / 1000 * per)
+            if thermal:
+                sp = spot_at(la, lon0, alt_m, 0, person[0] + round(spot_m * per), person[1])
+                warm = [sp] if sp else []
+                w = tiles_words(warm=warm)
+                if tiles_band is not None:                # the whole picture at this band count
+                    w = ' '.join(f'{(int(x, 16) & ~0x1FF) | tiles_band:x}' if i & 1 else x
+                                 for i, x in enumerate(w.split()))
+                z = fw.cmd(f'Z {la} {lon0} {round(alt_m * 1000)} 0 {0x80000000 | k} {t} {w}', until='N ')[-1]
+            la2 = lat0 + round(speed * (t + gap_ms) / 1000 * per)
+            b = box_at(la2, lon0, alt_m, 0, *person)
+            c = fw.cmd(f'B {la2} {lon0} {round(alt_m * 1000)} 0 {k + 1} {t + gap_ms} 1 {b}', until='N ')[-1]
+            out.append(c if not thermal or z == 'N 0' else z)   # the frame's alert, either camera's
+        return out, fw.cmd('L', until='end')
+
+    # seen by both, 0.4 s (4 m of flight) apart: matched, and confirmed in the 2nd second
+    # (3 heat-only + 6 + 3 = 12)
+    out, l = run(CFG, 2, True)
+    assert out[0] == 'N 0' and out[1].startswith('N 1 |SAR W'), out
+    assert l[-1].split()[3:] == ['2', '0'], l                         # 2 matched, 0 cold
+    # the same with the colour frame first: the spot comes 0.4 s after the box
+    fw.cmd(cfg_line(CFG))
+    la = lat0
+    fw.cmd(f'B {la} {lon0} {mm} 0 1 0 1 {box_at(la, lon0, alt, 0, *person)}', until='N ')
+    la = lat0 + 4 * per
+    sp = spot_at(la, lon0, alt, 0, *person)
+    fw.cmd(f'Z {la} {lon0} {mm} 0 {0x80000001} 400 {tiles_words(warm=[sp])}', until='N ')
+    fs = finds(fw)
+    assert [f[1] for f in fs] == ['W'], fs
+    # a spot 6 m from the box is someone (something) else: the box is on cool ground, 'C'
+    out, l = run(CFG, 6, True, spot_m=6.0, speed=2.0)
+    assert l[-1].split()[3:] == ['0', '6'], l
+    # cool, empty ground: 2 points a frame, the alert on the 6th colour frame, not the 3rd
+    out, l = run(CFG, 6, True, spot_m=500.0, speed=2.0)
+    assert out[:5] == ['N 0'] * 5 and out[5].startswith('N 1 |SAR P'), out
+    # warm ground everywhere (a sunny day: 200 body-band pixels in every tile): thermal has no
+    # vote, 3 colour frames as without it
+    out, l = run(CFG, 3, True, tiles_band=200, speed=2.0)
+    assert out[2].startswith('N 1 |SAR P') and l[-1].split()[3:] == ['0', '0'], (out, l)
+    # too high for the Lepton to see a person (60 m > 50 m): no vote either
+    out, l = run(CFG, 3, True, spot_m=500.0, alt_m=60.0, speed=2.0)
+    assert out[2].startswith('N 1 |SAR P') and l[-1].split()[3:] == ['0', '0'], (out, l)
+    # the thermal frame 0.7 s old (> spot_ms): no vote
+    out, l = run(CFG, 3, True, gap_ms=700, spot_m=500.0, speed=2.0)
+    assert out[2].startswith('N 1 |SAR P') and l[-1].split()[3:] == ['0', '0'], (out, l)
+    # no thermal camera at all: as before, 3 sightings
+    out, l = run(CFG, 3, False, speed=2.0)
+    assert out[:2] == ['N 0'] * 2 and out[2].startswith('N 1 |SAR P'), out
+    # one frame's strongest sighting counts: a cold box and a warm one on the same find -> 6
+    fw.cmd(cfg_line(CFG))
+    sp = spot_at(lat0, lon0, alt, 0, *person)
+    fw.cmd(f'Z {lat0} {lon0} {mm} 0 {0x80000001} 0 {tiles_words(warm=[sp])}', until='N ')
+    far = (person[0] + 7 * per, person[1])            # same find (10 m gate), cool ground
+    fw.cmd(f'B {lat0} {lon0} {mm} 0 1 100 2 {box_at(lat0, lon0, alt, 0, *far)} '
+           f'{box_at(lat0, lon0, alt, 0, *person)}', until='N ')
+    out = fw.cmd('L', until='end')
+    assert len([x for x in out if x.startswith('f ')]) == 1 and out[-1].split()[3:] == ['1', '1'], out
+    # by day heat alone never alerts: with an alert's worth of points (4 frames) it is an 'H'
+    # candidate, once (fw/sar.c sends it as a notice, not spoken)
+    fw.cmd(cfg_line(CFG))
+    fw.cmd('D 0')
+    sp = spot_at(lat0, lon0, alt, 0, *person)
+    for k in range(8):
+        out = fw.cmd(f'Z {lat0} {lon0} {mm} 0 {0x80000000 | k} {k * 100} {tiles_words(warm=[sp])}', until='N ')
+        if k == 3:
+            assert out[-1].startswith('N 1 |SAR H1 ') and out[-1].endswith('C'), out
+        else:
+            assert out[-1] == 'N 0', out
+    fs = finds(fw)
+    assert [(f[1], f[6]) for f in fs] == [('T', '2')], fs                # heat only, a candidate
+    # ... and a colour box landing on the warm spot makes it an alert: the heat counts now
+    out = fw.cmd(f'B {lat0} {lon0} {mm} 0 1 800 1 {box_at(lat0, lon0, alt, 0, *person)}', until='N ')
+    assert out[-1].startswith('N 1 |SAR W1 '), out
+    for k in range(8, 10):
+        out = fw.cmd(f'Z {lat0} {lon0} {mm} 0 {0x80000000 | k} {k * 100} {tiles_words(warm=[sp])}', until='N ')
+        assert out[-1] == 'N 0', out                                  # alerted once
+    # by day a colour box 7 m off (in the 10 m gate, not on the spot) doesn't unlock the heat:
+    # no alert, only the candidate
+    fw.cmd(cfg_line(CFG))
+    fw.cmd('D 0')
+    off = (person[0] + 7 * per, person[1])
+    out = fw.cmd(f'B {lat0} {lon0} {mm} 0 1 0 1 {box_at(lat0, lon0, alt, 0, *off)}', until='N ')   # starts a find
+    news = []
+    for k in range(8):
+        out = fw.cmd(f'Z {lat0} {lon0} {mm} 0 {0x80000000 | k} {k * 100 + 50} {tiles_words(warm=[sp])}', until='N ')
+        news += out[-1].split(' |')[1:]
+    assert len(news) == 1 and news[0].startswith('SAR H'), news
+    fs = finds(fw)
+    assert len(fs) == 1 and fs[0][1] == 'W' and fs[0][6] == '2', fs     # both saw it, no alert
+    # by day heat-only finds are the first out of a full table: 16 warm rocks seen after a
+    # colour box (unconfirmed) push each other out, never the colour find
+    fw.cmd(cfg_line(CFG))
+    fw.cmd('D 0')
+    fw.cmd(f'B {lat0} {lon0} {mm} 0 1 0 1 {box_at(lat0, lon0, alt, 0, *person)}', until='N ')
+    for j in range(20):
+        la = lat0 + (j + 1) * 50 * per                                 # 50 m apart, seen once each
+        r = spot_at(la, lon0, alt, 0, la, lon0)
+        fw.cmd(f'Z {la} {lon0} {mm} 0 {0x80000000 | j} {100 + j * 100} {tiles_words(warm=[r])}', until='N ')
+    fs = finds(fw)
+    assert len(fs) == 16 and '1' in [f[0] for f in fs], fs
+    # by day a thermal frame with no vote (9 warm spots: warm ground) makes no sightings at all
+    fw.cmd(cfg_line(CFG))
+    fw.cmd('D 0')
+    spots9 = [sp] + [(t, 5, 5, 27315 + 3100, 4) for t in (0, 7, 56, 63, 2, 5, 58, 61)]
+    for k in range(6):
+        out = fw.cmd(f'Z {lat0} {lon0} {mm} 0 {0x80000000 | k} {k * 100} {tiles_words(warm=spots9)}', until='N ')
+        assert out[-1] == 'N 0', out
+    assert finds(fw) == [], finds(fw)
+    # a thermal frame with 9 warm spots (> spot_max 8: a hot day) has no vote
+    fw.cmd(cfg_line(CFG))
+    spots = [sp] + [(t, 5, 5, 27315 + 3100, 4) for t in (0, 7, 56, 63, 2, 5, 58, 61)]
+    fw.cmd(f'Z {lat0} {lon0} {mm} 0 {0x80000001} 0 {tiles_words(warm=spots)}', until='N ')
+    fw.cmd(f'B {lat0} {lon0} {mm} 0 1 100 1 {box_at(lat0, lon0, alt, 0, *person)}', until='N ')
+    out = fw.cmd('L', until='end')
+    assert out[-1].split()[3:] == ['0', '0'], out
+    # boresight: the thermal camera aimed 5 degrees forward shows everything 26 half pixels low
+    # (tan 5 / tan 28.5 * 160): 3.5 m off at 40 m, outside the 3 m gate, so no match and the
+    # box is on 'cool' ground. The firmware measures the offset from box-to-spot pairs within
+    # 10 m; set, the same frames match.
+    def misaimed(dv_set):
+        fw.cmd(cfg_line(dict(CFG, dv=dv_set)))
+        for k in range(6):
+            la = lat0 + k * per
+            q = pix_of(la, lon0, alt, 0, 57, *person)
+            x, y = int(q[0] / 2), int((q[1] + 26) / 2)
+            w = tiles_words(warm=[((y // 15) * 8 + x // 20, x % 20, y % 15, 27315 + 3100, 4)])
+            fw.cmd(f'Z {la} {lon0} {mm} 0 {0x80000000 | k} {k * 200} {w}', until='N ')
+            fw.cmd(f'B {la} {lon0} {mm} 0 {k + 1} {k * 200 + 100} 1 {box_at(la, lon0, alt, 0, *person)}', until='N ')
+        return fw.cmd('L', until='end')[-1].split()[3:], fw.cmd('J')[-1].split()
+    m, j = misaimed(0)
+    assert m == ['0', '6'] and j[1] == '6' and abs(int(j[2])) <= 2 and abs(int(j[3]) - 26) <= 3, (m, j)
+    m, j2 = misaimed(int(j[3]))
+    assert m == ['6', '0'] and abs(int(j2[3]) - int(j[3])) <= 3, (m, j2)
+    print(f'fusion: unproject within {worst} half pixels of {n} projections; matched across 4 m of flight; '
+          'cool ground 6 frames, warm ground / too high / stale / no thermal 3; one vote per frame; '
+          'by day heat alone is an H candidate until a colour box lands on its spot, and leaves a full table first; a crowded thermal frame has no vote; '
+          f'a 5-degree boresight error measured as dv {j[3]} and corrected')
 
 
 # ---------------------------------------------------------------------------- zoom scan
@@ -545,7 +767,7 @@ def test_zoom(fw, rng, n=600):
     lat0, lon0 = 374219983, -1220840000
     err = {1: [], 2: [], 4: []}
     for _ in range(n):
-        fw.cmd(cfg_line(dict(CFG, cp=1)))
+        fw.cmd(cfg_line(dict(CFG, need=4)))
         alt, hdg = rng.uniform(20, 60), rng.randrange(360)
         half = alt * math.tan(math.radians(25)) * 0.9
         de, dn = rng.uniform(-half, half), rng.uniform(-half * 0.75, half * 0.75)
@@ -569,7 +791,7 @@ def test_zoom(fw, rng, n=600):
             assert out.startswith('N 1 |SAR P'), (z, i, out)
             p = out.split('|')[1].split()
             err[z].append(G.dist_m(float(p[2]), float(p[3]), tlat / 1e7, tlon / 1e7))
-            fw.cmd(cfg_line(dict(CFG, cp=1)))
+            fw.cmd(cfg_line(dict(CFG, need=4)))
     for z in (1, 2, 4):
         e = sorted(err[z])
         assert len(e) > n // 3, (z, len(e))
@@ -683,6 +905,7 @@ def main():
     test_geo(fw, rng, a.n)
     test_mavlink(fw, rng)
     test_sarcore(fw, rng)
+    test_fusion(fw, rng)
     test_zoom(fw, rng)
     test_voice(fw, rng)
     print('all ok')

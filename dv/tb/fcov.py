@@ -208,7 +208,7 @@ def _bins():
     b += ['sar_soc:heartbeat', 'sar_soc:finds', 'sar_soc:arm', 'sar_soc:drop', 'sar_soc:drop_refused',
           'sar_soc:beacon', 'sar_soc:config', 'sar_soc:not_ours', 'sar_soc:bench',
           'sar_soc:zoom2_sweep', 'sar_soc:zoom2_finds', 'sar_soc:zoom4_sweep',
-          'sar_soc:voice_plan', 'sar_soc:voice_alert', 'sar_soc:link_flood']
+          'sar_soc:voice_plan', 'sar_soc:voice_alert', 'sar_soc:link_flood', 'sar_soc:day_no_heat_alone']
     # ---- sar: the search-and-rescue payload slot on its own (test_sar_io) ----
     b += [f'sar:{k}' for k in ('regs', 'vd:regs', 'th:clean', 'th:off', 'th:after_error', 'th:crc',
                                'th:order', 'th:partial_frame', 'mav', 'mav_irq', 'drop:refused_unsafe',
