@@ -155,8 +155,6 @@ You should see `100 frames, 0 mismatches against the integer model`, the on-boar
 
 - **Hardware pooling** for the digit build: about 64k of the 74k cycles per image are the CPU's
   pooling. A 2x2 max unit in the writeback path would remove most of them.
-- **A MEM-stage stall** in the core, so slow slaves (and the BIG memories' registered reads)
-  stop needing the read-twice rule.
 - **The mutants for the BIG build** in `dv/scripts/mutate.py` (see guide 12.7).
 - **A camera**: a module that writes RGB565 → planar `>> 1` bytes into the frame RAM's port and
   pulses FRAME_READY (guide 6.5).

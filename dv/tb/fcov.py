@@ -40,7 +40,7 @@ GPIO_REGS = ['leds', 'cycles', 'seg7', 'blank', 'switches', 'buttons', 'scratch'
 CSR_RW = ['shape_in', 'shape_k', 'mode', 'w_base', 'b_base', 'req_m', 'req_cfg']
 ERR_CAUSES = ['kh0', 'kw0', 'c0', 'cout0', 'kh_gt_h', 'kw_gt_w', 'in_big', 'w_end', 'b_end',
               'same_buf', 'out_big', 'raw_not_1x1', 'raw_cout_gt16']
-LATE_MEMS = ['act0', 'act1', 'wbuf', 'bias', 'video']     # BIG: bus reads one access late
+LATE_MEMS = ['act0', 'act1', 'wbuf', 'bias', 'video']     # BIG: bus reads acked on the 2nd cycle
 ENGINE_STATES = ['CFG1', 'CFG2', 'CFG3', 'CHECK', 'BIAS', 'LOAD', 'FEED', 'WAIT', 'DRAIN', 'FLUSH']
 PIPE_STATES = ['PAD', 'PUSH']                   # accel_engine PIPE=1 only (the detector build)
 

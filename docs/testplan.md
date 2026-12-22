@@ -55,11 +55,11 @@ so in the coverage column.
 
 ## Summary
 
-128 scenarios: 17 closed, 108 covered, 3 gap. Coverage bins claimed: soc 1181, net 166, bf 159, core 1040.
+130 scenarios: 17 closed, 111 covered, 2 gap. Coverage bins claimed: soc 1181, net 166, bf 159, core 1069.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
-| [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 16 | 15 | 0 | 1 | 0 |
+| [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 18 | 18 | 0 | 0 | 0 |
 | [BASE](#base) Base SoC: MNIST build (BIG=0) | 34 | 34 | 0 | 0 | 0 |
 | [DET](#det) Person detector build (BIG=1) | 16 | 15 | 1 | 0 | 0 |
 | [CAM](#cam) Smart camera (OV7670 in, VGA overlay out, zone alarm) | 8 | 4 | 4 | 0 | 0 |
@@ -77,7 +77,6 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 
 | id | scenario | status | why / what closed it |
 |---|---|---|---|
-| CORE-16 | misaligned load/store traps, MEM-stage wait states | gap | misaligned accesses are not trapped (the bus sees the aligned word) and the MEM stage can't stall; the SoC works around slow memories in firmware (the BIG build's read-twice rd32). Add bins and scenarios when the RTL gets them. |
 | DET-16 | CPU reset while the accelerator runs a frame: warm boot keeps the power-up self-test result, state back to defaults, next frame exact | closed | new test dv/cam_soc::test_warm_reset (this plan) |
 | CAM-05 | camera mode on the SoC: SW1 finds the camera over SCCB (LED10), frames flow with no PC, the overlay draws the model's boxes | closed | new test dv/cam_soc::test_camera_zone (this plan) |
 | CAM-06 | zone alarm x where the people are: every zone (none, thirds, whole frame), alarm on and off, LED11 and the zone colour | closed | new test dv/cam_soc::test_camera_zone (this plan) |
@@ -105,9 +104,9 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 The core's own testbench runs the RISC-V firmware suite, constrained-random programs
 against a reference ISS, and reset storms, in all four memory configurations; its formal
 harness checks every instruction class against a riscv-formal style RVFI spec. These are
-the core's 1040 bins (union of the four configurations). Machine-mode traps, the Zicsr
+the core's 1069 bins (union of the four configurations). Machine-mode traps, the Zicsr
 CSRs, interrupts and the CLINT-style timer (docs/interrupts.md in the core) are CORE-11..15;
-a MEM-stage stall and misaligned-access traps are not in the RTL (CORE-16).
+Wishbone wait states (a MEM-stage stall) and misaligned-access traps are CORE-16..18.
 
 | id | kind | scenario | stimulus | check | coverage | tests | status |
 |---|---|---|---|---|---|---|---|
@@ -126,7 +125,9 @@ a MEM-stage stall and misaligned-access traps are not in the RTL (CORE-16).
 | CORE-13 | concurrency | interrupts against the pipeline: taken on a stall, a redirect, a load / store / CSR / mret in EX, priority MEI > MSI > MTI, masked by mie / mstatus.MIE | random external interrupt line (testbench IO register, 0.2% to 5% per cycle), software and timer interrupts poked by the program; irq.S | interrupts replayed into the ISS at the retirement index the core took them; nothing after the interrupted instruction writes registers or memory | `core:pipe:trap:*`<br>`core:timer:*` | `core/RandomTest`<br>`core/FirmwareTest` | covered |
 | CORE-14 | proof | traps by bounded model checking: interrupts never missed, trap vector / mepc / mcause / mtval, mret target, CSR reads, illegal words always trap | any instruction stream and any interrupt inputs (solver) | 12 trap assertions in the core's RVFI harness, depth 16 (ABC bmc3), four memory configurations; regtrap keeps the register-file check with traps on; covertrap reaches every trap kind | _formal: trap_* / regtrap_* tasks + covertrap, and 12 trap mutants in the core's formal/mutate.py_ | `coreformal/trap_i0d0`<br>`coreformal/trap_i0d1`<br>`coreformal/trap_i1d0`<br>`coreformal/trap_i1d1`<br>`coreformal/regtrap_i0d0`<br>`coreformal/regtrap_i1d1`<br>`coreformal/covertrap` | covered |
 | CORE-15 | system | interrupts on the SoC: ecall / illegal handler, a 100 us timer tick while a checksum loop runs, UART RX by interrupt, msip masked shows in mip | make run PROG=irqdemo (fw/irqdemo.c, UART loopback) | firmware self-checks print irqdemo PASS; the testbench ends with SIM PASS | _firmware self-check (the core's bins are CORE-11..13)_ | `make/run` | covered |
-| CORE-16 | feature | misaligned load/store traps, MEM-stage wait states | (not in the RTL) | (none) | _not implemented in the core_ |  | gap: misaligned accesses are not trapped (the bus sees the aligned word) and the MEM stage can't stall; the SoC works around slow memories in firmware (the BIG build's read-twice rd32). Add bins and scenarios when the RTL gets them. |
+| CORE-16 | feature | misaligned load/store/jump/branch traps: every width and offset, RAM / IO / timer addresses, forwarded base, taken vs not-taken branch, interrupt beats it | rvgen misalign items (bad offsets on every access kind, jal/jalr/branch to +2) and misalign.S in the firmware suite | the ISS traps at the same instruction with mcause 0/4/6 and mtval = address or target; a trapped store writes nothing | `core:misalign:*`<br>`core:trap:exc:misalign_*`<br>`core:pipe:trap:misalign_*`<br>`core:pipe:trap:irq_beats_misalign` | `core/RandomTest`<br>`core/FirmwareTest` | covered |
+| CORE-17 | concurrency | Wishbone wait states: late acks and stall_i (alone and together), long waits, a wait during a load-use stall / redirect / due interrupt / exception / CSR in EX, load data held in WB, reset during a wait | the testbench slave's wait profiles (none, light, heavy: random stall_i, acks up to 8 cycles late) under random programs, the firmware suite and reset storms | trace against the ISS (whose clock skips stalled cycles), one bus request per access, nothing commits twice | `core:pipe:wait:*`<br>`core:reset:during_bus_wait` | `core/RandomTest`<br>`core/FirmwareTest`<br>`core/ResetTest` | covered |
+| CORE-18 | proof | misaligned traps and frozen pipeline by bounded model checking | any instruction stream, any interrupt inputs, and (stall_* tasks) a bus that may hold any load or store for any number of cycles (solver) | trap checks include the misaligned causes and mtval; with free waits the instruction, pc, register and trap checks still hold; coverstall reaches a 2-cycle wait, a forward across one and an interrupt right after one; 10 misalign/stall mutants in the core's formal/mutate.py | _formal: stall_* tasks + coverstall_ | `coreformal/stall_mem_i0d0`<br>`coreformal/stall_mem_i1d1`<br>`coreformal/stall_pc_i0d0`<br>`coreformal/stall_pc_i1d1`<br>`coreformal/stall_reg_i0d0`<br>`coreformal/stall_reg_i1d1`<br>`coreformal/stall_trap_i0d0`<br>`coreformal/stall_trap_i1d1`<br>`coreformal/coverstall` | covered |
 
 ## BASE
 
@@ -177,8 +178,8 @@ the real core.
 
 **Person detector build (BIG=1)** (builds: det)
 
-The bigger accelerator (8x16, pipelined array, padding and stride), the one-access-late
-memories the CPU must read twice, Ethernet video, and fw/detect.c on the whole SoC.
+The bigger accelerator (8x16, pipelined array, padding and stride), the memories whose
+registered reads take a wait state, Ethernet video, and fw/detect.c on the whole SoC.
 
 | id | kind | scenario | stimulus | check | coverage | tests | status |
 |---|---|---|---|---|---|---|---|
@@ -186,7 +187,7 @@ memories the CPU must read twice, Ethernet video, and fw/detect.c on the whole S
 | DET-02 | error | BIG descriptor errors (pad not 3x3, kernel > input, too big, weight/bias end) | descriptors with each illegal field | DONE+ERR, nothing written | `soc:big:err:*` | `dv/accel_big::test_errors` | covered |
 | DET-03 | reset | SOFT_RST in every state of the pipelined schedule and while a drain runs on its own | SOFT_RST at random cycles of BIAS, LOAD, FEED, PAD, PUSH, FLUSH and during the drain | no stray PE product, next run exact | `soc:big:soft_rst_in:*`<br>`soc:big:soft_rst:draining`<br>`soc:big:soft_rst_mid_run` | `dv/accel_big::test_soft_reset_big` | covered |
 | DET-04 | proof | pipelined array computes a matmul; BIG and pipelined engine contracts | solver | SVA proofs, BMC and covers | _formal_ | `formal/pe_array/pe_array.sby:pipe_prove_2x3`<br>`formal/pe_array/pe_array.sby:pipe_prove_3x2`<br>`formal/pe_array/pe_array.sby:pipe_prove_4x4`<br>`formal/pe_array/pe_array.sby:pipe_bmc_matmul`<br>`formal/pe_array/pe_array.sby:pipe_cover`<br>`formal/accel_engine/accel_engine.sby:prove_big`<br>`formal/accel_engine/accel_engine.sby:prove_big_load`<br>`formal/accel_engine/accel_engine.sby:prove_small_pipe`<br>`formal/accel_engine/accel_engine.sby:bmc_small_pipe`<br>`formal/accel_engine/accel_engine.sby:cover_small_pipe`<br>`formal/accel_engine/accel_engine.sby:cover_big` | covered |
-| DET-05 | feature | one-access-late memories: back to back, with gaps, after a write, byte writes, surviving register reads; immediate slaves | bus sequences to act0/act1/wbuf/bias/video with every spacing | the read-twice contract: the second read returns the addressed word | `soc:big:mem:*`<br>`soc:big:act0:*`<br>`soc:big:act1:*`<br>`soc:big:wbuf:*`<br>`soc:big:bias:*`<br>`soc:big:video:*`<br>`soc:big:imm:*` | `dv/accel_big::test_mem_reads`<br>`dv/accel_big::test_mem_reads_gap`<br>`dv/accel_big::test_mem_reads_random`<br>`dv/fabric_big::test_read_twice`<br>`dv/fabric_big::test_not_late` | covered |
+| DET-05 | feature | memories with a read wait state: reads back to back, with gaps, after a write, byte writes, across register traffic; next-cycle slaves | bus sequences to act0/act1/wbuf/bias/video with every spacing, address lines wandering while the master waits | each read returns its own word, acked on exactly the second cycle (writes and registers: the next); wb_checker: one request at a time, acked within 2 cycles | `soc:big:mem:*`<br>`soc:big:act0:*`<br>`soc:big:act1:*`<br>`soc:big:wbuf:*`<br>`soc:big:bias:*`<br>`soc:big:video:*`<br>`soc:big:imm:*` | `dv/accel_big::test_mem_reads`<br>`dv/accel_big::test_mem_reads_gap`<br>`dv/accel_big::test_mem_reads_random`<br>`dv/fabric_big::test_late_reads`<br>`dv/fabric_big::test_not_late` | covered |
 | DET-06 | feature | BIG address map: every slave (incl. sound tracker, SAR slot) first/last/hole, empty slot, random | map sweep and random addresses | reference decoder (soc_pkg WIN_BITS_BIG) | `soc:bus_big:*`<br>`soc:big:map:*`<br>`soc:big:random` | `dv/bus_big::test_random`<br>`dv/fabric_big::test_map` | covered |
 | DET-07 | feature | video_eth receive: video frames in packets, edges, ids, duplicates, held frames, runts, non-video traffic | fast PHY model: frames, every header field wrong once, chatter | frame RAM contents, FRAME_READY/ID, counters | `soc:eth:video:*`<br>`soc:eth:not_video:*` | `dv/video_eth::test_video_frame`<br>`dv/video_eth::test_frames_back_to_back`<br>`dv/video_eth::test_video_edges`<br>`dv/video_eth::test_not_video`<br>`dv/video_eth::test_sender_with_chatter`<br>`dv/video_eth::test_same_id_again`<br>`dv/video_eth::test_big_packets`<br>`dv/video_eth::test_datagram_checks`<br>`dv/video_eth::test_long_frame`<br>`dv/video_eth_50::test_video_frame` | covered |
 | DET-08 | error | video_eth RX errors: bad FCS (video / other), tiny, false carrier, toggling DV, over 2k/4k, preamble length, counter wrap | malformed frames from the PHY model | frame dropped and counted, next frame exact | `soc:eth:rx:*` | `dv/video_eth::test_bad_fcs`<br>`dv/video_eth::test_toggling_dv`<br>`dv/video_eth::test_rx_errors`<br>`dv/video_eth::test_preamble`<br>`dv/video_eth::test_count_wrap`<br>`dv/video_eth::test_other_frame` | covered |

@@ -144,13 +144,16 @@ for (l = 0; l < N_LAYERS; l++) run_layer(&layers[l]);          // c1..head, ping
 The descriptors in `fw/det_params.h` alternate `MODE` between `0x1a` (buf 0 → 1) and
 `0x19` (1 → 0), and turn off ReLU for the head (`req_cfg = 0x17`).
 
-**`rd32()` and `rd8()`: read twice.** In the BIG build, memory reads are registered, so a
-bus read returns what the *previous* read of that memory addressed (see guide 4). The
-helpers simply do the read twice and keep the second result:
+**`rd32()` and `rd8()`.** In the BIG build, memory reads are registered, so the memory acks
+a bus read on the second cycle and the core waits for it (see guide 4). The helpers are plain
+volatile reads now:
 
 ```c
-static inline uint32_t rd32(const volatile uint32_t *p) { (void)*p; return *p; }
+static inline uint32_t rd32(const volatile uint32_t *p) { return *p; }
 ```
+
+They used to read twice and keep the second result, because before the core had MEM-stage
+wait states a bus read of these memories returned what the *previous* read had addressed.
 
 ### The main loop
 

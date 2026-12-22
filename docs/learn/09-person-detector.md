@@ -146,7 +146,7 @@ How it fits the hardware:
 PC: grab → crop/resize/>>1 ─┐
                             ├─ 144 ms   57,602 bytes at 4 Mbaud
 board: receive into frame RAM ┘
-board: copy frame RAM → act buf 0           ~0.1 M cycles (read twice per word)
+board: copy frame RAM → act buf 0           ~0.1 M cycles (one wait state per read)
 board: c1 … head on the accelerator         1.08 M cycles = 10.8 ms
 board: send 'R' + 400 bytes + cycles        ~1 ms at 4 Mbaud
 PC: decode + NMS + draw                     a few ms

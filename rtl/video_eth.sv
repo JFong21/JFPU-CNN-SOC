@@ -19,7 +19,8 @@
 //            frame it holds that packet's headers (the sender's MAC and IP). A frame that
 //            isn't video is held until RX_VALID is cleared; while it is set, this RAM is left alone
 //   0xC0000  TX RAM (2 KB), a whole frame starting at the destination MAC
-// Reads of the three RAMs come one read late, like the act buffers (act_buf.sv): read twice.
+// Reads of the three RAMs are acked on the second cycle (registered read data, like the act
+// buffers in act_buf.sv); the core waits for them. Register reads and all writes: the next cycle.
 //
 // Video packet: IPv4 (20 byte header, not a fragment)/UDP to port 5005, UDP payload = "VF",
 // frame id (u16 LE), byte offset (u32 LE), pixels. Only the pixels are written: not the
@@ -79,9 +80,15 @@ module video_eth #(
 
     logic [31:0] frame_q, rx_q, tx_q, reg_q;
     logic        sel_frame_q, sel_rx_q, sel_tx_q;
+    logic        ram_rd, ram_rd_q, ram_ack;     // a RAM read: data out of the RAM, then ram_r
+    assign ram_rd = (sel_frame || sel_rx || sel_tx) && !we;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) ack <= 1'b0;
-        else        ack <= stb;
+        if (!rst_n) begin ack <= 1'b0; ram_rd_q <= 1'b0; ram_ack <= 1'b0; end
+        else begin
+            ack      <= (stb && !ram_rd) || ram_rd_q;
+            ram_rd_q <= ram_rd;
+            ram_ack  <= ram_rd_q;
+        end
     end
     always_ff @(posedge clk) begin
         sel_frame_q <= sel_frame;
@@ -93,7 +100,7 @@ module video_eth #(
     always_ff @(posedge clk) begin
         ram_r      <= (sel_frame_q || sel_rx_q || sel_tx_q) ? ram_q : ram_r;
     end
-    assign dat_r = (sel_frame_q || sel_rx_q || sel_tx_q) ? ram_r : reg_q;
+    assign dat_r = ram_ack ? ram_r : reg_q;
 
     // ---- memories: port A on the bus clock, port B on eth_clk ---------------------------
     logic [3:0]  fr_we, rx_we;
