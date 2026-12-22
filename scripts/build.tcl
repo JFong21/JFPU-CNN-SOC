@@ -2,6 +2,11 @@
 #
 #   vivado -mode batch -source scripts/build.tcl -tclargs [-prog infer] [-clk_mhz 100]
 #
+# -prog sar (the search drone, on -top nexys_a7_det_top) doubles the CPU's memories to 32 KiB
+# (MEM_WORDS 8192: fw/sar.c with the voice detector doesn't fit 16 KiB). That is +8 BRAM36 and
+# the voice detector ~+7 on a build that was at 123 of 135: it needs the weights in DDR2
+# (-wmem, JFPU-CNN-SOC PR #27) to fit; check build/sar/utilization.rpt.
+#
 # The detector top's microphones: -mics ring (default: circular array, 72 beams, for the
 # 360-degree stepper pan head) or -mics line (straight array, 37 beams, for the servo).
 #
@@ -95,7 +100,8 @@ synth_design -top $top -part $part -include_dirs [list $root/beamformer/rtl] {*}
     -generic "IMAGE_INIT=\"$root/$mem/images.hex\"" \
     -generic CLK_MHZ=$clk_mhz \
     {*}[expr {$det_top ? [list -generic WMEM=$wmem] : {}}] \
-    {*}[expr {$baud ne "" ? [list -generic UART_BAUD=$baud] : {}}]
+    {*}[expr {$baud ne "" ? [list -generic UART_BAUD=$baud] : {}}] \
+    {*}[expr {$prog eq "sar" ? [list -generic MEM_WORDS=8192] : {}}]
 # apply the XDC before writing the checkpoint, so post_synth.dcp opens with its clock
 # and pins (otherwise the GUI reports "no timing constraints")
 if {!$synth_xdc} { read_xdc $xdcs }

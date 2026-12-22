@@ -34,6 +34,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 20 | [A search-and-rescue payload for a drone](20-search-and-rescue-drone.md) | the Lepton thermal camera's VoSPI stream, summarising frames in hardware tiles, pixel to latitude/longitude in integers, fusing colour and heat, MAVLink 2 to the flight controller, a drop behind a hardware interlock, search patterns and POD |
 | 21 | [Teaching the detector to look down](21-aerial-person-detector.md) | a second set of weights for the drone, VisDrone, testing at a fixed ground scale, boxes vs finds, fine-tuning on a CPU from int8 weights, putting batch norm back, cross-layer equalization, results |
 | 22 | [Moving the weights to DDR2](22-weights-in-ddr2.md) | why DDR2 is harder than block RAM, the MIG vs a custom controller, async FIFOs between two clocks, a stream buffer that hides the latency (+56 cycles a frame), write combining, loading weights after power-up, a DDR2 model for simulation |
+| 23 | [Hearing a shout under the rotors](23-voice-detector.md) | what a drone sounds like, delay-and-sum beams aimed at the ground, decimation, notches that follow the motors' RPM from MAVLink, pitch by autocorrelation, noise floors, one multiplier for everything, how far it can hear and why mics on a boom matter |
 
 ## Runnable examples (numpy only)
 

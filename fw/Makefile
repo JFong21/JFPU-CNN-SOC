@@ -14,21 +14,35 @@ CFLAGS  := -march=rv32i -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
 # prologue/epilogue routines still save ~600 bytes, for a few cycles per call
 $(BUILD)/detect.elf: CFLAGS += -msave-restore
 $(BUILD)/detect.elf: LDSCRIPT := link32.ld
+# its deepest path (main -> overlay -> decode_boxes -> a UDP report) takes 560 bytes of stack
+# (-fstack-usage, and the low-water mark dv/tests/test_cam_soc.py measures); the link fails if
+# .bss grows into that. It was 864 bytes before fw/boxes.h kept its candidates as cell numbers,
+# which ran the stack into the people counter's variables
+$(BUILD)/detect.elf: LDFLAGS += -Wl,--defsym=STACK_MIN=576
 $(BUILD)/sar.elf: CFLAGS += -msave-restore
+# the drone payload (thermal + colour + MAVLink + voice) outgrew 16 KiB: it links for 32 KiB
+# (link32.ld), the detector board top's MEM_WORDS = 8192
+$(BUILD)/sar.elf: LDSCRIPT := link32.ld
 # gp-relative relaxation of crt0's _stack_top load overflows in this layout (ld 2.42)
 $(BUILD)/sar.elf: LDFLAGS += -Wl,--no-relax-gp
+# its deepest call path takes ~1 KB of stack (-fstack-usage, see rgb_boxes in sar.c); 32 KiB leaves room
+$(BUILD)/sar.elf: LDFLAGS += -Wl,--defsym=STACK_MIN=2048
 LDSCRIPT ?= link.ld
 LDFLAGS = -T $(LDSCRIPT) -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 
 # hex/ is committed, so the Vivado build works on a machine without the RISC-V
 # toolchain. make keeps it in step with the sources.
-all: $(PROGS:%=hex/%.hex)
+all: $(PROGS:%=hex/%.hex) hex/detect.end
 
 hex/%.hex: $(BUILD)/%.hex
 	@mkdir -p hex
 	cp $< $@
 
-$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h det_boxes.h det_aerial_params.h det_aerial_boxes.h boxes.h smartcam.h counter.h people.h tracker.h soundcam.h ov7670.h geo.h mavlink.h sarcore.h link.ld link32.ld $(CORE)/sw/crt0.S
+# the end of .bss beside the image, so dv/cam_soc can check the stack never reached it
+hex/%.end: $(BUILD)/%.elf
+	$(RISCV)nm $< | awk '$$3 == "_end" { print $$1 }' > $@
+
+$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h det_boxes.h det_aerial_params.h det_aerial_boxes.h boxes.h smartcam.h counter.h people.h tracker.h soundcam.h ov7670.h geo.h mavlink.h sarcore.h zoom.h voice.h link.ld link32.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1

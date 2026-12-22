@@ -82,3 +82,12 @@ def test_exports(tmp_path):
     assert [int(r[0]) for r in rows] == list(range(len(rows)))
     assert int(rows[0][1]) == 1 and int(rows[-1][3]) == 20
     assert abs(float(rows[3][8]) - 37.42) < 1e-9          # first turn point is the datum
+
+
+def test_zoom_speed():
+    # zoom 1 is never the limit; each zoom step trades speed for detail
+    v1, v2, v4 = (P.max_speed(40, z) for z in (1, 2, 4))
+    assert v1 > 50 and 8 < v2 < 10 and 2 < v4 < 2.5 and v1 > v2 > v4
+    # higher up, the view is longer, so the drone can go faster
+    assert P.max_speed(60, 2) > v2
+    assert abs(P.sweep_time(4) - 16 / 3.9) < 1e-9

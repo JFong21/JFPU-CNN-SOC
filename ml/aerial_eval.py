@@ -59,17 +59,20 @@ def fw_dets(grids, s_out, conf):
     return [[tuple(v / k for v, k in zip(b, sc)) for b in nd.decode_int(g, t)] for g in grids]
 
 
-def finds(dets, gts, min_h=SIZES[0] / nd.IMG_H, pad=FIND_PAD):
+def finds(dets, gts, min_h=SIZES[0] / nd.IMG_H, pad=FIND_PAD, counted=None):
     """-> (precision, recall) of centre finds. Best score first, a detection finds the nearest
     person not found yet whose box (grown by pad px) holds its centre. A detection near people who
     are all found already is a duplicate: not a find, not a false alarm (fw/sarcore.h merges
     sightings of one place). A detection near nobody is a false alarm. Recall is over people at
-    least min_h tall; finding a smaller person counts for neither."""
+    least min_h tall (and, if counted is given, with counted[k][j] true for image k's person j);
+    finding anyone else counts for neither."""
     px, py = pad / nd.IMG_W, pad / nd.IMG_H
     tp = fp = hits = n = 0
-    for d, g in zip(dets, gts):
+    for k, (d, g) in enumerate(zip(dets, gts)):
         g = np.asarray(g, np.float64).reshape(-1, 4)
         big = g[:, 3] - g[:, 1] >= min_h
+        if counted is not None:
+            big &= np.asarray(counted[k], bool).reshape(-1)
         n += int(big.sum())
         found = np.zeros(len(g), bool)
         gc = (g[:, :2] + g[:, 2:]) / 2
