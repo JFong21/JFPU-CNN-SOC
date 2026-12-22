@@ -3,7 +3,8 @@
  *
  * LENGTH below has to match the core's memories: IMEM_WORDS/DMEM_WORDS * 4 bytes.
  * 32K: the detector board top (MEM_WORDS = 8192), for fw/sar.c, which outgrew 16K when the
- * voice detector came in (the drone payload; board/nexys_a7_det_top.sv).
+ * voice detector came in (the drone payload; board/nexys_a7_det_top.sv), and for fw/detect.c,
+ * which outgrew it with the DDR2 weight commands (guide 22).
  * MMIO lives outside this region (IO_BASE), so it needs no space here.
  */
 

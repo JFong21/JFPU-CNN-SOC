@@ -14,6 +14,7 @@ module track_soc_tb #(
     parameter     SND_COEF    = "",
     parameter     SND_DELAY   = "",
     parameter int COLS        = 16,
+    parameter int MEM_WORDS   = 8192,       // fw/detect.c links for 32 KiB (fw/link32.ld)
     parameter int SND_BLOCK_LOG2  = 8,
     parameter int SERVO_PERIOD_US = 3_000,
     parameter bit SND_RING        = 1'b0,
@@ -51,7 +52,7 @@ module track_soc_tb #(
         .SND_COEF (SND_COEF), .SND_DELAY (SND_DELAY), .SND_BLOCK_LOG2 (SND_BLOCK_LOG2),
         .SERVO_PERIOD_US (SERVO_PERIOD_US), .BIG (1'b1), .COLS (COLS),
         .SND_RING (SND_RING), .STEP_CLK_HZ (STEP_CLK_HZ),
-        .DEBOUNCE_CYCLES (4), .REFRESH_CYCLES (4), .UART_DIV (16)
+        .DEBOUNCE_CYCLES (4), .REFRESH_CYCLES (4), .UART_DIV (16), .MEM_WORDS (MEM_WORDS)
     ) dut (
         .clk, .rst_n, .leds, .sw, .btn (5'd0), .seg_n, .an_n, .uart_rxd (1'b1), .uart_txd (),
         .eth_clk, .rmii_crs_dv (1'b0), .rmii_rxd (2'd0), .rmii_tx_en (), .rmii_txd (), .phy_rst_n,

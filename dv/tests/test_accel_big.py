@@ -7,6 +7,11 @@
   test_mem_reads_random  read twice with the bus address wandering in between
   test_soft_reset_big    SOFT_RST anywhere in a run, then an exact layer
   test_big_extremes      K at the weight buffer's size, a 255x255 output, Cout 255
+
+ACCEL_DDR=1 runs all of it on dv/tb/accel_ddr_tb.sv: the weights in DDR2 (WMEM=1) behind the
+weight ring, the bridge and the MIG model. Then RUN_CYCLES must be the block RAM build's count
+plus exactly the cycles WSTALL says the engine waited for weights, the weight window can't be
+read back (DDR_RDATA can, see test_wcache), and K is limited by the ring (2048 words).
 """
 import os
 
@@ -23,10 +28,24 @@ from fcov import cov
 
 COLS = int(os.environ.get('COLS') or 8)          # must match the -GCOLS the model was built with
 WB_DEPTH = 32768 * 8 // COLS
+DDR = int(os.environ.get('ACCEL_DDR') or 0)      # dv/tb/accel_ddr_tb.sv: the weights in DDR2
+RING = 2048                                       # accel_top WDEPTH
 STRIDE = 1 << (COLS - 1).bit_length()             # bytes between weight words on the bus
 
 
+async def ddr_ready(bus):
+    """wait for the MIG model to calibrate (DDR_STAT CALIB) before writing weights"""
+    for _ in range(5000):
+        st = await bus.read(CSR + 0x80)
+        if st & 1:
+            assert st >> 31, 'DDR_STAT: PRESENT not set in the DDR2 build'
+            return
+    raise AssertionError('DDR2 never calibrated')
+
+
 async def load_weights(bus, words, base=0):
+    if DDR:
+        await ddr_ready(bus)
     for i, w in enumerate(words):
         for l in range(COLS // 4):
             await bus.write(WBUF + STRIDE * (base + i) + 4 * l, (w >> (32 * l)) & 0xFFFFFFFF)
@@ -87,7 +106,16 @@ async def run_one(bus, dut, rng, nrng, L, tag=''):
     await bus.write_bytes(ACT[in_buf], as_bytes(x))
     st, cyc = await run(bus, dut, regs_for(L, in_buf, 1 - in_buf, M, S, relu), max_cycles=2000000)
     assert not st & 4, f'{tag}{L}: unexpected ERR'
-    assert cyc == cycles(L), f'{tag}{L}: RUN_CYCLES {cyc}, want {cycles(L)}'
+    ws = await bus.read(CSR + 0x88) if DDR else 0
+    if DDR:     # no weight write was dropped on its way to DDR2
+        assert not (await bus.read(CSR + 0x80)) & 8, f'{tag}{L}: DDR_STAT.OVF'
+    assert cyc == cycles(L) + ws, f'{tag}{L}: RUN_CYCLES {cyc}, want {cycles(L)} + {ws} stalled'
+    if DDR:
+        # each column tile at most waits for its own block: the DDR latency plus K words
+        n_nt = (L['Cout'] + COLS - 1) // COLS
+        K = L['C'] * L['KH'] * L['KW']
+        assert ws <= n_nt * (400 + 3 * K), f'{tag}{L}: {ws} cycles waiting for weights'
+        cov().hit('ddr:big:stall_exact')
     acc = im.conv_acc(x, w, b, 2 if L['st2'] else 1, L['pad'])
     want = as_bytes(im.requant(acc, M, S, bool(relu)))
     got = await bus.read_bytes(ACT[1 - in_buf], len(want))
@@ -119,6 +147,9 @@ async def test_random(dut):
             L.update(st2=1, pad=1, KH=3, KW=3, W=2 * (t + 9) - 1 - rng.randrange(2), H=rng.randrange(1, 9), C=2, Cout=4,
                      w_base=0, b_base=0)
         await run_cov(bus, dut, rng, nrng, L, f'#{t} ')
+    if DDR:
+        cov().hit('ddr:big:random')
+        cov().save()
 
 
 @cocotb.test()
@@ -144,13 +175,25 @@ async def test_mem_reads(dut):
     """read twice, alternating memories and buffers: each returns its own word"""
     await start_clock(dut)
     bus = Bus(dut)
+    if DDR:
+        await ddr_ready(bus)
     await bus.write(WBUF + STRIDE * 100, 0x11223344)
     await bus.write(WBUF + STRIDE * 100 + 4, 0x55667788)
     await bus.write(BIAS + 4 * 500, 0x0BADCAFE)
     await bus.write(ACT[0] + 65532, 0xA5A5A5A5)
     await bus.write(ACT[1] + 12, 0x01020304)
-    assert await bus.read_mem(WBUF + STRIDE * 100) == 0x11223344
-    assert await bus.read_mem(WBUF + STRIDE * 100 + 4) == 0x55667788
+    # DDR2: the window reads 0, the word comes back through DDR_RADDR / DDR_RDATA
+    assert await bus.read_mem(WBUF + STRIDE * 100) == (0 if DDR else 0x11223344)
+    assert await bus.read_mem(WBUF + STRIDE * 100 + 4) == (0 if DDR else 0x55667788)
+    if DDR:
+        await bus.write(CSR + 0x84, 100)
+        for _ in range(1000):
+            if await bus.read(CSR + 0x80) & 4:
+                break
+        assert await bus.read(CSR + 0x90) == 0x11223344
+        assert await bus.read(CSR + 0x94) == 0x55667788
+        cov().hit('ddr:rb:after_write')
+        cov().save()
     assert await bus.read_mem(BIAS + 4 * 500) == 0x0BADCAFE
     assert await bus.read_mem(ACT[0] + 65532) == 0xA5A5A5A5
     assert await bus.read_mem(ACT[1] + 12) == 0x01020304
@@ -170,10 +213,14 @@ async def test_errors(dut):
         dict(base, w_base=WB_DEPTH - 8),           # weights past the end
         dict(base, b_base=512 - 7),                # bias past the end
     ]
+    names = ['pad_not_3x3', 'pad_not_3x3', 'kh_gt_h', 'in_big', 'out_big', 'w_end', 'b_end']
+    if DDR:
+        bad.append(dict(base, C=RING // 9 + 1, H=4, W=4))   # K over the weight ring
+        names.append('k_ring')
     for i, L in enumerate(bad):
         st, _ = await run(bus, dut, regs_for(L, 0, 1, 1, 1, 0))
         assert st & 6 == 6, f'case {i} {L}: STATUS {st:#x}'
-        cov().hit('big:err:' + ['pad_not_3x3', 'pad_not_3x3', 'kh_gt_h', 'in_big', 'out_big', 'w_end', 'b_end'][i])
+        cov().hit('ddr:big:k_ring_err' if names[i] == 'k_ring' else 'big:err:' + names[i])
     cov().save()
 
 
@@ -185,9 +232,10 @@ async def test_mem_reads_gap(dut):
     from cocotb.triggers import RisingEdge, FallingEdge
     await start_clock(dut)
     bus = Bus(dut)
-    words = {WBUF + 8 * 7 + 4: 0x55667788, WBUF + 8 * 7: 0x11223344,
+    words = {} if DDR else {WBUF + 8 * 7 + 4: 0x55667788, WBUF + 8 * 7: 0x11223344}
+    words.update({
              ACT[0] + 4 * 3: 0x0C0B0A09, ACT[0] + 4 * 0: 0x03020100,
-             ACT[1] + 4 * 1: 0x07060504, ACT[1] + 4 * 2: 0x0B0A0908}
+             ACT[1] + 4 * 1: 0x07060504, ACT[1] + 4 * 2: 0x0B0A0908})
     for a, v in words.items():
         await bus.write(a, v)
     for a, v in words.items():
@@ -241,6 +289,8 @@ async def test_det_layers(dut):
         await run_cov(bus, dut, rng, nrng, L, f'{D["name"]}: ')
         cov().hit(f'big:layer:{D["name"]}')
     cov().hit('big:back_to_back')
+    if DDR:
+        cov().hit('ddr:big:layers')
     cov().save()
 
 
@@ -256,6 +306,8 @@ async def test_mem_reads_random(dut):
             ('act1', lambda: ACT[1] + 4 * rng.randrange(16384)),
             ('wbuf', lambda: WBUF + 4 * rng.randrange(wb_words)),
             ('bias', lambda: BIAS + 4 * rng.randrange(512))]
+    if DDR:
+        pick = [p for p in pick if p[0] != 'wbuf']     # write-only in the DDR2 build
     want = {}
     for _ in range(400):
         name, f = rng.choice(pick)
@@ -324,6 +376,8 @@ async def test_soft_reset_big(dut):
                 cov().hit('big:soft_rst:draining')
         await run_cov(bus, dut, rng, nrng, L, f'after SOFT_RST #{t}: ')
     cov().hit('big:soft_rst_mid_run')
+    if DDR:
+        cov().hit('ddr:big:soft_rst')
     cov().save()
 
 
@@ -335,7 +389,7 @@ async def test_big_extremes(dut):
     nrng = np.random.default_rng(rng.randrange(1 << 30))
     await start_clock(dut)
     bus = Bus(dut)
-    C = min(145, globals().get('WB_DEPTH', 32768) // 225)
+    C = min(145, (RING if DDR else globals().get('WB_DEPTH', 32768)) // 225)
     cases = [('big:k:max', dict(H=15, W=15, C=C, KH=15, KW=15, Cout=8, st2=0, pad=0, w_base=0, b_base=0)),
              ('big:out:255x255', dict(H=255, W=255, C=1, KH=1, KW=1, Cout=1, st2=0, pad=0, w_base=0, b_base=0)),
              ('big:cout:255', dict(H=1, W=1, C=1, KH=1, KW=1, Cout=255, st2=0, pad=0, w_base=0, b_base=0))]

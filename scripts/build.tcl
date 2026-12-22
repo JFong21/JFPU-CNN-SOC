@@ -10,6 +10,11 @@
 # The detector top's microphones: -mics ring (default: circular array, 72 beams, for the
 # 360-degree stepper pan head) or -mics line (straight array, 37 beams, for the servo).
 #
+# Detector weights (docs/learn/22-weights-in-ddr2.md): -wmem 1 keeps them in the board's DDR2
+# behind the Xilinx MIG (generated once into build/ip by scripts/mig/mig_ddr2.tcl), -wmem 0 in
+# block RAM as before. Default: 1 for -prog detect on the detector top, 0 for everything else.
+# After programming a -wmem 1 bitstream, run python host/load_weights.py (DDR2 starts empty).
+#
 # Firmware and memory images are committed (fw/hex/, mem/), so no RISC-V toolchain
 # is needed here. After changing firmware, run make fw first.
 # $readmemh paths are passed as absolute paths, so the memories can't come up
@@ -25,6 +30,7 @@ set effort  default
 set baud    ""
 set tag     ""
 set mics    ring
+set wmem    ""
 for {set i 0} {$i < [llength $argv]} {incr i 2} {
     switch -- [lindex $argv $i] {
         -prog    { set prog    [lindex $argv [expr {$i + 1}]] }
@@ -37,6 +43,7 @@ for {set i 0} {$i < [llength $argv]} {incr i 2} {
         -tag     { set tag     [lindex $argv [expr {$i + 1}]] }
         -synth_xdc { set synth_xdc [lindex $argv [expr {$i + 1}]] }
         -mics    { set mics    [lindex $argv [expr {$i + 1}]] }
+        -wmem    { set wmem    [lindex $argv [expr {$i + 1}]] }
         default  { puts "ignoring unknown option [lindex $argv $i]" }
     }
 }
@@ -58,6 +65,14 @@ foreach f [split [string trim [read $fh]] "\n"] {
 close $fh
 read_verilog -sv $root/board/$top.sv
 
+set det_top [expr {$top eq "nexys_a7_det_top"}]
+if {$wmem eq ""} { set wmem [expr {$det_top && $prog eq "detect"}] }
+if {$wmem && !$det_top} { error "-wmem 1 needs -top nexys_a7_det_top" }
+if {$wmem} {
+    set ::mig_part $part
+    source $root/scripts/mig/mig_ddr2.tcl
+}
+
 # Vivado 2023.2 crashes (EXCEPTION_ACCESS_VIOLATION after "Finished RTL Optimization
 # Phase 1") when this design is synthesized with a clock constraint, even with only
 # the create_clock line. So by default synthesis runs unconstrained and the XDC is
@@ -65,6 +80,8 @@ read_verilog -sv $root/board/$top.sv
 # 2026-11-05). -synth_xdc 1 brings back timing-driven synthesis, to retry the crash.
 set xdcs [list $root/constraints/nexys_a7.xdc]
 if {$top ne "nexys_a7_top"} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
+# DDR2: the clock crossing into the MIG's ui_clk, or the idle pins when there's no MIG
+if {$det_top} { lappend xdcs $root/constraints/[expr {$wmem ? "nexys_a7_ddr.xdc" : "nexys_a7_ddr_idle.xdc"}] }
 if {$synth_xdc} { read_xdc $xdcs }
 
 # the detector top also has the sound tracker (rtl/snd_track.sv), built from beamformer/rtl
@@ -82,6 +99,7 @@ synth_design -top $top -part $part -include_dirs [list $root/beamformer/rtl] {*}
     -generic "BIAS_INIT=\"$root/$mem/bias.hex\"" \
     -generic "IMAGE_INIT=\"$root/$mem/images.hex\"" \
     -generic CLK_MHZ=$clk_mhz \
+    {*}[expr {$det_top ? [list -generic WMEM=$wmem] : {}}] \
     {*}[expr {$baud ne "" ? [list -generic UART_BAUD=$baud] : {}}] \
     {*}[expr {$prog eq "sar" ? [list -generic MEM_WORDS=8192] : {}}]
 # apply the XDC before writing the checkpoint, so post_synth.dcp opens with its clock
@@ -114,7 +132,7 @@ set wns [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]]
 set whs [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -hold]]
 puts "TIMING: WNS $wns ns, WHS $whs ns at $clk_mhz MHz"
 set fh [open $outdir/timing_summary.txt w]
-puts $fh "prog $prog clk_mhz $clk_mhz WNS $wns WHS $whs"
+puts $fh "prog $prog clk_mhz $clk_mhz wmem $wmem WNS $wns WHS $whs"
 close $fh
 
 write_bitstream -force $outdir/nexys_a7_$prog.bit
