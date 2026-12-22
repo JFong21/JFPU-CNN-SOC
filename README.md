@@ -276,6 +276,13 @@ the activation stream and split each layer's output channels, with the same weig
 in wider words, so it costs logic, not BRAM. It folds any layer into tiles, so a bigger model
 just costs frame rate. Weight memory caps model size.
 
+**Weights in DDR2** (`WMEM=1`, the default for `-prog detect`; `docs/learn/22-weights-in-ddr2.md`).
+The 256 KB of weights now live in the board's 128 MB DDR2 behind the Xilinx MIG, and a 32 KB ring
+(`rtl/accel/wcache.sv`) streams them on chip ahead of the engine: +55 cycles a frame (0.004%),
+and the weights' 64 block RAMs are free (the ring takes 8). DDR2 is empty at power-up, so
+after programming run `python host/load_weights.py` (LED14 until then; the script ends with
+the golden self-test, `T`). `scripts/build.tcl -wmem 0` builds the block-RAM version.
+
 The BIG memories also register their bus reads, since the core needs data the cycle after a
 request and the BRAMs are spread across a nearly full device. A bus read there returns what
 the previous read of that memory addressed, so firmware reads twice (`rd32`/`rd8` in
@@ -303,6 +310,8 @@ the previous read of that memory addressed, so firmware reads twice (`rd32`/`rd8
 
 UART: `P` -> `p` `DET1`. `F` + 57600 bytes + sum8 -> `R` + 400 grid bytes + cycles, or `E`
 code. `M` + reg -> `m` + PHY register (u16). Pixels are `pixel >> 1`, planar R, G, B.
+`W` + word (u16) + n (u16) -> `+`, then n x 16 weight bytes + sum8 -> `w` (DDR2 build;
+`host/load_weights.py`). `T` -> `t` + ok + cycles: run the golden self-test again.
 
 Ethernet: the board is 192.168.7.2 (MAC 02:4a:46:50:55:01) and answers ARP. Video is UDP to
 port 5005: `VF`, frame id (u16), byte offset (u32), pixels; `host/detect_cam.py` sends 1400

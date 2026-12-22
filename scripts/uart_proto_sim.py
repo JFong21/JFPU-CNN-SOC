@@ -238,6 +238,57 @@ def det_main(b, c, rng):
     time.sleep(0.5)
     b.connect()
     c.hit('proto:det:host_link')
+    det_weights(b, c)
+
+
+def det_weights(b, c):
+    """'W' and 'T': weights into DDR2 (WMEM=1 build, host/load_weights.py). The model DDR2 starts
+    out holding the weights, so the self-test passes until we break a word, then again once
+    the host loader has put it back."""
+    from load_weights import WeightLink, read_words, BoardError
+    import serial  # noqa: F401
+    words = read_words()
+    b.disconnect()
+    s = serial.serial_for_url(b.port, 4_000_000, timeout=600)
+    link = WeightLink(s)
+
+    def selftest(want, tag):
+        ok, cyc = link.self_test()
+        assert ok == want and 1_000_000 < cyc < 3_000_000, f'{tag}: self-test {ok} ({cyc} cycles), want {want}'
+        print(f'  {tag}: self-test {"pass" if ok else "fail"} as expected, {cyc} cycles', flush=True)
+
+    selftest(True, 'T with the preloaded weights')
+    c.hit('ddr:proto:golden_again')
+
+    for word, n in ((16384 - 4, 8), (16384, 1), (65535, 1)):
+        try:
+            link.write(word, [bytes(16)] * n)
+            raise AssertionError(f'W {word}+{n}: accepted past the weight space')
+        except BoardError as e:
+            assert e.code == 5, f'W {word}+{n}: error {e.code}'
+    c.hit('ddr:proto:err_range')
+
+    # bad checksum: the (correct) words still land, the board says E1
+    s.write(b'W' + struct.pack('<HH', 100, 4))
+    assert s.read(1) == b'+'
+    raw = b''.join(words[100:104])
+    s.write(raw + bytes([(sum(raw) + 1) & 0xFF]))
+    assert s.read(2) == bytes([ord('E'), E_CKSUM]), 'W with a bad checksum'
+    c.hit('ddr:proto:err_cksum')
+
+    # break the first layer's weights: the golden frame must notice
+    link.write(0, [bytes(x ^ 0x55 for x in w) for w in words[0:8]])
+    selftest(False, 'T with 8 corrupted words')
+    c.hit('ddr:proto:golden_bad_weights')
+
+    # the host loader puts them (and the next 1016) back, in its own chunks
+    link.load(words[:1024], chunk=200)
+    c.hit('ddr:proto:load')
+    selftest(True, 'T after the host loader restored them')
+    c.hit('ddr:proto:restore')
+    s.close()
+    time.sleep(0.5)
+    b.connect()
 
 
 def det_overrun(b, c, rng):
