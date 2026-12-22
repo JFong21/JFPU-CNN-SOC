@@ -266,14 +266,14 @@ cam_soc:
 # sound tracking and the camera together: fw/detect.c with SW1 + SW3, the room's sound (track_soc's
 # PDM file) and a model OV7670 the servo pans across a panorama (dv/tests/test_camtrack_soc.py)
 camtrack_soc:
-	@mkdir -p build/track build/camtrack
-	python3 tests/test_track_soc.py --pdm $(abspath build/track/pdm.hex)
+	@mkdir -p build/camtrack
+	python3 tests/test_track_soc.py --pdm $(abspath build/camtrack/pdm.hex)
 	python3 tests/test_camtrack_soc.py --gen $(abspath build/camtrack)
 	$(call run,camtrack_soc,camtrack_soc_tb,test_camtrack_soc,$(shell cat ../rtl/soc.f) dv/tb/ov7670_model.sv dv/tb/camtrack_soc_tb.sv,\
 		--timing $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
 		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
 		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
-		TRACK_PDM=$(abspath build/track/pdm.hex) PLUSARGS="+PDM=$(abspath build/track/pdm.hex) +WORLD=$(abspath build/camtrack/world.hex)")
+		TRACK_PDM=$(abspath build/camtrack/pdm.hex) PLUSARGS="+PDM=$(abspath build/camtrack/pdm.hex) +WORLD=$(abspath build/camtrack/world.hex)")
 
 cov-regress:
 	rm -rf build/cov build/fcov results

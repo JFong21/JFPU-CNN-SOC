@@ -16,8 +16,9 @@ a noise source sounds from +40 degrees the whole time.
        The overlay's rectangles are exactly the integer model's boxes for the picture the camera
        took at that pan, the locked one magenta and the other green; the 7-seg says TRACK.
     3. The people walk right (the scene moves 16 frame pixels): the camera follows, and the
-       same person is centred again, still magenta. Sound is ignored while tracking.
-    4. SW3 down: the servo goes home (1500 us) and stops; the boxes are all green again.
+       same person is centred again, still magenta.
+    4. SW3 down: the next decoded frames, people still in view, have only green boxes; the
+       servo goes home (1500 us) and stops pulsing.
 """
 import os
 import sys
@@ -41,7 +42,8 @@ WORLD_W = 1408                       # camtrack_soc_tb's WORLD_W: 352 frame colu
 PANO_W = WORLD_W // 4
 PEOPLE_AT = 128                      # the golden frame's left edge in the panorama, frame columns:
                                      # straight ahead at +40 degrees (pan_px 512 = 4 * 128)
-WALK = 64                            # world columns the scene moves in step 3 (16 frame pixels)
+WALK = 100                           # world columns the scene moves in step 3 (25 frame pixels):
+                                     # not a multiple of the tracker's steps, so the picture changes
 TRK_DEAD = 6
 
 
@@ -211,23 +213,33 @@ async def test_sound_then_track(dut):
     dut._log.info(f'followed to {int(dut.last_us.value)} us (pan_px {pan2}): box {boxes2[t2]}')
     assert int(dut.last_us.value) > us0, 'the camera did not follow'
     # the same person: where they were in the scene, give or take the dead band
-    # the same person: the model reads world column cam_pan + 4 j for frame pixel j, and the
-    # walk is already in cam_pan (the world itself doesn't move), so their world column is the same
+    # the same person: the model reads world column cam_pan + 4 j for frame pixel j and the walk
+    # is already in cam_pan (the world array itself doesn't move), so their column is the same
+    assert pan2 != pan, 'the picture did not change: the walk tested nothing'
     x1, x2 = pan + 4 * centre(boxes[t]), pan2 + 4 * centre(boxes2[t2])
     assert abs(x2 - x1) <= 8, f'tracking someone else: world column {x2}, was {x1}'
     c.hit('camtrack_soc:follow')
 
-    # 4. tracking off: home, stop, boxes green
+    # 4. tracking off: the lock colour goes at once (people still in view), then home and stop
     dut.sw.value = THRESH_LOG2 << 8 | SW_CAM
+    n0 = int(dut.cam_captured.value)
+    for _ in range(200):
+        await Timer(1, 'ms')
+        if int(dut.cam_captured.value) >= n0 + 2:
+            break
+    await CS.vga_frame(dut)
+    on = [(p, col) for p, col in CS.rects(dut)[:6] if col & RECT_EN]
+    assert on, 'nobody on screen right after tracking went off'
+    assert all(col == RECT_EN | COL_BOX for _, col in on), f'still magenta with SW3 down: {on}'
+    stopped = False
     for _ in range(200):
         n = int(dut.n_pulse.value)
-        await Timer(4, 'ms')
+        await Timer(4, 'ms')                  # longer than a 3 ms servo period
         if int(dut.n_pulse.value) == n:
+            stopped = True
             break
+    assert stopped, 'the servo kept pulsing with tracking off'
     assert int(dut.last_us.value) == 1500, f'stopped at {int(dut.last_us.value)} us, not home'
-    pan3 = await settle(dut, frames=2, track=False)
-    _, boxes3 = CS.grid_and_boxes(frame_at(pan3))
-    CS.check_boxes(dut, boxes3)                # green, none magenta
     assert dut.leds.value.integer & LED_CAM
     c.hit('camtrack_soc:off')
     c.save()

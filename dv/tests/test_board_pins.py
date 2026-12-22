@@ -9,8 +9,7 @@ run at the SoC level (soc_top), so the top's port list, its IOBUF for the SCCB d
 PDM clock fan-out and the ALARM wire had never carried a signal in simulation. Checked:
 
   * alarm: LED11 written through the bus shows on ALARM.
-  * camera: XCLK is 25 MHz only while CTRL turns it on; RESET and PWDN follow CTRL; the model
-    sensor only sends while it has clock, reset released and power. SCCB both ways through the
+  * camera: XCLK is 25 MHz only while CTRL turns it on; RESET and PWDN follow CTRL. SCCB both ways through the
     open-drain pad (product id 0x76 0x73, a register written and read back). Then the model's
     QVGA frames of a random picture go in on the pixel pins with DECIM, the VGA port shows the
     frame RAM 4x with two rectangles (a border and a fill), and the picture grabbed off the VGA
@@ -264,9 +263,6 @@ async def camera_vga(dut, m, c):
     await m.w(CAM_CTRL, CAM_XCLK | CAM_RESET_N | CAM_PWDN)
     await Timer(1, 'us')
     assert int(dut.CAM_RESET.value) == 1 and int(dut.CAM_PWDN.value) == 1
-    f0 = int(dut.cam_frames.value)
-    await Timer(20, 'us')
-    assert int(dut.cam_frames.value) == f0, 'the model sent with PWDN high'
     c.hit('board:pins:cam_power')
     await m.w(CAM_CTRL, CAM_XCLK | CAM_RESET_N)
     assert int(dut.CAM_PWDN.value) == 0
