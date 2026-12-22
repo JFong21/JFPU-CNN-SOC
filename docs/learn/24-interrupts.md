@@ -187,8 +187,8 @@ making the testbench's line a cycle late.)
 
 So the rule, written into the core's integration notes: the line must come straight from
 flops and fall on the **same clock edge** that takes the acknowledging access. On this SoC
-it's `rx_irq = !rx_empty` in `rtl/uart.sv`, and `rx_empty` is a comparison of the FIFO's
-pointer flops, which move on exactly that edge. The core's own timer follows the same rule:
+it's `irq = RX_IE && !rx_empty || ...` in `rtl/uart.sv` (guide 25 added the enables), and
+`rx_empty` is a comparison of the FIFO's pointer flops, which move on exactly that edge. The core's own timer follows the same rule:
 its pending bit is computed from the values `mtime` and `mtimecmp` are *about to* have, so the
 write that moves `mtimecmp` clears it in the same cycle.
 
@@ -304,8 +304,9 @@ That's correct behaviour, but the firmware needs a `nop` between them.
   A compiler never produces the last one without compressed instructions.
 - **No wait states**: MEM can't stall, which is why EX could be the commit point. A slow
   memory would need MEM-stage stalls, and then the commit point would have to move.
-- **One external line, no PLIC**: several devices would be ORed into `irq_ext_i` and the
-  handler would ask each.
+- **One external line, no PLIC**: several devices are ORed into `irq_ext_i` and the
+  handler asks each. [Guide 25](25-interrupt-driven-uart.md) does exactly that for the
+  drone's MAVLink port.
 - **`wfi` is a nop.** A low-power version would stop fetching until an interrupt arrives.
 
 ## Try it

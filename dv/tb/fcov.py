@@ -80,7 +80,8 @@ def _bins():
           'uart:rx:overrun_clear', 'uart:rx:overrun_keep', 'uart:rx:read_empty',
           'uart:rx:data_after_overrun', 'uart:rx:unmapped_read',
           'uart:tx:full', 'uart:tx:drop', 'uart:tx:idle', 'uart:tx:sel0_ignored',
-          'uart:tx:back_to_back', 'uart:txrx:concurrent']
+          'uart:tx:back_to_back', 'uart:txrx:concurrent',
+          'uart:irq:rx', 'uart:irq:tx', 'uart:irq:rx_pop_last', 'uart:irq:en_off', 'uart:irq:tx_past_half']
     b += _uart_status_bins()
     # ---- rom ----
     b += ['rom:first', 'rom:last', 'rom:past_end', 'rom:write_dropped', 'rom:img_first',
@@ -207,10 +208,10 @@ def _bins():
     b += ['sar_soc:heartbeat', 'sar_soc:finds', 'sar_soc:arm', 'sar_soc:drop', 'sar_soc:drop_refused',
           'sar_soc:beacon', 'sar_soc:config', 'sar_soc:not_ours', 'sar_soc:bench',
           'sar_soc:zoom2_sweep', 'sar_soc:zoom2_finds', 'sar_soc:zoom4_sweep',
-          'sar_soc:voice_plan', 'sar_soc:voice_alert']
+          'sar_soc:voice_plan', 'sar_soc:voice_alert', 'sar_soc:link_flood']
     # ---- sar: the search-and-rescue payload slot on its own (test_sar_io) ----
     b += [f'sar:{k}' for k in ('regs', 'vd:regs', 'th:clean', 'th:off', 'th:after_error', 'th:crc',
-                               'th:order', 'th:partial_frame', 'mav', 'drop:refused_unsafe',
+                               'th:order', 'th:partial_frame', 'mav', 'mav_irq', 'drop:refused_unsafe',
                                'drop:refused_key', 'drop:fire_unarmed', 'drop:fire', 'drop:closes',
                                'drop:timeout', 'drop:disarm', 'drop:safe', 'beacon')]
     # ---- cam_soc: fw/detect.c's smart camera and people counter on the SoC (test_cam_soc) ----

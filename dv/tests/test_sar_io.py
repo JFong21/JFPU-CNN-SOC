@@ -28,7 +28,7 @@ sys.path.insert(0, ROOT)
 from sar import lepton as L          # noqa: E402
 
 TH_CTRL, TH_STAT, TH_BAND, TH_FIRE, TH_ERR, TH_BAD, SAR_ID = 0x0, 0x4, 0x8, 0xC, 0x10, 0x14, 0x1C
-TAB, MAV_DATA, MAV_STATUS = 0x200, 0x400, 0x404
+TAB, MAV_DATA, MAV_STATUS, MAV_IRQ_EN = 0x200, 0x400, 0x404, 0x408
 DROP_ARM, DROP_FIRE, BEACON = 0x600, 0x604, 0x608
 ARM_KEY, FIRE_KEY = 0xA5A55A5A, 0xF1BED20B
 BAND_LO, BAND_HI, FIRE = 30015, 31315, 37315
@@ -308,14 +308,26 @@ async def test_mavlink_uart(dut):
     rng = seed()
     c = cov()
     b = await start(dut)
+    # both interrupts off at reset (unlike the console UART): nothing until fw/sar.c turns them on
+    assert await b.rd(MAV_IRQ_EN) == 0
     msg = bytes([0xFD, 9, 0, 0, rng.randrange(256), 1, 1, 0, 0, 0] + [rng.randrange(256) for _ in range(11)])
     for x in msg:
         await mav_send(dut, x)
+        assert dut.irq.value == 0, 'interrupt while IRQ_EN is 0'
     await ClockCycles(dut.clk, 50)
+    await b.wr(MAV_IRQ_EN, 1)
+    assert dut.irq.value == 1, 'RX interrupt with bytes waiting'
     got = []
     while (await b.rd(MAV_STATUS)) & 1:
+        assert dut.irq.value == 1
         got.append(await b.rd(MAV_DATA) & 0xFF)
     assert bytes(got) == msg
+    assert dut.irq.value == 0, 'RX interrupt with the FIFO empty'
+    await b.wr(MAV_IRQ_EN, 3)                    # TX: up while the FIFO is at most half full
+    assert dut.irq.value == 1 and await b.rd(MAV_IRQ_EN) == 3
+    await b.wr(MAV_IRQ_EN, 0)
+    assert dut.irq.value == 0
+    c.hit('sar:mav_irq')
     out = bytes(rng.randrange(256) for _ in range(12))
     for x in out:
         await b.wr(MAV_DATA, x)

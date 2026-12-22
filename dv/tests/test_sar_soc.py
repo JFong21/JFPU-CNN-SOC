@@ -32,6 +32,14 @@ MAVLink serial pins (make -C dv sar_soc).
                      fast as real time into rtl/sar_io.sv's voice detector): one "SAR V1 <lat>
                      <lon> <n>%" alert, at the ground point of the beam the bit-exact model
                      hears the voice in (fw/voice.h's vd_ground, run on the PC)
+  test_link_flood    (make -C dv sar_link, also with fw/hex/sar_poll.hex) the flight controller
+                     sends back to back at the line rate (1 Mbaud here) - positions, heartbeats,
+                     motor RPM (each costs the firmware ~2 ms of notch planning) and commands
+                     that each want an ACK (half also a 66-byte STATUSTEXT) - while SW11|SW13 run the
+                     detector on bench frames back to back. The interrupt-driven firmware must
+                     take every byte (its "SAR link" statistics: received = sent, nothing lost,
+                     no FIFO overrun) and answer every command; the polled one is only
+                     measured. Both write their numbers to $LINK_JSON (guide 25)
 """
 import os
 import sys
@@ -49,7 +57,8 @@ from sar import geo as G             # noqa: E402
 from sar import mavlink_lite as ML   # noqa: E402
 
 MAV_DIV = 100                        # 1 Mbaud at 100 MHz (the bench's MAV_BAUD)
-SW_SIM, SW_BENCH, SW_CAM = 1 << 15, 1 << 13, 1 << 12
+FLOOD_MS = int(os.environ.get('FLOOD_MS', '40'))   # test_link_flood: how long the line is saturated
+SW_SIM, SW_BENCH, SW_CAM, SW_FAST = 1 << 15, 1 << 13, 1 << 12, 1 << 11
 GREY = 114                           # the world's background
 ZOOM_ALT = 40000                     # mm, test_zoom_camera's altitude
 LAT0, LON0, ALT_MM, HDG_CD = 374219983, -1220840000, 20000, 9000
@@ -207,6 +216,7 @@ class Fc:
         self.got = []                      # (name, fields, sysid, compid, time ns)
         self.raw = 0
         self.seq = 0
+        self.sent = 0                      # bytes put on the line
         dut.mav_rxd.value = 1
         cocotb.start_soon(self._listen())
 
@@ -232,6 +242,7 @@ class Fc:
         fr = ML.encode(msg_id, fields, seq=self.seq, sysid=sysid, compid=compid)
         self.seq += 1
         async with self.lock:
+            self.sent += len(fr)
             for b in fr:
                 for bit in [0] + [(b >> i) & 1 for i in range(8)] + [1]:
                     self.dut.mav_rxd.value = bit
@@ -270,6 +281,7 @@ class Fc:
 
 async def boot(dut, sw):
     dut.mic_go.value = 0
+    dut.mav_clr.value = 0
     dut.rst_n.value = 0
     dut.sw.value = sw
     dut.drop_safe.value = 0
@@ -632,3 +644,70 @@ async def test_zoom_camera(dut):
 
 if __name__ == '__main__':
     gen(sys.argv[sys.argv.index('--gen') + 1])
+
+
+def link_stats(text):
+    """'SAR link rx 1234 lost 0 ovr 0 txw 0ms' -> dict"""
+    t = text.split()
+    assert t[:3] == ['SAR', 'link', 'rx'] and t[4] == 'lost' and t[6] == 'ovr' and t[8] == 'txw', text
+    return dict(rx=int(t[3]), lost=int(t[5]), ovr=int(t[7]), txw_ms=int(t[9][:-2]))
+
+
+@cocotb.test()
+async def test_link_flood(dut):
+    import json
+    c = cov()
+    poll = os.environ.get('SAR_POLL') == '1'
+    fc = await boot(dut, SW_SIM | SW_BENCH | SW_FAST)
+    # the first heartbeat comes after the first bench frame, in the main loop: the counters
+    # are reset by then, and from here on every byte the bench sends is counted
+    await fc.wait(lambda g: g[0] == 'HEARTBEAT', 200, what='heartbeat')
+    dut.mav_clr.value = 1
+    await RisingEdge(dut.clk)
+    dut.mav_clr.value = 0
+    t0 = cocotb.utils.get_sim_time('ns')
+    n0, sent0 = len(fc.got), fc.sent
+    a0 = int(dut.accel_layers.value)
+    cmds = 0
+    # back to back: nothing between frames but the stop bit
+    while cocotb.utils.get_sim_time('ns') - t0 < FLOOD_MS * 1e6:
+        await fc.position()
+        await fc.heartbeat(True)
+        await fc.send(291, dict(time_usec=1, rpm0=VOICE_RPM[0], rpm1=VOICE_RPM[1], rpm2=VOICE_RPM[2],
+                                rpm3=VOICE_RPM[3], index=0))
+        await fc.command(31011, (0,))                  # beacon off: an ACK back
+        await fc.command(31013)                        # an ACK and a 66-byte STATUSTEXT back
+        cmds += 2
+    flood_ms = (cocotb.utils.get_sim_time('ns') - t0) / 1e6
+    flood = fc.sent - sent0
+    layers = int(dut.accel_layers.value) - a0
+    peak, wait_max, irqs = int(dut.mav_peak.value), int(dut.mav_wait_max.value), int(dut.mav_irqs.value)
+    wait_pc = int(dut.mav_wait_pc.value)
+    isr = int(dut.isr_cycles.value)
+    flood_cyc = flood_ms * 1e5
+    # everything answered, then the totals
+    await Timer(30, 'ms')
+    acks = len(fc.named('COMMAND_ACK', n0))
+    n1 = len(fc.got)
+    await fc.command(31013)
+    g = await fc.wait(lambda g: g[0] == 'STATUSTEXT' and g[1]['text'].startswith('SAR link'), 30, n1, 'link stats')
+    st = link_stats(g[1]['text'])
+    res = dict(firmware='sar_poll' if poll else 'sar', baud=1000000, flood_ms=round(flood_ms, 2),
+               bytes_sent=flood, commands=cmds, acks=acks, accel_layers=layers, fifo_peak=peak,
+               head_wait_max_us=wait_max / 100, head_wait_pc=f'{wait_pc:#x}', irq_edges=irqs,
+               isr_cpu_pct=round(100 * isr / flood_cyc, 2), isr_cycles_per_irq=round(isr / irqs, 1) if irqs else 0, **st)
+    dut._log.info('link flood: ' + json.dumps(res))
+    if os.environ.get('LINK_JSON'):
+        with open(os.environ['LINK_JSON'], 'w') as f:
+            json.dump(res, f, indent=1)
+    assert layers >= 2 * 8, f'the detector ran only {layers} layers during the flood'
+    if not poll:
+        # every byte the bench ever sent (boot() sends none, so all came after the firmware
+        # zeroed its counters), the stats command's own included
+        want_rx = fc.sent
+        assert st['lost'] == 0 and st['ovr'] == 0, st
+        assert st['rx'] == want_rx, (st, want_rx)
+        assert acks == cmds, f'{acks} ACKs for {cmds} commands'
+        assert peak < 64, peak
+        c.hit('sar_soc:link_flood')
+    c.save()

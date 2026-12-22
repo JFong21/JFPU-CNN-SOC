@@ -24,6 +24,9 @@
 //                               param4 colour camera zoom: 1 (whole view), 2 or 4 (a sweep of
 //                               4 or 16 windows of the full sensor, fw/zoom.h); 0 leaves a value
 //                               as it is. Anything else is DENIED
+//   MAV_CMD_USER_4 (31013)      the serial link's health, as a STATUSTEXT (severity 6, info):
+//                               "SAR link rx 1234 lost 0 ovr 0 txw 0ms": bytes received, bytes
+//                               lost (ring full), receive FIFO overruns, time spent waiting to send
 // The release itself is behind rtl/drop_guard.sv's hardware interlock: arming writes its key,
 // firing the other, and it closes by itself.
 //
@@ -32,14 +35,17 @@
 // (LED14 failed). 7-seg digits 7-4: thermal frames, 3-0: alerts sent.
 //   SW13 up   bench mode, no camera: the frame RAM's picture (the golden frame at power-up) is
 //             run through the detector once a second as if the camera had sent it
+//   SW11 up   with SW13: the bench frames back to back instead of once a second (the frame rate,
+//             and dv's test_link_flood: MAVLink at full rate while the detector runs)
 //   SW15 up   simulation: print the self-test, end the run's first phase (SCRATCH), don't
 //             probe for a camera (unless SW12 is up too: the testbench has a model one), carry on
 // the drone's own detector weights (ml/aerial_train.py): mem/det_aerial/, trained on drone views
 #define MODEL_PARAMS_H "det_aerial_params.h"
 #define BOX_TABLES_H "det_aerial_boxes.h"
 #include "soc.h"
-// a layer runs for milliseconds; meanwhile the flight controller keeps sending (115200 baud
-// fills the 64-byte FIFO in 5.6 ms), and thermal frames keep landing
+#include "irq.h"
+// a layer runs for milliseconds; meanwhile commands from the flight controller want answers
+// (the interrupt handler below has the bytes) and thermal frames keep landing
 static void sar_idle(void);
 #define ACCEL_IDLE() sar_idle()
 #include "accel.h"
@@ -65,6 +71,7 @@ static void mav_putc(uint8_t c);
 #define TH_TAB(i)   REG(SAR_BASE + 0x200 + 4 * (i))
 #define MAV_DATA    REG(SAR_BASE + 0x400)
 #define MAV_STATUS  REG(SAR_BASE + 0x404)
+#define MAV_IRQ_EN  REG(SAR_BASE + 0x408)
 #define DROP_ARM    REG(SAR_BASE + 0x600)
 #define DROP_FIRE   REG(SAR_BASE + 0x604)
 #define BEACON      REG(SAR_BASE + 0x608)
@@ -88,18 +95,95 @@ static void mav_putc(uint8_t c);
 #endif
 #define CLK_PER_MS (CLK_HZ / 1000u)
 
-// Bytes from the flight controller wait here while we send (a few alerts take tens of ms at
-// 115200 baud, and the UART's own FIFO holds 64 bytes, 5.6 ms)
-static uint8_t rxq[256];
-static uint8_t rxq_w, rxq_r;
-static void mav_rx_drain(void) {
-    while ((MAV_STATUS & UART_RX_VALID) && (uint8_t)(rxq_w + 1) != rxq_r) rxq[rxq_w++] = (uint8_t)MAV_DATA;
+// ---- the flight controller's serial port -------------------------------------------------
+// Interrupt-driven (docs/learn/25-interrupt-driven-uart.md): the MAVLink UART interrupts when a
+// byte arrives and when its transmit FIFO is half empty, and the handler moves bytes between the
+// FIFOs and two rings in RAM. The main loop only ever touches the rings, so a long stretch of
+// work (a layer, decoding boxes, a burst of alerts) can't lose a byte, and sending an alert no
+// longer waits for the wire. Built with -DSAR_POLL (fw/hex/sar_poll.hex, kept to measure the
+// difference) it is the old polled driver: every loop and wait drains the 64-byte FIFO by hand.
+#define RXQ 1024u                     // 11 ms at 921600 baud: the main loop's longest stretch is ~3 ms
+#define TXQ 1024u                     // 15 STATUSTEXTs: a burst of alerts never waits
+static volatile uint8_t rxq[RXQ], txq[TXQ];
+static volatile uint32_t rxq_w, rxq_r, txq_w, txq_r;   // free-running; one writer each
+static volatile uint32_t mav_lost, mav_ovr;           // bytes the ring had no room for; FIFO overruns
+static uint32_t mav_rxn, tx_wait;                      // bytes taken in; cycles mav_putc waited
+
+static inline void rx_take(void) {     // the receive FIFO -> rxq (the handler, or the polled driver)
+    while (MAV_STATUS & UART_RX_VALID) {
+        uint8_t c = (uint8_t)MAV_DATA;
+        uint32_t w = rxq_w;
+        if (w - rxq_r >= RXQ) { mav_lost++; continue; }   // full: drop it, never stop draining
+        rxq[w % RXQ] = c;
+        rxq_w = w + 1;
+    }
+    if (MAV_STATUS & UART_RX_OVERRUN) { mav_ovr++; MAV_STATUS = UART_RX_OVERRUN; }
+}
+
+#ifdef SAR_POLL
+static void mav_rx_drain(void) { rx_take(); }
+static void mav_putc(uint8_t c) {
+    uint32_t t0 = CYCLES;
+    while (MAV_STATUS & UART_TX_FULL) mav_rx_drain();
+    tx_wait += CYCLES - t0;
+    MAV_DATA = c;
+}
+static void mav_irq_init(void) { mav_lost = mav_ovr = 0; }
+#else
+static inline void mav_rx_drain(void) {}   // the handler does it
+
+// an exception is a firmware bug: say so and stop (drop_guard closes the hook by itself)
+static volatile uint32_t fault_cause, fault_epc;
+static __attribute__((noreturn, noinline)) void sar_fault(void) {
+    irq_disable();
+    LEDS = 0x4000u;                            // LED14, as a failed self-test
+    puts_("SAR trap "); puthex(fault_cause); putc_(' '); puthex(fault_epc); putc_('\n');
+    for (;;) ;
+}
+
+// the one trap handler: the external interrupt is the MAVLink UART (the console's is off). It
+// calls nothing, so gcc saves only the registers it uses (an exception leaves through mret
+// into sar_fault rather than calling it, which would make gcc save all 16 caller-saved ones)
+__attribute__((interrupt("machine"), aligned(4)))
+static void sar_trap(void) {
+    uint32_t cause = csr_read(mcause);
+    if (cause != (MCAUSE_IRQ | IRQ_EXT)) {
+        fault_cause = cause;
+        fault_epc = csr_read(mepc);
+        csr_write(mepc, (uint32_t)&sar_fault);
+        return;
+    }
+    rx_take();
+    uint32_t r = txq_r;
+    while (r != txq_w && !(MAV_STATUS & UART_TX_FULL)) MAV_DATA = txq[r++ % TXQ];
+    txq_r = r;
+    if (r == txq_w) MAV_IRQ_EN = UART_IE_RX;  // nothing left to send: TX interrupt off
 }
 
 static void mav_putc(uint8_t c) {
-    while (MAV_STATUS & UART_TX_FULL) mav_rx_drain();
-    MAV_DATA = c;
+    uint32_t w = txq_w;
+    if (w - txq_r >= TXQ) {                    // full: the handler empties it as the wire allows
+        uint32_t t0 = CYCLES;
+        while (w - txq_r >= TXQ) ;
+        tx_wait += CYCLES - t0;
+    }
+    txq[w % TXQ] = c;
+    txq_w = w + 1;
+    // TX interrupt on. Racing the handler is fine: it only turns it off once the ring is empty,
+    // and if it ran just before this write, the next interrupt finds the ring empty and stops
+    MAV_IRQ_EN = UART_IE_RX | UART_IE_TX;
 }
+
+static void mav_irq_init(void) {
+    UART_IRQ_EN = 0;                           // the console's receive interrupt: nothing reads it here
+    rxq_w = rxq_r = txq_w = txq_r = 0;
+    mav_lost = mav_ovr = 0;
+    csr_write(mtvec, (uint32_t)&sar_trap);
+    MAV_IRQ_EN = UART_IE_RX;
+    csr_set(mie, MIE_MEIE);
+    irq_enable();
+}
+#endif
 
 static inline uint32_t rd32(const volatile uint32_t *p) { (void)*p; return *p; }
 static inline uint8_t  rd8(const volatile uint8_t *p)   { (void)*p; return *p; }
@@ -155,7 +239,7 @@ static void cam_regs(const uint8_t (*r)[2], uint32_t n) {
     for (uint32_t i = 0; i < n; i++) {
         cam_wr(r[i][0], r[i][1]);
         tick();
-        mav_rx_drain();                        // ~0.6 ms a register: keep the UART FIFO empty
+        mav_rx_drain();                        // ~0.6 ms a register: keep the UART FIFO empty (SAR_POLL)
     }
 }
 
@@ -318,6 +402,22 @@ static int drop_checks(void) {
     return fc_armed && now_ms - fc_hb_ms < 3000 && pose_fresh() && pose.alt_mm >= DROP_MIN_MM && pose.alt_mm <= DROP_MAX_MM;
 }
 
+static char *put_s(char *o, const char *s) { while (*s) *o++ = *s++; return o; }
+
+static __attribute__((noinline)) void link_stats(void) {
+    char t[72];                                // worst case 69; mav_text sends the first 50
+    char *o = put_s(t, "SAR link rx ");
+    o = put_u(o, mav_rxn, 0);
+    o = put_s(o, " lost ");
+    o = put_u(o, mav_lost, 0);
+    o = put_s(o, " ovr ");
+    o = put_u(o, mav_ovr, 0);
+    o = put_s(o, " txw ");
+    o = put_u(o, tx_wait / (CLK_HZ / 1000u), 0);  // ms: keeps the text inside 50 characters
+    put_s(o, "ms")[0] = 0;
+    mav_text(6, t);
+}
+
 static void command(void) {
     const uint8_t *p = rx.pay;
     uint16_t cmd = mav_u16(p + 28);
@@ -358,6 +458,8 @@ static void command(void) {
             if (a3) TH_FIRE = (uint32_t)TL_C(a3);
             if (a4) zoom_want = (uint32_t)a4;
         }
+    } else if (cmd == 31013) {                 // link statistics
+        link_stats();
     } else {
         if (!tcomp) return;                    // a broadcast for someone else
         res = 3;                               // MAV_RESULT_UNSUPPORTED
@@ -368,8 +470,12 @@ static void command(void) {
 static void mav_poll(void) {
     for (;;) {
         mav_rx_drain();
-        if (rxq_r == rxq_w) break;
-        if (!mav_rx_byte(&rx, rxq[rxq_r++])) continue;
+        uint32_t r = rxq_r;
+        if (r == rxq_w) break;
+        uint8_t b = rxq[r % RXQ];
+        rxq_r = r + 1;
+        mav_rxn++;
+        if (!mav_rx_byte(&rx, b)) continue;
         const uint8_t *p = rx.pay;
         if (rx.msgid == MAV_MSG_HEARTBEAT && rx.compid == 1 && p[5] != 8 && !fc_sysid)
             mav_sysid = fc_sysid = rx.sysid;   // join the vehicle's system
@@ -423,6 +529,7 @@ static void show(void) {
 }
 
 void main(void) {
+    mav_irq_init();                            // before anything can send (a command mid self-test)
     int sim = (SWITCHES >> 15) & 1;
     cam_on = 0;                                // the self-test's inference must not move the camera
     int ok = selftest_ok;
@@ -433,6 +540,7 @@ void main(void) {
     SEG7_BLANK = 0;
     sar_init(&st);
     pose_ms = fc_armed = fc_sysid = th_seq = th_frames = rgb_frames = alerts = 0;
+    mav_rxn = tx_wait = 0;                     // (lost and overruns count from power-up)
     esc_ms = vd_ms = voice_n = 0;
     vd_seq = VD_EVENT & 0xFF;
     VD_EN = 0;                                 // no notches until the RPM is known
@@ -463,7 +571,7 @@ void main(void) {
             ETH_STATUS = ST_FRAME;
             if (cam_on) rgb_frame();
         }
-        if (!cam_on && (SWITCHES >> 13) & 1 && now_ms - bench_ms >= 1000) {
+        if (!cam_on && (SWITCHES >> 13) & 1 && (now_ms - bench_ms >= 1000 || (SWITCHES >> 11) & 1)) {
             bench_ms = now_ms;
             rgb_frame();
         }
