@@ -3,7 +3,7 @@
 // act buf 0, weights and bias read from the accelerator's buffers over the bus),
 // same integer arithmetic, so the scores must equal the integer model's exactly.
 // Built for rv32i (no M extension) that's the point: every multiply is software.
-// swbase_m is this file again, built for rv32im with -DLIBGCC_MUL, so '*' is the core's
+// swbase_m is this file again, built for rv32im with -DHW_MUL, so '*' is the core's
 // hardware mul (rv32i_mdu, 4 cycles) - fw/Makefile
 #include "soc.h"
 #include "model_params.h"
@@ -15,9 +15,9 @@ static const layer_desc_t L_FC    = FC_DESC;
 
 // int8 x int8 without an M extension. libgcc's __mulsi3 walks all 32 bits of a
 // sign-extended operand; this walks only |b|'s 7 bits, which is what a hand-tuned
-// software conv would do. -DLIBGCC_MUL uses plain '*' instead.
+// software conv would do. -DHW_MUL uses plain '*' instead.
 static inline int32_t mul8(int32_t a, int32_t b) {
-#ifdef LIBGCC_MUL
+#ifdef HW_MUL
     return a * b;
 #else
     uint32_t ub = b < 0 ? (uint32_t)-b : (uint32_t)b;
