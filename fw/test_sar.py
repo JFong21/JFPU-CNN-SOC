@@ -14,6 +14,10 @@ fw/sarcore.h against the Python models and pymavlink.
    one find, alerted once after its confirmation count, within a few metres of the truth;
    warm confirmation; heat-only people at night; a person covered by a colour box isn't
    counted twice from heat; the table filling up; the alert text.
+4. voice (fw/voice.h): the rotor notch plan and lag mask equal to voice/model/vdmodel.py's
+   for 4,000 RPM sets; each beam's ground point against floating point; ESC_STATUS and
+   ESC_TELEMETRY_1_TO_4 parsed (pymavlink makes the latter); heard voices becoming one
+   'V' find, alerted once after 3 sightings.
 
     python3 fw/test_sar.py [--seed 1] [-n 30000]
 """
@@ -39,6 +43,7 @@ HARNESS = r'''
 #define MAV_PUTC(c) printf("%02x", (unsigned)(c))
 #include "mavlink.h"
 #include "sarcore.h"
+#include "zoom.h"
 static sar_state_t st;
 static sar_cfg_t cfg;
 static mav_rx_t rx;
@@ -90,6 +95,7 @@ int main(void) {
             cfg.warm_min = a[4]; cfg.warm_max = a[5]; cfg.fire_min = a[6];
             cfg.confirm_p = a[7]; cfg.confirm_t = a[8]; cfg.confirm_f = a[9];
             cfg.gate_p_mm = a[10]; cfg.gate_f_mm = a[11];
+            cfg.confirm_v = a[12]; cfg.gate_v_mm = a[13];
             sar_init(&st);
             printf("ok\n");
         } else if (op[0] == 'B' || op[0] == 'W') {     // colour frame (W: with the last tiles)
@@ -101,8 +107,30 @@ int main(void) {
                 if (scanf("%d %d %d %d %d", &s, &x0, &y0, &x1, &y1) != 5) return 1;
                 b[i].score = s; b[i].x0 = x0; b[i].y0 = y0; b[i].x1 = x1; b[i].y1 = y1;
             }
-            sar_rgb_frame(&st, &cfg, &p, b, n, op[0] == 'W' ? tiles : 0, stamp, now);
+            sar_rgb_frame(&st, &cfg, &p, b, n, op[0] == 'W' ? tiles : 0, stamp, now, 0);
             news();
+        } else if (op[0] == 'V') {                     // colour frame of zoom z's tile i
+            geo_pose_t p; unsigned stamp, now; int n, z, ti;
+            if (scanf("%d %d %d %d %d %d %u %u %d", &z, &ti, &p.lat, &p.lon, &p.alt_mm, &p.hdg_cd, &stamp, &now,
+                      &n) != 9) return 1;
+            box_t b[16];
+            for (int i = 0; i < n; i++) {
+                int s, x0, y0, x1, y1;
+                if (scanf("%d %d %d %d %d", &s, &x0, &y0, &x1, &y1) != 5) return 1;
+                b[i].score = s; b[i].x0 = x0; b[i].y0 = y0; b[i].x1 = x1; b[i].y1 = y1;
+            }
+            sar_view_t v;
+            zoom_view(z, ti, &v);
+            sar_rgb_frame(&st, &cfg, &p, b, n, 0, stamp, now, &v);
+            news();
+        } else if (op[0] == 'K') {                     // zoom z's tile i: view and window registers
+            int z, ti; if (scanf("%d %d", &z, &ti) != 2) return 1;
+            sar_view_t v; uint8_t rg[6][2];
+            zoom_view(z, ti, &v);
+            zoom_window(z, ti, rg);
+            printf("K %d %d %d %d", (int)v.z, (int)v.ox, (int)v.oy, v.first);
+            for (int k = 0; k < 6; k++) printf(" %02x=%02x", rg[k][0], rg[k][1]);
+            printf("\n");
         } else if (op[0] == 'Z') {                     // thermal frame: 128 words
             geo_pose_t p; unsigned stamp, now;
             if (scanf("%d %d %d %d %u %u", &p.lat, &p.lon, &p.alt_mm, &p.hdg_cd, &stamp, &now) != 6) return 1;
@@ -110,6 +138,25 @@ int main(void) {
             for (int i = 0; i < 128; i++) { unsigned v; if (scanf("%x", &v) != 1) return 1; w[i] = v; }
             th_unpack(w, tiles);
             sar_th_frame(&st, &cfg, &p, tiles, stamp, now);
+            news();
+        } else if (op[0] == 'P') {                     // voice: the rotor notch plan
+            int32_t r[4]; vd_plan_t pl;
+            if (scanf("%d %d %d %d", &r[0], &r[1], &r[2], &r[3]) != 4) return 1;
+            vd_plan(r, &pl);
+            printf("P %u", pl.en);
+            for (int k = 0; k < VD_NNOTCH; k++) printf(" %d", pl.c[k]);
+            for (int w = 0; w < 4; w++) printf(" %u", pl.lm[w]);
+            printf("\n");
+        } else if (op[0] == 'Y') {                     // voice: where beam b points on the ground
+            geo_pose_t p; int b; int32_t lat = 0, lon = 0;
+            if (scanf("%d %d %d %d %d", &b, &p.lat, &p.lon, &p.alt_mm, &p.hdg_cd) != 5) return 1;
+            int ok = vd_ground(&p, b, &lat, &lon);
+            printf("%d %d %d\n", ok, lat, lon);
+        } else if (op[0] == 'U') {                     // voice: a heard voice -> sighting
+            geo_pose_t p; int b, cnt; unsigned stamp, now;
+            if (scanf("%d %d %d %d %d %d %u %u", &b, &cnt, &p.lat, &p.lon, &p.alt_mm, &p.hdg_cd, &stamp, &now) != 8)
+                return 1;
+            sar_voice(&st, &cfg, &p, b, cnt, stamp, now);
             news();
         } else if (op[0] == 'L') {                     // list finds
             for (int i = 0; i < SAR_FINDS; i++)
@@ -302,13 +349,13 @@ def test_mavlink(fw, rng):
 
 # ---------------------------------------------------------------------------- sarcore
 CFG = dict(pitch=9000, rgb_tq=G.tan_half_q14(50), th_tq=G.tan_half_q14(57),
-           warm_min=2, warm_max=60, fire_min=1, cp=3, ct=4, cf=2, gp=10000, gf=20000)
+           warm_min=2, warm_max=60, fire_min=1, cp=3, ct=4, cf=2, gp=10000, gf=20000, cv=3, gv=30000)
 
 
 def cfg_line(c):
     k = round(math.tan(math.radians(25)) / math.tan(math.radians(28.5)) * 16384)
     return (f"C {c['pitch']} {c['rgb_tq']} {c['th_tq']} {k} {c['warm_min']} {c['warm_max']} {c['fire_min']} "
-            f"{c['cp']} {c['ct']} {c['cf']} {c['gp']} {c['gf']} 0 0")
+            f"{c['cp']} {c['ct']} {c['cf']} {c['gp']} {c['gf']} {c['cv']} {c['gv']}")
 
 
 def pix_of(lat0, lon0, alt_m, hdg_deg, hfov, tlat, tlon):
@@ -467,6 +514,165 @@ def test_sarcore(fw, rng):
     print('sarcore: warm, heat-only, roof, double count, horizon and table-full cases ok')
 
 
+# ---------------------------------------------------------------------------- zoom scan
+def zoom_tile_of(z, col, row):
+    """fw/zoom.h's serpentine: the tile index of a column and row"""
+    return row * z + (z - 1 - col if row & 1 else col)
+
+
+def test_zoom(fw, rng, n=600):
+    """fw/zoom.h's windows tile the sensor exactly, the sweep only steps to a neighbour, and a
+    person seen in a zoomed tile is geotagged where they really are, closer than at zoom 1."""
+    for z in (1, 2, 4):
+        seen = set()
+        prev = None
+        for i in range(z * z):
+            k = fw.cmd(f'K {z} {i}')[-1].split()
+            vz, ox, oy, first = map(int, k[1:5])
+            rg = {int(a, 16): int(b, 16) for a, b in (t.split('=') for t in k[5:])}
+            hs, he = rg[0x17] << 3 | rg[0x32] & 7, rg[0x18] << 3 | rg[0x32] >> 3 & 7
+            vs, ve = rg[0x19] << 2 | rg[0x03] & 3, rg[0x1A] << 2 | rg[0x03] >> 2 & 3
+            assert rg[0x32] & 0xC0 == 0x80 and rg[0x03] & 0xF0 == 0, rg
+            x, y, w, h = (hs - 158) % 784, vs - 10, (he - hs) % 784, ve - vs
+            assert (w, h) == (640 // z + 8, 480 // z + 4), (z, i, w, h)    # the tile and the margin
+            assert (ox, oy) == (x // 4, y // 4) and vz == z and first == (i == 0), (z, i, ox, oy, x, y)
+            seen.add((x, y))
+            if prev:
+                assert abs(x - prev[0]) + abs(y - prev[1]) in (640 // z, 480 // z), f'zoom {z}: tile {i} jumps'
+            prev = (x, y)
+        assert seen == {(c * 640 // z, r * 480 // z) for c in range(z) for r in range(z)}, (z, seen)
+    # geotags: a random person under the drone, seen whole (zoom 1) and in its zoomed tile
+    lat0, lon0 = 374219983, -1220840000
+    err = {1: [], 2: [], 4: []}
+    for _ in range(n):
+        fw.cmd(cfg_line(dict(CFG, cp=1)))
+        alt, hdg = rng.uniform(20, 60), rng.randrange(360)
+        half = alt * math.tan(math.radians(25)) * 0.9
+        de, dn = rng.uniform(-half, half), rng.uniform(-half * 0.75, half * 0.75)
+        tlat = lat0 + round(dn / G.M_PER_E7_LAT)
+        tlon = lon0 + round(de / (G.M_PER_E7_LAT * math.cos(math.radians(lat0 / 1e7))))
+        px = pix_of(lat0, lon0, alt, hdg, 50, tlat, tlon)
+        if px is None:
+            continue
+        u, v = px[0] / 2, px[1] / 2                      # whole-view pixels
+        for z in (1, 2, 4):
+            tw, th = 160 // z, 120 // z
+            col, row = min(int(u // tw), z - 1), min(int(v // th), z - 1)
+            i = zoom_tile_of(z, col, row)
+            tx, ty = (u - col * tw) * z, (v - row * th) * z
+            bx, by = 2 * z, 4 * z                         # a person 4 x 8 whole-view pixels
+            x0, y0, x1, y1 = round(tx) - bx, round(ty) - by, round(tx) + bx, round(ty) + by
+            if x0 < 0 or y0 < 0 or x1 > 159 or y1 > 119:
+                continue                                  # cut by the tile's edge: centre moved
+            out = fw.cmd(f'V {z} {i} {lat0} {lon0} {round(alt * 1000)} {hdg * 100} {z} 0 1 200 {x0} {y0} {x1} {y1}',
+                         until='N ')[-1]
+            assert out.startswith('N 1 |SAR P'), (z, i, out)
+            p = out.split('|')[1].split()
+            err[z].append(G.dist_m(float(p[2]), float(p[3]), tlat / 1e7, tlon / 1e7))
+            fw.cmd(cfg_line(dict(CFG, cp=1)))
+    for z in (1, 2, 4):
+        e = sorted(err[z])
+        assert len(e) > n // 3, (z, len(e))
+        assert e[-1] < 0.12 * 60 / 40 + 0.2, (z, e[-1])       # half a whole-view pixel at 60 m, and change
+    m = {z: sum(err[z]) / len(err[z]) for z in err}
+    # zoom 2 and 4 are both limited by geo_project's half-pixel input (6 cm at 40 m), far
+    # finer than GPS; what matters is that they are no worse than the whole view
+    assert m[2] < m[1] and m[4] < m[1], m
+    print('zoom: windows tile the sensor, the sweep steps to neighbours; geotag error (mean, max): ' +
+          ', '.join(f'zoom {z} {m[z]:.2f} m {max(err[z]):.2f} m' for z in (1, 2, 4)))
+
+
+# ---------------------------------------------------------------------------- voice
+def test_voice(fw, rng):
+    sys.path.insert(0, os.path.join(ROOT, 'voice', 'model'))
+    import vdmodel as V
+    # the notch plan and lag mask, bit for bit
+    for i in range(4000):
+        base = rng.choice([0, rng.randint(1, 600), rng.randint(2000, 9000), rng.randint(9000, 65535),
+                           rng.randint(60000, 2**31 - 1), -rng.randint(1, 2**31)])   # bad reports
+        rpm = [max(-2**31, min(2**31 - 1, int(base * (1 + rng.uniform(-0.03, 0.03))))) if rng.random() < 0.9 else 0
+               for _ in range(4)]
+        if rng.random() < 0.2:
+            rpm = [base] * 4
+        en, cs, _ = V.plan_notches(rpm)
+        lm = V.plan_lagmask(rpm)
+        got = [int(x) for x in fw.cmd('P ' + ' '.join(map(str, rpm)))[0].split()[1:]]
+        want = [en] + cs + [(lm >> (32 * w)) & 0xFFFFFFFF for w in range(4)]
+        assert got == want, f'{rpm}: {got} != {want}'
+    # hover: the 16 notches land on the blade-pass harmonics within a fraction of a hertz
+    en, cs, fs = V.plan_notches([5400, 5300, 5500, 5450])
+    assert en == 0xFFFF
+    for c, f16 in zip(cs, fs):
+        f = math.acos(c / 2 / 16384) * V.FS / (2 * math.pi)
+        assert abs(f - f16 / 16) < 1.0, (f, f16 / 16)
+    # each beam's ground point: straight below, or 40 degrees out along the beam's bearing
+    lat0, lon0 = 374219983, -1220840000
+    for i in range(400):
+        b, alt, hdg = rng.randrange(9), rng.randint(2000, 120000), rng.randrange(36000)
+        ok, lat, lon = map(int, fw.cmd(f'Y {b} {lat0} {lon0} {alt} {hdg}')[0].split())
+        assert ok
+        d = alt / 1000 * (math.tan(math.radians(40)) if b else 0)
+        brg = math.radians(hdg / 100 + 45 * (b - 1))
+        n, e = d * math.cos(brg), d * math.sin(brg)
+        wlat = lat0 + n / G.M_PER_E7_LAT
+        wlon = lon0 + e / (G.M_PER_E7_LAT * math.cos(math.radians(lat0 / 1e7)))
+        err = G.dist_m(lat / 1e7, lon / 1e7, wlat / 1e7, wlon / 1e7)
+        assert err < 0.05 + 0.002 * alt / 1000, (b, alt, hdg, err)
+    assert fw.cmd(f'Y 3 {lat0} {lon0} 0 0')[0].split()[0] == '0'          # on the ground: no fix
+    # ESC_STATUS (PX4) and ESC_TELEMETRY_1_TO_4 (ArduPilot) parse, full length, right fields
+    frames = [ML.encode(291, dict(time_usec=123456789, rpm0=5400, rpm1=-5300, rpm2=5500, rpm3=0,
+                                  index=0), sysid=1, compid=1),
+              ML.encode(11030, dict(rpm0=5400, rpm1=5300, rpm2=5500, rpm3=5450, temperature3=41),
+                        sysid=1, compid=1, truncate=False)]
+    try:
+        from pymavlink.dialects.v20 import ardupilotmega as am
+        m = am.MAVLink(None, srcSystem=1, srcComponent=1)
+        frames.append(bytes(am.MAVLink_esc_telemetry_1_to_4_message(
+            [1, 2, 3, 4], [1600] * 4, [0] * 4, [0] * 4, [6000, 6100, 6200, 6300], [9] * 4).pack(m)))
+    except ImportError:
+        pass
+    st = b''.join(frames)
+    out = [l.split() for l in fw.cmd(f'R {len(st)} ' + st.hex(), until='E ') if l.startswith('M ')]
+    assert [(int(x[1]), int(x[4])) for x in out] == [(291, 57), (11030, 44)] + [(11030, 44)] * (len(frames) - 2), out
+    pay = [bytes(int(v, 16) for v in x[5:]) for x in out]
+    assert struct.unpack_from('<4i', pay[0], 8) == (5400, -5300, 5500, 0) and pay[0][56] == 0
+    assert struct.unpack_from('<4H', pay[1], 24) == (5400, 5300, 5500, 5450) and pay[1][43] == 41
+    if len(pay) > 2:
+        assert struct.unpack_from('<4H', pay[2], 24) == (6000, 6100, 6200, 6300)
+    # sightings: a person shouting 25 m east of a drone 30 m up heading north is in beam 3
+    # (90 degrees right, 40 degrees off: 25 m out); three sightings -> one 'V' alert
+    fw.cmd(cfg_line(CFG))
+    out = []
+    for k in range(3):
+        out += [l for l in fw.cmd(f'U 3 {10 + k} {lat0} {lon0} 30000 0 {k + 1} {1000 * k}')]
+    news = [l for l in out if '|' in l]
+    assert len(news) == 1 and out[-1].startswith('N 1 |SAR V1 '), out
+    t = news[0].split('|')[1].split()
+    assert t[4] == '75%', t                    # the last sighting's count, 12/16
+    tl, tn = round(float(t[2]) * 1e7), round(float(t[3]) * 1e7)
+    east = (tn - lon0) * G.M_PER_E7_LAT * math.cos(math.radians(lat0 / 1e7))
+    assert abs(east - 30 * math.tan(math.radians(40))) < 0.5 and abs(tl - lat0) < 50, (east, tl)
+    # a fourth from the next beam round, inside the 30 m gate: the same find, no new alert
+    assert fw.cmd(f'U 4 8 {lat0} {lon0} 30000 0 4 4000')[-1] == 'N 0'
+    # beam 99 / no altitude: no sighting
+    assert fw.cmd(f'U 99 8 {lat0} {lon0} 30000 0 5 5000')[-1] == 'N 0'
+    assert fw.cmd(f'U 1 8 {lat0} {lon0} 0 0 6 6000')[-1] == 'N 0'
+    # one find, four sightings
+    f = finds(fw)
+    assert [x[1] for x in f] == ['V'] and int(f[0][4]) == 4, f
+    # 100 m up, neighbouring beams meet the ground 64 m apart: the gate grows with altitude, so
+    # a voice whose best beam hops between them is still one find (and one alert)
+    fw.cmd(cfg_line(CFG))
+    out = []
+    for k in range(4):
+        out += fw.cmd(f'U {1 + k % 2} 10 {lat0} {lon0} 100000 0 {k + 1} {1000 * k}')
+    assert sum('|' in l for l in out) == 1, out
+    f = finds(fw)
+    assert [x[1] for x in f] == ['V'] and int(f[0][4]) == 4, f
+    print('voice: notch plan and lag mask match the model (4000 RPM sets); beams geotag to '
+          '<5 cm + 0.2 %; ESC messages parse; voices make one V find and alert once')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--seed', type=int, default=1)
@@ -477,6 +683,8 @@ def main():
     test_geo(fw, rng, a.n)
     test_mavlink(fw, rng)
     test_sarcore(fw, rng)
+    test_zoom(fw, rng)
+    test_voice(fw, rng)
     print('all ok')
 
 

@@ -32,7 +32,7 @@ module nexys_a7_det_top #(
     parameter int UART_BAUD   = 4_000_000,
     parameter int COLS        = 16,         // must match ml/det_netdef.py COLS
     parameter bit WMEM        = 1'b1,       // weights in DDR2 (the MIG); 0: in block RAM
-    parameter int MEM_WORDS   = 8192        // CPU memories, words each: fw/detect.c links for 32 KiB
+    parameter int MEM_WORDS   = 8192        // CPU memories, words each: fw/detect.c and fw/sar.c link for 32 KiB
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,

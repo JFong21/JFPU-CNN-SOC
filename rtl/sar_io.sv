@@ -6,6 +6,8 @@
 //                                  TELEM port), MAV_BAUD 8N1
 //   drop_guard                     the release servo, behind a hardware arm/fire interlock
 //   beacon                         strobe light and siren outputs
+//   vd_core (voice/rtl)            hears people shouting under the rotors: the sound tracker's
+//                                  mic ring (snd_track.sv's front end) in, a direction out
 // Firmware: fw/sar.c (fw/sarcore.h's th_unpack reads the tiles, fw/mavlink.h, fw/geo.h).
 //
 // Registers (byte offsets in the 4 KB window; anything unlisted reads 0, writes are dropped):
@@ -23,6 +25,9 @@
 //                   R  [1:0] 0 disarmed, 1 armed, 2 releasing; [2] safety switch on
 //   0x604 DROP_FIRE W  FIRE_KEY opens the hook (1.5 s) if armed
 //   0x608 BEACON    RW [0] strobe, [1] siren
+//   0x800..0x9FC    the voice detector, word i = voice/rtl/vd_core.sv register i (whole-word
+//                   writes only): CTRL, CFG, NOTCH_EN, EVENT, FRAMES, LAGMASK, NOTCH_C, the
+//                   per-beam table at 0x900
 // Temperatures are the camera's TLinear units, hundredths of a kelvin.
 module sar_io #(
     parameter int CLK_HZ        = 100_000_000,
@@ -54,15 +59,20 @@ module sar_io #(
     input  logic        drop_safe,
     output logic        drop_pwm,
     output logic        strobe,
-    output logic        siren
+    output logic        siren,
+    // microphones: snd_track's front end (beamformer/rtl/fir_dc.sv), 48.8 kHz, mic 0..7
+    input  logic        mic_v,
+    input  logic [2:0]  mic_ch,
+    input  logic signed [15:0] mic_y
 );
     localparam logic [31:0] ID = 32'h5A52_0001;
 
-    logic sel_th, sel_tab, sel_mav, sel_pl;
+    logic sel_th, sel_tab, sel_mav, sel_pl, sel_vd;
     assign sel_th  = stb && adr[11:9] == 3'd0;
     assign sel_tab = stb && adr[11:9] == 3'd1;
     assign sel_mav = stb && adr[11:9] == 3'd2;
     assign sel_pl  = stb && adr[11:9] == 3'd3;
+    assign sel_vd  = stb && adr[11:9] == 3'd4;
 
     // ---- thermal camera ----------------------------------------------------------------
     logic        th_en;
@@ -113,6 +123,14 @@ module sar_io #(
         .clk, .rst_n, .strobe_en, .siren_en, .strobe, .siren
     );
 
+    // ---- voice detector ------------------------------------------------------------------
+    logic [31:0] vd_dat;
+    vd_core u_vd (
+        .clk, .rst_n, .in_v (mic_v), .in_ch (mic_ch), .in_y (mic_y),
+        .wr (sel_vd && we && sel == 4'hF), .adr (adr[8:2]), .dat_w, .rd_dat (vd_dat),
+        .frame_done (), .s12_done ()
+    );
+
     // ---- registers ---------------------------------------------------------------------
     logic        my_ack, tab_rd;
     logic [31:0] my_dat;
@@ -158,6 +176,7 @@ module sar_io #(
                 default: ;
                 endcase
             end
+            if (sel_vd && !we) my_dat <= vd_dat;
             if (sel_pl && !we) begin
                 case (adr[8:2])
                 7'd0: my_dat <= {29'd0, safe_q, drop_state};

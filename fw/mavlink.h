@@ -24,6 +24,8 @@
 #define MAV_MSG_COMMAND_LONG 76
 #define MAV_MSG_COMMAND_ACK 77
 #define MAV_MSG_STATUSTEXT 253
+#define MAV_MSG_ESC_STATUS 291                  // PX4: rpm int32[4] at 8, index at 56
+#define MAV_MSG_ESC_TELEMETRY_1_TO_4 11030      // ArduPilot: rpm uint16[4] at 24
 
 // full payload lengths and CRC_EXTRA of the messages known here; 0 = unknown
 static uint8_t mav_info(uint32_t id, uint8_t *extra) {
@@ -33,6 +35,8 @@ static uint8_t mav_info(uint32_t id, uint8_t *extra) {
     case MAV_MSG_COMMAND_LONG:        *extra = 152; return 33;
     case MAV_MSG_COMMAND_ACK:         *extra = 143; return 10;
     case MAV_MSG_STATUSTEXT:          *extra = 83;  return 54;
+    case MAV_MSG_ESC_STATUS:          *extra = 10;  return 57;
+    case MAV_MSG_ESC_TELEMETRY_1_TO_4: *extra = 144; return 44;
     default: return 0;
     }
 }

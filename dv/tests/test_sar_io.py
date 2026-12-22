@@ -189,13 +189,34 @@ async def test_regs(dut):
     await b.wr(TH_CTRL, 1, sel=0x2)
     assert await b.rd(TH_CTRL) == 0
     # read-only and unmapped places
-    for a in (TH_STAT, TH_ERR, TH_BAD, SAR_ID, 0x18, DROP_FIRE, 0x60C, 0x7FC, 0x800, 0xFFC):
+    for a in (TH_STAT, TH_ERR, TH_BAD, SAR_ID, 0x18, DROP_FIRE, 0x60C, 0x7FC, 0x80C, 0x810, 0x900, 0xA00, 0xFFC):
         before = await b.rd(a)
         await b.wr(a, 0xFFFFFFFF)
         assert await b.rd(a) == before, f'{a:#x} changed'
-    for a in (0x18, 0x60C, 0x7FC, 0x800, 0xA00, 0xFFC, DROP_FIRE):
+    for a in (0x18, 0x60C, 0x7FC, 0x814, 0x9FC, 0xA00, 0xFFC, DROP_FIRE):
         assert await b.rd(a) == 0, f'{a:#x} should read 0'
+    # the voice detector's window (voice/rtl/vd_core.sv; its own tests are voice/dv)
+    VD = 0x800
+    assert await b.rd(VD) == 0x0901                    # on, 9 beams
+    assert await b.rd(VD + 4) == 0x0703_5018           # RISE 7, K 3, RHO 80, THR 24
+    await b.wr(VD, 0, sel=0x1)                         # not a whole word: ignored
+    assert await b.rd(VD) == 0x0901
+    await b.wr(VD, 0)
+    assert await b.rd(VD) == 0x0900
+    await b.wr(VD, 1)
+    await b.wr(VD + 0x40, 0x0003_8000)                 # NOTCH_C[0] = -32768 (18 bits)
+    assert await b.rd(VD + 0x40) == 0xFFFF_8000
+    await b.wr(VD + 0x7C, 0x7FFF)
+    assert await b.rd(VD + 0x7C) == 0x7FFF
+    await b.wr(VD + 0x2C, 0xDEADBEEF)                  # LAGMASK[3]
+    assert await b.rd(VD + 0x2C) == 0xDEADBEEF
+    await b.wr(VD + 8, 0x1_FFFF)                       # NOTCH_EN: 16 bits
+    assert await b.rd(VD + 8) == 0xFFFF
+    for a in (VD + 8, VD + 0x2C, VD + 0x40, VD + 0x7C):
+        await b.wr(a, 0)
     c.hit('sar:regs')
+    c.hit('sar:vd:regs')
+    c.save()
 
 
 async def frames_ok(dut, b, frames, seg4, c, n, tag):
@@ -236,6 +257,7 @@ async def test_thermal_frames(dut):
     await Timer(2, 'ms')
     assert dut.lep_cs_n.value == 1 and await b.rd(TH_STAT) == st
     c.hit('sar:th:off')
+    c.save()
 
 
 @cocotb.test()
@@ -256,6 +278,9 @@ async def test_thermal_errors(dut):
     assert got[-1][1] == 0xF and got[-2][1] == 0xF, got
     c.hit('sar:th:crc')
     c.hit('sar:th:order')
+    if any(m != 0xF for m in masks):
+        c.hit('sar:th:partial_frame')
+    c.save()
 
 
 async def mav_send(dut, byte):
@@ -300,6 +325,7 @@ async def test_mavlink_uart(dut):
         await RisingEdge(dut.clk)
     assert (await b.rd(MAV_STATUS)) & 8, 'TX idle'
     c.hit('sar:mav')
+    c.save()
 
 
 async def pwm_after(dut, n=2):
@@ -322,12 +348,15 @@ async def test_drop(dut):
     dut.drop_safe.value = 1
     await ClockCycles(dut.clk, 5)
     assert await b.rd(DROP_ARM) == 4
+    c.hit('sar:drop:refused_unsafe')
     # wrong keys, partial writes, fire before arming
     await b.wr(DROP_ARM, ARM_KEY ^ 1)
     await b.wr(DROP_ARM, ARM_KEY, sel=0x7)
     await b.wr(DROP_FIRE, FIRE_KEY)
     assert await b.rd(DROP_ARM) == 4
     assert await pwm_after(dut) == 1000
+    c.hit('sar:drop:refused_key')
+    c.hit('sar:drop:fire_unarmed')
     # arm, wrong fire key, then fire
     await b.wr(DROP_ARM, ARM_KEY)
     assert await b.rd(DROP_ARM) == 5
@@ -374,6 +403,7 @@ async def test_drop(dut):
     assert await b.rd(DROP_ARM) == 0
     assert await pwm_after(dut) == 1000
     c.hit('sar:drop:safe')
+    c.save()
 
 
 async def edges(sig, clk, n_clk):
@@ -416,6 +446,7 @@ async def test_beacon(dut):
     await ClockCycles(dut.clk, 3)
     assert dut.siren.value == 0 and dut.strobe.value == 0
     c.hit('sar:beacon')
+    c.save()
 
 
 if __name__ == '__main__' and '--gen' in sys.argv:

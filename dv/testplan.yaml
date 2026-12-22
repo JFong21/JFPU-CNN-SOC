@@ -1,0 +1,1199 @@
+# Full-chip testplan for JFPU-CNN-SOC: every build, the RV32I core under it, and the
+# subprojects that run on the same board (netstack, beamformer, voice).
+#
+# This file is the plan's single source. dv/scripts/testplan_check.py checks it against the
+# repository (every test it names exists, every coverage bin of every model belongs to a
+# scenario, every simulation target and formal task file is planned) and, with --results,
+# scores it against a regression's coverage and test results. docs/testplan.md is generated
+# from it:  python3 dv/scripts/testplan_check.py --md docs/testplan.md
+#
+# A scenario:
+#   id        <SECTION>-<NN>, never reused
+#   kind      feature | cross | concurrency | reset | error | flow | system | proof | perf
+#   title     the behaviour, in a line
+#   stimulus  what drives it
+#   check     what decides pass/fail (a model, a scoreboard, a proof, an exact expected value)
+#   bins      functional coverage bins that measure it: <model>:<bin or glob>
+#   no_bins   instead of bins: why it is measured another way (code coverage, a proof, ...)
+#   tests     where it runs (reference forms under refs:)
+#   status    covered | closed (a gap this plan's own work closed: closed_by) |
+#             gap (still open: open) | pending (waits on an unmerged change)
+title: "Full-chip testplan: JFPU-CNN-SOC and the RV32I core"
+
+intro: |
+  One plan for the whole chip. It lists what every build of the SoC does, alone and together,
+  and how each behaviour is driven, checked and measured, down to the coverage bins. It maps
+  every scenario to the tests that already exist (cocotb under `dv/`, `netstack/dv`,
+  `beamformer/dv`, `voice/dv`; formal proofs under `formal/`, `netstack/formal` and the core's
+  `formal/`; the firmware's PC-side tests in `fw/`; the whole-SoC firmware runs) and marks
+  what isn't tested.
+
+  The plan lives in `dv/testplan.yaml`; this page is generated from it. The checker,
+  `python3 dv/scripts/testplan_check.py`, fails if a scenario names a test that doesn't
+  exist, if any coverage bin of any model belongs to no scenario, or if a simulation target or
+  formal task file is left out of the plan. After a regression,
+  `python3 dv/scripts/testplan_check.py --results --strict` scores every scenario against the
+  coverage JSONs and cocotb results on disk and fails on a hole or a failure in a covered one.
+
+  Bins are the existing functional coverage models: `soc` is `dv/tb/fcov.py`, `net` is
+  `netstack/dv/fcov.py`, `bf` is `beamformer/dv/fcov.py`, and `core` is the RV32I core's
+  `dv/tb/fcov.py` (all four memory configurations). Blocks with no bins of their own (the PE
+  array, requant, the activation buffers, the voice detector) are measured by bit-exact
+  comparison with their Python models, line/branch/toggle coverage and formal proofs, and say
+  so in the coverage column.
+
+legend: |
+  - **kind**: feature (one block's behaviour), cross (two features at once in one block),
+    concurrency (blocks working at the same time), reset, error (bad input, recovery), flow
+    (a firmware or host procedure end to end), system (the whole SoC on real firmware),
+    proof (a formal property), perf (cycle counts that must not regress).
+  - **coverage**: the bins that must be hit, as `model:pattern` (glob), or, in italics, how
+    the scenario is measured when it has no bins.
+  - **tests**: `dv/<target>::<test>` is a cocotb test run by `make -C dv <target>`;
+    `net/...` the same under `netstack/dv`; `formal/<file>:<task>` a SymbiYosys task
+    (`make -C formal`); `core/<Test>` the core's cocotb test (`make -C ip/riscv-core/dv`);
+    `coreformal/<task>` a task of the core's `formal/isa.sby`; `make/<dir>:<target>` a make
+    target (no dir: the top-level Makefile); `py/<file>::<function>` a Python test or script.
+  - **status**: covered, closed (a gap closed by the work that wrote this plan), gap (open, with
+    the reason), pending (waits on a change that isn't merged).
+
+refs:
+  "dv/<target>[::<test>]": "make -C dv <target> (TESTCASE=<test> for one)"
+  "net/<target>[::<test>]": "make -C netstack/dv <target>"
+  "formal/<dir>/<file>.sby:<task>": "make -C formal (task listed in formal/Makefile)"
+  "netformal/<dir>/<file>.sby:<task>": "make -C netstack/formal"
+  "core/<TestClass>": "make -C ip/riscv-core/dv TESTCASE=<TestClass> (regress: all four memory configs)"
+  "coreformal/<task>": "ip/riscv-core/formal/run_all.sh (a task of isa.sby)"
+  "make/[<dir>:]<target>": "make [-C <dir>] <target>"
+  "py/<file>[::<function>]": "python3 <file>, or python3 -m pytest <file>::<function>"
+
+models:
+  soc:  {file: dv/tb/fcov.py}
+  net:  {file: netstack/dv/fcov.py}
+  bf:   {file: beamformer/dv/fcov.py}
+  core: {file: ip/riscv-core/dv/tb/fcov.py, configs: [i0d0, i0d1, i1d0, i1d1]}
+
+results:
+  fcov:
+    soc:  [dv/build/fcov/*.json]
+    net:  [netstack/dv/build/fcov/*.json]
+    bf:   [beamformer/dv/build/fcov/*.json]
+    core: [ip/riscv-core/dv/build/coverage_*.json]
+  # make targets whose coverage runs show they ran (the JSON is written only when they pass)
+  make_runs:
+    soc-cov-systest: [soc_systest]
+    soc-cov-count: [soc_count]
+    soc-cov-memtest: [soc_memtest]
+    soc-cov-infer: [soc_infer]
+    uart-proto-detect: [proto_detect_main, proto_detect_overrun]
+    uart-proto-infer: [proto_infer_main, proto_infer_overrun]
+  xml:
+    - dv/results/*.xml
+    - netstack/dv/results/*.xml
+    - ip/riscv-core/dv/build/results_*.xml
+
+builds:
+  core:
+    what: "jfpu_riscv RV32I core, 5-stage pipeline with forwarding, four memory configurations (sync/async IMEM x DMEM)"
+    select: "submodule ip/riscv-core; IMEM_SYNC, DMEM_SYNC"
+  base:
+    what: "MNIST digit SoC: 8x8 output-stationary array, act/weight/bias buffers, image ROM, GPIO/7-seg, UART"
+    select: "BIG=0; board/nexys_a7_top.sv; PROG=count|memtest|systest|infer|swbase"
+  det:
+    what: "person detector: 8x16 pipelined array (PIPE=1), padding/stride, one-access-late memories, Ethernet video (video_eth), 4 Mbaud UART"
+    select: "BIG=1; board/nexys_a7_det_top.sv; PROG=detect"
+  smartcam:
+    what: "OV7670 camera input, VGA box overlay, zone alarm on the detector build"
+    select: "det build, fw/detect.c SW1 (camera), BTNL/BTNR (zone)"
+  counter:
+    what: "privacy-first people counter: line-crossing counts and status as JSON over UDP, commands on port 5006"
+    select: "det build, fw/detect.c (fw/counter.h, fw/people.h), BTNU/BTND, SW2"
+  track:
+    what: "sound-tracking pan camera: 4-mic line array, beamformer front end, servo pan (snd_track)"
+    select: "det build, SND_RING=0, fw/detect.c SW3"
+  ring:
+    what: "360-degree sound tracker: 8-mic ring (72 beams), stepper pan with homing"
+    select: "det build, SND_RING=1"
+  sar:
+    what: "search-and-rescue drone payload: FLIR Lepton thermal (VoSPI), MAVLink, drop release interlock, beacon, aerial person weights, colour zoom scan, voice detector"
+    select: "det build + sar_io slot 9; PROG=sar (fw/sar.c, 32 KiB); mem/det_aerial"
+  ddr2:
+    what: "detector weights streamed from DDR2 through a ring stream buffer (wcache, MIG bridge)"
+    select: "WMEM=1 (PR #27, not merged yet)"
+  netstack:
+    what: "pure-RTL UDP/IP stack (RMII MAC, ARP, IPv4, ICMP echo, UDP) with its own board top"
+    select: "netstack/ (separate top)"
+  beamformer:
+    what: "stand-alone mic-array beamformer with UDP audio out, display and switches"
+    select: "beamformer/ (separate top)"
+
+sections:
+
+# ==================================================================================================
+- id: CORE
+  title: "RV32I core (jfpu_riscv, submodule ip/riscv-core)"
+  builds: [core]
+  about: |
+    The core's own testbench runs the RISC-V firmware suite, constrained-random programs
+    against a reference ISS, and reset storms, in all four memory configurations; its formal
+    harness checks every instruction class against a riscv-formal style RVFI spec. These are
+    the core's 920 bins (union of the four configurations). Traps, CSRs, interrupts and a
+    MEM-stage stall are not in the RTL, so they have no scenarios here.
+  scenarios:
+  - id: CORE-01
+    kind: feature
+    title: "every R-type ALU op, with x0 / same-register / value-class corners"
+    stimulus: "random programs (rvgen) and the firmware suite"
+    check: "retired-instruction trace against the ISS, register file at the end"
+    bins: ["core:op:*", "core:add:*", "core:sub:*", "core:sll:*", "core:slt:*", "core:sltu:*", "core:xor:*", "core:srl:*", "core:sra:*", "core:or:*", "core:and:*"]
+    tests: [core/RandomTest, core/FirmwareTest]
+    status: covered
+  - id: CORE-02
+    kind: feature
+    title: "every I-type ALU op and shift-immediate, immediate classes, shamt classes"
+    stimulus: "random programs with immediate and shift-amount classes weighted to the corners"
+    check: "trace against the ISS"
+    bins: ["core:addi:*", "core:slti:*", "core:sltiu:*", "core:xori:*", "core:ori:*", "core:andi:*", "core:slli:*", "core:srli:*", "core:srai:*"]
+    tests: [core/RandomTest]
+    status: covered
+  - id: CORE-03
+    kind: feature
+    title: "loads and stores at every byte offset, sign extension, store-load to the same word"
+    stimulus: "random programs with aligned and byte/half offsets, back-to-back store/load pairs"
+    check: "trace and data memory against the ISS"
+    bins: ["core:lb:*", "core:lh:*", "core:lw:*", "core:lbu:*", "core:lhu:*", "core:sb:*", "core:sh:*", "core:sw:*", "core:mem:*"]
+    tests: [core/RandomTest, core/FirmwareTest]
+    status: covered
+  - id: CORE-04
+    kind: feature
+    title: "branches taken / not taken, forward / back, jal / jalr (link, lsb clear), lui / auipc"
+    stimulus: "random programs with loops and calls; the firmware suite (recursion, sort)"
+    check: "PC sequence and link registers against the ISS"
+    bins: ["core:beq:*", "core:bne:*", "core:blt:*", "core:bge:*", "core:bltu:*", "core:bgeu:*", "core:br:*", "core:jal:*", "core:jalr:*", "core:lui:*", "core:auipc:*", "core:ctrl:*"]
+    tests: [core/RandomTest, core/FirmwareTest]
+    status: covered
+  - id: CORE-05
+    kind: cross
+    title: "data hazards: every producer x consumer x distance (forwarding from EX/MEM/WB, load-use stall)"
+    stimulus: "random programs with dependency chains at distance 1..3"
+    check: "trace against the ISS (a wrong forward changes a register)"
+    bins: ["core:raw:*", "core:pipe:*"]
+    tests: [core/RandomTest]
+    status: covered
+  - id: CORE-06
+    kind: cross
+    title: "control hazards: every instruction class squashed in each slot after a redirect"
+    stimulus: "taken branches and jumps followed by every class"
+    check: "squashed instructions never write registers or memory (trace)"
+    bins: ["core:squash:*"]
+    tests: [core/RandomTest]
+    status: covered
+  - id: CORE-07
+    kind: feature
+    title: "every register as rd / rs1 / rs2"
+    stimulus: "random register allocation"
+    check: "trace against the ISS"
+    bins: ["core:rd:*", "core:rs1:*", "core:rs2:*"]
+    tests: [core/RandomTest]
+    status: covered
+  - id: CORE-08
+    kind: feature
+    title: "data bus (Wishbone-style) byte selects and read/write handshakes"
+    stimulus: "loads and stores of every width and offset through the dbus"
+    check: "bus monitor: select lanes match the access; ack protocol"
+    bins: ["core:wb:*"]
+    tests: [core/RandomTest, core/FirmwareTest]
+    status: covered
+  - id: CORE-09
+    kind: reset
+    title: "reset mid-program, during a bus request / ack / stall"
+    stimulus: "random reset pulses during random programs"
+    check: "the core restarts from the reset PC and the rerun's trace matches the ISS"
+    bins: ["core:reset:*"]
+    tests: [core/ResetTest]
+    status: covered
+  - id: CORE-10
+    kind: proof
+    title: "ISA compliance by bounded model checking (riscv-formal style RVFI): ALU, control flow, memory, register file, PC"
+    stimulus: "any instruction stream (solver)"
+    check: "RVFI spec per instruction class, depth 12 (registers 20), four memory configurations; cover reaches retirement"
+    no_bins: "formal: 20 BMC tasks + cover, and the core's formal/mutate.py (6 mutants)"
+    tests: [coreformal/alu_i0d0, coreformal/alu_i0d1, coreformal/alu_i1d0, coreformal/alu_i1d1, coreformal/ctrl_i0d0, coreformal/ctrl_i1d1, coreformal/mem_i0d0, coreformal/mem_i1d1, coreformal/reg_i0d0, coreformal/reg_i1d1, coreformal/pc_i0d0, coreformal/pc_i1d1, coreformal/cover, py/ip/riscv-core/formal/mutate.py]
+    status: covered
+  - id: CORE-11
+    kind: feature
+    title: "traps, CSRs, interrupts, misaligned access, MEM-stage wait states"
+    stimulus: "(not in the RTL)"
+    check: "(none)"
+    no_bins: "not implemented in the core"
+    tests: []
+    status: gap
+    open: "the core has no trap/CSR/interrupt logic and its MEM stage can't stall; the SoC works around slow memories in firmware (the BIG build's read-twice rd32). Add bins and scenarios when the RTL gets them."
+
+# ==================================================================================================
+- id: BASE
+  title: "Base SoC: MNIST build (BIG=0)"
+  builds: [base]
+  about: |
+    The interconnect and every slave, alone and under the pyuvm fabric environment (a
+    whole-address-map scoreboard that predicts accelerator runs), and the firmware programs on
+    the real core.
+  scenarios:
+  - id: BASE-01
+    kind: feature
+    title: "bus decode: every slave read and written, its first and last word"
+    stimulus: "random addresses biased to window edges"
+    check: "bus_tb reference decoder; wb_checker SVAs (one ack per strobe, no ack without strobe)"
+    bins: ["soc:bus:*:r", "soc:bus:*:w", "soc:bus:*:first", "soc:bus:*:last"]
+    tests: [dv/bus::test_random, dv/fabric::FabricRandomTest]
+    status: covered
+  - id: BASE-02
+    kind: error
+    title: "bus holes, empty slots and the default slave (0xDEADBEEF, writes dropped), STB without CYC"
+    stimulus: "addresses above every window, slots 8-15, protocol corner"
+    check: "read data 0xDEADBEEF, ack in one cycle, no slave selected"
+    bins: ["soc:bus:*:hole", "soc:bus:empty_slot:*", "soc:bus:stb_without_cyc"]
+    tests: [dv/bus::test_random]
+    status: covered
+  - id: BASE-03
+    kind: cross
+    title: "back-to-back accesses between every pair of targets"
+    stimulus: "random access pairs with no idle cycle"
+    check: "reference decoder per access, data per access"
+    bins: ["soc:bus:b2b:*"]
+    tests: [dv/bus::test_random]
+    status: covered
+  - id: BASE-04
+    kind: proof
+    title: "the bus can never hang the CPU: every strobe is acked, decode is one-hot"
+    stimulus: "any bus master behaviour (solver), base and BIG maps"
+    check: "SVA proof (k-induction) and cover"
+    no_bins: "formal"
+    tests: [formal/bus/fabric.sby:prove, formal/bus/fabric.sby:prove_big, formal/bus/fabric.sby:cover]
+    status: covered
+  - id: BASE-05
+    kind: feature
+    title: "GPIO registers both ways, every byte-lane write select"
+    stimulus: "register sweep with every sel value"
+    check: "read-back model"
+    bins: ["soc:gpio:*:r", "soc:gpio:*:w", "soc:gpio:wsel:*"]
+    tests: [dv/gpio::test_registers]
+    status: covered
+  - id: BASE-06
+    kind: feature
+    title: "buttons: press, release, bounce rejected by the debouncer, sticky press bits cleared per lane"
+    stimulus: "bouncing button waveforms, sticky clears on right and wrong lanes"
+    check: "debounce model; sticky bits"
+    bins: ["soc:gpio:btn*", "soc:gpio:sticky_clear_wrong_lane"]
+    tests: [dv/gpio::test_buttons]
+    status: covered
+  - id: BASE-07
+    kind: feature
+    title: "7-segment display: every digit lit and blanked, every glyph, switches, cycle counter"
+    stimulus: "values, blank masks, switch patterns"
+    check: "segment decoder model on the scanned pins; cycle counter monotonic"
+    bins: ["soc:gpio:digit*", "soc:gpio:glyph:*", "soc:gpio:sw:*", "soc:gpio:cycles:monotonic"]
+    tests: [dv/gpio::test_display, dv/gpio::test_registers]
+    status: covered
+  - id: BASE-08
+    kind: feature
+    title: "UART receive: byte classes, baud tolerance (slow/fast), back to back"
+    stimulus: "random bytes at the nominal bit time and one clock fast or slow per bit, with gaps"
+    check: "received byte stream equals sent"
+    bins: ["soc:uart:rx:zero", "soc:uart:rx:ff", "soc:uart:rx:other", "soc:uart:rx:slow", "soc:uart:rx:fast", "soc:uart:rx:nominal", "soc:uart:rx:back_to_back"]
+    tests: [dv/uart::test_random]
+    status: covered
+  - id: BASE-09
+    kind: error
+    title: "UART receive errors: glitch, framing error, break, FIFO full, overrun set/keep/clear, reads of an empty FIFO"
+    stimulus: "glitches, missing stop bits, break, bursts with no reads"
+    check: "the testbench's UART model: FIFO contents and STATUS bits after every access"
+    bins: ["soc:uart:rx:glitch", "soc:uart:rx:framing", "soc:uart:rx:break", "soc:uart:rx:fifo_full", "soc:uart:rx:overrun_*", "soc:uart:rx:read_empty", "soc:uart:rx:data_after_overrun", "soc:uart:rx:unmapped_read"]
+    tests: [dv/uart::test_overrun, dv/uart::test_random]
+    status: covered
+  - id: BASE-10
+    kind: feature
+    title: "UART transmit: full, drop when full, idle, byte-lane rule, back to back, TX with RX at once, every STATUS value"
+    stimulus: "TX bursts, writes when full, concurrent RX"
+    check: "line decoder; STATUS model"
+    bins: ["soc:uart:tx:*", "soc:uart:txrx:concurrent", "soc:uart:status:*"]
+    tests: [dv/uart::test_tx_full, dv/uart::test_random]
+    status: covered
+  - id: BASE-11
+    kind: proof
+    title: "UART frames: TX framing, RX sampling, loopback"
+    stimulus: "solver-chosen bytes and timing"
+    check: "SVA proof, BMC, cover, loopback equivalence"
+    no_bins: "formal"
+    tests: [formal/uart/uart.sby:prove, formal/uart/uart.sby:bmc, formal/uart/uart.sby:cover, formal/uart/uart.sby:loopback]
+    status: covered
+  - id: BASE-12
+    kind: feature
+    title: "image ROM: first/last/past-the-end words, image boundaries, writes dropped"
+    stimulus: "a synthetic image with every word different"
+    check: "ROM contents model"
+    bins: ["soc:rom:*"]
+    tests: [dv/rom::test_random_reads, dv/fabric::FabricRandomTest]
+    status: covered
+  - id: BASE-13
+    kind: feature
+    title: "PE: every int8 x int8 product, accumulator bias load and wrap"
+    stimulus: "exhaustive 65,536 operand pairs; bias loads"
+    check: "Python product/accumulator model"
+    no_bins: "exhaustive; code coverage"
+    tests: [dv/pe::test_exhaustive, dv/pe::test_bias_load_and_wrap]
+    status: covered
+  - id: BASE-14
+    kind: feature
+    title: "systolic array tiles (output-stationary 8x8), back-to-back tiles"
+    stimulus: "random tiles of every K"
+    check: "numpy matmul, bit exact; formal: the array computes a matmul"
+    no_bins: "bit-exact model + code coverage + formal"
+    tests: [dv/array::test_random_tiles, dv/array::test_back_to_back, formal/pe_array/pe_array.sby:prove_2x3, formal/pe_array/pe_array.sby:prove_3x2, formal/pe_array/pe_array.sby:prove_4x4, formal/pe_array/pe_array.sby:prove_8x8, formal/pe_array/pe_array.sby:bmc_matmul, formal/pe_array/pe_array.sby:cover]
+    status: covered
+  - id: BASE-15
+    kind: feature
+    title: "activation buffers: both ports, every bank, random collisions; requant (multiply, round, shift, clamp, ReLU)"
+    stimulus: "random port traffic; random and extreme requant operands"
+    check: "memory model; ml/intmodel.py requant, bit exact; formal requant equals the Python model"
+    no_bins: "bit-exact model + code coverage + formal"
+    tests: [dv/act_buf::test_random_ports, dv/requant::test_requant, formal/requant/requant.sby:prove, formal/requant/requant.sby:cover]
+    status: covered
+  - id: BASE-16
+    kind: feature
+    title: "accelerator CSRs: every register both ways, unmapped, the 16 score registers"
+    stimulus: "register sweep"
+    check: "read-back model"
+    bins: ["soc:csr:*:w", "soc:csr:*:r", "soc:csr:score*", "soc:csr:unmapped:*"]
+    tests: [dv/accel::test_csr_regs]
+    status: covered
+  - id: BASE-17
+    kind: cross
+    title: "CSR writes while BUSY, START while BUSY, START with SOFT_RST (locked config)"
+    stimulus: "writes during a run"
+    check: "the run uses the config it started with; the write is ignored; STATUS never reads 0"
+    bins: ["soc:csr:*:w_busy", "soc:csr:start_busy", "soc:csr:ctrl:*"]
+    tests: [dv/accel::test_csr_regs, dv/accel::test_soft_reset]
+    status: covered
+  - id: BASE-18
+    kind: reset
+    title: "SOFT_RST when idle, after an error, and in every engine state (CFG1..FLUSH)"
+    stimulus: "SOFT_RST at a random cycle of each state"
+    check: "engine idle next cycle, no stray writes to the output buffer, next run exact"
+    bins: ["soc:csr:soft_rst*", "soc:accel:after_abort"]
+    tests: [dv/accel::test_soft_reset]
+    status: covered
+  - id: BASE-19
+    kind: feature
+    title: "STATUS values (idle, busy, done, done+error), RUN_CYCLES, back-to-back runs"
+    stimulus: "runs with polling every cycle"
+    check: "STATUS sequence model; cycle count equals the engine's schedule"
+    bins: ["soc:csr:status:*", "soc:csr:run_cycles:r", "soc:csr:back_to_back_runs", "soc:accel:run_cycles"]
+    tests: [dv/accel::test_status]
+    status: covered
+  - id: BASE-20
+    kind: feature
+    title: "accelerator layers: raw and requant modes, both buffer directions, the MNIST net layer by layer"
+    stimulus: "the real network's layers and N_IMAGES test images"
+    check: "ml/intmodel.py per layer, bit exact"
+    bins: ["soc:accel:mode:*", "soc:accel:dir:*", "soc:accel:raw:*"]
+    tests: [dv/accel::test_layers]
+    status: covered
+  - id: BASE-21
+    kind: feature
+    title: "layer shapes: partial widths, column tiles, cout partial/full, K 1 and >= 256, kernel shapes, size limits"
+    stimulus: "random descriptors at and inside every legal boundary"
+    check: "integer conv model, bit exact"
+    bins: ["soc:accel:width:*", "soc:accel:nt:*", "soc:accel:cout_*", "soc:accel:k:*", "soc:accel:kernel:*", "soc:accel:out:*", "soc:accel:in:max", "soc:accel:w_end:max", "soc:accel:b_end:max"]
+    tests: [dv/accel::test_random_shapes, dv/accel::test_boundaries, dv/accel::test_random_descriptors]
+    status: covered
+  - id: BASE-22
+    kind: feature
+    title: "requant extremes: ReLU on/off, shift 0 and 31, multiplier 0 and max, saturation high/low"
+    stimulus: "descriptors with extreme requant fields"
+    check: "integer model"
+    bins: ["soc:accel:relu:*", "soc:accel:s:*", "soc:accel:m:*", "soc:accel:sat:*"]
+    tests: [dv/accel::test_random_descriptors, dv/accel::test_boundaries]
+    status: covered
+  - id: BASE-23
+    kind: error
+    title: "every descriptor rejection cause, several at once, and a good run after an error"
+    stimulus: "descriptors with each illegal field"
+    check: "DONE+ERR with nothing written; fcov.accel_errors predicts the cause"
+    bins: ["soc:accel:err:*", "soc:accel:after_err"]
+    tests: [dv/accel::test_errors]
+    status: covered
+  - id: BASE-24
+    kind: proof
+    title: "engine and CSR contracts: one run per START, STATUS never 0 once started, SOFT_RST drains the array"
+    stimulus: "any CSR traffic (solver)"
+    check: "SVA proofs and covers, small/BIG/pipelined engines"
+    no_bins: "formal"
+    tests: [formal/accel_engine/accel_engine.sby:prove_small, formal/accel_engine/accel_engine.sby:bmc_small, formal/accel_engine/accel_engine.sby:cover_small, formal/accel_top/accel_top.sby:prove, formal/accel_top/accel_top.sby:cover]
+    status: covered
+  - id: BASE-25
+    kind: concurrency
+    title: "CPU traffic to every slave while the accelerator runs: polling, UART, GPIO, ROM, default slave; ROM copied to an act buffer"
+    stimulus: "pyuvm sequences interleaving bus traffic with runs"
+    check: "whole-address-map scoreboard (predicts runs from its own image of the buffers)"
+    bins: ["soc:soc:poll_while_busy", "soc:soc:uart_during_run", "soc:soc:gpio_during_run", "soc:soc:rom_during_run", "soc:soc:default_during_run", "soc:soc:rom_to_act"]
+    tests: [dv/fabric::FabricRandomTest]
+    status: covered
+  - id: BASE-26
+    kind: reset
+    title: "system reset mid accelerator run and mid UART byte"
+    stimulus: "reset at random points of a run / a byte"
+    check: "every slave back to its reset state, next run and byte exact"
+    bins: ["soc:soc:reset_mid_run", "soc:soc:reset_mid_uart"]
+    tests: [dv/fabric::FabricResetTest]
+    status: covered
+  - id: BASE-27
+    kind: system
+    title: "SoC system test on the real core: byte/half lanes, a layer, raw mode, an error, SOFT_RST, UART loopback, default slave, ROM"
+    stimulus: "fw/systest.c (+uart_loop)"
+    check: "each check prints @cov <bin> only when it passes; SIM PASS"
+    bins: ["soc:soc:fw:*"]
+    tests: [make/soc-cov-systest]
+    status: covered
+  - id: BASE-28
+    kind: flow
+    title: "firmware programs: count (M0), memtest (M2), infer (100 images, bit exact), software baseline"
+    stimulus: "make run PROG=count|memtest|infer|swbase"
+    check: "SIM PASS; infer: every score equals golden/scores.hex, accuracy and cycle counts printed"
+    no_bins: "code coverage (soc-cov-*)"
+    tests: [make/soc-cov-count, make/soc-cov-memtest, make/soc-cov-infer, make/run]
+    status: covered
+  - id: BASE-29
+    kind: flow
+    title: "MNIST UART protocol: ping, image, bad checksum, timeouts, unknown, busy queue, overrun and recovery"
+    stimulus: "scripts/uart_proto_sim.py over TCP against the model (main and fast-UART overrun suites)"
+    check: "every reply byte; scores bit exact vs the integer model"
+    bins: ["soc:proto:mnist:*"]
+    tests: [make/uart-proto-infer, make/uart-sim]
+    status: covered
+  - id: BASE-30
+    kind: flow
+    title: "host tools: draw-a-digit preprocessing, cnn_host image path"
+    stimulus: "host/test_draw_digit.py (strokes -> 28x28 -> integer model)"
+    check: "same prediction as the integer model on the ROM images"
+    no_bins: "host script"
+    tests: [py/host/test_draw_digit.py]
+    status: covered
+  - id: BASE-31
+    kind: reset
+    title: "board top: power-on reset until lock, direct clock, MMCM clock, synchronous release, CPU_RESETN async assert, lock loss"
+    stimulus: "fw/boardtest.c on board/nexys_a7_top.sv with stand-in primitives, 100 MHz and the 50 MHz MMCM"
+    check: "reset release exactly 4 edges after both inputs; async assert between edges; SoC runs after each"
+    bins: ["soc:board:por_until_lock", "soc:board:direct_clock", "soc:board:mmcm_clock", "soc:board:sync_release", "soc:board:btn_reset_async", "soc:board:run_after_reset", "soc:board:btn_reset_pulse", "soc:board:lock_loss"]
+    tests: [dv/board_base::test_board, dv/board_mmcm::test_board]
+    status: covered
+  - id: BASE-32
+    kind: feature
+    title: "board pins: every switch to its LED through the core, 7-seg scan, buttons, UART echo at the top's baud"
+    stimulus: "fw/boardtest.c"
+    check: "pin-level monitors"
+    bins: ["soc:board:sw_to_led", "soc:board:seg7", "soc:board:buttons", "soc:board:uart_echo"]
+    tests: [dv/board_base::test_board, dv/board_mmcm::test_board]
+    status: covered
+  - id: BASE-33
+    kind: system
+    title: "mutation: 29 known bugs injected in a copy of the RTL, each caught"
+    stimulus: "dv/scripts/mutate.py"
+    check: "every mutant fails at least one test"
+    no_bins: "mutation score"
+    tests: [py/dv/scripts/mutate.py, py/formal/mutate.py]
+    status: covered
+
+# ==================================================================================================
+- id: DET
+  title: "Person detector build (BIG=1)"
+  builds: [det]
+  about: |
+    The bigger accelerator (8x16, pipelined array, padding and stride), the one-access-late
+    memories the CPU must read twice, Ethernet video, and fw/detect.c on the whole SoC.
+  scenarios:
+  - id: DET-01
+    kind: feature
+    title: "BIG accelerator: every detector layer, stride/pad modes, widths, limits (255x255 out, cout 255, K max)"
+    stimulus: "the detector's layers on random frames, random legal descriptors, limit descriptors"
+    check: "ml/det_netdef.py integer model, bit exact"
+    bins: ["soc:big:layer:*", "soc:big:mode:*", "soc:big:width:*", "soc:big:in:max", "soc:big:out:*", "soc:big:w_end:max", "soc:big:b_end:max", "soc:big:pad:*", "soc:big:pad", "soc:big:no_pad", "soc:big:h:255", "soc:big:w:255", "soc:big:nt:3plus", "soc:big:k:max", "soc:big:cout:255", "soc:big:back_to_back"]
+    tests: [dv/accel_big::test_det_layers, dv/accel_big::test_random, dv/accel_big::test_limits, dv/accel_big::test_big_extremes, dv/accel_big_load::test_det_layers]
+    status: covered
+  - id: DET-02
+    kind: error
+    title: "BIG descriptor errors (pad not 3x3, kernel > input, too big, weight/bias end)"
+    stimulus: "descriptors with each illegal field"
+    check: "DONE+ERR, nothing written"
+    bins: ["soc:big:err:*"]
+    tests: [dv/accel_big::test_errors]
+    status: covered
+  - id: DET-03
+    kind: reset
+    title: "SOFT_RST in every state of the pipelined schedule and while a drain runs on its own"
+    stimulus: "SOFT_RST at random cycles of BIAS, LOAD, FEED, PAD, PUSH, FLUSH and during the drain"
+    check: "no stray PE product, next run exact"
+    bins: ["soc:big:soft_rst_in:*", "soc:big:soft_rst:draining", "soc:big:soft_rst_mid_run"]
+    tests: [dv/accel_big::test_soft_reset_big]
+    status: covered
+  - id: DET-04
+    kind: proof
+    title: "pipelined array computes a matmul; BIG and pipelined engine contracts"
+    stimulus: "solver"
+    check: "SVA proofs, BMC and covers"
+    no_bins: "formal"
+    tests: [formal/pe_array/pe_array.sby:pipe_prove_2x3, formal/pe_array/pe_array.sby:pipe_prove_3x2, formal/pe_array/pe_array.sby:pipe_prove_4x4, formal/pe_array/pe_array.sby:pipe_bmc_matmul, formal/pe_array/pe_array.sby:pipe_cover, formal/accel_engine/accel_engine.sby:prove_big, formal/accel_engine/accel_engine.sby:prove_big_load, formal/accel_engine/accel_engine.sby:prove_small_pipe, formal/accel_engine/accel_engine.sby:bmc_small_pipe, formal/accel_engine/accel_engine.sby:cover_small_pipe, formal/accel_engine/accel_engine.sby:cover_big]
+    status: covered
+  - id: DET-05
+    kind: feature
+    title: "one-access-late memories: back to back, with gaps, after a write, byte writes, surviving register reads; immediate slaves"
+    stimulus: "bus sequences to act0/act1/wbuf/bias/video with every spacing"
+    check: "the read-twice contract: the second read returns the addressed word"
+    bins: ["soc:big:mem:*", "soc:big:act0:*", "soc:big:act1:*", "soc:big:wbuf:*", "soc:big:bias:*", "soc:big:video:*", "soc:big:imm:*"]
+    tests: [dv/accel_big::test_mem_reads, dv/accel_big::test_mem_reads_gap, dv/accel_big::test_mem_reads_random, dv/fabric_big::test_read_twice, dv/fabric_big::test_not_late]
+    status: covered
+  - id: DET-06
+    kind: feature
+    title: "BIG address map: every slave (incl. sound tracker, SAR slot) first/last/hole, empty slot, random"
+    stimulus: "map sweep and random addresses"
+    check: "reference decoder (soc_pkg WIN_BITS_BIG)"
+    bins: ["soc:bus_big:*", "soc:big:map:*", "soc:big:random"]
+    tests: [dv/bus_big::test_random, dv/fabric_big::test_map]
+    status: covered
+  - id: DET-07
+    kind: feature
+    title: "video_eth receive: video frames in packets, edges, ids, duplicates, held frames, runts, non-video traffic"
+    stimulus: "fast PHY model: frames, every header field wrong once, chatter"
+    check: "frame RAM contents, FRAME_READY/ID, counters"
+    bins: ["soc:eth:video:*", "soc:eth:not_video:*"]
+    tests: [dv/video_eth::test_video_frame, dv/video_eth::test_frames_back_to_back, dv/video_eth::test_video_edges, dv/video_eth::test_not_video, dv/video_eth::test_sender_with_chatter, dv/video_eth::test_same_id_again, dv/video_eth::test_big_packets, dv/video_eth::test_datagram_checks, dv/video_eth::test_long_frame, dv/video_eth_50::test_video_frame]
+    status: covered
+  - id: DET-08
+    kind: error
+    title: "video_eth RX errors: bad FCS (video / other), tiny, false carrier, toggling DV, over 2k/4k, preamble length, counter wrap"
+    stimulus: "malformed frames from the PHY model"
+    check: "frame dropped and counted, next frame exact"
+    bins: ["soc:eth:rx:*"]
+    tests: [dv/video_eth::test_bad_fcs, dv/video_eth::test_toggling_dv, dv/video_eth::test_rx_errors, dv/video_eth::test_preamble, dv/video_eth::test_count_wrap, dv/video_eth::test_other_frame]
+    status: covered
+  - id: DET-09
+    kind: feature
+    title: "video_eth transmit: lengths 0/padded/60/61/max, write while busy, back to back, during RX, loopback"
+    stimulus: "TX requests from the bus"
+    check: "wire decoder: preamble, FCS, padding"
+    bins: ["soc:eth:tx:*"]
+    tests: [dv/video_eth::test_tx, dv/video_eth::test_tx_more, dv/video_eth::test_loopback]
+    status: covered
+  - id: DET-10
+    kind: reset
+    title: "video_eth reset in every RX and TX state; register races; FSM transitions"
+    stimulus: "reset at each state; status writes racing events"
+    check: "clean restart; every legal FSM arc seen"
+    bins: ["soc:eth:fsm:*", "soc:eth:reg:*", "soc:eth:mem:*", "soc:eth:clk:*"]
+    tests: [dv/video_eth::test_reset_mid_frame, dv/video_eth::test_reset_every_state, dv/video_eth::test_fsm_transitions, dv/video_eth::test_status_races, dv/video_eth::test_regs, dv/video_eth::test_bus, dv/video_eth::test_sender_bits, dv/video_eth_50::test_regs]
+    status: covered
+  - id: DET-11
+    kind: system
+    title: "detector SoC on fw/detect.c: boot self-test, ARP, a frame over RMII with a bit-exact reply, UART commands, two frames back to back"
+    stimulus: "cocotb PC on the RMII and UART pins"
+    check: "reply grid equals ml/det_export integer model; protocol bytes"
+    bins: ["soc:det:*"]
+    tests: [dv/det_soc::test_system, dv/det_soc::test_reply_with_chatter, dv/cam_soc::test_counter_commands]
+    status: covered
+  - id: DET-12
+    kind: flow
+    title: "detector UART protocol: ping, frame, checksum, timeouts, PHY read, busy queue, overrun, host link"
+    stimulus: "scripts/uart_proto_sim.py (main and overrun suites)"
+    check: "every reply byte; grids bit exact"
+    bins: ["soc:proto:det:*"]
+    tests: [make/uart-proto-detect]
+    status: covered
+  - id: DET-13
+    kind: feature
+    title: "detector board top: PHY reference clock, PHY pins and MDIO, RMII TX at the pins"
+    stimulus: "fw/boardtest.c on nexys_a7_det_top"
+    check: "pin monitors"
+    bins: ["soc:board:det:*"]
+    tests: [dv/board_det::test_board]
+    status: covered
+  - id: DET-14
+    kind: flow
+    title: "host UDP link: retries and timeouts of the PC side"
+    stimulus: "host/test_udp_link.py (a fake board with delays)"
+    check: "every frame answered once, in order"
+    no_bins: "host script"
+    tests: [py/host/test_udp_link.py]
+    status: covered
+  - id: DET-15
+    kind: perf
+    title: "cycles per frame (golden frame 1,428,975) and the systolic dataflow study"
+    stimulus: "det_soc golden self-test; study/systolic sweep"
+    check: "RUN_CYCLES printed by the self-test; gemm engines equal a matmul (formal)"
+    no_bins: "cycle counts"
+    tests: [dv/det_soc::test_system, make/study/systolic:smoke, formal/systolic/gemm.sby:os_333, formal/systolic/gemm.sby:pipe_333, formal/systolic/gemm.sby:ws_333, formal/systolic/gemm.sby:cover_os_333]
+    status: covered
+  - id: DET-16
+    kind: reset
+    title: "CPU reset while the accelerator runs a frame: warm boot keeps the power-up self-test result, state back to defaults, next frame exact"
+    stimulus: "rst_n pulsed while accel_busy, mid layer"
+    check: "boot without the golden test (< 8 ms), no reply to the cut frame, status at defaults, next reply bit exact"
+    bins: ["soc:cam_soc:reset:*"]
+    tests: [dv/cam_soc::test_warm_reset]
+    status: closed
+    closed_by: "new test dv/cam_soc::test_warm_reset (this plan)"
+
+# ==================================================================================================
+- id: CAM
+  title: "Smart camera (OV7670 in, VGA overlay out, zone alarm)"
+  builds: [smartcam]
+  scenarios:
+  - id: CAM-01
+    kind: feature
+    title: "camera input: QQVGA, QVGA decimation, byte swap, arm/one-shot, short and oversize frames, PCLK rates, start/stop mid frame"
+    stimulus: "DVP sensor model"
+    check: "frame RAM dump against the model's picture"
+    bins: ["soc:cam:*"]
+    tests: [dv/cam::test_qqvga, dv/cam::test_qvga_decim, dv/cam::test_swap, dv/cam::test_arm, dv/cam::test_short, dv/cam::test_oversize, dv/cam::test_pclk_rates, dv/cam::test_fast, dv/cam::test_start_mid_frame, dv/cam::test_regs, dv/cam::test_huge_frame, dv/cam::test_short_count, dv/cam::test_arm_short]
+    status: covered
+  - id: CAM-02
+    kind: feature
+    title: "VGA overlay: 640x480 timing, frame scaling, rectangles (border, fill, clipped, overlap, disabled), commit at vblank, fetch stealing, underrun"
+    stimulus: "frames and rectangle sets"
+    check: "pixel-by-pixel model of every pixel clock"
+    bins: ["soc:vga:*"]
+    tests: [dv/vga::test_frame, dv/vga::test_rects, dv/vga::test_commit, dv/vga::test_modes, dv/vga::test_steal, dv/vga::test_regs]
+    status: covered
+  - id: CAM-03
+    kind: concurrency
+    title: "camera, Ethernet and VGA on one frame RAM: decode, ownership, display while the camera or Ethernet writes"
+    stimulus: "video_sys with the PHY model, the sensor model and the VGA dump together"
+    check: "frame RAM and VGA dump models"
+    bins: ["soc:vsys:*"]
+    tests: [dv/video_sys::test_decode, dv/video_sys::test_camera_frame, dv/video_sys::test_ownership, dv/video_sys::test_display_while_writing]
+    status: covered
+  - id: CAM-04
+    kind: feature
+    title: "firmware box decode (fw/boxes.h) equals det_netdef.decode_int"
+    stimulus: "random grids"
+    check: "boxes identical"
+    no_bins: "PC-side firmware test"
+    tests: [py/fw/test_boxes.py]
+    status: covered
+  - id: CAM-05
+    kind: system
+    title: "camera mode on the SoC: SW1 finds the camera over SCCB (LED10), frames flow with no PC, the overlay draws the model's boxes"
+    stimulus: "model OV7670 showing the golden frame; SW1 up"
+    check: "SCCB probe, DECIM on, VGA rectangles 0..5 equal the integer model's boxes of the camera picture, status src cam"
+    bins: ["soc:cam_soc:cam:start", "soc:cam_soc:cam:boxes"]
+    tests: [dv/cam_soc::test_camera_zone]
+    status: closed
+    closed_by: "new test dv/cam_soc::test_camera_zone (this plan)"
+  - id: CAM-06
+    kind: cross
+    title: "zone alarm x where the people are: every zone (none, thirds, whole frame), alarm on and off, LED11 and the zone colour"
+    stimulus: "BTNR/BTNL steps through the zones with people in the right third"
+    check: "LED11, rect 7 colour (yellow / red), status zone and alarm, per zone"
+    bins: ["soc:cam_soc:zone:*"]
+    tests: [dv/cam_soc::test_camera_zone]
+    status: closed
+    closed_by: "new test dv/cam_soc::test_camera_zone (this plan)"
+  - id: CAM-07
+    kind: flow
+    title: "SW1 down: the camera stops, LED10 and the alarm clear, Ethernet is the frame source again"
+    stimulus: "SW1 down with the alarm on"
+    check: "LEDs, camera RUN bit, next Ethernet frame bit exact, status src eth"
+    bins: ["soc:cam_soc:cam:stop"]
+    tests: [dv/cam_soc::test_camera_zone]
+    status: closed
+    closed_by: "new test dv/cam_soc::test_camera_zone (this plan)"
+  - id: CAM-08
+    kind: feature
+    title: "detector board top: camera and VGA pins toggled through the top"
+    stimulus: "(none at the board top)"
+    check: "(none)"
+    no_bins: "code coverage holes in nexys_a7_det_top (dv/COVERAGE.md)"
+    tests: []
+    status: gap
+    open: "board_det runs fw/boardtest.c, which doesn't drive the camera, VGA or tracker pins; the blocks behind them are covered at SoC level (cam_soc, track_soc). Needs boardtest.c to touch each pin and board_tb monitors."
+
+# ==================================================================================================
+- id: CNT
+  title: "People counter (line crossing, JSON over UDP)"
+  builds: [counter]
+  scenarios:
+  - id: CNT-01
+    kind: feature
+    title: "counter.h tracking and crossing logic: known scenes and random scenes against host/people_counter.py"
+    stimulus: "fw/test_counter.py (counter.h compiled for the PC): walkers, jitter, misses, opposite crossings, turn-backs, id wrap"
+    check: "tracks and crossings equal the Python twin after every frame"
+    no_bins: "PC-side firmware test"
+    tests: [py/fw/test_counter.py]
+    status: covered
+  - id: CNT-02
+    kind: flow
+    title: "report host side: JSON parse, seq gaps, MQTT bridge"
+    stimulus: "host/test_counter_listen.py"
+    check: "messages decoded, gaps reported"
+    no_bins: "host script"
+    tests: [py/host/test_counter_listen.py]
+    status: covered
+  - id: CNT-03
+    kind: flow
+    title: "UDP commands on the SoC: CQ status, CL line (and its overlay line), CR, CH report host, CP periodic status and off"
+    stimulus: "cocotb PC sends each command to port 5006"
+    check: "every reply parsed as JSON, field by field; periodic reports' seq; reports move to the CH host and port"
+    bins: ["soc:cam_soc:cmd:status", "soc:cam_soc:cmd:line", "soc:cam_soc:cmd:period", "soc:cam_soc:cmd:host"]
+    tests: [dv/cam_soc::test_counter_commands]
+    status: closed
+    closed_by: "new test dv/cam_soc::test_counter_commands (this plan)"
+  - id: CNT-04
+    kind: error
+    title: "bad commands: unknown, too short (C, CL, CH, CP), empty datagram"
+    stimulus: "malformed command datagrams"
+    check: "error JSON with code 1 or 2 to the sender, seq unchanged"
+    bins: ["soc:cam_soc:cmd:errors"]
+    tests: [dv/cam_soc::test_counter_commands]
+    status: closed
+    closed_by: "new test dv/cam_soc::test_counter_commands (this plan)"
+  - id: CNT-05
+    kind: system
+    title: "crossings end to end: frames over Ethernet slide two people across the line both ways"
+    stimulus: "nine shifted golden frames over RMII, vertical counting line"
+    check: "each reply bit exact; overlay boxes per frame; cross reports (id, dir, in, out, occ, frame, seq) equal people_counter.py on the same boxes"
+    bins: ["soc:cam_soc:eth:boxes", "soc:cam_soc:cross:*"]
+    tests: [dv/cam_soc::test_counter_crossing]
+    status: closed
+    closed_by: "new test dv/cam_soc::test_counter_crossing (this plan)"
+  - id: CNT-06
+    kind: feature
+    title: "buttons: BTNU steps the line presets (drawn in cyan), BTND zeroes the totals"
+    stimulus: "button presses on the SoC"
+    check: "status line and totals, VGA rect 6"
+    bins: ["soc:cam_soc:btn:*"]
+    tests: [dv/cam_soc::test_camera_zone, dv/cam_soc::test_counter_crossing]
+    status: closed
+    closed_by: "new tests in dv/cam_soc (this plan)"
+
+# ==================================================================================================
+- id: SND
+  title: "Sound tracker: line array + servo, ring array + stepper"
+  builds: [track, ring]
+  scenarios:
+  - id: SND-01
+    kind: feature
+    title: "sound tracker registers, every block's direction against the beamformer model, PEAK hold/clear rules"
+    stimulus: "PDM mics from tests/test_snd_track.py (line and ring builds)"
+    check: "DOA and power per block against beamformer/model, PEAK model"
+    bins: ["soc:snd:reg:*", "soc:snd:unmapped", "soc:snd:block", "soc:snd:peak_*", "soc:snd:moved_block"]
+    tests: [dv/snd::test_registers, dv/snd::test_direction, dv/snd_ring::test_direction]
+    status: covered
+  - id: SND-02
+    kind: feature
+    title: "servo pulse: on, slew up/down, clamp, lo > hi, off mid pulse"
+    stimulus: "servo register writes"
+    check: "servo_pwm width model every period; formal servo proof"
+    bins: ["soc:snd:servo:*"]
+    tests: [dv/snd::test_servo, formal/servo/servo.sby:prove, formal/servo/servo.sby:cover]
+    status: covered
+  - id: SND-03
+    kind: feature
+    title: "stepper through the tracker: move, limits, homing both ways, polarity, home fail, set pos, fast"
+    stimulus: "stepper register writes"
+    check: "STEP/DIR monitor and position model"
+    bins: ["soc:snd:stp:*"]
+    tests: [dv/snd::test_stepper, dv/snd_ring::test_stepper]
+    status: covered
+  - id: SND-04
+    kind: feature
+    title: "stepper drive alone: ramps, reverse, crawl, limits, homing, set_pos, random"
+    stimulus: "dv/stepper tests"
+    check: "protocol monitors (DIR setup, pulse widths, speed steps), position tracker, formal stepper proof"
+    no_bins: "its crossed bins are SND-05; code coverage"
+    tests: [dv/stepper::test_move, dv/stepper::test_reverse, dv/stepper::test_crawl, dv/stepper::test_limits, dv/stepper::test_homing, dv/stepper::test_set_pos, dv/stepper::test_random, formal/stepper/stepper.sby:prove, formal/stepper/stepper.sby:cover]
+    status: covered
+  - id: SND-05
+    kind: cross
+    title: "stepper crossed: motion phase x input event, end of move x DIR, speed profile x DIR, homing outcome x direction x moving"
+    stimulus: "test_cross"
+    check: "as SND-04, classified in SV with the phase before the event"
+    bins: ["soc:xstp:*"]
+    tests: [dv/stepper::test_cross]
+    status: covered
+  - id: SND-06
+    kind: cross
+    title: "tracker crossed: register write x drive state, byte selects, servo period classes, block end x PEAK x moved (line and ring)"
+    stimulus: "test_cross_regs, test_cross_blocks in both builds"
+    check: "read-back through a byte-merge model, servo width model, PEAK model, per-motor monitors"
+    bins: ["soc:xsnd:*"]
+    tests: [dv/snd::test_cross_regs, dv/snd::test_cross_blocks, dv/snd_ring::test_cross_regs, dv/snd_ring::test_cross_blocks]
+    status: covered
+    note: "test_cross_blocks used to stop after 40 blocks and missed xsnd:blk:line:louder on some seeds; it now runs on (up to 160 blocks) until every block bin of its build is hit"
+  - id: SND-07
+    kind: system
+    title: "line build on the SoC: a sound at +40 degrees swings the servo, SW3 down brings it home and stops the pulses"
+    stimulus: "PDM noise source, SW3 / threshold switches, fw/detect.c"
+    check: "servo pulse width reaches the source's angle; home and off"
+    bins: ["soc:track_soc:swing", "soc:track_soc:off"]
+    tests: [dv/track_soc::test_turns_to_sound]
+    status: covered
+  - id: SND-08
+    kind: system
+    title: "ring build on the SoC: homing, a sound from behind turns the stepper the short way, SW3 down returns and disables"
+    stimulus: "ring PDM source behind the camera, home switch model"
+    check: "steps to the expected position, 7-seg angle, EN high at the end"
+    bins: ["soc:track_soc:ring_*"]
+    tests: [dv/track_soc_ring::test_ring_turns_round]
+    status: covered
+  - id: SND-09
+    kind: flow
+    title: "tracker firmware logic (fw/tracker.h): clap then centre, walkers, motor noise, edge clamps, ring short/long way, unwind"
+    stimulus: "fw/test_tracker.py (tracker.h on the PC)"
+    check: "servo / stepper targets equal the Python model"
+    no_bins: "PC-side firmware test"
+    tests: [py/fw/test_tracker.py]
+    status: covered
+  - id: SND-10
+    kind: cross
+    title: "sound tracking and the camera together on the SoC (SW1 + SW3): the tracked person is kept centred and drawn in magenta"
+    stimulus: "(not run on the SoC)"
+    check: "(none)"
+    no_bins: "tracker_frame() is covered on the PC (SND-09); SW3 with SW1 is not run end to end"
+    tests: [py/fw/test_tracker.py]
+    status: gap
+    open: "needs a testbench with both the PDM mics and the camera model (track_soc_tb + ov7670_model) and a moving person in the world; the parts are each covered (SND-07, CAM-05, SND-09)"
+
+# ==================================================================================================
+- id: SAR
+  title: "Search-and-rescue drone payload"
+  builds: [sar]
+  scenarios:
+  - id: SAR-01
+    kind: feature
+    title: "SAR slot registers, ID, partial writes, holes; the voice detector's register window"
+    stimulus: "register sweep"
+    check: "read-back model"
+    bins: ["soc:sar:regs", "soc:sar:vd:regs"]
+    tests: [dv/sar::test_regs]
+    status: closed
+    closed_by: "bins added to dv/tb/fcov.py; test_sar_io now saves them (they were hit but never scored)"
+  - id: SAR-02
+    kind: feature
+    title: "Lepton VoSPI: three frames with discard packets and repeat segments; tile stats; off"
+    stimulus: "model Lepton streaming sar/lepton.py frames"
+    check: "tile table equals sar/lepton.py tile_stats; segment mask F; no errors"
+    bins: ["soc:sar:th:clean", "soc:sar:th:off"]
+    tests: [dv/sar::test_thermal_frames, formal/vospi/vospi.sby:prove, formal/vospi/vospi.sby:cover]
+    status: closed
+    closed_by: "bins added to dv/tb/fcov.py (hit but never scored before)"
+  - id: SAR-03
+    kind: error
+    title: "Lepton errors: a CRC error and a missing packet, counted; resync; broken frames published without mask F; next frames exact"
+    stimulus: "errors.hex stream"
+    check: "error counters, resync count, masks, tile stats after"
+    bins: ["soc:sar:th:crc", "soc:sar:th:order", "soc:sar:th:partial_frame", "soc:sar:th:after_error"]
+    tests: [dv/sar::test_thermal_errors]
+    status: closed
+    closed_by: "bins added to dv/tb/fcov.py (hit but never scored before)"
+  - id: SAR-04
+    kind: feature
+    title: "MAVLink serial port both ways"
+    stimulus: "a MAVLink frame in, bytes out"
+    check: "bytes equal; TX idle"
+    bins: ["soc:sar:mav"]
+    tests: [dv/sar::test_mavlink_uart]
+    status: closed
+    closed_by: "bins added to dv/tb/fcov.py"
+  - id: SAR-05
+    kind: error
+    title: "drop interlock: refused without the safety switch, wrong keys, partial writes, fire unarmed; arm and fire; auto close; arm timeout; disarm and safety close the hook"
+    stimulus: "key writes, safety switch"
+    check: "DROP_ARM state, servo pulse 1000/2000 us; formal drop_guard proof"
+    bins: ["soc:sar:drop:*"]
+    tests: [dv/sar::test_drop, formal/drop/drop.sby:prove, formal/drop/drop.sby:cover]
+    status: closed
+    closed_by: "bins added to dv/tb/fcov.py"
+  - id: SAR-06
+    kind: feature
+    title: "beacon: strobe double flash, siren two tones, off"
+    stimulus: "BEACON writes"
+    check: "edge timing"
+    bins: ["soc:sar:beacon"]
+    tests: [dv/sar::test_beacon]
+    status: closed
+    closed_by: "bins added to dv/tb/fcov.py"
+  - id: SAR-07
+    kind: system
+    title: "SAR firmware on the SoC: heartbeat, thermal finds geotagged, arm/drop/refusals, beacon, config, other systems ignored"
+    stimulus: "cocotb flight controller on MAVLink, model Lepton, safety switch"
+    check: "STATUSTEXT finds at sar/geo.py's positions; ACKs; servo/strobe/siren monitors; thresholds in registers"
+    bins: ["soc:sar_soc:heartbeat", "soc:sar_soc:finds", "soc:sar_soc:arm", "soc:sar_soc:drop", "soc:sar_soc:drop_refused", "soc:sar_soc:beacon", "soc:sar_soc:config", "soc:sar_soc:not_ours"]
+    tests: [dv/sar_soc::test_sar_payload]
+    status: covered
+  - id: SAR-08
+    kind: system
+    title: "bench mode: the aerial detector weights find the golden frame's people as P finds"
+    stimulus: "SW13, golden aerial frame"
+    check: "finds after 3 frames"
+    bins: ["soc:sar_soc:bench"]
+    tests: [dv/sar_soc::test_bench_detect]
+    status: covered
+  - id: SAR-09
+    kind: system
+    title: "colour zoom scan: 2x sweep in serpentine order with finds at sarcore.h's positions; 4x sweep; zoom 3 denied"
+    stimulus: "model OV7670, MAVLink commands"
+    check: "window order and size per frame; finds within 5 cm of the PC model"
+    bins: ["soc:sar_soc:zoom*"]
+    tests: [dv/sar_soc::test_zoom_camera]
+    status: covered
+  - id: SAR-10
+    kind: system
+    title: "voice: RPM -> notch plan equals vdmodel; a shout under rotors gives one V alert at the model's beam"
+    stimulus: "ESC_STATUS, +MIC samples into the voice detector"
+    check: "notch registers and lag mask; alert position"
+    bins: ["soc:sar_soc:voice_*"]
+    tests: [dv/sar_soc::test_voice]
+    status: covered
+  - id: SAR-11
+    kind: feature
+    title: "voice detector core bit exact: shout under rotors, manoeuvring, clean voice every direction, saturation, board rate"
+    stimulus: "voice/dv/test_vd.py scenes"
+    check: "voice/model/vdmodel.py bit exact"
+    no_bins: "bit-exact model; no functional bins in vd_core yet"
+    tests: [py/voice/dv/test_vd.py::test_shout_under_rotors, py/voice/dv/test_vd.py::test_rotors_manoeuvring, py/voice/dv/test_vd.py::test_clean_voice_all_directions, py/voice/dv/test_vd.py::test_saturation_and_notch_edges, py/voice/dv/test_vd.py::test_board_rate]
+    status: covered
+  - id: SAR-12
+    kind: flow
+    title: "SAR firmware on the PC: geotag math, MAVLink codec, fusion/merge, zoom, voice plan"
+    stimulus: "fw/test_sar.py"
+    check: "against sar/ Python models"
+    no_bins: "PC-side firmware test"
+    tests: [py/fw/test_sar.py::test_geo, py/fw/test_sar.py::test_mavlink, py/fw/test_sar.py::test_sarcore, py/fw/test_sar.py::test_zoom, py/fw/test_sar.py::test_voice]
+    status: covered
+  - id: SAR-13
+    kind: flow
+    title: "ground tools: search plans, POD, exports; alert merge, coverage, GeoJSON/KML/CoT; Lepton model"
+    stimulus: "pytest sar/tests"
+    check: "geometry and formats"
+    no_bins: "pytest"
+    tests: [py/sar/tests/test_plan.py, py/sar/tests/test_gcs.py, py/sar/tests/test_lepton_model.py]
+    status: covered
+  - id: SAR-14
+    kind: concurrency
+    title: "MAVLink commands served while a detector layer runs (ACCEL_IDLE hook)"
+    stimulus: "heartbeats and commands during zoom-scan inference"
+    check: "every command ACKed while frames keep coming (test_zoom_camera's fly loop)"
+    bins: ["soc:sar_soc:zoom2_finds"]
+    tests: [dv/sar_soc::test_zoom_camera]
+    status: covered
+  - id: SAR-15
+    kind: error
+    title: "open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD; commands unauthenticated"
+    stimulus: "(not tested)"
+    check: "(none)"
+    no_bins: "known limitations, documented in docs/learn/20"
+    tests: []
+    status: gap
+    open: "design limitations accepted in PR #25's review, not bugs a test can close today"
+
+# ==================================================================================================
+- id: DDR
+  title: "Detector weights in DDR2 (PR #27)"
+  builds: [ddr2]
+  about: |
+    PR #27 (rtl/accel/wcache.sv, rtl/ddr/) is not merged into main, so its tests don't exist
+    here yet. Its scenarios are listed so they join the plan the day it merges: change their
+    status to covered and add their test references and bins then.
+  scenarios:
+  - id: DDR-01
+    kind: feature
+    title: "wcache ring: request/grant/take, live bit per read in flight, write combining, CPU readback CSRs"
+    stimulus: "make -C dv wcache (6 tests on the PR branch)"
+    check: "weight stream equals the BRAM build's"
+    no_bins: "on the PR branch"
+    tests: []
+    status: pending
+    note: "PR #27"
+  - id: DDR-02
+    kind: reset
+    title: "ddr_bridge reset handshake across clock domains; outstanding MIG reads drained"
+    stimulus: "accel_ddr test, formal accel_engine prove_big_wc / cover_big_wc"
+    check: "no lost or duplicated read"
+    no_bins: "on the PR branch"
+    tests: []
+    status: pending
+    note: "PR #27"
+  - id: DDR-03
+    kind: system
+    title: "golden frame with DDR2 weights: 1,429,030 cycles (+55), bit exact; 'W' upload / 'T' self-test"
+    stimulus: "uart-proto det_weights, det_soc with WMEM=1"
+    check: "grid bit exact, WSTALL/WFILL counters"
+    no_bins: "on the PR branch"
+    tests: []
+    status: pending
+    note: "PR #27"
+
+# ==================================================================================================
+- id: NET
+  title: "Netstack: UDP/IP in RTL (separate top)"
+  builds: [netstack]
+  scenarios:
+  - id: NET-01
+    kind: feature
+    title: "receive path: good frames, bad FCS, preamble abort, jabber, both slots pending, frame kinds, ARP, drops"
+    stimulus: "netbfm frames: ARP, ping sizes, UDP echo, bad fields, PHY variants and errors"
+    check: "scapy-built expected replies; counters"
+    bins: ["net:rx:*"]
+    tests: [net/net::test_arp, net/net::test_ping_sizes, net/net::test_udp_echo, net/net::test_drops, net/net::test_drops_bad_fields, net/net::test_phy_variants, net/net::test_phy_errors, net/net::test_udp_other_port, net/net::test_udp_checksum_ffff]
+    status: covered
+  - id: NET-02
+    kind: feature
+    title: "engine: every FSM arc, every job, app interface, send wait, deliver stall, ARP cache"
+    stimulus: "stack tests: broadcast, ARP then cached, too long, slow app, send while receiving, give up"
+    check: "Board scoreboard explains every transmitted frame"
+    bins: ["net:eng:*"]
+    tests: [net/stack::test_send_broadcast, net/stack::test_send_arp_then_cached, net/stack::test_send_too_long, net/stack::test_receive_slow_app, net/stack::test_send_while_receiving, net/stack::test_app_cannot_starve_rx, net/stack::test_ping_overtakes_held_udp, net/stack::test_arp_reply_beats_timeout, net/stack::test_give_up_many, net/net::test_arp_resolve, net/net::test_arp_timeout, net/net::test_arp_reply_buffers_full, net/net::test_arp_poison, net/net::test_identity, net/net::test_line_rate, net/net::test_burst, net/net::test_random_traffic]
+    status: covered
+  - id: NET-03
+    kind: cross
+    title: "crossed: job x TX busy x waiting work, arrival kind x engine state x slots, sizes x addressing, ARP learn and lookup x cache fill"
+    stimulus: "test_cross_traffic (eight moods) and test_arrive_during_sink"
+    check: "Board scoreboard and the stack's own counters"
+    bins: ["net:x:*"]
+    tests: [net/stack::test_cross_traffic, net/stack::test_arrive_during_sink]
+    status: covered
+  - id: NET-04
+    kind: system
+    title: "netstack board top: address switches, display, link"
+    stimulus: "board test"
+    check: "pins"
+    no_bins: "code coverage"
+    tests: [net/board::test_board, net/board::test_board_address_switches, net/board::test_board_display]
+    status: covered
+  - id: NET-05
+    kind: proof
+    title: "CRC, checksum, RMII, echo, engine and netrx proofs"
+    stimulus: "solver"
+    check: "SVA proofs, BMC and covers; netstack/formal/mutate.py"
+    no_bins: "formal"
+    tests: [netformal/crc/crc.sby:prove, netformal/csum/csum.sby:prove, netformal/rmii/rmii.sby:prove, netformal/echo/echo.sby:prove, netformal/engine/engine.sby:prove, netformal/netrx/netrx.sby:prove, py/netstack/formal/mutate.py]
+    status: covered
+
+# ==================================================================================================
+- id: BF
+  title: "Beamformer (separate top)"
+  builds: [beamformer]
+  scenarios:
+  - id: BF-01
+    kind: feature
+    title: "every beam wins DOA; auto, manual, clamp, quiet, raw-mic modes; saturation points"
+    stimulus: "test_bf direction sweep, extremes, manual steer"
+    check: "beamformer/model/bfmodel.py bit exact"
+    bins: ["bf:doa:*", "bf:mode:*", "bf:sat:*"]
+    tests: [py/beamformer/dv/test_bf.py::test_tone_bitexact, py/beamformer/dv/test_bf.py::test_direction_sweep, py/beamformer/dv/test_bf.py::test_extremes_bitexact, py/beamformer/dv/test_bf.py::test_manual_steer_and_quiet, py/beamformer/dv/test_bf.py::test_every_direction, py/beamformer/dv/test_bf.py::test_quiet_room, py/beamformer/dv/test_bf.py::test_raw_mic_wiring_check]
+    status: covered
+  - id: BF-02
+    kind: feature
+    title: "UDP audio packets, display and LEDs, switches live, board top"
+    stimulus: "test_bf board and UDP tests; host listener"
+    check: "packet fields, seq, digits"
+    bins: ["bf:pkt:*", "bf:tx:*", "bf:disp:*", "bf:led:*"]
+    tests: [py/beamformer/dv/test_bf.py::test_udp_tx_unit, py/beamformer/dv/test_bf.py::test_board_top, py/beamformer/dv/test_bf.py::test_switches_live, py/beamformer/dv/test_bf.py::test_power_digits, py/beamformer/dv/test_bf.py::test_full_block_size, py/beamformer/host/test_bf_listen.py]
+    status: covered
+  - id: BF-03
+    kind: cross
+    title: "crossed: beam region x mode, mode x level, signal x region, packet flags, display form x mode"
+    stimulus: "test_cross (16 runs)"
+    check: "bit exact against bfmodel, source within one beam step"
+    bins: ["bf:x:*"]
+    tests: [py/beamformer/dv/test_bf.py::test_cross]
+    status: covered
+  - id: BF-04
+    kind: feature
+    title: "model sanity: CIC moving sum, FIR, delay table, beam peaks, Ethernet frame"
+    stimulus: "test_model"
+    check: "numpy references"
+    no_bins: "model tests"
+    tests: [py/beamformer/dv/test_model.py]
+    status: covered
+
+# ==================================================================================================
+- id: SYS
+  title: "Whole-chip system scenarios across builds"
+  builds: [det, smartcam, counter, track, ring, sar]
+  about: |
+    What only shows when several features run on one chip at once, or across a reset.
+  scenarios:
+  - id: SYS-01
+    kind: concurrency
+    title: "UART commands alongside Ethernet video on fw/detect.c"
+    stimulus: "UART ping while frames arrive; UART frame during an Ethernet inference"
+    check: "both answered; the UART frame queued or reported as overrun (error 3), never corrupted"
+    bins: ["soc:det:uart:ping", "soc:proto:det:busy_queue", "soc:proto:det:err_overrun"]
+    tests: [dv/det_soc::test_system, make/uart-proto-detect]
+    status: covered
+  - id: SYS-02
+    kind: concurrency
+    title: "ARP, commands and video frames interleaved on one RMII link"
+    stimulus: "ARP and port-5006 commands between video frames; other traffic during a frame"
+    check: "every frame answered once; replies bit exact"
+    bins: ["soc:det:arp", "soc:det:eth_back_to_back", "soc:cam_soc:cmd:status"]
+    tests: [dv/det_soc::test_reply_with_chatter, dv/cam_soc::test_counter_commands, dv/cam_soc::test_counter_crossing]
+    status: covered
+  - id: SYS-03
+    kind: concurrency
+    title: "sound tracking during detection: the PDM front end and servo/stepper run while the accelerator infers frames"
+    stimulus: "track_soc, track_soc_ring"
+    check: "motors reach their targets; golden self-test passes on the same boot"
+    bins: ["soc:track_soc:*"]
+    tests: [dv/track_soc::test_turns_to_sound, dv/track_soc_ring::test_ring_turns_round]
+    status: covered
+  - id: SYS-04
+    kind: concurrency
+    title: "camera capture, VGA scan-out and inference on one frame RAM with the counter reporting"
+    stimulus: "cam_soc camera mode with commands"
+    check: "boxes per frame, status counts"
+    bins: ["soc:cam_soc:cam:boxes", "soc:vsys:vga:cam_writing"]
+    tests: [dv/cam_soc::test_camera_zone, dv/video_sys::test_display_while_writing]
+    status: covered
+  - id: SYS-05
+    kind: reset
+    title: "every reset source: power-on, CPU_RESETN, MMCM lock loss, SOFT_RST, warm reset mid inference"
+    stimulus: "board tops, fabric, accel, cam_soc"
+    check: "as in BASE-26, BASE-31, BASE-18, DET-03, DET-16"
+    bins: ["soc:board:btn_reset_async", "soc:board:lock_loss", "soc:soc:reset_mid_run", "soc:csr:soft_rst_in:*", "soc:cam_soc:reset:mid_run"]
+    tests: [dv/board_base::test_board, dv/board_mmcm::test_board, dv/fabric::FabricResetTest, dv/accel::test_soft_reset, dv/cam_soc::test_warm_reset]
+    status: covered
+  - id: SYS-06
+    kind: error
+    title: "every external input wrong once: bad FCS, bad UART frame, bad Lepton CRC, short camera frame, bad counter command, bad accel descriptor"
+    stimulus: "the error scenarios of each block"
+    check: "each recovers and the next good input is exact"
+    bins: ["soc:eth:rx:bad_fcs_video", "soc:uart:rx:framing", "soc:sar:th:crc", "soc:cam:short:lines", "soc:cam_soc:cmd:errors", "soc:accel:err:multi", "soc:proto:det:after_err", "soc:proto:mnist:after_err"]
+    tests: [dv/video_eth::test_bad_fcs, dv/uart::test_random, dv/sar::test_thermal_errors, dv/cam::test_short, dv/cam_soc::test_counter_commands, dv/accel::test_errors, make/uart-proto-detect, make/uart-proto-infer]
+    status: covered
+  - id: SYS-07
+    kind: flow
+    title: "boot flows: golden self-test on cold boot for every firmware (detect, sar), result on LED15/14"
+    stimulus: "det_soc, cam_soc, track_soc, sar_soc boots"
+    check: "LEDs 0x8000 after boot; layer checksums equal golden"
+    bins: ["soc:det:boot"]
+    tests: [dv/det_soc::test_system, dv/sar_soc::test_sar_payload, dv/cam_soc::test_counter_commands]
+    status: covered
+  - id: SYS-09
+    kind: system
+    title: "firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest)"
+    stimulus: "cam_soc drives every detect.c path: commands, Ethernet frames with people, camera mode, buttons, warm reset"
+    check: "the testbench's low-water mark of x2 (every register-file write of sp) is at or above _end in fw/hex/detect.end (written by fw/Makefile with the image), checked at the end of every cam_soc test; the link reserves STACK_MIN for it"
+    no_bins: "a check, not a bin: the low-water mark is compared with _end"
+    tests: [dv/cam_soc::test_counter_commands, dv/cam_soc::test_counter_crossing, dv/cam_soc::test_camera_zone, dv/cam_soc::test_warm_reset]
+    status: closed
+    closed_by: "bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack"
+  - id: SYS-08
+    kind: system
+    title: "hardware-only behaviour: timing closure, real sensors, real PHY, real motors"
+    stimulus: "Vivado build and the board"
+    check: "WNS/WHS >= 0; bring-up checklists"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2)"

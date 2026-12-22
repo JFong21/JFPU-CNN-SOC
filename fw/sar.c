@@ -4,6 +4,9 @@
 //
 //   colour camera   OV7670 (fw/ov7670.h) -> the person detector (the accelerator) -> boxes
 //   thermal camera  FLIR Lepton 3.5 -> rtl/thermal_stats.sv tiles -> fire and body heat
+//   microphones     the 8-mic ring -> voice/rtl/vd_core.sv -> someone shouting, and which
+//                   way; the rotors' hum notched out from the motor RPM the flight
+//                   controller reports (ESC_STATUS / ESC_TELEMETRY_1_TO_4, fw/voice.h)
 //   position        MAVLink GLOBAL_POSITION_INT from the flight controller (fw/mavlink.h)
 //   judgement       fw/sarcore.h: fuse, geotag (fw/geo.h), merge sightings into finds
 //   alerts          MAVLink STATUSTEXT "SAR W3 37.4219983 -122.0840000 87%" (QGroundControl and
@@ -18,7 +21,9 @@
 //   MAV_CMD_USER_2 (31011)      param1 bit 0 strobe, bit 1 siren
 //   MAV_CMD_USER_3 (31012)      param1 camera tilt below the horizon (1..90 degrees),
 //                               param2 lowest body temperature (C), param3 fire threshold (C);
-//                               0 leaves a value as it is
+//                               param4 colour camera zoom: 1 (whole view), 2 or 4 (a sweep of
+//                               4 or 16 windows of the full sensor, fw/zoom.h); 0 leaves a value
+//                               as it is. Anything else is DENIED
 // The release itself is behind rtl/drop_guard.sv's hardware interlock: arming writes its key,
 // firing the other, and it closes by itself.
 //
@@ -28,7 +33,7 @@
 //   SW13 up   bench mode, no camera: the frame RAM's picture (the golden frame at power-up) is
 //             run through the detector once a second as if the camera had sent it
 //   SW15 up   simulation: print the self-test, end the run's first phase (SCRATCH), don't
-//             probe for a camera, carry on
+//             probe for a camera (unless SW12 is up too: the testbench has a model one), carry on
 // the drone's own detector weights (ml/aerial_train.py): mem/det_aerial/, trained on drone views
 #define MODEL_PARAMS_H "det_aerial_params.h"
 #define BOX_TABLES_H "det_aerial_boxes.h"
@@ -49,6 +54,7 @@ static void sar_idle(void);
 static void mav_putc(uint8_t c);
 #include "mavlink.h"
 #include "sarcore.h"
+#include "zoom.h"
 
 // ---- rtl/sar_io.sv -----------------------------------------------------------------------
 #define SAR_BASE    0x19000000u
@@ -62,6 +68,11 @@ static void mav_putc(uint8_t c);
 #define DROP_ARM    REG(SAR_BASE + 0x600)
 #define DROP_FIRE   REG(SAR_BASE + 0x604)
 #define BEACON      REG(SAR_BASE + 0x608)
+#define VD_CTRL     REG(SAR_BASE + 0x800)
+#define VD_EN       REG(SAR_BASE + 0x808)
+#define VD_EVENT    REG(SAR_BASE + 0x80C)
+#define VD_LMASK(i) REG(SAR_BASE + 0x820 + 4 * (i))
+#define VD_NC(i)    REG(SAR_BASE + 0x840 + 4 * (i))
 #define ARM_KEY     0xA5A55A5Au
 #define FIRE_KEY    0xF1BED20Bu
 
@@ -69,6 +80,8 @@ static void mav_putc(uint8_t c);
 #define DROP_MAX_MM 30000
 #define POSE_MS     1500              // a position older than this is no position
 #define TH_FRESH_MS 600               // thermal tiles this recent go with a colour frame
+#define ESC_MS      1000              // RPM older than this: notches off (they'd be wrong)
+#define VOICE_MS    250               // a voice counts as one sighting per this long
 
 #ifndef CLK_HZ
 #define CLK_HZ 100000000u
@@ -96,6 +109,12 @@ static uint32_t now_ms, ms_acc, last_cyc;
 static uint32_t fc_sysid;             // the vehicle we ride on: the first autopilot heard
 static uint32_t pose_ms, fc_armed, fc_hb_ms, th_seq, th_frames, th_ms, rgb_frames, alerts, bench_ms;
 static uint32_t cam_on;
+static uint32_t esc_ms, vd_seq, vd_ms, voice_n;   // voice detector (fw/voice.h)
+// zoom scan (fw/zoom.h): 1, 2 or 4; the tile the camera is on; frames to drop before the next
+// one shows it; a zoom a command asked for, applied in the main loop (not mid-command)
+#define ZOOM_DEFAULT 2
+static uint32_t zoom_z = ZOOM_DEFAULT, zoom_i, zoom_skip, zoom_want;
+static uint32_t cam_ms;                        // when the last colour frame came
 static geo_pose_t pose;
 static mav_rx_t rx;
 static sar_state_t st;
@@ -106,6 +125,7 @@ static sar_cfg_t cfg = {
     2, 60, 1,                         // heat-only person: 2..60 body pixels; fire: 1 pixel
     3, 4, 2,                          // sightings before an alert: person, heat-only, fire
     10000, 20000,                     // one find: within 10 m (people), 20 m (fire)
+    3, 30000,                         // voices: heard 3 times (0.75 s), one find within 30 m
 };
 
 // ---- time ---------------------------------------------------------------------------------
@@ -131,10 +151,62 @@ static void alert_new(void) {
 }
 
 // ---- detector ---------------------------------------------------------------------------------
+static void cam_regs(const uint8_t (*r)[2], uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        cam_wr(r[i][0], r[i][1]);
+        tick();
+        mav_rx_drain();                        // ~0.6 ms a register: keep the UART FIFO empty
+    }
+}
+
+// capture the next whole frame, unless a capture is still armed or under way: a second ARM
+// would be kept in reserve and make the captures run back to back, each frame then started
+// before its window moved
+static void cam_arm(void) {
+    if (!(CAM_STATUS & 3)) CAM_ARM = 1;
+}
+
+// set the camera up for zoom z, on the sweep's first tile
+static void cam_zoom(uint32_t z) {
+    zoom_z = z;
+    zoom_i = 0;
+    if (!cam_on) return;
+    if (z == 1) {
+        cam_regs(ov7670_qvga, sizeof ov7670_qvga / sizeof ov7670_qvga[0]);
+    } else {
+        uint8_t r[6][2];
+        cam_regs(ov7670_vga, sizeof ov7670_vga / sizeof ov7670_vga[0]);
+        zoom_window(z, 0, r);
+        cam_regs(r, 6);
+    }
+    CAM_CTRL = CAM_XCLK | CAM_RESET_N | CAM_OWN | (z == 4 ? 0 : CAM_DECIM);
+    // an ARM while a capture is under way would be taken at that frame's end and keep the
+    // camera capturing back to back: let the one in flight finish first (a VGA frame ~130 ms,
+    // and one left short by the mode change is retried), serving MAVLink and the Lepton meanwhile
+    uint32_t t0 = now_ms;
+    while ((CAM_STATUS & 3) && now_ms - t0 < 500) sar_idle();
+    ETH_STATUS = ST_FRAME;                     // that frame was the old mode's
+    zoom_skip = ZOOM_SKIP + 1;                 // a new mode may take an extra frame to settle
+    cam_ms = now_ms;
+    cam_arm();
+}
+
+// the frame just copied out was tile zoom_i: point the camera at the next tile, then capture
+static void cam_next(void) {
+    if (zoom_z > 1) {
+        uint8_t r[6][2];
+        zoom_i = (zoom_i + 1) % (uint32_t)zoom_tiles((int)zoom_z);
+        zoom_window((int)zoom_z, (int)zoom_i, r);
+        cam_regs(r, 6);
+        zoom_skip = ZOOM_SKIP;
+    }
+    cam_arm();
+}
+
 static int infer(void) {
     volatile uint32_t *s = (volatile uint32_t *)FRAME_RAM, *d = (volatile uint32_t *)ACT_BUF0;
     for (uint32_t i = 0; i < FRAME_BYTES / 4; i++) d[i] = rd32(s + i);
-    if (cam_on) CAM_ARM = 1;                   // the next frame is captured while this one runs
+    if (cam_on) cam_next();                    // the next frame is captured while this one runs
     int err = 0;
     for (int l = 0; l < N_LAYERS; l++) if (run_layer(&layers[l])) err = 1;
     return err;
@@ -156,34 +228,88 @@ static int golden_test(void) {
     return cksum(buf, layer_bytes[N_LAYERS - 1]) == golden_ck[N_LAYERS - 1];
 }
 
-static void rgb_frame(void) {
-    infer();
-    rgb_frames++;
+// Stack: 16 KB holds code, data and stack, so the big locals live in functions of their own
+// and are gone before the calls that nest deepest (rgb_frame -> infer -> sar_idle -> th_poll
+// -> th_read is now the deepest path, 928 bytes; fw/Makefile makes the link keep 1 KB).
+static __attribute__((noinline)) int rgb_boxes(box_t *b) {
     static int8_t g[GRID_BYTES];
     volatile uint8_t *src = (volatile uint8_t *)ACT_BUF0;
     for (uint32_t i = 0; i < GRID_BYTES; i++) g[i] = (int8_t)rd8(src + i);
+    return decode_boxes(g, b);                 // 400 bytes of candidates on the stack
+}
+
+static void rgb_frame(void) {
+    if (cam_on && zoom_skip) {                 // a frame to drop: a new mode settling (ZOOM_SKIP)
+        zoom_skip--;
+        cam_arm();
+        return;
+    }
+    sar_view_t v;
+    zoom_view(cam_on ? (int)zoom_z : 1, cam_on ? (int)zoom_i : 0, &v);
+    cam_ms = now_ms;
+    infer();
+    rgb_frames++;
     box_t b[BOX_MAX];
-    int n = decode_boxes(g, b);
-    if (!pose_fresh()) return;
+    int n = rgb_boxes(b);
+    if (!pose_fresh()) {
+        if (v.first) st.rgb_tiles = 0;         // a new sweep, even without a position
+        return;
+    }
     sar_rgb_frame(&st, &cfg, &pose, b, n, now_ms - th_ms < TH_FRESH_MS && th_frames ? tiles : 0,
-                  rgb_frames, now_ms);
+                  rgb_frames, now_ms, &v);
     alert_new();
 }
 
 // ---- thermal ----------------------------------------------------------------------------------
+// the tile table -> tiles, unless the next frame landed meanwhile (512 bytes of stack, see rgb_boxes)
+static __attribute__((noinline)) int th_read(void) {
+    uint32_t w[2 * TH_TILES];
+    for (int i = 0; i < 2 * TH_TILES; i++) w[i] = TH_TAB(i);
+    if ((TH_STAT & 0xFFFF) != th_seq) return 0;
+    th_unpack(w, tiles);
+    return 1;
+}
+
 static void th_poll(void) {
     uint32_t s = TH_STAT;
     if ((s & 0xFFFF) == th_seq) return;
     th_seq = s & 0xFFFF;
     if (((s >> 16) & 0xF) != 0xF) return;      // part of it is an older frame's
-    uint32_t w[2 * TH_TILES];
-    for (int i = 0; i < 2 * TH_TILES; i++) w[i] = TH_TAB(i);
-    if ((TH_STAT & 0xFFFF) != th_seq) return;  // the next frame landed meanwhile: skip this one
-    th_unpack(w, tiles);
+    if (!th_read()) return;
     th_frames++;
     th_ms = now_ms;
     if (!pose_fresh()) return;
     sar_th_frame(&st, &cfg, &pose, tiles, 0x80000000u | th_frames, now_ms);
+    alert_new();
+}
+
+// ---- voices ----------------------------------------------------------------------------------
+// new motor RPM: notches and lag mask to match (vd_plan: ~2 ms of integer work, 10 times a second)
+static __attribute__((noinline)) void vd_rpm(const int32_t *rpm) {
+    vd_plan_t p;
+    vd_plan(rpm, &p);
+    // notches off while their frequencies change: one 12.2 kHz sample may go through without
+    // them, but never with a notch whose c is half old, half new (or 0: a 3 kHz notch)
+    VD_EN = 0;
+    for (int k = 0; k < VD_NNOTCH; k++) VD_NC(k) = (uint32_t)p.c[k];
+    for (int w = 0; w < 4; w++) VD_LMASK(w) = p.lm[w];
+    VD_EN = p.en;
+    esc_ms = now_ms ? now_ms : 1;
+}
+
+static void vd_poll(void) {
+    if (esc_ms && now_ms - esc_ms > ESC_MS) {  // RPM gone quiet: no notches beat wrong ones
+        VD_EN = 0;
+        for (int w = 0; w < 4; w++) VD_LMASK(w) = 0;
+        esc_ms = 0;
+    }
+    uint32_t e = VD_EVENT;
+    if ((e & 0xFF) == vd_seq) return;          // a new frame every 21 ms
+    vd_seq = e & 0xFF;
+    // detected, and speech in this very frame: its beam is where the voice is now
+    if ((e & 0x300) != 0x300 || !pose_fresh() || now_ms - vd_ms < VOICE_MS) return;
+    vd_ms = now_ms;
+    sar_voice(&st, &cfg, &pose, (int)((e >> 12) & 15), (int)((e >> 16) & 31), 0x40000000u | ++voice_n, now_ms);
     alert_new();
 }
 
@@ -199,7 +325,7 @@ static void command(void) {
     if ((tsys && tsys != mav_sysid) || (tcomp && tcomp != mav_compid)) return;
     // the release only for a command addressed to this payload by name, never a broadcast
     if ((cmd == 31010 || cmd == 211) && (tsys != mav_sysid || tcomp != mav_compid)) return;
-    int32_t a1 = mav_f2i(p), a2 = mav_f2i(p + 4), a3 = mav_f2i(p + 8);
+    int32_t a1 = mav_f2i(p), a2 = mav_f2i(p + 4), a3 = mav_f2i(p + 8), a4 = mav_f2i(p + 12);
     uint8_t res = 0;                           // MAV_RESULT_ACCEPTED
     if (cmd == 31010) {                        // arm / disarm the release
         if (a1 == 0) DROP_ARM = 0;
@@ -224,10 +350,14 @@ static void command(void) {
         }
     } else if (cmd == 31011) {                 // strobe / siren
         BEACON = (uint32_t)a1 & 3;
-    } else if (cmd == 31012) {                 // tilt, body band, fire threshold
-        if (a1 > 0 && a1 <= 90) cfg.rgb.pitch_cd = cfg.th.pitch_cd = a1 * 100;
-        if (a2) TH_BAND = (TH_BAND & 0xFFFF0000u) | (uint32_t)TL_C(a2);
-        if (a3) TH_FIRE = (uint32_t)TL_C(a3);
+    } else if (cmd == 31012) {                 // tilt, body band, fire threshold, zoom
+        if (a4 && !zoom_ok(a4)) { res = 2; mav_text(4, "SAR zoom: 1, 2 or 4"); }
+        else {
+            if (a1 > 0 && a1 <= 90) cfg.rgb.pitch_cd = cfg.th.pitch_cd = a1 * 100;
+            if (a2) TH_BAND = (TH_BAND & 0xFFFF0000u) | (uint32_t)TL_C(a2);
+            if (a3) TH_FIRE = (uint32_t)TL_C(a3);
+            if (a4) zoom_want = (uint32_t)a4;
+        }
     } else {
         if (!tcomp) return;                    // a broadcast for someone else
         res = 3;                               // MAV_RESULT_UNSUPPORTED
@@ -255,6 +385,14 @@ static void mav_poll(void) {
         } else if (rx.msgid == MAV_MSG_HEARTBEAT && ours && p[5] != 8) {
             fc_armed = (p[6] & 0x80) != 0;     // MAV_MODE_FLAG_SAFETY_ARMED
             fc_hb_ms = now_ms;
+        } else if (rx.msgid == MAV_MSG_ESC_STATUS && ours && p[56] == 0) {
+            int32_t r[4];
+            for (int i = 0; i < 4; i++) { r[i] = (int32_t)mav_u32(p + 8 + 4 * i); if (r[i] < 0) r[i] = -r[i]; }
+            vd_rpm(r);
+        } else if (rx.msgid == MAV_MSG_ESC_TELEMETRY_1_TO_4 && ours) {
+            int32_t r[4];
+            for (int i = 0; i < 4; i++) r[i] = mav_u16(p + 24 + 2 * i);
+            vd_rpm(r);
         } else if (rx.msgid == MAV_MSG_COMMAND_LONG) {
             command();
         }
@@ -265,6 +403,7 @@ static void sar_idle(void) {
     tick();
     mav_poll();
     th_poll();
+    vd_poll();
 }
 
 // ---- board ------------------------------------------------------------------------------------------
@@ -285,6 +424,7 @@ static void show(void) {
 
 void main(void) {
     int sim = (SWITCHES >> 15) & 1;
+    cam_on = 0;                                // the self-test's inference must not move the camera
     int ok = selftest_ok;
     if (cold_boot || sim) ok = selftest_ok = golden_test();
     cold_boot = 0;
@@ -293,15 +433,32 @@ void main(void) {
     SEG7_BLANK = 0;
     sar_init(&st);
     pose_ms = fc_armed = fc_sysid = th_seq = th_frames = rgb_frames = alerts = 0;
+    esc_ms = vd_ms = voice_n = 0;
+    vd_seq = VD_EVENT & 0xFF;
+    VD_EN = 0;                                 // no notches until the RPM is known
+    VD_CTRL = 1;
     last_cyc = CYCLES;
     TH_CTRL = 1;                               // the Lepton: resync, then frames
-    cam_on = sim ? 0 : (uint32_t)cam_start();  // simulation has no camera: skip the probe
+    // simulation has no camera unless SW12 says the testbench has a model one
+    cam_on = sim && !((SWITCHES >> 12) & 1) ? 0 : (uint32_t)cam_start();
+    zoom_want = 0;
+    cam_zoom(zoom_z = ZOOM_DEFAULT);
     uint32_t hb = (uint32_t)-1000, shown = 0;  // the first heartbeat goes out at once
     bench_ms = (uint32_t)-1000;                // and so does the first bench frame
     for (;;) {
         tick();
         mav_poll();
         th_poll();
+        vd_poll();
+        if (zoom_want) {                       // cleared first: cam_zoom serves commands too
+            uint32_t z = zoom_want;
+            zoom_want = 0;
+            cam_zoom(z);
+        }
+        if (cam_on && now_ms - cam_ms >= 2000) {   // no frame: a window the sensor won't send?
+            if (zoom_z > 1) mav_text(4, "SAR cam: no frames, zoom 1");
+            cam_zoom(1);
+        }
         if (ETH_STATUS & ST_FRAME) {
             ETH_STATUS = ST_FRAME;
             if (cam_on) rgb_frame();

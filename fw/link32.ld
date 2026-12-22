@@ -2,8 +2,9 @@
  * and written through data memory, and the same .hex normally loads into both.
  *
  * LENGTH below has to match the core's memories: IMEM_WORDS/DMEM_WORDS * 4 bytes.
- * 32K: the detector build (fw/detect.c, MEM_WORDS = 8192), which outgrew 16K when the
- * DDR2 weight commands came in; the freed weight BRAM pays for it (guide 21).
+ * 32K: the detector board top (MEM_WORDS = 8192), for fw/sar.c, which outgrew 16K when the
+ * voice detector came in (the drone payload; board/nexys_a7_det_top.sv), and for fw/detect.c,
+ * which outgrew it with the DDR2 weight commands (guide 22).
  * MMIO lives outside this region (IO_BASE), so it needs no space here.
  */
 
@@ -48,6 +49,7 @@ SECTIONS {
     /DISCARD/ : { *(.comment) *(.note*) *(.riscv.attributes) *(.eh_frame*) }
 }
 
-/* leave the top 256 bytes for the stack to grow down into */
+/* leave the top 256 bytes for the stack to grow down into (a program can ask for more:
+   -Wl,--defsym=STACK_MIN=n, fw/Makefile) */
 ASSERT(_etext <= ORIGIN(RAM) + LENGTH(RAM), "text overflows instruction memory")
-ASSERT(_end <= _stack_top - 256, "image runs into the stack")
+ASSERT(_end <= _stack_top - (DEFINED(STACK_MIN) ? STACK_MIN : 256), "image runs into the stack")

@@ -281,3 +281,42 @@ The whole-SoC runs (`det_soc`, `track_soc`, `track_soc_ring`) pass, but with cov
 now run 40x or more slower than without (track_soc: 2.5 minutes without, hours with), so
 `cov-regress` takes most of a day. Speeding them up (coverage only on the files each run is
 there for) is open.
+
+## Full-chip testplan and the smart camera / people counter on the SoC
+
+The whole chip now has one plan: `dv/testplan.yaml`, rendered as `docs/testplan.md`. Every
+functional bin of every model (soc, netstack, beamformer, the core) belongs to a scenario, and
+`python3 dv/scripts/testplan_check.py` fails if one doesn't, if a scenario names a test that
+doesn't exist, or if a simulation target or formal task file is missing from the plan. After a
+regression, `--results --strict` scores each scenario from the coverage JSONs and result XMLs
+on disk.
+
+Writing it turned up these gaps, now closed:
+
+- `make -C dv cam_soc` (`dv/tests/test_cam_soc.py`, `dv/tb/cam_soc_tb.sv`): `fw/detect.c` on
+  the detector SoC with a model OV7670 and a PC on RMII. The people counter's UDP commands and
+  errors, line crossings from Ethernet frames checked against `host/people_counter.py`, the
+  overlay's rectangles every frame, camera mode with the zone alarm, the line presets, and a
+  CPU reset while the accelerator runs a frame (bins `cam_soc:*`). About 15 minutes.
+- **Bug found by it**: `fw/boxes.h` kept its 80 candidate boxes (400 bytes) on the stack at the
+  bottom of `detect.c`'s deepest call path, which needed 864 bytes with 660 free above `.bss`.
+  Every frame with a person in it overwrote the people counter (line, totals, tracks). The
+  candidates are now one-byte cell numbers (bit exact, `fw/test_boxes.py`), the path takes 560
+  bytes, `detect.elf` links with `STACK_MIN=576`, and `cam_soc_tb` measures the stack's
+  low-water mark against `_end` (`fw/hex/detect.end`) in every test: 72 bytes to spare.
+- `test_sar_io.py` hit `sar:*` bins that weren't in `fcov.ALL_BINS` and never saved them, so
+  the SAR payload slot had no scored functional coverage. 18 bins now, all hit.
+- `test_snd_track.py test_cross_blocks` stopped after 40 blocks and missed
+  `xsnd:blk:line:louder` on some seeds; it now runs until every block bin of its build is hit
+  (160 blocks at most).
+
+Still open, listed in the plan's Gaps table: camera/VGA pins at the detector board top, the
+sound tracker and the camera together on the SoC, the core's missing trap/CSR logic, the SAR
+review's accepted limitations, and what only hardware shows. The DDR2 weights (PR #27) join
+the plan when that PR merges.
+
+Scored on 2026-12-22 with `testplan_check.py --results --strict` after the block targets, core
+regress, netstack, beamformer, snd/snd_ring, sar, track_soc(+ring), soc-cov, uart-proto,
+det_soc, sar_soc and cam_soc: 95 PASS, 0 HOLE, 0 FAIL, 25 NOT RUN. The NOT RUN ones are the
+gaps, the pending DDR2 scenarios, and scenarios checked only by formal proofs, pytest or make
+targets that leave no result file the script reads.
