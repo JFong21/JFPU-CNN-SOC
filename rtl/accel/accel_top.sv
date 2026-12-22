@@ -17,7 +17,8 @@
 //   0x28 REQ_CFG    RW  [4:0] S, [8] RELU
 //   0x40-0x7C SCORE R   raw int32 results of an OUT_RAW run, kernel order
 // A rejected config sets ERR together with DONE, so a DONE poll still ends.
-// BIG: bus reads of the four memories come one read late (see act_buf): read twice.
+// BIG: bus reads of the four memories are acked on the second cycle (registered read data, see
+// act_buf); the core waits for them.
 //
 // WMEM = 1 (the DDR2 build, guide 22): no weight buffer. The weights are in DDR2, reached
 // through the DDR port below (ddr_bridge.sv, then the MIG), and wcache.sv keeps the blocks the
@@ -313,9 +314,14 @@ module accel_top #(
     end else begin : g_no_wbuf
         assign wbuf_a_q = '0;            // WMEM: window reads return 0
     end
+    logic wbuf_rd_q;                     // BIG: the read data is registered, ack a cycle later
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin wbuf_ack <= 1'b0; wbuf_lane_q <= '0; end
-        else        begin wbuf_ack <= wbuf_stb; if (wbuf_stb) wbuf_lane_q <= wbuf_lane; end
+        if (!rst_n) begin wbuf_ack <= 1'b0; wbuf_rd_q <= 1'b0; wbuf_lane_q <= '0; end
+        else begin
+            wbuf_ack  <= (wbuf_stb && (we || !BIG)) || wbuf_rd_q;
+            wbuf_rd_q <= wbuf_stb && !we && BIG;
+            if (wbuf_stb) wbuf_lane_q <= wbuf_lane;
+        end
     end
     logic [31:0] wbuf_word;
     assign wbuf_word = (32'(wbuf_lane_q) < COLS / 4) ? wbuf_a_q[32*wbuf_lane_q +: 32] : 32'd0;
@@ -400,9 +406,13 @@ module accel_top #(
         .b_wdata (32'd0),
         .b_rdata (bias_rd_data)
     );
+    logic bias_rd_q;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) bias_ack <= 1'b0;
-        else        bias_ack <= bias_stb;
+        if (!rst_n) begin bias_ack <= 1'b0; bias_rd_q <= 1'b0; end
+        else begin
+            bias_ack  <= (bias_stb && (we || !BIG)) || bias_rd_q;
+            bias_rd_q <= bias_stb && !we && BIG;
+        end
     end
 
     // ---- simulation checks (spec 9, protocol row) -----------------------------------------

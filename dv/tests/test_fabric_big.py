@@ -3,15 +3,15 @@
 What this adds over test_fabric (the default build):
   * the BIG address map at the bus level: every window's first and last word and the hole
     above it, so a window that is too small (or too big) for its memory shows;
-  * the "read twice" memories (act buffers, weight buffer, bias RAM, the frame / RX / TX RAMs
-    in video_eth). In this build their bus reads come one access late. The model below is
-    the contract firmware relies on: a read returns the word the previous access to that
-    same memory addressed (read or write; a write latches the word as it was before the
-    write, the RAMs being read-first). It must hold however the reads are spaced: back to
-    back, with idle cycles in between while the master's address lines show something else
-    (Wishbone leaves them undefined without stb), or with accesses to other slaves between;
-  * the registers that are *not* late in this build (CSRs, GPIO, UART, video_eth's own
-    registers) answering at once, and none of them disturbing a memory's pending word.
+  * the "late" memories (act buffers, weight buffer, bias RAM, the frame / RX / TX RAMs in
+    video_eth). In this build their read data is registered, so a read is acked on the
+    second cycle after its request (one wait state; the core waits for it), and a write on
+    the first. The contract: a read returns its own word, however the reads are spaced: back
+    to back (the next request in the ack cycle), with idle cycles in between while the
+    master's address lines show something else (Wishbone leaves them undefined without stb,
+    and they wander while the master waits for the ack too), or with accesses to other
+    slaves between;
+  * the registers (CSRs, GPIO, UART, video_eth's own registers) acking on the next cycle.
 """
 import collections
 import os
@@ -51,12 +51,22 @@ PLAIN = [
 
 
 class Model:
-    """Memory contents and each memory's pending (one-access-late) word."""
+    """Memory contents, and how many cycles each access takes to be acked."""
 
     def __init__(self):
         self.mem = {}                    # word address -> value, only for words written
-        self.pending = {m: None for m in LATE}   # None: not known (never-written word)
         self.plain = {}
+
+    @classmethod
+    def latency(cls, adr, we):
+        """2 for a read of a late memory (registered read data), else 1"""
+        return 2 if not we and cls.region(cls.unalias(adr))[0] in LATE else 1
+
+    @staticmethod
+    def unalias(adr):
+        if WBUF_BASE + WBUF_BYTES <= adr < WBUF_BASE + (1 << WIN_BITS_BIG[4]):
+            adr -= WBUF_BYTES * ((adr - WBUF_BASE) // WBUF_BYTES)   # the window is bigger than the RAM: aliases
+        return adr
 
     @staticmethod
     def region(adr):
@@ -67,13 +77,11 @@ class Model:
 
     def access(self, adr, we, dat, sel):
         """Returns the expected read data (None: don't check)."""
-        if WBUF_BASE + WBUF_BYTES <= adr < WBUF_BASE + (1 << WIN_BITS_BIG[4]):
-            adr -= WBUF_BYTES * ((adr - WBUF_BASE) // WBUF_BYTES)   # the window is bigger than the RAM: aliases
+        adr = self.unalias(adr)
         m, wr = self.region(adr)
         if m is not None:
-            got = self.pending[m]
             w = adr & ~3
-            self.pending[m] = self.mem.get(w)
+            got = self.mem.get(w)        # None: a never-written word, not known
             if we and wr:
                 if sel == 0xF:
                     self.mem[w] = dat
@@ -112,18 +120,23 @@ class Master:
     def __init__(self, dut, rng):
         self.dut, self.rng = dut, rng
         self.model = Model()
-        self.pending = None              # (adr, we, expected) of this cycle's request
+        self.pending = None              # (adr, we, expected) of the request waiting for its ack
         self.c = cov()
         self.reads = 0
         self.hist = collections.deque(maxlen=10)
 
-    def _check(self):
+    def _check(self, waited):
         d = self.dut
         if self.pending is None:
             assert d.ack.value == 0, 'ack without a request'
             return None
-        assert d.ack.value == 1, f'no next-cycle ack for {self.pending[0]:#x}'
         adr, we, want = self.pending
+        lat = Model.latency(adr, we)
+        if waited < lat:
+            assert d.ack.value == 0, f'{adr:#x} acked after {waited} cycles, expected {lat}'
+            return None
+        assert d.ack.value == 1, f'no ack for {adr:#x} after {lat} cycles'
+        self.pending = None
         got = d.dat_r.value.integer
         if want is not None:
             assert got == want, (f'read {adr:#010x}: got {got:#010x} want {want:#010x}; last requests: '
@@ -131,10 +144,21 @@ class Master:
             self.reads += 1
         return got
 
+    def _junk(self):
+        d, rng = self.dut, self.rng
+        d.cyc.value = rng.randrange(2)
+        d.stb.value = 0
+        d.adr.value = junk_adr(rng)
+        d.we.value = rng.randrange(2)
+        d.dat_w.value = rng.randrange(1 << 32)
+        d.sel.value = rng.randrange(16)
+
     async def cycle(self, adr=None, we=0, dat=0, sel=0xF, stb=True):
-        """One bus cycle: a request (stb) or an idle cycle with junk on the lines. Inputs
-        change on the falling edge; the slave samples them on the rising edge and its ack
-        and read data are checked on the next falling edge. Returns the data acked."""
+        """A request (stb) and the cycles until its ack, or one idle cycle with junk on the
+        lines. Inputs change on the falling edge; the slave samples them on the rising edge
+        and its ack and read data are checked on the next falling edge. While the master
+        waits for a late ack, cyc stays high and the other lines show junk, as the core's do
+        (its MEM stage holds the next instruction). Returns the data acked."""
         d, rng = self.dut, self.rng
         if stb:
             d.cyc.value = 1
@@ -144,17 +168,21 @@ class Master:
             d.dat_w.value = dat
             d.sel.value = sel
         else:
-            d.cyc.value = rng.randrange(2)
-            d.stb.value = 0
-            d.adr.value = junk_adr(rng)
-            d.we.value = rng.randrange(2)
-            d.dat_w.value = rng.randrange(1 << 32)
-            d.sel.value = rng.randrange(16)
+            self._junk()
         self.pending = (adr, we, self.model.access(adr, we, dat, sel)) if stb else None
         self.hist.append(f'{"W" if we else "R"} {adr:#x}={dat:#x}/{sel:x}' if stb else '-')
         await RisingEdge(d.clk)
         await FallingEdge(d.clk)
-        return self._check()
+        waited = 1
+        while True:
+            got = self._check(waited)
+            if self.pending is None:
+                return got
+            self._junk()
+            d.cyc.value = 1
+            await RisingEdge(d.clk)
+            await FallingEdge(d.clk)
+            waited += 1
 
     async def flush(self):
         return await self.cycle(stb=False)
@@ -194,9 +222,11 @@ async def setup(dut):
 
 
 @cocotb.test()
-async def test_read_twice(dut):
-    """The firmware pattern (rd32: read, read again) under every spacing, after a write,
-    and across other slaves, on every late memory."""
+async def test_late_reads(dut):
+    """One read returns its own word under every spacing from the access before it: right
+    behind another read of the same memory (the next strobe in the ack cycle), after idle
+    cycles, across other slaves, and right after a write. A memory that still answered one
+    access late would return the other word here."""
     rng, m = await setup(dut)
     c = m.c
     for name, base, n, wr in REGIONS:
@@ -211,33 +241,29 @@ async def test_read_twice(dut):
                 b = base + rng.randrange(0, n, 4)
             await m.write(b, rng.randrange(1 << 32))
             how = rng.choice(['b2b', 'gap', 'other', 'after_write'])
-            if how == 'b2b':                  # lw; lw - the second strobe the very next cycle
-                await m.cycle(a, 0)
+            if how == 'b2b':                  # lw b; lw a - the second strobe in the first's ack cycle
+                await m.cycle(b, 0)
                 got = await m.cycle(a, 0)
-                await m.flush()
             elif how == 'gap':                # instructions between: junk on adr, no stb
-                await m.cycle(a, 0)
+                await m.cycle(b, 0)
                 for _ in range(rng.randrange(1, 5)):
                     await m.flush()
                 got = await m.cycle(a, 0)
-                await m.flush()
             elif how == 'other':              # another slave in between
-                await m.cycle(a, 0)
+                await m.cycle(b, 0)
                 for _ in range(rng.randrange(1, 4)):
                     o = rng.choice(PLAIN)[1] if rng.random() < 0.5 else 0x17000004
                     await m.cycle(o, 0)
                     if rng.random() < 0.5:
                         await m.flush()
                 got = await m.cycle(a, 0)
-                await m.flush()
-            else:                             # write b, then read a: the first read returns b's old word
+            else:                             # sw b; lw a
                 await m.cycle(b, 1, rng.randrange(1 << 32))
-                await m.cycle(a, 0)
                 got = await m.cycle(a, 0)
-                await m.flush()
-            assert got == v, f'{name} {how}: read twice {a:#x} gave {got:#x}, wrote {v:#x}'
+            await m.flush()
+            assert got == v, f'{name} {how}: read {a:#x} gave {got:#x}, wrote {v:#x}'
             c.hit(f'big:{name}:{how}')
-        # byte-lane writes, then the read-twice of the merged word
+        # byte-lane writes, then reads of the merged word
         for _ in range(10):
             a = base + rng.randrange(0, n, 4)
             await m.write(a, rng.randrange(1 << 32))
@@ -246,19 +272,18 @@ async def test_read_twice(dut):
             await m.read(a)
             await m.read(a, sel=rng.choice([1, 2, 4, 8, 3, 12]))   # lbu/lhu: same word comes back
             c.hit(f'big:{name}:byte_write')
-    # the RX RAM is read-only from the bus; reads still go through the same late path
-    a = 0x150A0000
+    # the RX RAM is read-only from the bus; reads still go through the same registered path
     await m.write(0x15000000, 0x11223344)
     await m.read(0x15000000)
-    await m.read(a)                         # returns the frame word (same output register)
+    await m.read(0x150A0000)
     c.hit('big:video:rx_ram')
     c.save()
 
 
 @cocotb.test()
 async def test_not_late(dut):
-    """CSRs, GPIO, UART and video_eth's registers answer the same read, in this build too,
-    and leave every memory's pending word alone."""
+    """CSRs, GPIO, UART and video_eth's registers ack on the next cycle in this build too,
+    and register traffic between two reads of a memory word changes nothing."""
     rng, m = await setup(dut)
     c = m.c
     for name in LATE:
@@ -267,7 +292,7 @@ async def test_not_late(dut):
             a = rand_region_adr(rng, writable=True)
         v = rng.randrange(1 << 32)
         await m.write(a, v)
-        await m.read(a)                     # pending is now a's word
+        await m.read(a)
         for s, ra, bits in PLAIN:
             x = rng.randrange(1 << 32)
             await m.write(ra, x)
@@ -282,8 +307,8 @@ async def test_not_late(dut):
         await m.write(0x15080010, 0)
         c.hit('big:imm:video_regs')
         await m.read(0x10000004)            # CYCLES
-        got = await m.read(a)               # still the word read before all that
-        assert got == v, f'{name}: pending word lost across register traffic: {got:#x} want {v:#x}'
+        got = await m.read(a)
+        assert got == v, f'{name}: word changed across register traffic: {got:#x} want {v:#x}'
         c.hit(f'big:{name}:survives_regs')
     c.save()
 
@@ -294,14 +319,13 @@ async def test_map(dut):
     traffic with the model checking every read."""
     rng, m = await setup(dut)
     c = m.c
-    # the late memories: write a marker at the first and last word, read each one twice
+    # the late memories: write a marker at the first and last word, read it back
     for name, base, n, wr in REGIONS:
         if not wr:
             continue
         for off in (0, n - 4):
             v = rng.randrange(1 << 32)
             await m.write(base + off, v)
-            await m.read(base + off)
             assert await m.read(base + off) == v
     # every slot: first, last, and just above the window
     prev = None

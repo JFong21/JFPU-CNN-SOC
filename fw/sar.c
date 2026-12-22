@@ -185,8 +185,9 @@ static void mav_irq_init(void) {
 }
 #endif
 
-static inline uint32_t rd32(const volatile uint32_t *p) { (void)*p; return *p; }
-static inline uint8_t  rd8(const volatile uint8_t *p)   { (void)*p; return *p; }
+// plain reads: the core waits for the memories' second-cycle ack (Wishbone wait states)
+static inline uint32_t rd32(const volatile uint32_t *p) { return *p; }
+static inline uint8_t  rd8(const volatile uint8_t *p)   { return *p; }
 
 static volatile uint32_t cold_boot = 1, selftest_ok = 1;   // .data isn't reloaded by a reset
 static uint32_t now_ms, ms_acc, last_cyc;

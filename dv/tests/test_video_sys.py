@@ -53,9 +53,8 @@ async def cam_frame(dut, t0, sen0, frames=4):
 
 async def frame_ram(dut):
     out = bytearray()
-    await xfer(dut, BASE)
     for i in range(0, FRAME_BYTES, 4):
-        out += (await xfer(dut, BASE + i + 4 if i + 4 < FRAME_BYTES else BASE)).to_bytes(4, 'little')
+        out += (await xfer(dut, BASE + i)).to_bytes(4, 'little')
     return np.frombuffer(bytes(out), dtype=np.uint8)
 
 

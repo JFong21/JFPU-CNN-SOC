@@ -8,10 +8,9 @@
 //   logical order; writes take 8 consecutive bytes. Logical byte i sits in bank
 //   (a+i)%BANKS; bank b uses row (a/BANKS) + (b < a%BANKS). Read data comes back one cycle
 //   later, two with RD_REG. wmask[i] gates logical byte i.
-// RD_REG also registers port A's read data. The core needs an ack on the next cycle and can't
-// wait, so with RD_REG a bus read returns the word the previous access to this buffer addressed
-// (read or write; a write's word as it was before the write): read twice. That holds however
-// far apart the two reads are and whatever else is on the bus between them.
+// RD_REG also registers port A's read data, and a bus read is then acked on the second cycle
+// after its request instead of the first (the core waits a cycle for it, docs/learn/26). A
+// write is still acked on the next cycle.
 module act_buf #(
     parameter int BANKS  = 8,
     parameter int AW     = 13,
@@ -79,14 +78,17 @@ module act_buf #(
 
     // port A read data and ack
     logic [LB-3:0] a_grp_q;
+    logic          rd_q;                 // RD_REG: a read whose data is a cycle away
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ack     <= 1'b0;
+            rd_q    <= 1'b0;
             a_grp_q <= '0;
         end else begin
-            ack     <= stb;
-            // only on a strobe: with RD_REG the next read's data comes from this one, and the
-            // address bus holds other things (the core's ALU results) between reads
+            ack     <= (stb && (we || !RD_REG)) || rd_q;
+            rd_q    <= stb && !we && RD_REG;
+            // only on a strobe: the address bus holds other things (the core's ALU results)
+            // while the read data is on its way
             if (stb) a_grp_q <= a_grp;
         end
     end
