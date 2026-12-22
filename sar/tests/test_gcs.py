@@ -26,6 +26,8 @@ def test_parse_alert_formats():
         {'kind': 'W', 'id': 3, 'lat': 37.4219983, 'lon': -122.084, 'conf': 87}
     assert G.parse_alert('SAR F1 -33.8000001 151.2000000 412C')['temp_c'] == 412
     assert G.parse_alert('SAR T12 0.0000000 0.0000000 -5C')['temp_c'] == -5
+    assert G.parse_alert('SAR H2 37.4219983 -122.0840000 27C')['kind'] == 'H'    # day heat candidate
+    assert G.parse_alert('SAR V5 37.4219983 -122.0840000 75%')['conf'] == 75      # a voice
     for bad in ('SAR DROP 1.0000000 2.0000000', 'SAR drop: not armed', 'SAR X1 1.0000000 2.0000000 5%',
                 'SAR P1 1.0 2.0 5%', 'hello'):
         assert G.parse_alert(bad) is None
@@ -43,6 +45,18 @@ def test_merge_two_drones():
     a = st.finds.items[0]
     assert a['kind'] == 'W' and a['sightings'] == 2 and a['drones'] == [1, 2] and a['conf'] == 91
     assert len(st.finds.items) == 3 and st.finds.items[2]['temp_c'] == 380
+
+
+def test_day_heat_candidate_and_voice():
+    """A day-time heat candidate ('H') merges with people and is raised to 'W' when both cameras
+    confirm it; a voice is its own class (never merged with a person 5 m away)."""
+    st = G.Station()
+    st.feed(text('SAR H1 37.4219983 -122.0840000 27C'), t=1)
+    st.feed(text('SAR V2 37.4220400 -122.0840000 80%'), t=2)               # 4.5 m away
+    st.feed(text('SAR W3 37.4220100 -122.0840000 85%'), t=3)               # 1.3 m away
+    k = [it['kind'] for it in st.finds.items]
+    assert k == ['W', 'V'], k
+    assert 'check' in G.KIND_NAME['H']
 
 
 def test_drop_text_and_acks():

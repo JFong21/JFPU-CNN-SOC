@@ -22,11 +22,19 @@
 //   MAV_CMD_USER_3 (31012)      param1 camera tilt below the horizon (1..90 degrees),
 //                               param2 lowest body temperature (C), param3 fire threshold (C);
 //                               param4 colour camera zoom: 1 (whole view), 2 or 4 (a sweep of
-//                               4 or 16 windows of the full sensor, fw/zoom.h); 0 leaves a value
-//                               as it is. Anything else is DENIED
+//                               4 or 16 windows of the full sensor, fw/zoom.h); param5 day or
+//                               night for the fusion: 1 auto (the colour picture's brightness),
+//                               2 day (heat alone is only an 'H' candidate), 3 night (it
+//                               alerts); 0 leaves a value as it is. Anything else is DENIED
 //   MAV_CMD_USER_4 (31013)      the serial link's health, as a STATUSTEXT (severity 6, info):
 //                               "SAR link rx 1234 lost 0 ovr 0 txw 0ms": bytes received, bytes
 //                               lost (ring full), receive FIFO overruns, time spent waiting to send
+//   MAV_CMD_USER_5 (31014)      the thermal camera's boresight (fw/sarcore.h): param3 0 sets
+//                               it, param1 right, param2 down, in half thermal pixels (-80..80);
+//                               param3 1 reports what the firmware has measured as a STATUSTEXT
+//                               (severity 6): "SAR cal n 23 du -1 dv 26", n box-to-spot pairs and
+//                               the setting they suggest. Hover over a person (or fly a few legs)
+//                               and set what it says
 // The release itself is behind rtl/drop_guard.sv's hardware interlock: arming writes its key,
 // firing the other, and it closes by itself.
 //
@@ -206,12 +214,47 @@ static sar_state_t st;
 static th_tile_t tiles[TH_TILES];
 static sar_cfg_t cfg = {
     {9000, 7640}, {9000, 8896},       // straight down; colour 50 degrees wide, thermal 57
-    14071,                            // tan 25 / tan 28.5
-    2, 60, 1,                         // heat-only person: 2..60 body pixels; fire: 1 pixel
-    3, 4, 2,                          // sightings before an alert: person, heat-only, fire
+    2, 60, 1,                         // a warm spot: 2..60 body pixels in a tile; fire: 1 pixel
+    2,                                // fire: 2 sightings before an alert
     10000, 20000,                     // one find: within 10 m (people), 20 m (fire)
     3, 30000,                         // voices: heard 3 times (0.75 s), one find within 30 m
+    // people (fw/sarcore.h, sar/fusion_eval.py): points for a colour box with heat, colour
+    // only, colour on cool empty ground, heat only; 12 to alert. A colour box and a warm spot
+    // within 3 m are one person; thermal votes for 600 ms if it has at most 8 warm spots, on
+    // tiles of at most 40 body pixels, from 50 m or lower
+    6, 4, 2, 3, 12,
+    3000, TH_FRESH_MS, 8, 40, 50000,
+    0, 0, 10000,                      // boresight (MAV_CMD 31014), measured from pairs within 10 m
 };
+
+// ---- day or night -------------------------------------------------------------------------
+// fw/sarcore.h lets heat alone raise an alert only while the colour camera can't see. Auto: the
+// mean of 1,024 green samples of each colour frame (the frame RAM holds R, G, B planes of
+// pixel >> 1, 0..127), with hysteresis; no colour frame for 2 s counts as dark (no camera, or it
+// stopped). MAV_CMD_USER_3 param5 can pin it: 1 auto, 2 day, 3 night.
+#define DARK_LVL   10
+#define LIGHT_LVL  16
+static uint32_t light_mode = 1;
+
+static __attribute__((noinline)) uint32_t frame_light(void) {
+    volatile uint32_t *g = (volatile uint32_t *)(FRAME_RAM + FRAME_BYTES / 3);
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < 256; i++) {
+        uint32_t w = rd32(g + i * (FRAME_BYTES / 3 / 4 / 256));
+        sum += (w & 0xFF) + ((w >> 8) & 0xFF) + ((w >> 16) & 0xFF) + (w >> 24);
+    }
+    return sum >> 10;
+}
+
+static void light_update(int frame) {
+    if (light_mode == 2) st.dark = 0;
+    else if (light_mode == 3) st.dark = 1;
+    else if (frame) {
+        uint32_t l = frame_light();
+        if (l < DARK_LVL) st.dark = 1;
+        else if (l > LIGHT_LVL) st.dark = 0;
+    } else if (now_ms - cam_ms >= 2000) st.dark = 1;
+}
 
 // ---- time ---------------------------------------------------------------------------------
 static void tick(void) {
@@ -228,7 +271,9 @@ static void alert_new(void) {
     for (int i = 0; i < st.n_new; i++) {
         char t[52];
         sar_alert_text(&st.f[st.new_idx[i]], t);
-        mav_text(2, t);                        // MAV_SEVERITY_CRITICAL: spoken by the GCS
+        // MAV_SEVERITY_CRITICAL, spoken by the GCS; a day-time heat-only candidate ('H',
+        // fw/sarcore.h) is a NOTICE: on the map, not read out
+        mav_text(st.f[st.new_idx[i]].alerted == 2 ? 5 : 2, t);
         puts_(t); putc_('\n');
         alerts++;
     }
@@ -332,16 +377,18 @@ static void rgb_frame(void) {
     sar_view_t v;
     zoom_view(cam_on ? (int)zoom_z : 1, cam_on ? (int)zoom_i : 0, &v);
     cam_ms = now_ms;
+    // where the drone was when this frame came, not after the detector's run: positions keep
+    // arriving meanwhile, and the thermal camera's spots are matched on the map
+    geo_pose_t at;
+    geo_pose_copy(&at, &pose);
+    light_update(1);
+    int fresh = pose_fresh();
     infer();
     rgb_frames++;
     box_t b[BOX_MAX];
     int n = rgb_boxes(b);
-    if (!pose_fresh()) {
-        if (v.first) st.rgb_tiles = 0;         // a new sweep, even without a position
-        return;
-    }
-    sar_rgb_frame(&st, &cfg, &pose, b, n, now_ms - th_ms < TH_FRESH_MS && th_frames ? tiles : 0,
-                  rgb_frames, now_ms, &v);
+    if (!fresh) return;
+    sar_rgb_frame(&st, &cfg, &at, b, n, rgb_frames, now_ms, &v);
     alert_new();
 }
 
@@ -405,6 +452,24 @@ static int drop_checks(void) {
 
 static char *put_s(char *o, const char *s) { while (*s) *o++ = *s++; return o; }
 
+static char *put_i(char *o, int32_t v) {
+    if (v < 0) { *o++ = '-'; v = -v; }
+    return put_u(o, (uint32_t)v, 0);
+}
+
+// "SAR cal n 23 du -1 dv 26": the boresight the pairs measured (fw/sarcore.h sar_cal_get)
+static __attribute__((noinline)) void cal_report(void) {
+    char t[52];
+    int32_t du, dv;
+    char *o = put_s(t, "SAR cal n ");
+    o = put_u(o, (uint32_t)sar_cal_get(&st, &cfg, &du, &dv), 0);
+    o = put_s(o, " du ");
+    o = put_i(o, du);
+    o = put_s(o, " dv ");
+    put_i(o, dv)[0] = 0;
+    mav_text(6, t);
+}
+
 static __attribute__((noinline)) void link_stats(void) {
     char t[72];                                // worst case 69; mav_text sends the first 50
     char *o = put_s(t, "SAR link rx ");
@@ -427,6 +492,7 @@ static void command(void) {
     // the release only for a command addressed to this payload by name, never a broadcast
     if ((cmd == 31010 || cmd == 211) && (tsys != mav_sysid || tcomp != mav_compid)) return;
     int32_t a1 = mav_f2i(p), a2 = mav_f2i(p + 4), a3 = mav_f2i(p + 8), a4 = mav_f2i(p + 12);
+    int32_t a5 = mav_f2i(p + 16);
     uint8_t res = 0;                           // MAV_RESULT_ACCEPTED
     if (cmd == 31010) {                        // arm / disarm the release
         if (a1 == 0) DROP_ARM = 0;
@@ -453,7 +519,9 @@ static void command(void) {
         BEACON = (uint32_t)a1 & 3;
     } else if (cmd == 31012) {                 // tilt, body band, fire threshold, zoom
         if (a4 && !zoom_ok(a4)) { res = 2; mav_text(4, "SAR zoom: 1, 2 or 4"); }
+        else if (a5 < 0 || a5 > 3) { res = 2; mav_text(4, "SAR light: 1 auto, 2 day, 3 night"); }
         else {
+            if (a5) light_mode = (uint32_t)a5;
             if (a1 > 0 && a1 <= 90) cfg.rgb.pitch_cd = cfg.th.pitch_cd = a1 * 100;
             if (a2) TH_BAND = (TH_BAND & 0xFFFF0000u) | (uint32_t)TL_C(a2);
             if (a3) TH_FIRE = (uint32_t)TL_C(a3);
@@ -461,6 +529,15 @@ static void command(void) {
         }
     } else if (cmd == 31013) {                 // link statistics
         link_stats();
+    } else if (cmd == 31014) {                 // thermal boresight: set, or report the measurement
+        if (a3 == 1) cal_report();
+        else if (a3 || a1 < -80 || a1 > 80 || a2 < -80 || a2 > 80) { res = 2; mav_text(4, "SAR cal: -80..80"); }
+        else {
+            cfg.th_du2 = (int16_t)a1;
+            cfg.th_dv2 = (int16_t)a2;
+            st.cal_su = st.cal_sv = 0;         // a new setting: measure afresh
+            st.cal_n = 0;
+        }
     } else {
         if (!tcomp) return;                    // a broadcast for someone else
         res = 3;                               // MAV_RESULT_UNSUPPORTED
@@ -468,11 +545,22 @@ static void command(void) {
     mav_ack(cmd, res, rx.sysid, rx.compid);
 }
 
+// A frame whose bytes stopped coming (lost to an overrun, or a stray 0xFD read as a start with
+// a long length) would swallow the next real frame as its payload. Senders send a frame's bytes
+// back to back (a byte every ~1 ms even at 9600 baud), so a parser left mid-frame with nothing
+// to read for RX_GAP_MS hunts for the next 0xFD afresh.
+#define RX_GAP_MS 5
+static uint32_t rx_last_ms;
+
 static void mav_poll(void) {
     for (;;) {
         mav_rx_drain();
         uint32_t r = rxq_r;
-        if (r == rxq_w) break;
+        if (r == rxq_w) {
+            if (rx.st && now_ms - rx_last_ms >= RX_GAP_MS) rx.st = 0;
+            break;
+        }
+        rx_last_ms = now_ms;
         uint8_t b = rxq[r % RXQ];
         rxq_r = r + 1;
         mav_rxn++;
@@ -564,6 +652,7 @@ void main(void) {
             zoom_want = 0;
             cam_zoom(z);
         }
+        light_update(0);
         if (cam_on && now_ms - cam_ms >= 2000) {   // no frame: a window the sensor won't send?
             if (zoom_z > 1) mav_text(4, "SAR cam: no frames, zoom 1");
             cam_zoom(1);

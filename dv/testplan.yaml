@@ -1029,7 +1029,7 @@ sections:
     stimulus: "fw/test_sar.py"
     check: "against sar/ Python models"
     no_bins: "PC-side firmware test"
-    tests: [py/fw/test_sar.py::test_geo, py/fw/test_sar.py::test_mavlink, py/fw/test_sar.py::test_sarcore, py/fw/test_sar.py::test_zoom, py/fw/test_sar.py::test_voice]
+    tests: [py/fw/test_sar.py::test_geo, py/fw/test_sar.py::test_mavlink, py/fw/test_sar.py::test_sarcore, py/fw/test_sar.py::test_fusion, py/fw/test_sar.py::test_zoom, py/fw/test_sar.py::test_voice]
     status: covered
   - id: SAR-13
     kind: flow
@@ -1055,9 +1055,25 @@ sections:
     bins: ["soc:sar_soc:link_flood"]
     tests: [dv/sar_link::test_link_flood]
     status: covered
+  - id: SAR-17
+    kind: feature
+    title: "thermal + colour fusion (guide 27): the cameras matched on the map with each frame's own position, across 4 m of flight; geo_unproject inverts geo_project; cool-ground, warm-ground, too-high, stale and crowded-frame votes; one vote per frame; by day heat alone waits for a colour box on its warm spot and starts no find"
+    stimulus: "fw/test_sar.py test_fusion; sar/fusion_eval.py simulated search legs (models, not cameras)"
+    check: "alert counts and kinds frame by frame; matched/cold counters; unproject within 2 half pixels; the eval's fused firmware beats thermal alone on false alarms and colour alone on recall"
+    no_bins: "PC-side firmware test and a simulation"
+    tests: [py/fw/test_sar.py::test_fusion, py/sar/tests/test_fusion_eval.py]
+    status: covered
+  - id: SAR-18
+    kind: system
+    title: "day rule on the SoC: a daylight colour picture (bench frame) sets day, and the thermal scene's warm person, reported by heat alone with no colour camera (SAR-07), is never an alert, only one 'H' candidate notice"
+    stimulus: "SW13 bench frames with the model Lepton streaming"
+    check: "no 'SAR T' alert after 6-9 thermal frames, one 'SAR H' at severity 5 (notice, not spoken); colour finds still come once the thermal camera has no vote"
+    bins: ["soc:sar_soc:day_no_heat_alone"]
+    tests: [dv/sar_soc::test_bench_detect]
+    status: covered
   - id: SAR-15
     kind: error
-    title: "open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD; commands unauthenticated"
+    title: "open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD (partly closed: fw/sar.c drops a frame whose bytes stop for 5 ms, RX_GAP_MS, so the next frame isn't swallowed; the bytes after a false 0xFD within a burst are still lost); commands unauthenticated"
     stimulus: "(not tested)"
     check: "(none)"
     no_bins: "known limitations, documented in docs/learn/20"
