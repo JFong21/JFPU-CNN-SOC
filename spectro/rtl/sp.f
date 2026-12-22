@@ -1,0 +1,9 @@
+../beamformer/rtl/bf_pkg.sv
+../beamformer/rtl/pdm_rx.sv
+../beamformer/rtl/cic_decim.sv
+../beamformer/rtl/fir_dc.sv
+rtl/sp_pkg.sv
+rtl/sp_fft.sv
+rtl/sp_vga.sv
+rtl/sp_engine.sv
+rtl/sp_core.sv
