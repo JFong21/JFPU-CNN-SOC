@@ -303,7 +303,7 @@ Writing it turned up these gaps, now closed:
   Every frame with a person in it overwrote the people counter (line, totals, tracks). The
   candidates are now one-byte cell numbers (bit exact, `fw/test_boxes.py`), the path takes 560
   bytes, `detect.elf` links with `STACK_MIN=576`, and `cam_soc_tb` measures the stack's
-  low-water mark against `_end` in every test.
+  low-water mark against `_end` (`fw/hex/detect.end`) in every test: 72 bytes to spare.
 - `test_sar_io.py` hit `sar:*` bins that weren't in `fcov.ALL_BINS` and never saved them, so
   the SAR payload slot had no scored functional coverage. 18 bins now, all hit.
 - `test_snd_track.py test_cross_blocks` stopped after 40 blocks and missed
@@ -314,3 +314,9 @@ Still open, listed in the plan's Gaps table: camera/VGA pins at the detector boa
 sound tracker and the camera together on the SoC, the core's missing trap/CSR logic, the SAR
 review's accepted limitations, and what only hardware shows. The DDR2 weights (PR #27) join
 the plan when that PR merges.
+
+Scored on 2026-12-22 with `testplan_check.py --results --strict` after the block targets, core
+regress, netstack, beamformer, snd/snd_ring, sar, track_soc(+ring), soc-cov, uart-proto,
+det_soc, sar_soc and cam_soc: 95 PASS, 0 HOLE, 0 FAIL, 25 NOT RUN. The NOT RUN ones are the
+gaps, the pending DDR2 scenarios, and scenarios checked only by formal proofs, pytest or make
+targets that leave no result file the script reads.
