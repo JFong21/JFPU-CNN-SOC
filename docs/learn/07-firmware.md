@@ -1,7 +1,8 @@
 # 7. Firmware
 
 The firmware is the C program the RV32I core runs. It's bare-metal: no operating
-system, no C library, no `printf`, no interrupts. It's just `main()`, pointers to
+system, no C library, no `printf`, and (except `irqdemo`, [guide 24](24-interrupts.md)) no
+interrupts. It's just `main()`, pointers to
 hardware registers, and loops. This guide covers how it's built, how it ends up
 inside the bitstream, and what each program does.
 

@@ -55,11 +55,11 @@ so in the coverage column.
 
 ## Summary
 
-120 scenarios: 15 closed, 97 covered, 5 gap, 3 pending. Coverage bins claimed: soc 1106, net 166, bf 159, core 920.
+125 scenarios: 15 closed, 102 covered, 5 gap, 3 pending. Coverage bins claimed: soc 1106, net 166, bf 159, core 1040.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
-| [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 11 | 10 | 0 | 1 | 0 |
+| [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 16 | 15 | 0 | 1 | 0 |
 | [BASE](#base) Base SoC: MNIST build (BIG=0) | 33 | 33 | 0 | 0 | 0 |
 | [DET](#det) Person detector build (BIG=1) | 16 | 15 | 1 | 0 | 0 |
 | [CAM](#cam) Smart camera (OV7670 in, VGA overlay out, zone alarm) | 8 | 4 | 3 | 1 | 0 |
@@ -77,7 +77,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 
 | id | scenario | status | why / what closed it |
 |---|---|---|---|
-| CORE-11 | traps, CSRs, interrupts, misaligned access, MEM-stage wait states | gap | the core has no trap/CSR/interrupt logic and its MEM stage can't stall; the SoC works around slow memories in firmware (the BIG build's read-twice rd32). Add bins and scenarios when the RTL gets them. |
+| CORE-16 | misaligned load/store traps, MEM-stage wait states | gap | misaligned accesses are not trapped (the bus sees the aligned word) and the MEM stage can't stall; the SoC works around slow memories in firmware (the BIG build's read-twice rd32). Add bins and scenarios when the RTL gets them. |
 | DET-16 | CPU reset while the accelerator runs a frame: warm boot keeps the power-up self-test result, state back to defaults, next frame exact | closed | new test dv/cam_soc::test_warm_reset (this plan) |
 | CAM-05 | camera mode on the SoC: SW1 finds the camera over SCCB (LED10), frames flow with no PC, the overlay draws the model's boxes | closed | new test dv/cam_soc::test_camera_zone (this plan) |
 | CAM-06 | zone alarm x where the people are: every zone (none, thirds, whole frame), alarm on and off, LED11 and the zone colour | closed | new test dv/cam_soc::test_camera_zone (this plan) |
@@ -108,8 +108,9 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 The core's own testbench runs the RISC-V firmware suite, constrained-random programs
 against a reference ISS, and reset storms, in all four memory configurations; its formal
 harness checks every instruction class against a riscv-formal style RVFI spec. These are
-the core's 920 bins (union of the four configurations). Traps, CSRs, interrupts and a
-MEM-stage stall are not in the RTL, so they have no scenarios here.
+the core's 1040 bins (union of the four configurations). Machine-mode traps, the Zicsr
+CSRs, interrupts and the CLINT-style timer (docs/interrupts.md in the core) are CORE-11..15;
+a MEM-stage stall and misaligned-access traps are not in the RTL (CORE-16).
 
 | id | kind | scenario | stimulus | check | coverage | tests | status |
 |---|---|---|---|---|---|---|---|
@@ -123,7 +124,12 @@ MEM-stage stall are not in the RTL, so they have no scenarios here.
 | CORE-08 | feature | data bus (Wishbone-style) byte selects and read/write handshakes | loads and stores of every width and offset through the dbus | bus monitor: select lanes match the access; ack protocol | `core:wb:*` | `core/RandomTest`<br>`core/FirmwareTest` | covered |
 | CORE-09 | reset | reset mid-program, during a bus request / ack / stall | random reset pulses during random programs | the core restarts from the reset PC and the rerun's trace matches the ISS | `core:reset:*` | `core/ResetTest` | covered |
 | CORE-10 | proof | ISA compliance by bounded model checking (riscv-formal style RVFI): ALU, control flow, memory, register file, PC | any instruction stream (solver) | RVFI spec per instruction class, depth 12 (registers 20), four memory configurations; cover reaches retirement | _formal: 20 BMC tasks + cover, and the core's formal/mutate.py (6 mutants)_ | `coreformal/alu_i0d0`<br>`coreformal/alu_i0d1`<br>`coreformal/alu_i1d0`<br>`coreformal/alu_i1d1`<br>`coreformal/ctrl_i0d0`<br>`coreformal/ctrl_i1d1`<br>`coreformal/mem_i0d0`<br>`coreformal/mem_i1d1`<br>`coreformal/reg_i0d0`<br>`coreformal/reg_i1d1`<br>`coreformal/pc_i0d0`<br>`coreformal/pc_i1d1`<br>`coreformal/cover`<br>`py/ip/riscv-core/formal/mutate.py` | covered |
-| CORE-11 | feature | traps, CSRs, interrupts, misaligned access, MEM-stage wait states | (not in the RTL) | (none) | _not implemented in the core_ |  | gap: the core has no trap/CSR/interrupt logic and its MEM stage can't stall; the SoC works around slow memories in firmware (the BIG build's read-twice rd32). Add bins and scenarios when the RTL gets them. |
+| CORE-11 | feature | Zicsr: every CSR instruction on every implemented CSR, read-only and rd=x0 / rs1=x0 forms, counters | random csr items in rvgen (all six ops, every CSR, 15% rd=x0); csr.S in the firmware suite | trace against the ISS's CSR model; mcycle/time/mip reads are volatile (the core's value is taken and patched into the ISS) | `core:csr:*`<br>`core:csrrw:*`<br>`core:csrrs:*`<br>`core:csrrc:*`<br>`core:csrrwi:*`<br>`core:csrrsi:*`<br>`core:csrrci:*` | `core/RandomTest`<br>`core/FirmwareTest` | covered |
+| CORE-12 | error | exceptions: illegal instruction (every kind), ecall, ebreak, mret, trap vector, mepc / mcause / mtval | random illegal words (bad opcode/funct, CSR that doesn't exist, write to a read-only CSR), ecall, ebreak, mret to random targets; trap.S | the ISS takes the same trap at the same instruction; handler sees the right mepc, mcause, mtval | `core:trap:*`<br>`core:illegal:*`<br>`core:mret:*` | `core/RandomTest`<br>`core/FirmwareTest` | covered |
+| CORE-13 | concurrency | interrupts against the pipeline: taken on a stall, a redirect, a load / store / CSR / mret in EX, priority MEI > MSI > MTI, masked by mie / mstatus.MIE | random external interrupt line (testbench IO register, 0.2% to 5% per cycle), software and timer interrupts poked by the program; irq.S | interrupts replayed into the ISS at the retirement index the core took them; nothing after the interrupted instruction writes registers or memory | `core:pipe:trap:*`<br>`core:timer:*` | `core/RandomTest`<br>`core/FirmwareTest` | covered |
+| CORE-14 | proof | traps by bounded model checking: interrupts never missed, trap vector / mepc / mcause / mtval, mret target, CSR reads, illegal words always trap | any instruction stream and any interrupt inputs (solver) | 12 trap assertions in the core's RVFI harness, depth 16 (ABC bmc3), four memory configurations; regtrap keeps the register-file check with traps on; covertrap reaches every trap kind | _formal: trap_* / regtrap_* tasks + covertrap, and 12 trap mutants in the core's formal/mutate.py_ | `coreformal/trap_i0d0`<br>`coreformal/trap_i0d1`<br>`coreformal/trap_i1d0`<br>`coreformal/trap_i1d1`<br>`coreformal/regtrap_i0d0`<br>`coreformal/regtrap_i1d1`<br>`coreformal/covertrap` | covered |
+| CORE-15 | system | interrupts on the SoC: ecall / illegal handler, 10 timer ticks at 100 us while working, UART RX by interrupt, msip masked shows in mip | make run PROG=irqdemo (fw/irqdemo.c, UART loopback) | firmware self-checks print irqdemo PASS; the testbench ends with SIM PASS | _firmware self-check (the core's bins are CORE-11..13)_ | `make/run` | covered |
+| CORE-16 | feature | misaligned load/store traps, MEM-stage wait states | (not in the RTL) | (none) | _not implemented in the core_ |  | gap: misaligned accesses are not trapped (the bus sees the aligned word) and the MEM stage can't stall; the SoC works around slow memories in firmware (the BIG build's read-twice rd32). Add bins and scenarios when the RTL gets them. |
 
 ## BASE
 

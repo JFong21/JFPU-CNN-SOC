@@ -45,6 +45,7 @@ module soc_fabric
     output logic [7:0]  an_n,
     input  logic        uart_rxd,
     output logic        uart_txd,
+    output logic        uart_irq,       // a received byte waits: the core's external interrupt
     // Ethernet, BIG only
     input  logic        eth_clk,
     input  logic        rmii_crs_dv,
@@ -151,7 +152,8 @@ module soc_fabric
         .ack   (s_ack[S_UART]),
         .dat_r (s_dat[S_UART]),
         .rxd   (uart_rxd),
-        .txd   (uart_txd)
+        .txd   (uart_txd),
+        .rx_irq(uart_irq)
     );
 
     if (BIG) begin : g_video
