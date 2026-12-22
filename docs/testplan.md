@@ -36,6 +36,7 @@ so in the coverage column.
 | `ddr2` | detector weights streamed from DDR2 through a ring stream buffer (wcache, MIG bridge) | WMEM=1 (PR #27, not merged yet) |
 | `netstack` | pure-RTL UDP/IP stack (RMII MAC, ARP, IPv4, ICMP echo, UDP) with its own board top | netstack/ (separate top) |
 | `beamformer` | stand-alone mic-array beamformer with UDP audio out, display and switches | beamformer/ (separate top) |
+| `spectro` | stand-alone live spectrogram: the board's PDM mic, 512-point FFT, scrolling spectrogram and spectrum bars on VGA | spectro/ (separate top; beamformer front end built with BF_NMIC_OVERRIDE=2) |
 
 ## How to read the tables
 
@@ -55,7 +56,7 @@ so in the coverage column.
 
 ## Summary
 
-132 scenarios: 17 closed, 113 covered, 2 gap. Coverage bins claimed: soc 1182, net 166, bf 159, core 1069.
+140 scenarios: 17 closed, 120 covered, 3 gap. Coverage bins claimed: soc 1182, net 166, bf 159, core 1069.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -69,6 +70,7 @@ so in the coverage column.
 | [DDR](#ddr) Detector weights in DDR2 (PR #27) | 4 | 4 | 0 | 0 | 0 |
 | [NET](#net) Netstack: UDP/IP in RTL (separate top) | 5 | 5 | 0 | 0 | 0 |
 | [BF](#bf) Beamformer (separate top) | 4 | 4 | 0 | 0 | 0 |
+| [SPEC](#spec) Live spectrogram (separate top) | 8 | 7 | 0 | 1 | 0 |
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
 
 ## Gaps
@@ -94,6 +96,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | SAR-05 | drop interlock: refused without the safety switch, wrong keys, partial writes, fire unarmed; arm and fire; auto close; arm timeout; disarm and safety close the hook | closed | bins added to dv/tb/fcov.py |
 | SAR-06 | beacon: strobe double flash, siren two tones, off | closed | bins added to dv/tb/fcov.py |
 | SAR-15 | open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD (partly closed: fw/sar.c drops a frame whose bytes stop for 5 ms, RX_GAP_MS, so the next frame isn't swallowed; the bytes after a false 0xFD within a burst are still lost); commands unauthenticated | gap | design limitations accepted in PR #25's review, not bugs a test can close today |
+| SPEC-08 | on the board: timing closure at 100 MHz, resource use, the real microphone (which clock half it answers in), a real monitor | gap | not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
 | SYS-09 | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | closed | bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack |
 | SYS-08 | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | gap | simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
 
@@ -308,6 +311,27 @@ weights.
 | BF-02 | feature | UDP audio packets, display and LEDs, switches live, board top | test_bf board and UDP tests; host listener | packet fields, seq, digits | `bf:pkt:*`<br>`bf:tx:*`<br>`bf:disp:*`<br>`bf:led:*` | `py/beamformer/dv/test_bf.py::test_udp_tx_unit`<br>`py/beamformer/dv/test_bf.py::test_board_top`<br>`py/beamformer/dv/test_bf.py::test_switches_live`<br>`py/beamformer/dv/test_bf.py::test_power_digits`<br>`py/beamformer/dv/test_bf.py::test_full_block_size`<br>`py/beamformer/host/test_bf_listen.py` | covered |
 | BF-03 | cross | crossed: beam region x mode, mode x level, signal x region, packet flags, display form x mode | test_cross (16 runs) | bit exact against bfmodel, source within one beam step | `bf:x:*` | `py/beamformer/dv/test_bf.py::test_cross` | covered |
 | BF-04 | feature | model sanity: CIC moving sum, FIR, delay table, beam peaks, Ethernet frame | test_model | numpy references | _model tests_ | `py/beamformer/dv/test_model.py` | covered |
+
+## SPEC
+
+**Live spectrogram (separate top)** (builds: spectro)
+
+The board's own PDM microphone through the beamformer's front end (2 channels), a 512-point
+fixed-point FFT, power, log and a scrolling 640x480 VGA picture. Everything is compared bit
+for bit with spectro/model/spmodel.py, down to every pixel of a VGA frame grabbed off the pins.
+No functional bins of its own: 100% line/branch/toggle (`make -C spectro cov`, waivers with
+reasons in spectro/dv/coverage_waivers.txt) and the bit-exact checks measure it.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| SPEC-01 | feature | FFT: every bin of random, tone, impulse and full-scale frames; samples with gaps; back-to-back frames; 5192 clocks a transform | sp_fft_tb, 27 frames | spmodel.fft bit exact; numpy.fft within 16 LSB + 1e-5 of the peak; cycle count | _bit-exact model + code coverage (sp_fft.sv 100%)_ | `py/spectro/dv/test_spec.py::test_fft_bitexact` | covered |
+| SPEC-02 | feature | engine: framing every 256 samples, Hann window, power, column sums, log, column RAM, LED level meter, VGA picture and sync timing; column RAM wraps after 512 columns | tones, a chirp over 600 columns, voice/whistle/clap demo | every FFT bin, column write, LED value and VGA pixel equal to spmodel; HS/VS widths and periods asserted | _bit-exact model + code coverage_ | `py/spectro/dv/test_spec.py::test_engine_tones`<br>`py/spectro/dv/test_spec.py::test_engine_scroll_wrap`<br>`py/spectro/dv/test_spec.py::test_engine_demo` | covered |
+| SPEC-03 | feature | switches: floor, gain, speed (4..32 frames a column), zoom; full-scale DC and square at 32 frames a column (largest column sums, LED 15) | test_engine_switches (5 settings), test_engine_fullscale | bit exact against spmodel | _bit-exact model + code coverage_ | `py/spectro/dv/test_spec.py::test_engine_switches`<br>`py/spectro/dv/test_spec.py::test_engine_fullscale` | covered |
+| SPEC-04 | cross | switches moved mid-run and mid-column: freeze on, freeze off, every setting at once | test_engine_switch_live (3 runs) | bit exact against spmodel with the switches latched per frame | _bit-exact model + code coverage_ | `py/spectro/dv/test_spec.py::test_engine_switch_live` | covered |
+| SPEC-05 | error | samples faster than the engine: frames skipped whole and counted (saturating at 255), never half done | a sample every 6 clocks | each frame out is a correct transform of its own 512 samples, in order; OVERRUN = 255 | _code coverage_ | `py/spectro/dv/test_spec.py::test_engine_overrun` | covered |
+| SPEC-06 | system | board top from the mic pin: PDM in both clock halves, channel select (SW15), switch synchronizer, front end to VGA pins; lint | 2 kHz in the low half, 6 kHz in the high half; every switch moved half way | audio = beamformer model bit exact; FFT, columns, picture = spmodel; peak at the chosen tone | _bit-exact models + code coverage_ | `py/spectro/dv/test_spec.py::test_board_chain`<br>`py/spectro/dv/test_spec.py::test_lint` | covered |
+| SPEC-07 | feature | model sanity: fixed-point FFT against numpy (> 95 dB signal to error), no 26-bit overflow at any input, window/twiddle/colour tables, ROM images current | test_model | numpy references; gen.py regenerates identical files | _model tests_ | `py/spectro/dv/test_model.py` | covered |
+| SPEC-08 | system | on the board: timing closure at 100 MHz, resource use, the real microphone (which clock half it answers in), a real monitor | Vivado (make -C spectro bit) and the board | WNS/WHS >= 0; a whistle shows as a line at its pitch | _lab_ |  | gap: not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
 
 ## SYS
 
