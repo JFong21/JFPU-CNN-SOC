@@ -93,7 +93,8 @@ Both fail, with the first mismatching value. Revert, then run
 ## Lab 8: add a firmware feature (guide 7)
 
 Make `fw/infer.c` show the **second-best** digit on 7-seg digit 3 next to the prediction.
-You'll need a small loop over `scores[]`. Avoid `*` (no M extension).
+You'll need a small loop over `scores[]`. `*` and `/` are fine: the core has the M extension
+(a 5-cycle multiply, a 36-cycle divide, [guide 28](28-hardware-multiply.md)).
 
 ```sh
 make fw && make run PROG=infer

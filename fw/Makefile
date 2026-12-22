@@ -6,9 +6,10 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase systest detect boardtest pintest sar sar_poll irqdemo
+PROGS   := count memtest infer swbase swbase_m systest detect boardtest pintest sar sar_poll irqdemo
 CLK_MHZ ?= 100
-CFLAGS  := -march=rv32i_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
+# rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
+CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
            -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I. -DCLK_HZ=$(CLK_MHZ)000000u
 # detect (the smart camera + people counter + sound tracker + DDR2 weight loading) outgrew
 # 16 KiB: it links for 32 KiB (link32.ld), so its SoC has MEM_WORDS = 8192. Shared
@@ -33,6 +34,15 @@ $(BUILD)/sar.elf $(BUILD)/sar_poll.elf: LDFLAGS += -Wl,--defsym=STACK_MIN=2048
 # make -C dv sar_link can measure what the interrupts buy (docs/learn/25-interrupt-driven-uart.md)
 $(BUILD)/sar_poll.elf: CFLAGS += -DSAR_POLL
 $(BUILD)/sar_poll.elf: sar.c $(wildcard *.h) link32.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+# swbase is the no-M software baseline (its multiplies are shift-and-add loops), so it stays
+# rv32i. swbase_m is the same network with plain '*' built for rv32im: the CPU with its
+# hardware multiplier, for docs/learn/28-hardware-multiply.md's numbers
+$(BUILD)/swbase.elf: CFLAGS := $(subst -march=rv32im_zicsr,-march=rv32i_zicsr,$(CFLAGS))
+$(BUILD)/swbase_m.elf: CFLAGS += -DHW_MUL
+$(BUILD)/swbase_m.elf: swbase.c $(wildcard *.h) link.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1

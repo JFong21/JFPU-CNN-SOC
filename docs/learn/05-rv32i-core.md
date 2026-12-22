@@ -26,10 +26,12 @@ This guide explains how the core works, using its own source files.
 
 What's **missing** matters for the firmware:
 
-- **No M extension**, so there's no hardware multiply or divide. `x * y` in C becomes a
-  call to libgcc's `__mulsi3`, a slow shift-and-add loop. That's why the firmware avoids
-  multiplies (`maxpool_2x2` walks pointers, and `putdec` subtracts powers of ten), and
-  why the software-only baseline takes 20M cycles per image.
+- **No M extension** at first, so no hardware multiply or divide: `x * y` in C became a
+  call to libgcc's `__mulsi3`, a slow shift-and-add loop. That's why the older firmware
+  avoids multiplies (`maxpool_2x2` walks pointers, and `putdec` subtracts powers of ten),
+  and why the software-only baseline takes 20M cycles per image. The core has the M
+  extension now (a 5-cycle `mul`, a 36-cycle `div`), and the firmware is built for
+  `rv32im`: see [guide 28](28-hardware-multiply.md).
 - **Machine-mode traps, CSRs, interrupts and a timer** were added later; most firmware
   still polls. See [guide 24](24-interrupts.md).
 
