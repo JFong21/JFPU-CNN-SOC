@@ -93,7 +93,7 @@ static inline void puts_(const char *s) { while (*s) putc_(*s++); }
 static inline void puthex(uint32_t v) {
     for (int i = 28; i >= 0; i -= 4) putc_("0123456789abcdef"[(v >> i) & 0xF]);
 }
-static inline void putdec(uint32_t v) {      // no M extension: subtract powers of ten
+static inline void putdec(uint32_t v) {      // subtract powers of ten: no divide (from before M)
     static const uint32_t p10[] = {1000000000u, 100000000u, 10000000u, 1000000u,
                                    100000u, 10000u, 1000u, 100u, 10u, 1u};
     int started = 0;

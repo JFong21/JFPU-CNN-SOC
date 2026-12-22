@@ -87,9 +87,9 @@ int main(void) {
     __asm__ volatile("ecall");
     __asm__ volatile("ecall");
     check("ecall", ecalls, 2);
-    __asm__ volatile(".word 0x02b50533");           // mul a0, a0, a1: no M extension here
+    __asm__ volatile(".word 0x04b50533");           // R-type, funct7 0000010: no such extension
     check("illegal", illegals, 1);
-    check("mtval", last_tval, 0x02b50533);
+    check("mtval", last_tval, 0x04b50533);
     puts_("traps ok\n");
 
     // software interrupt

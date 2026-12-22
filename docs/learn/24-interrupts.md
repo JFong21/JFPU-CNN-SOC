@@ -232,7 +232,8 @@ ticks" loop originally called a pure function with the same argument each time; 
 noticed, called it once, and the loop became an empty spin that tested nothing.
 `__attribute__((noipa))` stops that.
 
-Firmware that uses CSR instructions is built with `-march=rv32i_zicsr` (`fw/Makefile`).
+Firmware that uses CSR instructions needs `_zicsr` in its `-march` (`fw/Makefile` builds
+`rv32im_zicsr`).
 
 ## 24.9 The demo: `fw/irqdemo.c`
 
@@ -242,7 +243,7 @@ make run PROG=irqdemo
 
 It checks, in order:
 
-1. two `ecall`s and one illegal instruction (`mul`, since there's no M extension) trap,
+1. two `ecall`s and one illegal instruction (an R-type word with funct7 0000010, which no extension the core has uses) trap,
    with the right `mcause` and `mtval`, and the program carries on;
 2. writing `msip` interrupts the program once;
 3. a 100 µs timer tick runs **while** a checksum loop runs until at least ten ticks have
