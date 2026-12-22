@@ -30,7 +30,8 @@ module sar_io_tb #(
     output int          lep_resyncs,
     output int          cs_hi_max,      // the longest CS-high stretch so far (clocks)
     output int          pwm_width,      // the release servo's last pulse, clocks
-    output int          pwm_n
+    output int          pwm_n,
+    output logic        irq             // the MAVLink UART's interrupt
 );
     initial clk = 1'b0;
     always #5 clk = !clk;
@@ -40,7 +41,7 @@ module sar_io_tb #(
     sar_io #(.CLK_HZ (100_000_000), .MAV_BAUD (MAV_BAUD), .LEP_SCK_HALF (4), .LEP_RESYNC (RESYNC),
              .DROP_ARM_MS (100), .DROP_OPEN_MS (40), .DROP_PERIOD_US (5_000),
              .BEACON_CLK_HZ (1_000_000)) dut (
-        .clk, .rst_n, .stb, .we, .adr, .dat_w, .sel, .ack, .dat_r,
+        .clk, .rst_n, .stb, .we, .adr, .dat_w, .sel, .ack, .dat_r, .irq,
         .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
         .mic_v (1'b0), .mic_ch (3'd0), .mic_y (16'sd0));   // the voice detector: voice/dv
 

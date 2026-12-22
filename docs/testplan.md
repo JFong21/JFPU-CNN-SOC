@@ -55,17 +55,17 @@ so in the coverage column.
 
 ## Summary
 
-126 scenarios: 15 closed, 106 covered, 5 gap. Coverage bins claimed: soc 1145, net 166, bf 159, core 1040.
+128 scenarios: 15 closed, 108 covered, 5 gap. Coverage bins claimed: soc 1152, net 166, bf 159, core 1040.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
 | [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 16 | 15 | 0 | 1 | 0 |
-| [BASE](#base) Base SoC: MNIST build (BIG=0) | 33 | 33 | 0 | 0 | 0 |
+| [BASE](#base) Base SoC: MNIST build (BIG=0) | 34 | 34 | 0 | 0 | 0 |
 | [DET](#det) Person detector build (BIG=1) | 16 | 15 | 1 | 0 | 0 |
 | [CAM](#cam) Smart camera (OV7670 in, VGA overlay out, zone alarm) | 8 | 4 | 3 | 1 | 0 |
 | [CNT](#cnt) People counter (line crossing, JSON over UDP) | 6 | 2 | 4 | 0 | 0 |
 | [SND](#snd) Sound tracker: line array + servo, ring array + stepper | 10 | 9 | 0 | 1 | 0 |
-| [SAR](#sar) Search-and-rescue drone payload | 15 | 8 | 6 | 1 | 0 |
+| [SAR](#sar) Search-and-rescue drone payload | 16 | 9 | 6 | 1 | 0 |
 | [DDR](#ddr) Detector weights in DDR2 (PR #27) | 4 | 4 | 0 | 0 | 0 |
 | [NET](#net) Netstack: UDP/IP in RTL (separate top) | 5 | 5 | 0 | 0 | 0 |
 | [BF](#bf) Beamformer (separate top) | 4 | 4 | 0 | 0 | 0 |
@@ -91,7 +91,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | SAR-01 | SAR slot registers, ID, partial writes, holes; the voice detector's register window | closed | bins added to dv/tb/fcov.py; test_sar_io now saves them (they were hit but never scored) |
 | SAR-02 | Lepton VoSPI: three frames with discard packets and repeat segments; tile stats; off | closed | bins added to dv/tb/fcov.py (hit but never scored before) |
 | SAR-03 | Lepton errors: a CRC error and a missing packet, counted; resync; broken frames published without mask F; next frames exact | closed | bins added to dv/tb/fcov.py (hit but never scored before) |
-| SAR-04 | MAVLink serial port both ways | closed | bins added to dv/tb/fcov.py |
+| SAR-04 | MAVLink serial port both ways | closed | bins added to dv/tb/fcov.py; MAV_IRQ_EN (off at reset) and the slot's irq added with the interrupt-driven driver |
 | SAR-05 | drop interlock: refused without the safety switch, wrong keys, partial writes, fire unarmed; arm and fire; auto close; arm timeout; disarm and safety close the hook | closed | bins added to dv/tb/fcov.py |
 | SAR-06 | beacon: strobe double flash, siren two tones, off | closed | bins added to dv/tb/fcov.py |
 | SAR-15 | open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD; commands unauthenticated | gap | design limitations accepted in PR #25's review, not bugs a test can close today |
@@ -149,6 +149,7 @@ the real core.
 | BASE-09 | error | UART receive errors: glitch, framing error, break, FIFO full, overrun set/keep/clear, reads of an empty FIFO | glitches, missing stop bits, break, bursts with no reads | the testbench's UART model: FIFO contents and STATUS bits after every access | `soc:uart:rx:glitch`<br>`soc:uart:rx:framing`<br>`soc:uart:rx:break`<br>`soc:uart:rx:fifo_full`<br>`soc:uart:rx:overrun_*`<br>`soc:uart:rx:read_empty`<br>`soc:uart:rx:data_after_overrun`<br>`soc:uart:rx:unmapped_read` | `dv/uart::test_overrun`<br>`dv/uart::test_random` | covered |
 | BASE-10 | feature | UART transmit: full, drop when full, idle, byte-lane rule, back to back, TX with RX at once, every STATUS value | TX bursts, writes when full, concurrent RX | line decoder; STATUS model | `soc:uart:tx:*`<br>`soc:uart:txrx:concurrent`<br>`soc:uart:status:*` | `dv/uart::test_tx_full`<br>`dv/uart::test_random` | covered |
 | BASE-11 | proof | UART frames: TX framing, RX sampling, loopback | solver-chosen bytes and timing | SVA proof, BMC, cover, loopback equivalence | _formal_ | `formal/uart/uart.sby:prove`<br>`formal/uart/uart.sby:bmc`<br>`formal/uart/uart.sby:cover`<br>`formal/uart/uart.sby:loopback` | covered |
+| BASE-34 | feature | UART interrupts: IRQ_EN reset value and read-back, RX interrupt while a byte waits, TX interrupt while the FIFO is at most half full, the line falls on the edge of the pop / IRQ_EN write / filling write that acknowledges it | random IRQ_EN writes inside test_random's traffic; directed test_irq | model predicts irq every cycle; formal p_irq, p_irq_pop, p_irq_off, p_irq_fill | `soc:uart:irq:*` | `dv/uart::test_irq`<br>`dv/uart::test_random`<br>`formal/uart/uart.sby:prove`<br>`formal/uart/uart.sby:cover` | covered |
 | BASE-12 | feature | image ROM: first/last/past-the-end words, image boundaries, writes dropped | a synthetic image with every word different | ROM contents model | `soc:rom:*` | `dv/rom::test_random_reads`<br>`dv/fabric::FabricRandomTest` | covered |
 | BASE-13 | feature | PE: every int8 x int8 product, accumulator bias load and wrap | exhaustive 65,536 operand pairs; bias loads | Python product/accumulator model | _exhaustive; code coverage_ | `dv/pe::test_exhaustive`<br>`dv/pe::test_bias_load_and_wrap` | covered |
 | BASE-14 | feature | systolic array tiles (output-stationary 8x8), back-to-back tiles | random tiles of every K | numpy matmul, bit exact; formal: the array computes a matmul | _bit-exact model + code coverage + formal_ | `dv/array::test_random_tiles`<br>`dv/array::test_back_to_back`<br>`formal/pe_array/pe_array.sby:prove_2x3`<br>`formal/pe_array/pe_array.sby:prove_3x2`<br>`formal/pe_array/pe_array.sby:prove_4x4`<br>`formal/pe_array/pe_array.sby:prove_8x8`<br>`formal/pe_array/pe_array.sby:bmc_matmul`<br>`formal/pe_array/pe_array.sby:cover` | covered |
@@ -252,7 +253,7 @@ memories the CPU must read twice, Ethernet video, and fw/detect.c on the whole S
 | SAR-01 | feature | SAR slot registers, ID, partial writes, holes; the voice detector's register window | register sweep | read-back model | `soc:sar:regs`<br>`soc:sar:vd:regs` | `dv/sar::test_regs` | closed (bins added to dv/tb/fcov.py; test_sar_io now saves them (they were hit but never scored)) |
 | SAR-02 | feature | Lepton VoSPI: three frames with discard packets and repeat segments; tile stats; off | model Lepton streaming sar/lepton.py frames | tile table equals sar/lepton.py tile_stats; segment mask F; no errors | `soc:sar:th:clean`<br>`soc:sar:th:off` | `dv/sar::test_thermal_frames`<br>`formal/vospi/vospi.sby:prove`<br>`formal/vospi/vospi.sby:cover` | closed (bins added to dv/tb/fcov.py (hit but never scored before)) |
 | SAR-03 | error | Lepton errors: a CRC error and a missing packet, counted; resync; broken frames published without mask F; next frames exact | errors.hex stream | error counters, resync count, masks, tile stats after | `soc:sar:th:crc`<br>`soc:sar:th:order`<br>`soc:sar:th:partial_frame`<br>`soc:sar:th:after_error` | `dv/sar::test_thermal_errors` | closed (bins added to dv/tb/fcov.py (hit but never scored before)) |
-| SAR-04 | feature | MAVLink serial port both ways | a MAVLink frame in, bytes out | bytes equal; TX idle | `soc:sar:mav` | `dv/sar::test_mavlink_uart` | closed (bins added to dv/tb/fcov.py) |
+| SAR-04 | feature | MAVLink serial port both ways | a MAVLink frame in, bytes out | bytes equal; TX idle | `soc:sar:mav`<br>`soc:sar:mav_irq` | `dv/sar::test_mavlink_uart` | closed (bins added to dv/tb/fcov.py; MAV_IRQ_EN (off at reset) and the slot's irq added with the interrupt-driven driver) |
 | SAR-05 | error | drop interlock: refused without the safety switch, wrong keys, partial writes, fire unarmed; arm and fire; auto close; arm timeout; disarm and safety close the hook | key writes, safety switch | DROP_ARM state, servo pulse 1000/2000 us; formal drop_guard proof | `soc:sar:drop:*` | `dv/sar::test_drop`<br>`formal/drop/drop.sby:prove`<br>`formal/drop/drop.sby:cover` | closed (bins added to dv/tb/fcov.py) |
 | SAR-06 | feature | beacon: strobe double flash, siren two tones, off | BEACON writes | edge timing | `soc:sar:beacon` | `dv/sar::test_beacon` | closed (bins added to dv/tb/fcov.py) |
 | SAR-07 | system | SAR firmware on the SoC: heartbeat, thermal finds geotagged, arm/drop/refusals, beacon, config, other systems ignored | cocotb flight controller on MAVLink, model Lepton, safety switch | STATUSTEXT finds at sar/geo.py's positions; ACKs; servo/strobe/siren monitors; thresholds in registers | `soc:sar_soc:heartbeat`<br>`soc:sar_soc:finds`<br>`soc:sar_soc:arm`<br>`soc:sar_soc:drop`<br>`soc:sar_soc:drop_refused`<br>`soc:sar_soc:beacon`<br>`soc:sar_soc:config`<br>`soc:sar_soc:not_ours` | `dv/sar_soc::test_sar_payload` | covered |
@@ -263,6 +264,7 @@ memories the CPU must read twice, Ethernet video, and fw/detect.c on the whole S
 | SAR-12 | flow | SAR firmware on the PC: geotag math, MAVLink codec, fusion/merge, zoom, voice plan | fw/test_sar.py | against sar/ Python models | _PC-side firmware test_ | `py/fw/test_sar.py::test_geo`<br>`py/fw/test_sar.py::test_mavlink`<br>`py/fw/test_sar.py::test_sarcore`<br>`py/fw/test_sar.py::test_zoom`<br>`py/fw/test_sar.py::test_voice` | covered |
 | SAR-13 | flow | ground tools: search plans, POD, exports; alert merge, coverage, GeoJSON/KML/CoT; Lepton model | pytest sar/tests | geometry and formats | _pytest_ | `py/sar/tests/test_plan.py`<br>`py/sar/tests/test_gcs.py`<br>`py/sar/tests/test_lepton_model.py` | covered |
 | SAR-14 | concurrency | MAVLink commands served while a detector layer runs (ACCEL_IDLE hook) | heartbeats and commands during zoom-scan inference | every command ACKed while frames keep coming (test_zoom_camera's fly loop) | `soc:sar_soc:zoom2_finds` | `dv/sar_soc::test_zoom_camera` | covered |
+| SAR-16 | concurrency | interrupt-driven MAVLink: the line saturated (1 Mbaud, positions, heartbeats, RPM, commands that each want 88 bytes back) while the detector runs frames back to back: every byte taken, nothing lost, no FIFO overrun, every command answered; the polled build measured beside it | make -C dv sar_link: test_link_flood on fw/hex/sar.hex and fw/hex/sar_poll.hex (SW11\|SW13) | the firmware's own 'SAR link' counters (rx = bytes sent, lost 0, ovr 0); ACK count; the bench's FIFO peak and head-of-line wait | `soc:sar_soc:link_flood` | `dv/sar_link::test_link_flood` | covered |
 | SAR-15 | error | open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD; commands unauthenticated | (not tested) | (none) | _known limitations, documented in docs/learn/20_ |  | gap: design limitations accepted in PR #25's review, not bugs a test can close today |
 
 ## DDR
