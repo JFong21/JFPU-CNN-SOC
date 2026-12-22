@@ -36,11 +36,11 @@ firmware, with cocotb playing the flight controller. `test_link_flood`:
 - runs the detector on bench frames **back to back** (switches SW13 and SW11), so the CPU is
   as busy as it ever gets;
 - saturates the serial line: positions, heartbeats, motor RPM (each costs the firmware ~2 ms
-  of notch planning, guide 23) and commands that each want an ACK and a 66-byte STATUSTEXT
+  of notch planning, guide 23) and commands that each want an ACK (half of them a 66-byte STATUSTEXT too)
   back, with nothing between frames but the stop bit. The simulation runs the link at
   1 Mbaud, close to the 921600 that companion-computer ports often use;
 - at the end asks the firmware for its own counters with a new command, `MAV_CMD_USER_4`
-  (31013), which answers `SAR link rx 4070 lost 0 ovr 0 txw 0us`;
+  (31013), which answers `SAR link rx 4070 lost 0 ovr 0 txw 0ms`;
 - and watches the FIFO from the testbench: the most bytes ever waiting, and the longest any
   byte sat at the head of the FIFO before the CPU took it, with the program counter at the
   moment that wait began.
@@ -58,7 +58,13 @@ Results, 40 ms of saturated link (4026 bytes in, 44 commands) during five detect
 | bytes lost | 318 | 0 |
 | commands answered | 29 of 44 | 44 of 44 |
 | time spent waiting to send | 3.4 ms | 0 |
-| CPU time in the handler | none | ISR_PCT |
+| CPU time in the handler | none (it spins instead) | 13.4 %, 107 clocks per interrupt |
+
+The handler's cost is real but small: 13.4 % of the CPU with the line saturated in **both**
+directions at 1 Mbaud (5047 interrupts in 40 ms, each about 107 clocks from taking the trap to
+`mret`, most of it saving and restoring registers and the bus reads of the UART). At the
+board's 115200 baud that is under 2 %. The polled build doesn't spend less: it spins on
+status registers instead, and still loses bytes.
 
 The testbench's program counter pointed straight at the culprit in the polled build: address
 `0x2608`, inside `infer()`:
@@ -172,7 +178,7 @@ would go straight back into the handler forever (an "interrupt storm"). If `txq`
 
 **A handler that calls nothing is cheaper.** `interrupt("machine")` makes gcc save every
 register the handler uses. If the handler calls any function, gcc must assume the callee
-uses all 16 caller-saved registers and saves them all: 80 bytes of stack and 32 loads and
+uses all 16 caller-saved registers and saves them all: 64 bytes of stack and 32 loads and
 stores per interrupt. The first draft printed a message on an exception, which was a call,
 and the handler saved everything. Now an exception doesn't call `sar_fault()`; it points
 `mepc` at it and returns, so `mret` "returns" into the fault routine. The handler saves 10

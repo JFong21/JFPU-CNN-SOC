@@ -1036,7 +1036,7 @@ sections:
     status: covered
   - id: SAR-16
     kind: concurrency
-    title: "interrupt-driven MAVLink: the line saturated (1 Mbaud, positions, heartbeats, RPM, commands that each want 88 bytes back) while the detector runs frames back to back: every byte taken, nothing lost, no FIFO overrun, every command answered; the polled build measured beside it"
+    title: "interrupt-driven MAVLink: the line saturated (1 Mbaud, positions, heartbeats, RPM, commands that each want an ACK, half also a 66-byte STATUSTEXT) while the detector runs frames back to back: every byte taken, nothing lost, no FIFO overrun, every command answered; the polled build measured beside it"
     stimulus: "make -C dv sar_link: test_link_flood on fw/hex/sar.hex and fw/hex/sar_poll.hex (SW11|SW13)"
     check: "the firmware's own 'SAR link' counters (rx = bytes sent, lost 0, ovr 0); ACK count; the bench's FIFO peak and head-of-line wait"
     bins: ["soc:sar_soc:link_flood"]

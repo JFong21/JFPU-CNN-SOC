@@ -25,7 +25,7 @@
 //                               4 or 16 windows of the full sensor, fw/zoom.h); 0 leaves a value
 //                               as it is. Anything else is DENIED
 //   MAV_CMD_USER_4 (31013)      the serial link's health, as a STATUSTEXT (severity 6, info):
-//                               "SAR link rx 1234 lost 0 ovr 0 txw 0us": bytes received, bytes
+//                               "SAR link rx 1234 lost 0 ovr 0 txw 0ms": bytes received, bytes
 //                               lost (ring full), receive FIFO overruns, time spent waiting to send
 // The release itself is behind rtl/drop_guard.sv's hardware interlock: arming writes its key,
 // firing the other, and it closes by itself.
@@ -128,7 +128,7 @@ static void mav_putc(uint8_t c) {
     tx_wait += CYCLES - t0;
     MAV_DATA = c;
 }
-static void mav_irq_init(void) {}
+static void mav_irq_init(void) { mav_lost = mav_ovr = 0; }
 #else
 static inline void mav_rx_drain(void) {}   // the handler does it
 
@@ -177,6 +177,7 @@ static void mav_putc(uint8_t c) {
 static void mav_irq_init(void) {
     UART_IRQ_EN = 0;                           // the console's receive interrupt: nothing reads it here
     rxq_w = rxq_r = txq_w = txq_r = 0;
+    mav_lost = mav_ovr = 0;
     csr_write(mtvec, (uint32_t)&sar_trap);
     MAV_IRQ_EN = UART_IE_RX;
     csr_set(mie, MIE_MEIE);
@@ -404,7 +405,7 @@ static int drop_checks(void) {
 static char *put_s(char *o, const char *s) { while (*s) *o++ = *s++; return o; }
 
 static __attribute__((noinline)) void link_stats(void) {
-    char t[64];
+    char t[72];                                // worst case 69; mav_text sends the first 50
     char *o = put_s(t, "SAR link rx ");
     o = put_u(o, mav_rxn, 0);
     o = put_s(o, " lost ");
@@ -412,8 +413,8 @@ static __attribute__((noinline)) void link_stats(void) {
     o = put_s(o, " ovr ");
     o = put_u(o, mav_ovr, 0);
     o = put_s(o, " txw ");
-    o = put_u(o, tx_wait / (CLK_HZ / 1000000u), 0);
-    put_s(o, "us")[0] = 0;
+    o = put_u(o, tx_wait / (CLK_HZ / 1000u), 0);  // ms: keeps the text inside 50 characters
+    put_s(o, "ms")[0] = 0;
     mav_text(6, t);
 }
 
@@ -539,7 +540,7 @@ void main(void) {
     SEG7_BLANK = 0;
     sar_init(&st);
     pose_ms = fc_armed = fc_sysid = th_seq = th_frames = rgb_frames = alerts = 0;
-    mav_rxn = mav_lost = mav_ovr = tx_wait = 0;
+    mav_rxn = tx_wait = 0;                     // (lost and overruns count from power-up)
     esc_ms = vd_ms = voice_n = 0;
     vd_seq = VD_EVENT & 0xFF;
     VD_EN = 0;                                 // no notches until the RPM is known
