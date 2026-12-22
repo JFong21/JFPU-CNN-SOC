@@ -21,6 +21,8 @@ Groups (the first field of a bin name):
            column tiles, kernel extremes, the legal boundaries of every size check,
            requant extremes, saturation
     soc    integration crosses only the fabric and firmware tests can reach
+    ddr    the detector's weights in DDR2: the weight ring's hits, misses and wraps, write
+           combining, readback, the bridge and the MIG model's stalls, the UART weight commands
 """
 
 import collections
@@ -233,6 +235,24 @@ def _bins():
                                        'err_timeout_sum', 'after_err', 'busy_queue',
                                        'overrun_before_frame_ignored', 'err_overrun', 'after_overrun',
                                        'end')]
+    # ---- ddr: the detector's weights in DDR2 (wcache, ddr_bridge, the MIG model; guide 22) ----
+    b += ddr_bins()
+    return b
+
+
+def ddr_bins():
+    """The weight ring (rtl/accel/wcache.sv) and the DDR2 path behind it (test_wcache,
+    test_accel_big with ACCEL_DDR=1, the uart-proto weight commands)"""
+    b = [f'ddr:req:{k}' for k in ('hit_ready', 'hit_waited', 'miss_start', 'miss_back', 'miss_far',
+                                   'wraps', 'len_max', 'ahead_in_reach', 'during_fill')]
+    b += [f'ddr:wr:{k}' for k in ('full_line', 'partial', 'word_change', 'idle_flush', 'ovf',
+                                  'ovf_clear', 'invalidates', 'then_fill_sees_it')]
+    b += [f'ddr:rb:{k}' for k in ('read', 'restart', 'after_write', 'while_filling')]
+    b += [f'ddr:link:{k}' for k in ('reset_inflight', 'before_calib', 'stall_cmd', 'stall_wdf',
+                                    'refresh', 'row_miss', 'space_end')]
+    b += [f'ddr:big:{k}' for k in ('layers', 'random', 'k_ring_err', 'soft_rst', 'stall_exact')]
+    b += [f'ddr:proto:{k}' for k in ('load', 'err_range', 'err_cksum', 'golden_again',
+                                     'golden_bad_weights', 'restore')]
     return b
 
 

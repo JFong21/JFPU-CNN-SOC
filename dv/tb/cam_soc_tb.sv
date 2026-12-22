@@ -11,7 +11,8 @@ module cam_soc_tb #(
     parameter     IMAGE_INIT  = "",
     parameter     SND_COEF    = "",
     parameter     SND_DELAY   = "",
-    parameter int COLS        = 16
+    parameter int COLS        = 16,
+    parameter int MEM_WORDS   = 8192          // fw/detect.c links for 32 KiB (fw/link32.ld)
 )(
     output logic        clk,
     output logic        eth_clk,
@@ -46,7 +47,7 @@ module cam_soc_tb #(
     soc_top #(
         .FW_HEX (FW_HEX), .WEIGHT_INIT (WEIGHT_INIT), .BIAS_INIT (BIAS_INIT), .IMAGE_INIT (IMAGE_INIT),
         .SND_COEF (SND_COEF), .SND_DELAY (SND_DELAY), .BIG (1'b1), .COLS (COLS),
-        .DEBOUNCE_CYCLES (4), .REFRESH_CYCLES (4), .UART_DIV (16)
+        .MEM_WORDS (MEM_WORDS), .DEBOUNCE_CYCLES (4), .REFRESH_CYCLES (4), .UART_DIV (16)
     ) dut (
         .clk, .rst_n, .leds, .sw, .btn, .seg_n, .an_n, .uart_rxd (1'b1), .uart_txd (),
         .eth_clk, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd, .phy_rst_n,

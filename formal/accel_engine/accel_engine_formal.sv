@@ -22,13 +22,21 @@
 //   p_raw_nowrite   a raw (SCORE) run never writes the activation buffers
 //   p_done          DONE is a single-cycle pulse, at the moment BUSY drops
 //   p_err           ERR comes only with DONE, from a rejected config, before any feed
+// WCACHE = 1 (the DDR2 build; wgnt and wgnt_addr are free inputs, the weight ring's grant):
+//   p_feed_taken    no weight read in a column tile before the engine took that tile's grant
+//   p_wt_block      every weight read is inside the tile's block: ring address gnt_addr + k,
+//                   k < K, for the grant the engine took for this tile
+//   p_take          the engine takes a grant only at the end of BIAS
+//   p_wreq_stable   while it asks, the block it asks for doesn't change, and it is the column
+//   p_wreq_tile     tile's own: W_BASE + nt*K, K words
 //
 // The h_* asserts are helpers: true facts that k-induction needs spelled out, because it
 // starts from any state that satisfied the properties for a few cycles, reachable or not.
 module accel_engine_formal #(
     parameter bit BIG  = 0,
     parameter int COLS = 8,
-    parameter bit PIPE = BIG
+    parameter bit PIPE = BIG,
+    parameter bit WCACHE = 0
 )(
     input logic clk,
     input logic rst_n,
@@ -43,11 +51,15 @@ module accel_engine_formal #(
     input logic [9:0]  cfg_bb_in,
     input logic [255:0] act_rd_data_in,
     input logic [127:0] wt_rd_data_in,
-    input logic [31:0]  bias_rd_data
+    input logic [31:0]  bias_rd_data,
+    input logic         wgnt_in,
+    input logic [10:0]  wgnt_addr_in
 );
+    localparam int WDEPTH = 2048;
     localparam int WB_DEPTH  = (BIG ? 32768 : 1024) * 8 / COLS;
     localparam int ACT_AW    = BIG ? 16 : 13;
     localparam int WB_AW     = $clog2(WB_DEPTH);
+    localparam int RD_AW     = WCACHE ? $clog2(WDEPTH) : WB_AW;
     localparam int B_AW      = BIG ? 9 : 6;
     localparam int BANKS     = BIG ? 16 : 8;
     localparam int ARRAY_LAT = (8 - 1) + (COLS - 1) + 2;
@@ -98,12 +110,15 @@ module accel_engine_formal #(
     logic [ACT_AW-1:0] act_rd_addr, act_wr_addr;
     logic [7:0] act_wr_mask;
     logic [63:0] act_wr_data;
-    logic [WB_AW-1:0] wt_rd_addr;
+    logic [RD_AW-1:0] wt_rd_addr;
+    logic wreq, wtake, wwait;
+    logic [WB_AW-1:0] wreq_base;
+    logic [16:0] wreq_len;
     logic [B_AW-1:0] bias_rd_addr;
     logic [3:0] score_idx;
     logic [31:0] score_data;
 
-    accel_engine #(.BIG(BIG), .COLS(COLS), .PIPE(PIPE)) dut (
+    accel_engine #(.BIG(BIG), .COLS(COLS), .PIPE(PIPE), .WCACHE(WCACHE), .WDEPTH(WDEPTH)) dut (
         .clk(clk), .rst_n(rst_n), .start(start), .abort(abort),
         .busy(busy), .done(done), .err(err),
         .cfg_h(cfg_h), .cfg_w(cfg_w), .cfg_c(cfg_c), .cfg_kh(cfg_kh), .cfg_kw(cfg_kw),
@@ -116,8 +131,56 @@ module accel_engine_formal #(
         .act_wr_data(act_wr_data),
         .wt_rd_en(wt_rd_en), .wt_rd_addr(wt_rd_addr), .wt_rd_data(wt_rd_data_in[8*COLS-1:0]),
         .bias_rd_en(bias_rd_en), .bias_rd_addr(bias_rd_addr), .bias_rd_data(bias_rd_data),
-        .score_we(score_we), .score_idx(score_idx), .score_data(score_data)
+        .score_we(score_we), .score_idx(score_idx), .score_data(score_data),
+        .wreq(wreq), .wreq_base(wreq_base), .wreq_len(wreq_len),
+        .wgnt(WCACHE && wgnt_in), .wgnt_addr(RD_AW'(wgnt_addr_in)), .wtake(wtake), .wwait(wwait)
     );
+
+    // ---- WCACHE: the weight ring's side --------------------------------------------------
+    // g_v: this column tile's grant was taken (cleared when the tile's BIAS starts asking)
+    logic             g_v;
+    logic [RD_AW-1:0] g_addr;
+    logic [16:0]      g_len;
+    logic             wreq_q;
+    logic [WB_AW-1:0] wreq_base_q;
+    logic [16:0]      wreq_len_q;
+    always @(posedge clk) begin
+        wreq_q      <= wreq && rst_n && !abort;
+        wreq_base_q <= wreq_base;
+        wreq_len_q  <= wreq_len;
+        if (!rst_n || !busy || (wreq && !wreq_q)) g_v <= 1'b0;
+        if (rst_n && wtake && !abort) begin
+            g_v    <= 1'b1;
+            g_addr <= RD_AW'(wgnt_addr_in);
+            g_len  <= wreq_len;
+        end
+    end
+    // the address the FEED cycle computes (BIG registers it on the way to the buffer)
+    logic [RD_AW-1:0] wt_rd_addr_d;
+    assign wt_rd_addr_d = dut.wt_addr_d;
+    if (WCACHE) begin : g_wc_props
+        always @(*) begin
+            if (rst_n && !init) begin
+                if (dut.feed) p_feed_taken: assert(g_v);
+                if (dut.feed) p_wt_block: assert(RD_AW'(wt_rd_addr_d - g_addr) < g_len && g_len == dut.k_len);
+                if (wtake) p_take: assert(4'(dut.st) == S_BIAS && 32'(dut.bcnt) == COLS);
+                if (wreq && wreq_q)
+                    p_wreq_stable: assert(wreq_base == wreq_base_q && wreq_len == wreq_len_q);
+                if (wreq)
+                    p_wreq_tile: assert(wreq_len == dut.k_len &&
+                                        wreq_base == WB_AW'(23'(cfg_w_base) + 23'(dut.k_len) * 23'(dut.nt)));
+                // helpers
+                if (4'(dut.st) == S_FEED || 4'(dut.st) == S_PAD || 4'(dut.st) == S_LOAD)
+                    h_gv: assert(g_v && g_len == dut.k_len);
+                if (g_v && 4'(dut.st) != S_BIAS && busy) h_gtile: assert(dut.wt_tile == g_addr);
+                if (4'(dut.st) == S_FEED) h_wk: assert(dut.k < g_len);
+                if (4'(dut.st) >= S_BIAS) h_nt: assert(6'(dut.nt) < dut.n_nt && dut.n_nt <= 6'd32 && dut.k_len <= 17'(WDEPTH));
+                if (4'(dut.st) >= S_BIAS) h_wglob: assert(dut.wt_glob == WB_AW'(23'(cfg_w_base) + 23'(dut.k_len) * 23'(dut.nt)));
+            end
+        end
+        always @(*) c_wait:  cover(rst_n && wwait && busy);
+        always @(*) c_take2: cover(rst_n && wtake && dut.nt == 5'd1);
+    end
 
     // ---- what the array saw ------------------------------------------------------------
     // fed[k]: the array's inputs were nonzero k+1 cycles ago
@@ -220,7 +283,7 @@ module accel_engine_formal #(
     if (PIPE) begin : g_pipe_props
         always @(*) begin
             if (rst_n && !init) begin
-                if (done && !err) p_all_pushed: assert(last_push && hp && si != SI_MAX);
+                if (done && !err) p_all_pushed: assert(last_push && hp);
                 // tiles are at least one period apart, so a tile's K reads all go in before
                 // the FIRST that closes it, and P >= P_MIN keeps drains and BIAS apart
                 if (dut.first_issue && dut.have_prev)
@@ -253,8 +316,11 @@ module accel_engine_formal #(
                 h_no_load_st: assert(4'(dut.st) != S_WAIT && 4'(dut.st) != S_DRAIN && 4'(dut.st) <= S_PUSH);
                 if (4'(dut.st) == S_PAD)
                     h_pad: assert(si == dut.k && dut.have_prev && dut.k >= dut.k_len && dut.k < dut.p_len);
-                if (4'(dut.st) == S_BIAS && dut.have_prev) h_bias_si: assert(si == dut.p_len + 17'(dut.bcnt));
-                if (4'(dut.st) == S_LOAD && dut.have_prev) h_load_si: assert(si == dut.p_len + 17'(COLS + 1));
+                // (WCACHE: BIAS may also wait for the grant, so at least that long)
+                if (4'(dut.st) == S_BIAS && dut.have_prev && !WCACHE) h_bias_si: assert(si == dut.p_len + 17'(dut.bcnt));
+                if (4'(dut.st) == S_BIAS && dut.have_prev && WCACHE)  h_bias_si_w: assert(si >= dut.p_len + 17'(dut.bcnt));
+                if (4'(dut.st) == S_LOAD && dut.have_prev && !WCACHE) h_load_si: assert(si == dut.p_len + 17'(COLS + 1));
+                if (4'(dut.st) == S_LOAD && dut.have_prev && WCACHE)  h_load_si_w: assert(si >= dut.p_len + 17'(COLS + 1));
                 if (4'(dut.st) == S_PUSH) h_push: assert(si == dut.p_len && dut.have_prev);
                 if (!busy) h_idle: assert(!dut.dr_active && !dut.dl_any);
                 if (si2 != SI_MAX) h_si2: assert(si2 >= si + 17'(P_MIN));

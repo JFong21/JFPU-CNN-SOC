@@ -25,6 +25,30 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 
 # name, file, old text, new text, targets
 MUTANTS = [
+    # ---- weights in DDR2 (rtl/accel/wcache.sv, rtl/ddr/) ----
+    ('wc_rb_overtakes_line', 'rtl/accel/wcache.sv',      # the bug test_writes found
+     'assign issue_rb = !pw_v && !ln_v && rb_pend && credit;',
+     'assign issue_rb = !pw_v && rb_pend && credit;', ['wcache']),
+    ('wc_short_write_queue', 'rtl/accel/wcache.sv',     # the cause of a random accel_ddr failure
+     'parameter int WQ      = 16,', 'parameter int WQ      = 2,', ['wcache']),
+    ('wc_grant_before_arrival', 'rtl/accel/wcache.sv',
+     'assign has  = act && b >= lo && e <= fptr;', 'assign has  = act && b >= lo && e <= iptr;', ['wcache']),
+    ('wc_stale_fill_kept', 'rtl/accel/wcache.sv',
+     'assign kill_f  = bw_en || miss;', "assign kill_f  = 1'b0;", ['wcache']),
+    ('wc_stale_rb_kept', 'rtl/accel/wcache.sv',
+     'assign kill_rb = rb_start;', "assign kill_rb = 1'b0;", ['wcache']),
+    ('ddr_no_wait_for_reads', 'rtl/ddr/ddr_bridge.sv',
+     "else if (u_out == '0) u_rst_n <= 1'b1;", "else u_rst_n <= 1'b1;", ['wcache']),
+    ('ddr_half_write', 'rtl/ddr/ddr_bridge.sv',
+     'assign app_wdf_wren = go && q_we && wr_ok;', 'assign app_wdf_wren = go && q_we && app_wdf_rdy;', ['wcache']),
+    ('fifo_full_late', 'rtl/ddr/async_fifo.sv',
+     'assign w_full = wg == {~rg_w2[AW:AW-1], rg_w2[AW-2:0]};',
+     'assign w_full = wg == {rg_w2[AW], ~rg_w2[AW-1], rg_w2[AW-2:0]};', ['wcache']),
+    # (wt_tile <= wgnt_addr can't be mutated usefully: the ring address of a block is its base
+    # mod DEPTH, which the engine's own tile pointer also holds)
+    ('eng_no_wait_for_weights', 'rtl/accel/accel_engine.sv',
+     'assign wwait     = WCACHE && st == BIAS && bcnt == (FB+1)\'(COLS) && !wgnt;',
+     'assign wwait     = 1\'b0;', ['accel_ddr']),
     ('uart_no_overrun', 'rtl/uart.sv',
      "if (rx_full) overrun <= 1'b1;", "if (1'b0) overrun <= 1'b1;", ['uart']),
     ('uart_pop_empty', 'rtl/uart.sv',
@@ -56,9 +80,9 @@ MUTANTS = [
     ('big_wbuf_half_any_cycle', 'rtl/accel/accel_top.sv',
      'if (wbuf_stb) wbuf_lane_q <= wbuf_lane;', 'wbuf_lane_q <= wbuf_lane;', ['fabric_big']),
     ('big_act_window', 'rtl/soc_pkg.sv',
-     "'{12, 12, 16, 16, 19, 20, 11, 8}", "'{12, 12, 15, 16, 19, 20, 11, 8}", ['bus_big', 'fabric_big']),
+     "'{12, 12, 16, 16, 19, 20, 11, 8, 8, 12}", "'{12, 12, 15, 16, 19, 20, 11, 8, 8, 12}", ['bus_big', 'fabric_big']),
     ('big_video_window', 'rtl/soc_pkg.sv',
-     "'{12, 12, 16, 16, 19, 20, 11, 8}", "'{12, 12, 16, 16, 19, 19, 11, 8}", ['bus_big', 'fabric_big']),
+     "'{12, 12, 16, 16, 19, 20, 11, 8, 8, 12}", "'{12, 12, 16, 16, 19, 19, 11, 8, 8, 12}", ['bus_big', 'fabric_big']),
     ('board_rst_short', 'board/nexys_a7_top.sv',
      "assign rst_n = rst_sr[3];", "assign rst_n = rst_sr[2];", ['board_base']),
     ('board_rst_sync_assert', 'board/nexys_a7_top.sv',
@@ -71,7 +95,7 @@ MUTANTS = [
     ('board_det_mdio_dir', 'board/nexys_a7_det_top.sv',
      "IOBUF u_mdio (.I (mdio_o), .T (!mdio_oe),", "IOBUF u_mdio (.I (mdio_o), .T (mdio_oe),", ['board_det']),
     ('bus_bias_window', 'rtl/soc_pkg.sv',
-     "'{12, 12, 13, 13, 13, 17, 8, 8}", "'{12, 12, 13, 13, 13, 17, 9, 8}", ['bus', 'fabric']),
+     "'{12, 12, 13, 13, 13, 17, 8, 8, 8, 8}", "'{12, 12, 13, 13, 13, 17, 9, 8, 8, 8}", ['bus', 'fabric']),
     ('bus_slot_decode', 'rtl/soc_bus.sv',
      "hit[i] = (m_adr[27:24] == 4'(i))", "hit[i] = (m_adr[26:24] == 3'(i))", ['bus', 'fabric']),
     ('bus_default_data', 'rtl/soc_bus.sv',
