@@ -15,6 +15,8 @@ def seed():
 
 async def start_clock(dut, reset=True):
     cocotb.start_soon(Clock(dut.clk, 10, units='ns').start())
+    if hasattr(dut, 'ui_clk'):          # the DDR2 builds: the MIG's ui_clk, 81.25 MHz
+        cocotb.start_soon(Clock(dut.ui_clk, 12308, units='ps').start())
     if reset and hasattr(dut, 'rst_n'):
         dut.rst_n.value = 0
         for _ in range(3):

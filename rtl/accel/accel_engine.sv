@@ -36,13 +36,23 @@
 // the last tile of a run a PUSH (a FIRST with no data) closes it. At an nt boundary BIAS
 // runs between two tiles; the old tile's bias is already in its sums, so that is safe.
 // Per tile: max(K, P_MIN) cycles instead of K + WAIT_CYC + COLS + 1.
+//
+// WCACHE = 1 (the DDR2 build, accel_top WMEM = 1, guide 22): the weights are not in a
+// weight buffer but in DDR2 behind wcache.sv, a ring of WDEPTH words that streams them in.
+// At the end of BIAS the engine asks for its column tile's block (wreq: words wt_glob ..
+// +K-1) and waits there for the grant, which says where in the ring the block starts. The
+// tile's reads then go to that ring address + k (wrapping). Everything else is unchanged.
+// K > WDEPTH is rejected (ERR), since a block must fit the ring.
 module accel_engine #(
     parameter bit BIG    = 0,
     parameter int COLS   = 8,
     parameter bit PIPE   = BIG,
+    parameter bit WCACHE = 0,
+    parameter int WDEPTH = 2048,
     localparam int WB_DEPTH = (BIG ? 32768 : 1024) * 8 / COLS,
     localparam int ACT_AW = BIG ? 16 : 13,
     localparam int WB_AW  = $clog2(WB_DEPTH),
+    localparam int RD_AW  = WCACHE ? $clog2(WDEPTH) : WB_AW,
     localparam int B_AW   = BIG ? 9 : 6,
     localparam int BANKS  = BIG ? 16 : 8
 )(
@@ -78,8 +88,16 @@ module accel_engine #(
     output logic [63:0] act_wr_data,
     // weight buffer and bias RAM reads
     output logic        wt_rd_en,
-    output logic [WB_AW-1:0] wt_rd_addr,
+    output logic [RD_AW-1:0] wt_rd_addr,
     input  logic [8*COLS-1:0] wt_rd_data,
+    // WCACHE: the column tile's weight block (wcache.sv)
+    output logic        wreq,
+    output logic [WB_AW-1:0] wreq_base,
+    output logic [16:0] wreq_len,
+    input  logic        wgnt,
+    input  logic [RD_AW-1:0] wgnt_addr,
+    output logic        wtake,
+    output logic        wwait,          // waiting for weights (a stall cycle, for WSTALL)
     output logic        bias_rd_en,
     output logic [B_AW-1:0]  bias_rd_addr,
     input  logic [31:0] bias_rd_data,
@@ -134,7 +152,8 @@ module accel_engine #(
     logic [15:0] out_row;                  // y*Wo
     logic [23:0] nt_out;                   // nt*COLS*Ho*Wo
     logic [23:0] drain_addr;
-    logic [WB_AW-1:0] wt_tile;             // W_BASE + nt*K
+    logic [RD_AW-1:0] wt_tile;             // W_BASE + nt*K (WCACHE: the block's ring address)
+    logic [WB_AW-1:0] wt_glob;             // WCACHE: W_BASE + nt*K, the block wcache fetches
     logic [FB:0] bcnt;
     logic [5:0]  wcnt;
     logic [FB-1:0] f;
@@ -153,9 +172,9 @@ module accel_engine #(
 
     assign feed = (st == FEED);
     logic [ACT_AW-1:0] act_addr_d;
-    logic [WB_AW-1:0]  wt_addr_d;
+    logic [RD_AW-1:0]  wt_addr_d;
     assign act_addr_d = ACT_AW'(in_tile + c_off + 16'(r_off) + 16'(s));
-    assign wt_addr_d  = WB_AW'(wt_tile + WB_AW'(k));
+    assign wt_addr_d  = RD_AW'(wt_tile + RD_AW'(k));
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) feed_sr <= '0;
@@ -475,7 +494,8 @@ module accel_engine #(
             st       <= PIPE ? FEED : LOAD;
         end else if (6'(nt) != n_nt - 6'd1) begin
             nt      <= nt + 5'd1;
-            wt_tile <= wt_tile + WB_AW'(k_len);
+            wt_tile <= wt_tile + RD_AW'(k_len);
+            wt_glob <= wt_glob + WB_AW'(k_len);
             nt_out  <= nt_out + 24'(howo) * 24'(COLS);
             bcnt    <= '0;
             st      <= BIAS;
@@ -488,6 +508,14 @@ module accel_engine #(
             c_off <= '0; r_off <= '0;
         end
     endtask
+
+    // WCACHE: ask for the tile's weights all through BIAS; the bias reads take COLS+1 cycles,
+    // long enough for a block that is already on chip to be granted with no stall
+    assign wreq      = WCACHE && st == BIAS;
+    assign wreq_base = wt_glob;
+    assign wreq_len  = k_len;
+    assign wwait     = WCACHE && st == BIAS && bcnt == (FB+1)'(COLS) && !wgnt;
+    assign wtake     = WCACHE && st == BIAS && bcnt == (FB+1)'(COLS) && wgnt;
 
     assign load = (st == LOAD);
     assign busy = (st != IDLE);
@@ -534,6 +562,7 @@ module accel_engine #(
                     || (cfg_pad && (cfg_kh != 4'd3 || cfg_kw != 4'd3))
                     || in_bytes > 24'(1 << ACT_AW)
                     || w_end > 23'(WB_DEPTH) || b_end > 10'(1 << B_AW)
+                    || (WCACHE && k_len > 17'(WDEPTH))
                     || (!cfg_raw && (cfg_in_buf == cfg_out_buf || out_bytes > 24'(1 << ACT_AW)))
                     || ( cfg_raw && (howo != 16'd1 || cfg_cout > 8'd16));
                 st  <= CHECK;
@@ -545,7 +574,8 @@ module accel_engine #(
                     st   <= IDLE;
                 end else if (array_quiet) begin   // else wait here, see quiet_cnt
                     nt      <= '0;
-                    wt_tile <= cfg_w_base;
+                    wt_tile <= RD_AW'(cfg_w_base);
+                    wt_glob <= cfg_w_base;
                     nt_out  <= '0;
                     bcnt    <= '0;
                     have_prev <= 1'b0;
@@ -553,8 +583,9 @@ module accel_engine #(
                 end
             end
             BIAS: begin                  // issue COLS reads, the next cycle lands the last
-                bcnt <= bcnt + 1'b1;
-                if (bcnt == (FB+1)'(COLS)) begin
+                if (!wwait) bcnt <= bcnt + 1'b1;
+                if (wtake) wt_tile <= wgnt_addr;
+                if (bcnt == (FB+1)'(COLS) && !wwait) begin
                     y        <= '0;
                     x0       <= '0;
                     in_row   <= cfg_pad ? -16'(cfg_w)        : '0;
