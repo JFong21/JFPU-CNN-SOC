@@ -219,6 +219,8 @@ def _bins():
                                    'eth:boxes', 'cross:in', 'cross:out', 'btn:zero', 'btn:line',
                                    'cam:start', 'cam:boxes', 'cam:stop', 'zone:alarm', 'zone:quiet',
                                    'zone:none', 'reset:mid_run', 'reset:recovers')]
+    # ---- camtrack_soc: the sound tracker and the camera together (test_camtrack_soc) ----
+    b += [f'camtrack_soc:{k}' for k in ('front_empty', 'swing', 'centred', 'magenta', 'follow', 'off')]
     b += [f'snd:servo:{k}' for k in ('on', 'slew_up', 'slew_down', 'clamp', 'lo_gt_hi', 'off_mid_pulse')]
     b += xstp_bins()
     b += xsnd_bins()
@@ -227,6 +229,12 @@ def _bins():
                                  'sw_to_led', 'seg7', 'buttons', 'uart_echo', 'btn_reset_async',
                                  'run_after_reset', 'btn_reset_pulse', 'lock_loss', 'det:refclk',
                                  'det:phy_pins', 'det:mdio_in', 'det:rmii_tx')]
+    # the detector top's other pins (dv/tests/test_board_pins.py)
+    b += [f'board:pins:{k}' for k in ('alarm', 'cam_power', 'sccb_read', 'sccb_write', 'cam_pixels',
+                                      'vga_sync', 'vga_frame', 'vga_rects', 'pdm_clk', 'pdm_dat0',
+                                      'pdm_dat1', 'pdm_dat2', 'pdm_dat3', 'servo', 'stepper',
+                                      'stp_home', 'lepton', 'mav_tx', 'mav_rx', 'drop_safe',
+                                      'drop_release', 'strobe', 'siren')]
     # ---- the firmware's UART protocol, PC side (scripts/uart_proto_sim.py) ----
     b += [f'proto:det:{k}' for k in ('ping', 'unknown', 'phy_read', 'frame_ok', 'frame_twice',
                                      'err_cksum', 'after_err', 'err_timeout_frame', 'err_timeout_sum',

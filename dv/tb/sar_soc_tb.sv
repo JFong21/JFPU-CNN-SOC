@@ -102,7 +102,7 @@ module sar_soc_tb #(
     logic cam_pclk, cam_href, cam_vsync, cam_rst_n, cam_sioc, cam_siod_oe, cam_siod_i;
     logic [7:0] cam_d;
     ov7670_model u_ov (
-        .sioc (cam_sioc), .siod_oe (cam_siod_oe), .siod_i (cam_siod_i), .xclk_on (cam_rst_n),
+        .sioc (cam_sioc), .siod_oe (cam_siod_oe), .siod_i (cam_siod_i), .siod_drv (), .pan (0), .xclk_on (cam_rst_n),
         .pclk (cam_pclk), .href (cam_href), .vsync (cam_vsync), .d (cam_d),
         .frames (cam_frames), .sccb_writes (cam_writes), .cur_vga (cam_vga),
         .cur_x (cam_x), .cur_y (cam_y), .cur_w (cam_w), .cur_h (cam_h));

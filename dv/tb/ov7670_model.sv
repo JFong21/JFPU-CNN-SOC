@@ -18,12 +18,16 @@
 module ov7670_model #(
     parameter int PCLK_HALF_NS = 40,      // 12.5 MHz: the fastest rtl/cam_dvp.sv takes
     parameter int HBLANK       = 16,      // PCLKs between lines
-    parameter int VBLANK       = 64       // PCLKs of VSYNC high, and as many after it
+    parameter int VBLANK       = 64,      // PCLKs of VSYNC high, and as many after it
+    parameter int WORLD_W      = 640      // a wider world is a panorama the camera pans across
 )(
     input  logic       sioc,
     input  logic       siod_oe,          // the master pulls SIOD low
     output logic       siod_i,
+    output logic       siod_drv,         // the model pulls SIOD low (a pin-level testbench's pad)
     input  logic       xclk_on,          // nothing is sent until the FPGA's clock and reset let it
+    input  int         pan,              // world columns the camera looks right of column 0 (taken
+                                         // at each frame's start; 0 for a 640-wide world)
     output logic       pclk,
     output logic       href,
     output logic       vsync,
@@ -33,7 +37,7 @@ module ov7670_model #(
     output logic       cur_vga,
     output int         cur_x, cur_y, cur_w, cur_h
 );
-    logic [15:0] world [640 * 480];
+    logic [15:0] world [WORLD_W * 480];
     logic [7:0]  regs [256];
     task automatic reset_regs();
         for (int i = 0; i < 256; i++) regs[i] = 8'h00;
@@ -45,13 +49,14 @@ module ov7670_model #(
         string f;
         reset_regs();
         if ($value$plusargs("WORLD=%s", f)) $readmemh(f, world);
-        else for (int i = 0; i < 640 * 480; i++) world[i] = 16'h7BEF;
+        else for (int i = 0; i < WORLD_W * 480; i++) world[i] = 16'h7BEF;
     end
 
     // ---- SCCB ------------------------------------------------------------------------------
     logic slave_low = 1'b0;
     wire  siod = !siod_oe && !slave_low;
     assign siod_i = siod;
+    assign siod_drv = slave_low;
     int   bitn;                           // bit of the byte, 0..8 (8: the don't-care bit)
     int   byten;                          // byte of the transaction
     logic [7:0] sh, rd_byte;
@@ -87,6 +92,7 @@ module ov7670_model #(
     end
 
     // ---- pixels ----------------------------------------------------------------------------
+    int px0 = 0;                          // pan, as taken for the frame being sent
     initial begin pclk = 0; href = 0; vsync = 0; d = 0; frames = 0; cur_vga = 0;
                   cur_x = 0; cur_y = 0; cur_w = 0; cur_h = 0; end
     always #(PCLK_HALF_NS) pclk = xclk_on ? !pclk : 1'b0;
@@ -118,6 +124,7 @@ module ov7670_model #(
             end else begin
                 cur_x = 0; cur_y = 0; cur_w = 640; cur_h = 480;
             end
+            px0 = pan;
             ow = cur_vga ? cur_w : 320;
             oh = cur_vga ? cur_h : 240;
             frames++;
@@ -125,9 +132,9 @@ module ov7670_model #(
             for (int y = 0; y < oh; y++) begin
                 for (int x = 0; x < ow; x++) begin
                     int wx, wy;
-                    wx = cur_vga ? cur_x + x : 2 * x;
+                    wx = (cur_vga ? cur_x + x : 2 * x) + px0;
                     wy = cur_vga ? cur_y + y : 2 * y;
-                    px = (wx < 640 && wy < 480 && wx >= 0 && wy >= 0) ? world[wy * 640 + wx] : 16'h0000;
+                    px = (wx < WORLD_W && wy < 480 && wx >= 0 && wy >= 0) ? world[wy * WORLD_W + wx] : 16'h0000;
                     href = 1; d = px[15:8];
                     @(negedge pclk);
                     d = px[7:0];
