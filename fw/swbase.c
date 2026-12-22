@@ -2,7 +2,9 @@
 // for the speedup number. Same data placement as the accelerated path (image in
 // act buf 0, weights and bias read from the accelerator's buffers over the bus),
 // same integer arithmetic, so the scores must equal the integer model's exactly.
-// No M extension, so every multiply is a libgcc call - that's the point.
+// Built for rv32i (no M extension) that's the point: every multiply is software.
+// swbase_m is this file again, built for rv32im with -DLIBGCC_MUL, so '*' is the core's
+// hardware mul (rv32i_mdu, 4 cycles) - fw/Makefile
 #include "soc.h"
 #include "model_params.h"
 #include "golden_scores.h"
