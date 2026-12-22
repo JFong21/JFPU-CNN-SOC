@@ -34,6 +34,7 @@ ifeq ($(VCOV),1)
 VFLAGS  += --coverage-line --coverage-toggle --coverage-underscore
 endif
 RUN_ARGS_systest := +uart_loop
+RUN_ARGS_irqdemo := +uart_loop
 # the detector (fw/detect.c) has its own memory images and the BIG configuration
 MEMDIR = $(if $(filter detect,$(PROG)),mem/det,mem)
 SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROOT)/$(MEMDIR)/bias.hex"' \

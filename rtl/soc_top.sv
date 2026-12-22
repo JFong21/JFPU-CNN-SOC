@@ -90,6 +90,7 @@ module soc_top
     output logic        accel_busy
 );
     logic        cyc, stb, we, ack;
+    logic        uart_irq;
     logic [31:0] adr, dat_w, dat_r;
     logic [3:0]  sel;
 
@@ -101,10 +102,13 @@ module soc_top
         .IMEM_SYNC    (1),
         .DMEM_SYNC    (1),
         .IO_BASE      (32'h1000_0000),
-        .IO_MASK      (32'hF000_0000)
+        .IO_MASK      (32'hF000_0000),
+        // the core's timer (0x1F00_0000, CLINT layout) counts microseconds
+        .TIMER_DIV    (CLK_HZ / 1_000_000)
     ) u_cpu (
         .clk        (clk),
         .rst_n      (rst_n),
+        .irq_ext_i  (uart_irq),
         .wb_cyc_o   (cyc),
         .wb_stb_o   (stb),
         .wb_we_o    (we),
@@ -141,7 +145,7 @@ module soc_top
         .cyc (cyc), .stb (stb), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
         .ack (ack), .dat_r (dat_r),
         .leds (leds), .sw (sw), .btn (btn), .seg_n (seg_n), .an_n (an_n),
-        .uart_rxd (uart_rxd), .uart_txd (uart_txd),
+        .uart_rxd (uart_rxd), .uart_txd (uart_txd), .uart_irq (uart_irq),
         .eth_clk, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
         .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i,
         .cam_pclk, .cam_href, .cam_vsync, .cam_d, .cam_xclk, .cam_rst_n, .cam_pwdn, .cam_sioc,
