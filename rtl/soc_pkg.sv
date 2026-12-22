@@ -2,7 +2,8 @@
 // (spec 5.2). adr[31:28] is already 0x1 when a request reaches the bus.
 package soc_pkg;
     localparam int N_SLAVES = 10;
-    // slave index = adr[27:24]
+    // slave index = adr[27:24]. 0x1F00_0000-0x1F00_FFFF never gets here: it is the core's own
+    // timer (rv32i_core TIMER_BASE, docs/learn/24-interrupts.md)
     localparam int S_GPIO  = 0;
     localparam int S_CSR   = 1;
     localparam int S_ACT0  = 2;

@@ -8,6 +8,9 @@
 //                   [3] TX_IDLE   nothing queued and the line is idle
 //                W  write 1 to bit 2 to clear RX_OVERRUN
 // Both directions have a FIFO of FIFO_DEPTH bytes. DIV = clock cycles per bit.
+// rx_irq is high while a received byte waits (RX_VALID): the core's machine external interrupt.
+// It is a compare of the FIFO pointer flops (no other logic), so the read that pops the last byte drops it
+// on the same edge, which the core needs (rv32i_core.sv, irq_ext_i).
 module uart #(
     parameter int DIV        = 100,       // 100 MHz / 1 Mbaud
     parameter int FIFO_DEPTH = 64
@@ -22,7 +25,8 @@ module uart #(
     output logic        ack,
     output logic [31:0] dat_r,
     input  logic        rxd,             // from the PC
-    output logic        txd              // to the PC
+    output logic        txd,             // to the PC
+    output logic        rx_irq
 );
     localparam int AW = $clog2(FIFO_DEPTH);
     localparam int CW = $clog2(DIV + 1);
@@ -39,6 +43,7 @@ module uart #(
     assign rx_full  = (rx_wp - rx_rp) == (AW+1)'(FIFO_DEPTH);
     assign tx_empty = tx_wp == tx_rp;
     assign tx_full  = (tx_wp - tx_rp) == (AW+1)'(FIFO_DEPTH);
+    assign rx_irq   = !rx_empty;
 
     logic       rx_push, tx_pop;
     logic [7:0] rx_byte;

@@ -35,6 +35,7 @@ ifeq ($(VCOV),1)
 VFLAGS  += --coverage-line --coverage-toggle --coverage-underscore
 endif
 RUN_ARGS_systest := +uart_loop
+RUN_ARGS_irqdemo := +uart_loop
 # the detector (fw/detect.c) has its own memory images and the BIG configuration
 MEMDIR = $(if $(filter detect,$(PROG)),mem/det,mem)
 # the detector's weights live in DDR2 (WMEM=1, guide 22) unless WMEM=0 asks for the block RAM build
@@ -75,6 +76,7 @@ test: fw
 	$(MAKE) run PROG=count
 	$(MAKE) run PROG=memtest
 	$(MAKE) run PROG=systest
+	$(MAKE) run PROG=irqdemo
 	$(MAKE) run PROG=infer
 	$(MAKE) run PROG=detect
 	$(MAKE) uart-sim

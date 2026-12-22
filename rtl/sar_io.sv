@@ -102,7 +102,7 @@ module sar_io #(
     logic [31:0] mav_dat;
     uart #(.DIV (CLK_HZ / MAV_BAUD), .FIFO_DEPTH (64)) u_mav (
         .clk, .rst_n, .stb (sel_mav), .we, .adr, .dat_w, .sel, .ack (mav_ack), .dat_r (mav_dat),
-        .rxd (mav_rxd), .txd (mav_txd)
+        .rxd (mav_rxd), .txd (mav_txd), .rx_irq ()
     );
 
     // ---- payload release and beacon -------------------------------------------------------
