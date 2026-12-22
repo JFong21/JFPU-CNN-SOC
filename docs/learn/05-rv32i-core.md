@@ -30,7 +30,8 @@ What's **missing** matters for the firmware:
   call to libgcc's `__mulsi3`, a slow shift-and-add loop. That's why the firmware avoids
   multiplies (`maxpool_2x2` walks pointers, and `putdec` subtracts powers of ten), and
   why the software-only baseline takes 20M cycles per image.
-- **No CSRs, traps or interrupts**, so everything is polled.
+- **Machine-mode traps, CSRs, interrupts and a timer** were added later; most firmware
+  still polls. See [guide 24](24-interrupts.md).
 
 ## 5.2 The five stages
 
