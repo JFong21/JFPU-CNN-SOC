@@ -1073,7 +1073,7 @@ sections:
     status: covered
   - id: SAR-15
     kind: error
-    title: "open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD; commands unauthenticated"
+    title: "open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD (partly closed: fw/sar.c drops a frame whose bytes stop for 5 ms, RX_GAP_MS, so the next frame isn't swallowed; the bytes after a false 0xFD within a burst are still lost); commands unauthenticated"
     stimulus: "(not tested)"
     check: "(none)"
     no_bins: "known limitations, documented in docs/learn/20"

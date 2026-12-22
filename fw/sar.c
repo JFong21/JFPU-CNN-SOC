@@ -545,11 +545,22 @@ static void command(void) {
     mav_ack(cmd, res, rx.sysid, rx.compid);
 }
 
+// A frame whose bytes stopped coming (lost to an overrun, or a stray 0xFD read as a start with
+// a long length) would swallow the next real frame as its payload. Senders send a frame's bytes
+// back to back (a byte every ~1 ms even at 9600 baud), so a parser left mid-frame with nothing
+// to read for RX_GAP_MS hunts for the next 0xFD afresh.
+#define RX_GAP_MS 5
+static uint32_t rx_last_ms;
+
 static void mav_poll(void) {
     for (;;) {
         mav_rx_drain();
         uint32_t r = rxq_r;
-        if (r == rxq_w) break;
+        if (r == rxq_w) {
+            if (rx.st && now_ms - rx_last_ms >= RX_GAP_MS) rx.st = 0;
+            break;
+        }
+        rx_last_ms = now_ms;
         uint8_t b = rxq[r % RXQ];
         rxq_r = r + 1;
         mav_rxn++;
