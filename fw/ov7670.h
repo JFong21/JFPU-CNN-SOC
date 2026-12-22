@@ -70,7 +70,7 @@ static const uint8_t ov7670_qvga[][2] = {
 };
 
 // returns 1 if a camera answered with the OV7670's product id and is now capturing
-static int cam_start(void) {
+__attribute__((unused)) static int cam_start(void) {   // unused in fw/pintest.c
     CAM_CTRL = CAM_XCLK;                     // clock on, sensor held in reset
     cam_delay(20000);
     CAM_CTRL = CAM_XCLK | CAM_RESET_N;

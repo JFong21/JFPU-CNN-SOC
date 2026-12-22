@@ -83,7 +83,7 @@ module cam_soc_tb #(
             sp_min <= dut.u_cpu.dp.u_regfile.wd;
 
     ov7670_model u_ov (
-        .sioc (cam_sioc), .siod_oe (cam_siod_oe), .siod_i (cam_siod_i), .xclk_on (cam_rst_n),
+        .sioc (cam_sioc), .siod_oe (cam_siod_oe), .siod_i (cam_siod_i), .siod_drv (), .pan (0), .xclk_on (cam_rst_n),
         .pclk (cam_pclk), .href (cam_href), .vsync (cam_vsync), .d (cam_d),
         .frames (cam_frames), .sccb_writes (cam_writes), .cur_vga (), .cur_x (), .cur_y (),
         .cur_w (), .cur_h ());
