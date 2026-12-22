@@ -7,13 +7,19 @@
 //                   [2] RX_OVERRUN a byte arrived with the receive FIFO full (sticky)
 //                   [3] TX_IDLE   nothing queued and the line is idle
 //                W  write 1 to bit 2 to clear RX_OVERRUN
+//   0x08 IRQ_EN  RW [0] RX_IE  interrupt while a received byte waits (RX_VALID)
+//                   [1] TX_IE  interrupt while the transmit FIFO is at most half full
+//                   (reset: IRQ_EN_RESET; anything at 0x0C aliases IRQ_EN)
 // Both directions have a FIFO of FIFO_DEPTH bytes. DIV = clock cycles per bit.
-// rx_irq is high while a received byte waits (RX_VALID): the core's machine external interrupt.
-// It is a compare of the FIFO pointer flops (no other logic), so the read that pops the last byte drops it
-// on the same edge, which the core needs (rv32i_core.sv, irq_ext_i).
+// irq (the core's machine external interrupt, ORed with any other device's) is
+// RX_IE && RX_VALID || TX_IE && TX FIFO <= FIFO_DEPTH/2: compares of the FIFO pointer and
+// enable flops (no other logic), so the access that acknowledges it (the read that pops the
+// last byte, the write that fills the FIFO past half, the IRQ_EN write) drops it on the same
+// edge, which the core needs (ip/riscv-core/docs/interrupts.md, "Wiring the external interrupt").
 module uart #(
     parameter int DIV        = 100,       // 100 MHz / 1 Mbaud
-    parameter int FIFO_DEPTH = 64
+    parameter int FIFO_DEPTH = 64,
+    parameter logic [1:0] IRQ_EN_RESET = 2'b01   // the console: RX on, as fw/irqdemo.c expects
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -26,13 +32,13 @@ module uart #(
     output logic [31:0] dat_r,
     input  logic        rxd,             // from the PC
     output logic        txd,             // to the PC
-    output logic        rx_irq
+    output logic        irq
 );
     localparam int AW = $clog2(FIFO_DEPTH);
     localparam int CW = $clog2(DIV + 1);
 
-    logic off;                           // 0 DATA, 1 STATUS
-    assign off = adr[2];
+    logic [1:0] off;                     // 0 DATA, 1 STATUS, 2-3 IRQ_EN
+    assign off = adr[3:2];
 
     // ---- FIFOs -------------------------------------------------------------------
     logic [7:0]  rxf [FIFO_DEPTH];
@@ -43,20 +49,24 @@ module uart #(
     assign rx_full  = (rx_wp - rx_rp) == (AW+1)'(FIFO_DEPTH);
     assign tx_empty = tx_wp == tx_rp;
     assign tx_full  = (tx_wp - tx_rp) == (AW+1)'(FIFO_DEPTH);
-    assign rx_irq   = !rx_empty;
+    logic [1:0]  irq_en;                 // [0] RX_IE, [1] TX_IE
+    logic [AW:0] tx_used;
+    assign tx_used  = tx_wp - tx_rp;
+    assign irq      = (irq_en[0] && !rx_empty) || (irq_en[1] && tx_used <= (AW+1)'(FIFO_DEPTH / 2));
 
     logic       rx_push, tx_pop;
     logic [7:0] rx_byte;
     logic       overrun, tx_busy;
 
     logic pop_rx, push_tx;
-    assign pop_rx  = stb && !we && off == 1'b0 && !rx_empty;
-    assign push_tx = stb && we && off == 1'b0 && sel[0] && !tx_full;
+    assign pop_rx  = stb && !we && off == 2'd0 && !rx_empty;
+    assign push_tx = stb && we && off == 2'd0 && sel[0] && !tx_full;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             rx_wp <= '0; rx_rp <= '0; tx_wp <= '0; tx_rp <= '0;
             overrun <= 1'b0;
+            irq_en <= IRQ_EN_RESET;
             ack <= 1'b0;
         end else begin
             ack <= stb;
@@ -67,7 +77,8 @@ module uart #(
             if (pop_rx)  rx_rp <= rx_rp + 1'b1;
             if (push_tx) tx_wp <= tx_wp + 1'b1;
             if (tx_pop)  tx_rp <= tx_rp + 1'b1;
-            if (stb && we && off == 1'b1 && sel[0] && dat_w[2]) overrun <= 1'b0;
+            if (stb && we && off == 2'd1 && sel[0] && dat_w[2]) overrun <= 1'b0;
+            if (stb && we && off[1] && sel[0]) irq_en <= dat_w[1:0];
         end
     end
     always_ff @(posedge clk) begin
@@ -77,8 +88,9 @@ module uart #(
 
     always_ff @(posedge clk) begin
         if (stb && !we)
-            dat_r <= off ? {28'd0, tx_empty && !tx_busy, overrun, tx_full, !rx_empty}
-                         : (rx_empty ? 32'd0 : {24'd0, rxf[rx_rp[AW-1:0]]});
+            dat_r <= off[1]   ? {30'd0, irq_en} :
+                     off[0]   ? {28'd0, tx_empty && !tx_busy, overrun, tx_full, !rx_empty} :
+                     rx_empty ? 32'd0 : {24'd0, rxf[rx_rp[AW-1:0]]};
     end
 
     // ---- receiver ------------------------------------------------------------------

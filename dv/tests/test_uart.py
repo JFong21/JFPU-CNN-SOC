@@ -10,6 +10,14 @@
                    bit 2, a 0 there leaves it, data after it is clean
   test_tx_full     fill the TX FIFO, writes past full are dropped, sel[0]=0 writes
                    are ignored, TX_IDLE at the end
+  test_irq         IRQ_EN: its reset value (RX on), the RX interrupt up with a byte and down
+                   on the very edge that pops the last one, the TX interrupt up while the
+                   FIFO holds at most DEPTH/2 and down on the write that makes it DEPTH/2 + 1,
+                   both off by an IRQ_EN write on that write's edge, sel[0] = 0 ignored
+
+The model also predicts irq every cycle (test_random writes IRQ_EN at random), so the
+interrupt line is checked to drop on the same edge as the access that acknowledges it, which
+the core needs (ip/riscv-core/docs/interrupts.md).
 
 dv/Makefile builds it with DIV=32 and the default FIFO_DEPTH=64. The model watches
 two internal strobes, rx_push (a byte left the deserializer) and tx_pop (the
@@ -27,6 +35,7 @@ from fcov import cov
 
 DIV = 32
 DEPTH = 64
+IE_RESET = 1                              # IRQ_EN_RESET's default: the console's RX interrupt
 BASE = 0x17000000
 
 
@@ -37,6 +46,8 @@ class UartEnv:
         self.txq = collections.deque()      # model TX FIFO (queued, not yet taken)
         self.tx_expect = collections.deque()  # bytes the line must show, in order
         self.overrun = False
+        self.irq_en = IE_RESET
+        self.irq_was = 0
         self.sent = collections.deque()     # good frames the agent sent, in order
         self.dropped = 0
         self.errors = []
@@ -61,6 +72,16 @@ class UartEnv:
         d = self.dut
         while True:
             await FallingEdge(d.clk)
+            # the interrupt the last edge left: the model's state after it
+            want = (self.irq_en & 1 and bool(self.rxq)) or (self.irq_en & 2 and len(self.txq) <= DEPTH // 2)
+            got = int(d.irq.value)
+            if got != int(bool(want)):
+                self.err(f'irq {got}, want {int(bool(want))} (IRQ_EN {self.irq_en}, rx {len(self.rxq)}, tx {len(self.txq)})')
+            if got and self.irq_en & 1 and self.rxq:
+                self.c.hit('uart:irq:rx')
+            if got and self.irq_en & 2 and len(self.txq) <= DEPTH // 2:
+                self.c.hit('uart:irq:tx')
+            self.irq_was = got
             # what the coming edge takes
             push = int(d.rx_push.value)
             byte = int(d.rx_byte.value) if push else 0
@@ -70,9 +91,17 @@ class UartEnv:
             rx_len, tx_len = len(self.rxq), len(self.txq)
             if r:
                 adr, we, data, sel = r
-                off = adr >> 2 & 1
+                off = adr >> 2 & 3
                 if not we and off == 0 and rx_len:
                     self.rxq.popleft()
+                    if rx_len == 1 and self.irq_en == 1 and not push:
+                        self.c.hit('uart:irq:rx_pop_last')       # the line must fall on this edge
+                if we and off >= 2 and sel & 1:
+                    if self.irq_was and not data & 3:
+                        self.c.hit('uart:irq:en_off')
+                    self.irq_en = data & 3
+                if we and off == 0 and sel & 1 and tx_len == DEPTH // 2 and self.irq_en == 2 and not pop_tx:
+                    self.c.hit('uart:irq:tx_past_half')
                 if we and off == 0 and sel & 1 and tx_len < DEPTH:
                     self.txq.append(data & 0xFF)
                     self.tx_expect.append(data & 0xFF)
@@ -101,6 +130,8 @@ class UartEnv:
 
     def expect_read(self, adr):
         """The value a read taken at the coming edge returns (pre-edge state)."""
+        if adr >> 2 & 2:
+            return self.irq_en
         if adr >> 2 & 1:
             idle = not self.txq and not int(self.dut.tx_busy.value)
             return (idle << 3) | (self.overrun << 2) | ((len(self.txq) == DEPTH) << 1) \
@@ -110,7 +141,7 @@ class UartEnv:
     async def xfer(self, off, we, data=0, sel=0xF):
         d = self.dut
         await FallingEdge(d.clk)
-        adr = BASE | self.rng.randrange(0, 0x100, 8) | off
+        adr = BASE | self.rng.randrange(0, 0x100, 16) | off
         d.adr.value = adr
         d.we.value = we
         d.dat_w.value = data
@@ -135,7 +166,7 @@ class UartEnv:
                     self.c.hit('uart:tx:full')
             elif not exp and got == 0:
                 self.c.hit('uart:rx:read_empty')
-            if adr & 0xF8:
+            if adr & 0xF0:
                 self.c.hit('uart:rx:unmapped_read')
         return got
 
@@ -254,6 +285,10 @@ async def bus_traffic(env, rx_task, tx_budget):
                 await env.write_data(rng.randrange(256), rng.choice([0xF, 0xF, 0x1, 0xE, 0x3]))
         elif r < 0.93:
             await env.xfer(4, 1, rng.choice([0, 4, 0xFF]), rng.choice([0xF, 0xE]))
+        elif r < 0.95:                                   # the interrupt enables, written and read back
+            off = rng.choice([8, 12])
+            await env.xfer(off, 1, rng.randrange(4) | rng.choice([0, 0xFC]), rng.choice([0xF, 0xF, 0xE]))
+            await env.xfer(off ^ 4, 0)
         elif r < 0.99:
             await ClockCycles(env.dut.clk, rng.randrange(1, 4 * DIV))
         else:
@@ -333,6 +368,52 @@ async def test_tx_full(dut):
     await ClockCycles(dut.clk, 11 * DIV * (DEPTH + 3))
     st = await env.read_status()
     assert st & 8, 'TX_IDLE'
+    env.check()
+    assert not env.tx_expect
+    env.c.save()
+
+
+@cocotb.test()
+async def test_irq(dut):
+    rng = seed()
+    await start_clock(dut)
+    env = UartEnv(dut, rng)
+    assert await env.xfer(8, 0) == IE_RESET
+    assert dut.irq.value == 0, 'irq with nothing received'
+    await env.send(0x41)
+    await ClockCycles(dut.clk, 2)
+    assert dut.irq.value == 1, 'RX interrupt'
+    await env.send(0x42)
+    assert await env.read_data() == 0x41
+    assert dut.irq.value == 1, 'a byte still waits'
+    assert await env.read_data() == 0x42
+    assert dut.irq.value == 0, 'not down on the edge that popped the last byte'
+    # sel[0] = 0 leaves IRQ_EN; RX off: a byte waits, no interrupt
+    await env.xfer(8, 1, 0, 0xE)
+    assert await env.xfer(12, 0) == IE_RESET
+    await env.xfer(12, 1, 0)
+    await env.send(0x43)
+    await ClockCycles(dut.clk, 2)
+    assert dut.irq.value == 0 and (await env.read_status()) & 1
+    await env.xfer(8, 1, 1)
+    assert dut.irq.value == 1, 'RX on with a byte waiting'
+    await env.xfer(8, 1, 0)
+    assert dut.irq.value == 0, 'not down on the IRQ_EN write'
+    env.c.hit('uart:irq:en_off')
+    await env.read_data()
+    # TX: up while the FIFO holds at most DEPTH/2
+    await env.xfer(8, 1, 2)
+    assert dut.irq.value == 1, 'TX interrupt, FIFO empty'
+    for b in range(DEPTH // 2 + 1):
+        await env.write_data(b)
+    assert dut.irq.value == 0 or len(env.txq) <= DEPTH // 2, 'TX interrupt with the FIFO past half'
+    for _ in range(DEPTH):                               # back up as the line drains it
+        if dut.irq.value == 1:
+            break
+        await ClockCycles(dut.clk, DIV)
+    assert dut.irq.value == 1 and len(env.txq) <= DEPTH // 2
+    await env.xfer(8, 1, 0)
+    await ClockCycles(dut.clk, 11 * DIV * (DEPTH // 2 + 3))
     env.check()
     assert not env.tx_expect
     env.c.save()

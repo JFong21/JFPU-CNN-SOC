@@ -71,6 +71,9 @@
 #define UART_BASE    0x17000000u
 #define UART_DATA    REG(UART_BASE + 0x00)
 #define UART_STATUS  REG(UART_BASE + 0x04)
+#define UART_IRQ_EN  REG(UART_BASE + 0x08)      // [0] RX_IE (on at reset), [1] TX_IE
+#define UART_IE_RX   0x1u                       // a received byte waits
+#define UART_IE_TX   0x2u                       // the transmit FIFO is at most half full
 #define UART_RX_VALID   0x1u
 #define UART_TX_FULL    0x2u
 #define UART_RX_OVERRUN 0x4u

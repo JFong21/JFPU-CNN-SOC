@@ -368,6 +368,14 @@ sections:
     no_bins: "formal"
     tests: [formal/uart/uart.sby:prove, formal/uart/uart.sby:bmc, formal/uart/uart.sby:cover, formal/uart/uart.sby:loopback]
     status: covered
+  - id: BASE-34
+    kind: feature
+    title: "UART interrupts: IRQ_EN reset value and read-back, RX interrupt while a byte waits, TX interrupt while the FIFO is at most half full, the line falls on the edge of the pop / IRQ_EN write / filling write that acknowledges it"
+    stimulus: "random IRQ_EN writes inside test_random's traffic; directed test_irq"
+    check: "model predicts irq every cycle; formal p_irq, p_irq_pop, p_irq_off, p_irq_fill"
+    bins: ["soc:uart:irq:*"]
+    tests: [dv/uart::test_irq, dv/uart::test_random, formal/uart/uart.sby:prove, formal/uart/uart.sby:cover]
+    status: covered
   - id: BASE-12
     kind: feature
     title: "image ROM: first/last/past-the-end words, image boundaries, writes dropped"
@@ -940,10 +948,10 @@ sections:
     title: "MAVLink serial port both ways"
     stimulus: "a MAVLink frame in, bytes out"
     check: "bytes equal; TX idle"
-    bins: ["soc:sar:mav"]
+    bins: ["soc:sar:mav", "soc:sar:mav_irq"]
     tests: [dv/sar::test_mavlink_uart]
     status: closed
-    closed_by: "bins added to dv/tb/fcov.py"
+    closed_by: "bins added to dv/tb/fcov.py; MAV_IRQ_EN (off at reset) and the slot's irq added with the interrupt-driven driver"
   - id: SAR-05
     kind: error
     title: "drop interlock: refused without the safety switch, wrong keys, partial writes, fire unarmed; arm and fire; auto close; arm timeout; disarm and safety close the hook"
@@ -1025,6 +1033,14 @@ sections:
     check: "every command ACKed while frames keep coming (test_zoom_camera's fly loop)"
     bins: ["soc:sar_soc:zoom2_finds"]
     tests: [dv/sar_soc::test_zoom_camera]
+    status: covered
+  - id: SAR-16
+    kind: concurrency
+    title: "interrupt-driven MAVLink: the line saturated (1 Mbaud, positions, heartbeats, RPM, commands that each want 88 bytes back) while the detector runs frames back to back: every byte taken, nothing lost, no FIFO overrun, every command answered; the polled build measured beside it"
+    stimulus: "make -C dv sar_link: test_link_flood on fw/hex/sar.hex and fw/hex/sar_poll.hex (SW11|SW13)"
+    check: "the firmware's own 'SAR link' counters (rx = bytes sent, lost 0, ovr 0); ACK count; the bench's FIFO peak and head-of-line wait"
+    bins: ["soc:sar_soc:link_flood"]
+    tests: [dv/sar_link::test_link_flood]
     status: covered
   - id: SAR-15
     kind: error

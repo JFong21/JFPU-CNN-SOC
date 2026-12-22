@@ -21,6 +21,7 @@
 #   make -C dv det_soc         the detector SoC on fw/detect.c: RMII, UART frames (~15 min)
 #   make -C dv track_soc       the detector SoC with mics and servo: a sound turns the servo
 #   make -C dv sar_soc         the detector SoC running fw/sar.c: thermal finds, MAVLink, release
+#   make -C dv sar_link        fw/sar.c (interrupts) and fw/hex/sar_poll.hex under a saturated MAVLink line
 #   make -C dv cam_soc         the detector SoC on fw/detect.c with a model camera: smart camera,
 #                              people counter over UDP, zone alarm, CPU reset mid-frame
 #   make -C dv cov-regress     every block + fabric + board + the firmware SoC runs and the
@@ -219,7 +220,25 @@ sar_soc:
 		--timing $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
 		-GFW_HEX='\"$(ROOT)/fw/hex/sar.hex\"' -GMEM_WORDS=8192 -GWEIGHT_INIT='\"$(ROOT)/mem/det_aerial/weights.hex\"' \
 		-GBIAS_INIT='\"$(ROOT)/mem/det_aerial/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det_aerial/images.hex\"',\
+		TESTCASE=test_sar_payload$(,)test_bench_detect$(,)test_voice$(,)test_zoom_camera \
 		VOICE_JSON=$(abspath build/sar_soc/voice.json) PLUSARGS="+LEP=$(abspath build/sar_soc/lep.hex) +LEP_SYNC=$(abspath build/sar_soc/lep_sync.txt) +WORLD=$(abspath build/sar_soc/world.hex) +MIC=$(abspath build/sar_soc/mic.hex)")
+
+# MAVLink at full rate while the detector runs (test_link_flood): the interrupt-driven fw/sar.c
+# must lose nothing; fw/hex/sar_poll.hex (the old polled driver) is measured the same way.
+# The numbers: build/sar_link/link_{irq,poll}.json (docs/learn/25-interrupt-driven-uart.md)
+SAR_SOC_SRCS = $(shell cat ../rtl/soc.f) dv/tb/lepton_model.sv dv/tb/ov7670_model.sv dv/tb/sar_soc_tb.sv
+SAR_SOC_PARAMS = --timing $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
+		-GMEM_WORDS=8192 -GWEIGHT_INIT='\"$(ROOT)/mem/det_aerial/weights.hex\"' \
+		-GBIAS_INIT='\"$(ROOT)/mem/det_aerial/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det_aerial/images.hex\"'
+sar_link:
+	@mkdir -p build/sar_soc build/sar_link
+	python3 tests/test_sar_soc.py --gen $(abspath build/sar_soc)
+	$(call run,sar_link,sar_soc_tb,test_sar_soc,$(SAR_SOC_SRCS),$(SAR_SOC_PARAMS) -GFW_HEX='\"$(ROOT)/fw/hex/sar.hex\"',\
+		TESTCASE=test_link_flood LINK_JSON=$(abspath build/sar_link/link_irq.json) \
+		PLUSARGS="+LEP=$(abspath build/sar_soc/lep.hex) +LEP_SYNC=$(abspath build/sar_soc/lep_sync.txt)")
+	$(call run,sar_link_poll,sar_soc_tb,test_sar_soc,$(SAR_SOC_SRCS),$(SAR_SOC_PARAMS) -GFW_HEX='\"$(ROOT)/fw/hex/sar_poll.hex\"',\
+		TESTCASE=test_link_flood SAR_POLL=1 LINK_JSON=$(abspath build/sar_link/link_poll.json) \
+		PLUSARGS="+LEP=$(abspath build/sar_soc/lep.hex) +LEP_SYNC=$(abspath build/sar_soc/lep_sync.txt)")
 
 # the smart camera and the people counter on fw/detect.c: a model OV7670, the PC on RMII
 # (UDP commands, crossings, zone alarm, VGA rectangles), and a CPU reset mid-frame
@@ -234,7 +253,7 @@ cam_soc:
 
 cov-regress:
 	rm -rf build/cov build/fcov results
-	$(MAKE) --no-print-directory $(BLOCKS) det_soc cam_soc track_soc track_soc_ring sar_soc VCOV=1
+	$(MAKE) --no-print-directory $(BLOCKS) det_soc cam_soc track_soc track_soc_ring sar_soc sar_link VCOV=1
 	$(MAKE) --no-print-directory -C $(ROOT) soc-cov
 	$(MAKE) --no-print-directory -C $(ROOT) uart-proto VCOV=1
 	$(MAKE) --no-print-directory cov-report
