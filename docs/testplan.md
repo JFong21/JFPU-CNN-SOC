@@ -55,16 +55,16 @@ so in the coverage column.
 
 ## Summary
 
-128 scenarios: 15 closed, 108 covered, 5 gap. Coverage bins claimed: soc 1152, net 166, bf 159, core 1040.
+128 scenarios: 17 closed, 108 covered, 3 gap. Coverage bins claimed: soc 1181, net 166, bf 159, core 1040.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
 | [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 16 | 15 | 0 | 1 | 0 |
 | [BASE](#base) Base SoC: MNIST build (BIG=0) | 34 | 34 | 0 | 0 | 0 |
 | [DET](#det) Person detector build (BIG=1) | 16 | 15 | 1 | 0 | 0 |
-| [CAM](#cam) Smart camera (OV7670 in, VGA overlay out, zone alarm) | 8 | 4 | 3 | 1 | 0 |
+| [CAM](#cam) Smart camera (OV7670 in, VGA overlay out, zone alarm) | 8 | 4 | 4 | 0 | 0 |
 | [CNT](#cnt) People counter (line crossing, JSON over UDP) | 6 | 2 | 4 | 0 | 0 |
-| [SND](#snd) Sound tracker: line array + servo, ring array + stepper | 10 | 9 | 0 | 1 | 0 |
+| [SND](#snd) Sound tracker: line array + servo, ring array + stepper | 10 | 9 | 1 | 0 | 0 |
 | [SAR](#sar) Search-and-rescue drone payload | 16 | 9 | 6 | 1 | 0 |
 | [DDR](#ddr) Detector weights in DDR2 (PR #27) | 4 | 4 | 0 | 0 | 0 |
 | [NET](#net) Netstack: UDP/IP in RTL (separate top) | 5 | 5 | 0 | 0 | 0 |
@@ -82,12 +82,12 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | CAM-05 | camera mode on the SoC: SW1 finds the camera over SCCB (LED10), frames flow with no PC, the overlay draws the model's boxes | closed | new test dv/cam_soc::test_camera_zone (this plan) |
 | CAM-06 | zone alarm x where the people are: every zone (none, thirds, whole frame), alarm on and off, LED11 and the zone colour | closed | new test dv/cam_soc::test_camera_zone (this plan) |
 | CAM-07 | SW1 down: the camera stops, LED10 and the alarm clear, Ethernet is the frame source again | closed | new test dv/cam_soc::test_camera_zone (this plan) |
-| CAM-08 | detector board top: camera and VGA pins toggled through the top | gap | board_det runs fw/boardtest.c, which doesn't drive the camera, VGA or tracker pins; the blocks behind them are covered at SoC level (cam_soc, track_soc). Needs boardtest.c to touch each pin and board_tb monitors. |
+| CAM-08 | detector board top: every pin past clocking, reset and Ethernet (camera, VGA, mics, servo, stepper, Lepton, MAVLink, release servo, beacon, alarm) carries its signal through the top | closed | new test dv/board_pins::test_board_pins (fw/pintest.c, board_pins_tb) |
 | CNT-03 | UDP commands on the SoC: CQ status, CL line (and its overlay line), CR, CH report host, CP periodic status and off | closed | new test dv/cam_soc::test_counter_commands (this plan) |
 | CNT-04 | bad commands: unknown, too short (C, CL, CH, CP), empty datagram | closed | new test dv/cam_soc::test_counter_commands (this plan) |
 | CNT-05 | crossings end to end: frames over Ethernet slide two people across the line both ways | closed | new test dv/cam_soc::test_counter_crossing (this plan) |
 | CNT-06 | buttons: BTNU steps the line presets (drawn in cyan), BTND zeroes the totals | closed | new tests in dv/cam_soc (this plan) |
-| SND-10 | sound tracking and the camera together on the SoC (SW1 + SW3): the tracked person is kept centred and drawn in magenta | gap | needs a testbench with both the PDM mics and the camera model (track_soc_tb + ov7670_model) and a moving person in the world; the parts are each covered (SND-07, CAM-05, SND-09) |
+| SND-10 | sound tracking and the camera together on the SoC (SW1 + SW3): the tracked person is kept centred and drawn in magenta | closed | new test dv/camtrack_soc::test_sound_then_track (camtrack_soc_tb: a panning camera model) |
 | SAR-01 | SAR slot registers, ID, partial writes, holes; the voice detector's register window | closed | bins added to dv/tb/fcov.py; test_sar_io now saves them (they were hit but never scored) |
 | SAR-02 | Lepton VoSPI: three frames with discard packets and repeat segments; tile stats; off | closed | bins added to dv/tb/fcov.py (hit but never scored before) |
 | SAR-03 | Lepton errors: a CRC error and a missing packet, counted; resync; broken frames published without mask F; next frames exact | closed | bins added to dv/tb/fcov.py (hit but never scored before) |
@@ -212,7 +212,7 @@ memories the CPU must read twice, Ethernet video, and fw/detect.c on the whole S
 | CAM-05 | system | camera mode on the SoC: SW1 finds the camera over SCCB (LED10), frames flow with no PC, the overlay draws the model's boxes | model OV7670 showing the golden frame; SW1 up | SCCB probe, DECIM on, VGA rectangles 0..5 equal the integer model's boxes of the camera picture, status src cam | `soc:cam_soc:cam:start`<br>`soc:cam_soc:cam:boxes` | `dv/cam_soc::test_camera_zone` | closed (new test dv/cam_soc::test_camera_zone (this plan)) |
 | CAM-06 | cross | zone alarm x where the people are: every zone (none, thirds, whole frame), alarm on and off, LED11 and the zone colour | BTNR/BTNL steps through the zones with people in the right third | LED11, rect 7 colour (yellow / red), status zone and alarm, per zone | `soc:cam_soc:zone:*` | `dv/cam_soc::test_camera_zone` | closed (new test dv/cam_soc::test_camera_zone (this plan)) |
 | CAM-07 | flow | SW1 down: the camera stops, LED10 and the alarm clear, Ethernet is the frame source again | SW1 down with the alarm on | LEDs, camera RUN bit, next Ethernet frame bit exact, status src eth | `soc:cam_soc:cam:stop` | `dv/cam_soc::test_camera_zone` | closed (new test dv/cam_soc::test_camera_zone (this plan)) |
-| CAM-08 | feature | detector board top: camera and VGA pins toggled through the top | (none at the board top) | (none) | _code coverage holes in nexys_a7_det_top (dv/COVERAGE.md)_ |  | gap: board_det runs fw/boardtest.c, which doesn't drive the camera, VGA or tracker pins; the blocks behind them are covered at SoC level (cam_soc, track_soc). Needs boardtest.c to touch each pin and board_tb monitors. |
+| CAM-08 | feature | detector board top: every pin past clocking, reset and Ethernet (camera, VGA, mics, servo, stepper, Lepton, MAVLink, release servo, beacon, alarm) carries its signal through the top | fw/pintest.c (a bus monitor on the USB UART) on nexys_a7_det_top with a model OV7670 (SCCB as an open-drain pad), a model Lepton, noise per PDM data pin, the home switch, the MAVLink line, SW14 | XCLK / RESET / PWDN follow CTRL; SCCB reads the PID and reads back a write; the picture grabbed off the VGA pins equals the camera picture 4x with two rectangles, pixel for pixel; HS / VS timing; each PDM pin raises the beam power; servo and release pulse widths; STEP count and DIR per move; the tile table from MISO equals sar/lepton.py's; MAVLink bytes both ways; strobe and siren | `soc:board:pins:*` | `dv/board_pins::test_board_pins` | closed (new test dv/board_pins::test_board_pins (fw/pintest.c, board_pins_tb)) |
 
 ## CNT
 
@@ -242,7 +242,7 @@ memories the CPU must read twice, Ethernet video, and fw/detect.c on the whole S
 | SND-07 | system | line build on the SoC: a sound at +40 degrees swings the servo, SW3 down brings it home and stops the pulses | PDM noise source, SW3 / threshold switches, fw/detect.c | servo pulse width reaches the source's angle; home and off | `soc:track_soc:swing`<br>`soc:track_soc:off` | `dv/track_soc::test_turns_to_sound` | covered |
 | SND-08 | system | ring build on the SoC: homing, a sound from behind turns the stepper the short way, SW3 down returns and disables | ring PDM source behind the camera, home switch model | steps to the expected position, 7-seg angle, EN high at the end | `soc:track_soc:ring_*` | `dv/track_soc_ring::test_ring_turns_round` | covered |
 | SND-09 | flow | tracker firmware logic (fw/tracker.h): clap then centre, walkers, motor noise, edge clamps, ring short/long way, unwind | fw/test_tracker.py (tracker.h on the PC) | servo / stepper targets equal the Python model | _PC-side firmware test_ | `py/fw/test_tracker.py` | covered |
-| SND-10 | cross | sound tracking and the camera together on the SoC (SW1 + SW3): the tracked person is kept centred and drawn in magenta | (not run on the SoC) | (none) | _tracker_frame() is covered on the PC (SND-09); SW3 with SW1 is not run end to end_ | `py/fw/test_tracker.py` | gap: needs a testbench with both the PDM mics and the camera model (track_soc_tb + ov7670_model) and a moving person in the world; the parts are each covered (SND-07, CAM-05, SND-09) |
+| SND-10 | cross | sound tracking and the camera together on the SoC (SW1 + SW3): the tracked person is kept centred and drawn in magenta | fw/detect.c with SW1 then SW3; the room's noise source at +40 degrees on the PDM pins; a model OV7670 the servo pans across a panorama with two people at +40 degrees; then the people walk right | the servo swings to the sound, then turns on until the locked person (the box nearest the middle) is within TRK_DEAD of the centre; VGA rectangles equal the integer model's boxes of the picture taken at that pan, the locked one magenta; the camera follows the walk and keeps the same person; SW3 down: no magenta with people in view, then home and the pulses stop | `soc:camtrack_soc:*` | `dv/camtrack_soc::test_sound_then_track`<br>`py/fw/test_tracker.py` | closed (new test dv/camtrack_soc::test_sound_then_track (camtrack_soc_tb: a panning camera model)) |
 
 ## SAR
 
@@ -264,7 +264,7 @@ memories the CPU must read twice, Ethernet video, and fw/detect.c on the whole S
 | SAR-12 | flow | SAR firmware on the PC: geotag math, MAVLink codec, fusion/merge, zoom, voice plan | fw/test_sar.py | against sar/ Python models | _PC-side firmware test_ | `py/fw/test_sar.py::test_geo`<br>`py/fw/test_sar.py::test_mavlink`<br>`py/fw/test_sar.py::test_sarcore`<br>`py/fw/test_sar.py::test_zoom`<br>`py/fw/test_sar.py::test_voice` | covered |
 | SAR-13 | flow | ground tools: search plans, POD, exports; alert merge, coverage, GeoJSON/KML/CoT; Lepton model | pytest sar/tests | geometry and formats | _pytest_ | `py/sar/tests/test_plan.py`<br>`py/sar/tests/test_gcs.py`<br>`py/sar/tests/test_lepton_model.py` | covered |
 | SAR-14 | concurrency | MAVLink commands served while a detector layer runs (ACCEL_IDLE hook) | heartbeats and commands during zoom-scan inference | every command ACKed while frames keep coming (test_zoom_camera's fly loop) | `soc:sar_soc:zoom2_finds` | `dv/sar_soc::test_zoom_camera` | covered |
-| SAR-16 | concurrency | interrupt-driven MAVLink: the line saturated (1 Mbaud, positions, heartbeats, RPM, commands that each want 88 bytes back) while the detector runs frames back to back: every byte taken, nothing lost, no FIFO overrun, every command answered; the polled build measured beside it | make -C dv sar_link: test_link_flood on fw/hex/sar.hex and fw/hex/sar_poll.hex (SW11\|SW13) | the firmware's own 'SAR link' counters (rx = bytes sent, lost 0, ovr 0); ACK count; the bench's FIFO peak and head-of-line wait | `soc:sar_soc:link_flood` | `dv/sar_link::test_link_flood` | covered |
+| SAR-16 | concurrency | interrupt-driven MAVLink: the line saturated (1 Mbaud, positions, heartbeats, RPM, commands that each want an ACK, half also a 66-byte STATUSTEXT) while the detector runs frames back to back: every byte taken, nothing lost, no FIFO overrun, every command answered; the polled build measured beside it | make -C dv sar_link: test_link_flood on fw/hex/sar.hex and fw/hex/sar_poll.hex (SW11\|SW13) | the firmware's own 'SAR link' counters (rx = bytes sent, lost 0, ovr 0); ACK count; the bench's FIFO peak and head-of-line wait | `soc:sar_soc:link_flood` | `dv/sar_link::test_link_flood` | covered |
 | SAR-15 | error | open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD; commands unauthenticated | (not tested) | (none) | _known limitations, documented in docs/learn/20_ |  | gap: design limitations accepted in PR #25's review, not bugs a test can close today |
 
 ## DDR

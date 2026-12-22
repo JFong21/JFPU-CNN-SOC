@@ -32,7 +32,15 @@ module nexys_a7_det_top #(
     parameter int UART_BAUD   = 4_000_000,
     parameter int COLS        = 16,         // must match ml/det_netdef.py COLS
     parameter bit WMEM        = 1'b1,       // weights in DDR2 (the MIG); 0: in block RAM
-    parameter int MEM_WORDS   = 8192        // CPU memories, words each: fw/detect.c and fw/sar.c link for 32 KiB
+    parameter int MEM_WORDS   = 8192,       // CPU memories, words each: fw/detect.c and fw/sar.c link for 32 KiB
+    // simulation only (dv/tests/test_board_pins.py), to make slow things fast; the defaults
+    // are what the board runs (soc_top's own defaults)
+    parameter int SND_BLOCK_LOG2  = 11,
+    parameter int STEP_CLK_HZ     = 0,
+    parameter int SERVO_PERIOD_US = 20_000,
+    parameter int MAV_BAUD        = 115_200,
+    parameter int LEP_RESYNC      = 0,
+    parameter int SAR_TIME_DIV    = 1
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,
@@ -171,6 +179,12 @@ module nexys_a7_det_top #(
         .SND_COEF    (SND_COEF),
         .SND_DELAY   (SND_DELAY),
         .SND_RING    (SND_RING),
+        .SND_BLOCK_LOG2  (SND_BLOCK_LOG2),
+        .STEP_CLK_HZ     (STEP_CLK_HZ),
+        .SERVO_PERIOD_US (SERVO_PERIOD_US),
+        .MAV_BAUD        (MAV_BAUD),
+        .LEP_RESYNC      (LEP_RESYNC),
+        .SAR_TIME_DIV    (SAR_TIME_DIV),
         .BIG         (1'b1),
         .COLS        (COLS),
         .WMEM        (WMEM),

@@ -14,7 +14,7 @@
 #   make -C dv vga | cam | video_sys   the smart camera's VGA output, camera input, and both on
 #                              the frame RAM with Ethernet
 #   make -C dv board            the Nexys A7 tops' clocking / reset / pins (board_base,
-#                               board_mmcm, board_det), Xilinx primitives stubbed
+#                               board_mmcm, board_det, board_pins), Xilinx primitives stubbed
 #   make -C dv accel TESTCASE=test_layers N_IMAGES=10 SEED=3
 #   make -C dv VCOV=1 <blocks> also collect Verilator line/branch/toggle coverage (not with
 #                              -j: every Verilator run writes ./coverage.dat)
@@ -24,6 +24,8 @@
 #   make -C dv sar_link        fw/sar.c (interrupts) and fw/hex/sar_poll.hex under a saturated MAVLink line
 #   make -C dv cam_soc         the detector SoC on fw/detect.c with a model camera: smart camera,
 #                              people counter over UDP, zone alarm, CPU reset mid-frame
+#   make -C dv camtrack_soc    the sound tracker and the camera together (SW1 + SW3): a sound turns
+#                              the camera, then it keeps the person centred (drawn magenta)
 #   make -C dv cov-regress     every block + fabric + board + the firmware SoC runs and the
 #                              UART protocol suites (make uart-proto) with coverage,
 #                              then both reports (build/cov/*.json, COVERAGE.md has the numbers)
@@ -34,7 +36,7 @@
 ROOT  := $(abspath ..)
 , := ,
 BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load accel_ddr wcache video_eth video_eth_50 vga cam video_sys snd snd_ring stepper sar \
-          bus_big fabric_big board_base board_mmcm board_det
+          bus_big fabric_big board_base board_mmcm board_det board_pins
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
 export FCOV_DIR := $(abspath build/fcov)
@@ -103,7 +105,7 @@ fabric_big:
 BOARD_SRCS = rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv rtl/gpio.sv rtl/image_rom.sv \
 	$(VIDEO_SRCS) rtl/uart.sv $(ACCEL_SRCS) $(SND_SRCS) $(SAR_FABRIC_SRCS) rtl/soc_fabric.sv $(DDR_SRCS) rtl/soc_top.sv dv/tb/xilinx_stubs.sv
 BOARD_FW = $(SND_INC) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GFW_HEX='\"$(ROOT)/fw/hex/boardtest.hex\"'
-board: board_base board_mmcm board_det
+board: board_base board_mmcm board_det board_pins
 board_base:
 	$(call run,board_base,board_tb,test_board,$(BOARD_SRCS) board/nexys_a7_top.sv \
 		board/nexys_a7_det_top.sv dv/tb/board_tb.sv,$(BOARD_FW) -GCLK_MHZ=100 +define+MMCM_UNLOCK=board_tb.mmcm_unlock,BOARD_DET=0 BOARD_CLK_MHZ=100)
@@ -113,6 +115,16 @@ board_mmcm:
 board_det:
 	$(call run,board_det,board_det_tb,test_board,$(BOARD_SRCS) board/nexys_a7_top.sv \
 		board/nexys_a7_det_top.sv dv/tb/board_tb.sv,$(BOARD_FW) $(SND_MEMS) -GCLK_MHZ=100 +define+MMCM_UNLOCK=board_det_tb.mmcm_unlock,BOARD_DET=1 BOARD_CLK_MHZ=100)
+# the detector top's other pins (camera, VGA, mics, servo, stepper, SAR payload, alarm) with
+# models on them, driven through fw/pintest.c's UART bus monitor (dv/tests/test_board_pins.py)
+board_pins:
+	@mkdir -p build/board_pins
+	python3 tests/test_board_pins.py --gen $(abspath build/board_pins)
+	$(call run,board_pins,board_pins_tb,test_board_pins,$(BOARD_SRCS) board/nexys_a7_top.sv \
+		board/nexys_a7_det_top.sv dv/tb/ov7670_model.sv dv/tb/lepton_model.sv dv/tb/board_tb.sv,\
+		--timing $(SND_INC) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GFW_HEX='\"$(ROOT)/fw/hex/pintest.hex\"' $(SND_MEMS) \
+		-GCLK_MHZ=100 +define+MMCM_UNLOCK=board_pins_tb.mmcm_unlock,\
+		PINS_DIR=$(abspath build/board_pins) PLUSARGS="+WORLD=$(abspath build/board_pins/world.hex) +LEP=$(abspath build/board_pins/lep.hex) +LEP_SYNC=$(abspath build/board_pins/lep_sync.txt) +VGA_OUT=$(abspath build/board_pins/vga.hex)")
 
 # VGA output on its own, against a model of every pixel clock (frames via files in build/vga)
 vga:
@@ -251,9 +263,21 @@ cam_soc:
 		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
 		PLUSARGS="+WORLD=$(abspath build/cam_soc/world.hex)")
 
+# sound tracking and the camera together: fw/detect.c with SW1 + SW3, the room's sound (track_soc's
+# PDM file) and a model OV7670 the servo pans across a panorama (dv/tests/test_camtrack_soc.py)
+camtrack_soc:
+	@mkdir -p build/camtrack
+	python3 tests/test_track_soc.py --pdm $(abspath build/camtrack/pdm.hex)
+	python3 tests/test_camtrack_soc.py --gen $(abspath build/camtrack)
+	$(call run,camtrack_soc,camtrack_soc_tb,test_camtrack_soc,$(shell cat ../rtl/soc.f) dv/tb/ov7670_model.sv dv/tb/camtrack_soc_tb.sv,\
+		--timing $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
+		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
+		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
+		TRACK_PDM=$(abspath build/camtrack/pdm.hex) PLUSARGS="+PDM=$(abspath build/camtrack/pdm.hex) +WORLD=$(abspath build/camtrack/world.hex)")
+
 cov-regress:
 	rm -rf build/cov build/fcov results
-	$(MAKE) --no-print-directory $(BLOCKS) det_soc cam_soc track_soc track_soc_ring sar_soc sar_link VCOV=1
+	$(MAKE) --no-print-directory $(BLOCKS) det_soc cam_soc camtrack_soc track_soc track_soc_ring sar_soc sar_link VCOV=1
 	$(MAKE) --no-print-directory -C $(ROOT) soc-cov
 	$(MAKE) --no-print-directory -C $(ROOT) uart-proto VCOV=1
 	$(MAKE) --no-print-directory cov-report
@@ -267,4 +291,4 @@ cov-report:
 clean:
 	rm -rf sim_build results results.xml build __pycache__ tests/__pycache__ tb/__pycache__
 
-.PHONY: all clean cov-regress cov-report board track_soc track_soc_ring sar_soc cam_soc $(BLOCKS)
+.PHONY: all clean cov-regress cov-report board track_soc track_soc_ring sar_soc cam_soc camtrack_soc $(BLOCKS)
