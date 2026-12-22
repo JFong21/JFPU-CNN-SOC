@@ -43,7 +43,6 @@ set_property -dict { PACKAGE_PIN P14 IOSTANDARD LVCMOS33 } [get_ports {AN[4]}]
 set_property -dict { PACKAGE_PIN T14 IOSTANDARD LVCMOS33 } [get_ports {AN[5]}]
 set_property -dict { PACKAGE_PIN K2  IOSTANDARD LVCMOS33 } [get_ports {AN[6]}]
 set_property -dict { PACKAGE_PIN U13 IOSTANDARD LVCMOS33 } [get_ports {AN[7]}]
-set_false_path -to   [get_ports {LED[*] CA CB CC CD CE CF CG DP AN[*]}]
 ## The board's own PDM microphone (Digilent master XDC: M_CLK, M_DATA, M_LRSEL)
 set_property -dict { PACKAGE_PIN J5  IOSTANDARD LVCMOS33 } [get_ports M_CLK]
 set_property -dict { PACKAGE_PIN H5  IOSTANDARD LVCMOS33 } [get_ports M_DATA]

@@ -69,7 +69,7 @@ Switches are read once per frame, so a change applies to whole frames. Zoom chan
 | FFT time | 512 + 9 x 520 = 5,192 clocks (52 us): the FFT is busy 1% of the time |
 | frame time | about 5,500 clocks with the window and power passes; a frame is due every 524,288 |
 | picture | 640x480 at 59.5 Hz (25 MHz pixel enable from 100 MHz), 512 columns of spectrogram and 128 pixels of spectrum bars |
-| multipliers | FFT 4 (26x18), window 1 (16x16), power 2 (26x26), plus the FIR's 1 |
+| multipliers | FFT 4 (26x18, about 2 DSP48s each), window 1 (16x16), power 2 (26x26, about 4 DSP48s each, pipelined in, product and out), plus the FIR's 1 |
 | memory (estimate, not from Vivado) | column RAM 512 x 256 x 8 = 1 Mbit (about 32 RAMB36), FFT RAM 512 x 52, ring 1024 x 16, column sums 256 x 51, Hann/twiddle/colour ROMs: roughly 36 of the 135 RAMB36. This is why it has its own top: the detector builds have no block RAM to spare |
 
 ## How it works

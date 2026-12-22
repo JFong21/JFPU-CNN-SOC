@@ -133,7 +133,7 @@ module sp_engine import sp_pkg::*; #(
                     if (!pk_i[NB]) pk_i <= pk_i + 1'b1;
                     else begin
                         st  <= FINISH;
-                        fin <= 4'd8;                 // let the last bin through the pipeline
+                        fin <= 4'd10;                // let the last bin through the pipeline
                     end
                 end
                 FINISH: begin
@@ -195,13 +195,20 @@ module sp_engine import sp_pkg::*; #(
     assign fft_ra = LN'(pk_i[NB-1:0]);
     always_ff @(posedge clk) begin
         if (acc_we) acc[acc_wa] <= acc_wd;
-        acc_q <= acc[pk_i[NB-1:0]];
+        acc_q <= acc[pk3];                       // read late: arrives with the squares
     end
 
-    logic          pv1, pv2, pv3, pv4, pv5;
-    logic [NB-1:0] pk1, pk2, pk3, pk4, pk5;
-    logic [2*SP_W-1:0] sq_r, sq_i;
-    logic [AW-1:0] acc2, s3, s4;
+    // Pipeline, by the clock (pvN) in which bin pkN's value is here:
+    //   1 X[k] out of the FFT RAM   2 registered   3 squares (DSP product register)
+    //   4 squares again (DSP output register) and the column sum so far: add
+    //   5 sum -> acc RAM; leading one   6 log   7 pixel   8 column RAM write
+    // The squares are 26 x 26 bits, four DSP48s each: registered in, product and out so the
+    // cascade is never one combinational path from the block RAM (it couldn't make 10 ns).
+    logic          pv1, pv2, pv3, pv4, pv5, pv6, pv7;
+    logic [NB-1:0] pk1, pk2, pk3, pk4, pk5, pk6, pk7;
+    logic signed [SP_W-1:0] fre2, fim2;
+    logic [2*SP_W-1:0] sq_r3, sq_i3, sq_r, sq_i;
+    logic [AW-1:0] s3, s4;
     logic [5:0]    m4;
     logic [8:0]    l5;                            // log value 0 .. 8*50+7
 
@@ -213,24 +220,30 @@ module sp_engine import sp_pkg::*; #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             pv1 <= 1'b0; pv2 <= 1'b0; pv3 <= 1'b0; pv4 <= 1'b0; pv5 <= 1'b0;
+            pv6 <= 1'b0; pv7 <= 1'b0;
         end else begin
             pv1 <= st == POWER && !pk_i[NB];
-            pv2 <= pv1; pv3 <= pv2; pv4 <= pv3; pv5 <= pv4;
+            pv2 <= pv1; pv3 <= pv2; pv4 <= pv3; pv5 <= pv4; pv6 <= pv5; pv7 <= pv6;
         end
     end
 
     always_ff @(posedge clk) begin
         pk1 <= pk_i[NB-1:0]; pk2 <= pk1; pk3 <= pk2; pk4 <= pk3; pk5 <= pk4;
-        // 1: X[k] and the running sum are here
-        sq_r <= $unsigned((2*SP_W)'(fre) * (2*SP_W)'(fre));   // sign-extend first
-        sq_i <= $unsigned((2*SP_W)'(fim) * (2*SP_W)'(fim));
-        acc2 <= acc_q;
-        // 2: this frame's power plus the column so far
-        s3 <= AW'(sq_r) + AW'(sq_i) + (c_first ? AW'(0) : acc2);
-        // 3: leading one
+        pk6 <= pk5; pk7 <= pk6;
+        // 1: X[k] is here
+        fre2 <= fre;
+        fim2 <= fim;
+        // 2, 3: squares
+        sq_r3 <= $unsigned((2*SP_W)'(fre2) * (2*SP_W)'(fre2));   // sign-extend first
+        sq_i3 <= $unsigned((2*SP_W)'(fim2) * (2*SP_W)'(fim2));
+        sq_r  <= sq_r3;
+        sq_i  <= sq_i3;
+        // 4: this frame's power plus the column so far
+        s3 <= AW'(sq_r) + AW'(sq_i) + (c_first ? AW'(0) : acc_q);
+        // 5: leading one
         s4 <= s3;
         m4 <= msb(s3);
-        // 4: 3 bits after it
+        // 6: 3 bits after it
         begin
             logic [AW+2:0] sh;
             sh = (AW+3)'(s4) << 3;
@@ -238,22 +251,25 @@ module sp_engine import sp_pkg::*; #(
             l5 <= (s4 == '0) ? 9'd0 : 9'({m4, 3'b000}) + 9'(sh[2:0]);
         end
     end
-    assign acc_we = pv3 && !c_last;
-    assign acc_wa = pk3;
+    assign acc_we = pv5 && !c_last;
+    assign acc_wa = pk5;
     assign acc_wd = s3;
 
-    // 5: floor, gain, clamp -> column RAM
+    // 7: floor, gain, clamp -> registered -> column RAM (the write fans out to 32 block RAMs)
     logic        col_we;
     logic [CL+NB-1:0] col_wa;
     logic [7:0]  col_wd;
-    always_comb begin
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) col_we <= 1'b0;
+        else        col_we <= pv7 && c_last && !c_freeze;
+    end
+    always_ff @(posedge clk) begin
         logic signed [12:0] v;
         logic signed [15:0] g;
         v = 13'(l5) - 13'({c_f, 3'b000}) - 13'(SP_FLOOR0) - 13'({c_floor_sw, 3'b000});
         g = 16'(v) <<< c_gain;
-        col_wd = g < 0 ? 8'd0 : g > 255 ? 8'd255 : g[7:0];
-        col_we = pv5 && c_last && !c_freeze;
-        col_wa = {wcol + 1'b1, pk5};
+        col_wd <= g < 0 ? 8'd0 : g > 255 ? 8'd255 : g[7:0];
+        col_wa <= {wcol + 1'b1, pk7};
     end
 
     sp_vga #(.CMAP_INIT (CMAP_INIT)) u_vga (
