@@ -477,9 +477,19 @@ async def thermal_no_vote(fc):
     (fw/sarcore.h, 'C': 2 points a frame instead of 4). A body band from -20 C puts the whole
     thermal picture in it, as on a hot day: no tile is cool ground and there are no warm
     spots, so the thermal camera has no vote and colour finds come as without it."""
-    n = len(fc.got)
-    await fc.command(31012, (0, -20))
-    assert await fc.ack(31012, n) == 0
+    # While the firmware sets the camera up (~100 ms of SCCB writes) it doesn't read MAVLink, and
+    # the flight controller's positions fill its 1 KB receive ring: a command sent then can be
+    # dropped with the overflow (counted as lost). Like a ground station, send again until ACKed.
+    for _ in range(5):
+        n = len(fc.got)
+        await fc.command(31012, (0, -20))
+        try:
+            assert await fc.ack(31012, n, ms=100) == 0
+            return
+        except AssertionError as e:
+            if 'no ACK' not in str(e):
+                raise
+    raise AssertionError('31012 never ACKed')
 
 
 @cocotb.test()
@@ -610,7 +620,6 @@ async def test_zoom_camera(dut):
             await fc.position(ZOOM_ALT)
             await Timer(2, 'ms')
     cocotb.start_soon(fly())
-    await thermal_no_vote(fc)
     # the default 2x zoom: 320x240 windows of the VGA sensor, DECIM on, in serpentine order
     for _ in range(200):                                  # the probe, QVGA, then VGA and a window
         await Timer(1, 'ms')
@@ -618,6 +627,7 @@ async def test_zoom_camera(dut):
             break
     assert int(dut.cam_writes.value) >= 30, f'SCCB writes seen: {int(dut.cam_writes.value)}'
     await windows_seen(dut, 1)                            # the frame the writes landed in
+    await thermal_no_vote(fc)
     seen = await windows_seen(dut, 12)
     vga = [s for s in seen if s[0]]
     assert vga and all(s[3:] == (328, 244, 1) for s in vga), seen    # the tile and the margin
