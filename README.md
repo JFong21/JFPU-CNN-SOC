@@ -45,6 +45,7 @@ for bit, image by image.
 | `netstack/` | a UDP/IP stack in pure RTL (RMII MAC, ARP, IPv4, ping, UDP) with its own board top, cocotb/scapy tests, formal proofs and a beginner's guide to the protocols. See `netstack/README.md` |
 | `rtl/video_sys.sv`, `cam_dvp.sv`, `vga_overlay.sv` | the smart camera's video subsystem (BIG build): camera in, VGA out, see below |
 | `rtl/snd_track.sv`, `servo_pwm.sv`, `fw/tracker.h` | the sound-tracking pan head (BIG build): the mic array finds a sound, a servo turns the camera, the detector keeps the person centred. See below and `docs/learn/18-sound-tracking-camera.md` |
+| `spectro/` | a live sound spectrogram with its own board top: the board's PDM mic, a 512-point FFT in RTL, a scrolling spectrogram on VGA. See `spectro/README.md` |
 | `rtl/sar_io.sv`, `fw/sar.c`, `sar/` | the search-and-rescue drone payload (BIG build): FLIR Lepton thermal camera, MAVLink to the flight controller, geotagged finds, a drop release behind a hardware interlock, strobe and siren; ground tools for search plans and maps. See below and `docs/learn/20-search-and-rescue-drone.md` |
 
 ## Running it

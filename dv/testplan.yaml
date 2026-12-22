@@ -1,5 +1,5 @@
 # Full-chip testplan for JFPU-CNN-SOC: every build, the RV32I core under it, and the
-# subprojects that run on the same board (netstack, beamformer, voice).
+# subprojects that run on the same board (netstack, beamformer, voice, spectro).
 #
 # This file is the plan's single source. dv/scripts/testplan_check.py checks it against the
 # repository (every test it names exists, every coverage bin of every model belongs to a
@@ -126,6 +126,9 @@ builds:
   beamformer:
     what: "stand-alone mic-array beamformer with UDP audio out, display and switches"
     select: "beamformer/ (separate top)"
+  spectro:
+    what: "stand-alone live spectrogram: the board's PDM mic, 512-point FFT, scrolling spectrogram and spectrum bars on VGA"
+    select: "spectro/ (separate top; beamformer front end built with BF_NMIC_OVERRIDE=2)"
 
 sections:
 
@@ -1207,6 +1210,82 @@ sections:
     no_bins: "model tests"
     tests: [py/beamformer/dv/test_model.py]
     status: covered
+
+- id: SPEC
+  title: "Live spectrogram (separate top)"
+  builds: [spectro]
+  about: |
+    The board's own PDM microphone through the beamformer's front end (2 channels), a 512-point
+    fixed-point FFT, power, log and a scrolling 640x480 VGA picture. Everything is compared bit
+    for bit with spectro/model/spmodel.py, down to every pixel of a VGA frame grabbed off the pins.
+    No functional bins of its own: 100% line/branch/toggle (`make -C spectro cov`, waivers with
+    reasons in spectro/dv/coverage_waivers.txt) and the bit-exact checks measure it.
+  scenarios:
+  - id: SPEC-01
+    kind: feature
+    title: "FFT: every bin of random, tone, impulse and full-scale frames; samples with gaps; back-to-back frames; 5192 clocks a transform"
+    stimulus: "sp_fft_tb, 27 frames"
+    check: "spmodel.fft bit exact; numpy.fft within 16 LSB + 1e-5 of the peak; cycle count"
+    no_bins: "bit-exact model + code coverage (sp_fft.sv 100%)"
+    tests: [py/spectro/dv/test_spec.py::test_fft_bitexact]
+    status: covered
+  - id: SPEC-02
+    kind: feature
+    title: "engine: framing every 256 samples, Hann window, power, column sums, log, column RAM, LED level meter, VGA picture and sync timing; column RAM wraps after 512 columns"
+    stimulus: "tones, a chirp over 600 columns, voice/whistle/clap demo"
+    check: "every FFT bin, column write, LED value and VGA pixel equal to spmodel; HS/VS widths and periods asserted"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/spectro/dv/test_spec.py::test_engine_tones, py/spectro/dv/test_spec.py::test_engine_scroll_wrap, py/spectro/dv/test_spec.py::test_engine_demo]
+    status: covered
+  - id: SPEC-03
+    kind: feature
+    title: "switches: floor, gain, speed (4..32 frames a column), zoom; full-scale DC and square at 32 frames a column (largest column sums, LED 15)"
+    stimulus: "test_engine_switches (5 settings), test_engine_fullscale"
+    check: "bit exact against spmodel"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/spectro/dv/test_spec.py::test_engine_switches, py/spectro/dv/test_spec.py::test_engine_fullscale]
+    status: covered
+  - id: SPEC-04
+    kind: cross
+    title: "switches moved mid-run and mid-column: freeze on, freeze off, every setting at once"
+    stimulus: "test_engine_switch_live (3 runs)"
+    check: "bit exact against spmodel with the switches latched per frame"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/spectro/dv/test_spec.py::test_engine_switch_live]
+    status: covered
+  - id: SPEC-05
+    kind: error
+    title: "samples faster than the engine: frames skipped whole and counted (saturating at 255), never half done"
+    stimulus: "a sample every 6 clocks"
+    check: "each frame out is a correct transform of its own 512 samples, in order; OVERRUN = 255"
+    no_bins: "code coverage"
+    tests: [py/spectro/dv/test_spec.py::test_engine_overrun]
+    status: covered
+  - id: SPEC-06
+    kind: system
+    title: "board top from the mic pin: PDM in both clock halves, channel select (SW15), switch synchronizer, front end to VGA pins; lint"
+    stimulus: "2 kHz in the low half, 6 kHz in the high half; every switch moved half way"
+    check: "audio = beamformer model bit exact; FFT, columns, picture = spmodel; peak at the chosen tone"
+    no_bins: "bit-exact models + code coverage"
+    tests: [py/spectro/dv/test_spec.py::test_board_chain, py/spectro/dv/test_spec.py::test_lint]
+    status: covered
+  - id: SPEC-07
+    kind: feature
+    title: "model sanity: fixed-point FFT against numpy (> 95 dB signal to error), no 26-bit overflow at any input, window/twiddle/colour tables, ROM images current"
+    stimulus: "test_model"
+    check: "numpy references; gen.py regenerates identical files"
+    no_bins: "model tests"
+    tests: [py/spectro/dv/test_model.py]
+    status: covered
+  - id: SPEC-08
+    kind: system
+    title: "on the board: timing closure at 100 MHz, resource use, the real microphone (which clock half it answers in), a real monitor"
+    stimulus: "Vivado (make -C spectro bit) and the board"
+    check: "WNS/WHS >= 0; a whistle shows as a line at its pitch"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built or run yet: Joseph's PC wasn't available for Vivado when this was written"
 
 # ==================================================================================================
 - id: SYS

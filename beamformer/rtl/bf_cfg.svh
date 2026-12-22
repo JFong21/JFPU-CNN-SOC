@@ -2,7 +2,11 @@
 `ifndef BF_CFG_SVH
 `define BF_CFG_SVH
 localparam int BF_PDM_DIV = 32;
+`ifdef BF_NMIC_OVERRIDE
+localparam int BF_NMIC = `BF_NMIC_OVERRIDE;
+`else
 localparam int BF_NMIC = 8;
+`endif
 localparam int BF_CIC_N = 4;
 localparam int BF_CIC_R = 16;
 localparam int BF_CIC_W = 18;

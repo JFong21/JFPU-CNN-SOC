@@ -1,0 +1,21 @@
+# Coverage waivers for the spectrogram (make -C spectro cov). Format, as in dv/coverage_waivers.txt:
+#   <file>:<line|first-last|*> <page> <comment-regex>  # why
+# A waived point leaves the denominator and is listed in the report, never counted as hit.
+
+# ---- the beamformer's front end: closed by make -C beamformer cov (8 channels) ----
+cic_decim.sv:* v_ .*  # beamformer/ closes this file's coverage; here it runs with 2 channels, bit exact in test_board_chain
+fir_dc.sv:* v_ .*  # (same)
+
+# ---- unreachable by construction ----
+sp_engine.sv:140-160 v_line ^case$  # default of a 5-state enum in 3 bits: the other 3 codes are never assigned
+sp_fft.sv:105-125 v_line ^case$  # default of a 3-state enum in 2 bits: the fourth code is never assigned
+sp_engine.sv:* v_toggle ^hann_q\[15\]$  # the Hann ROM peaks at 32767: bit 15 is always 0 (only [14:0] is used)
+sp_engine.sv:* v_toggle ^fft_ra\[8\]$  # the power pass reads bins 0..255 only (the upper half mirrors them for a real input)
+sp_engine.sv:* v_toggle ^sq_[ri]\[1\]$  # a square is 0 or 1 mod 4: bit 1 is always 0
+sp_engine.sv:* v_toggle ^sq_[ri]\[(4[6-9]|5[01])\]$  # a windowed 16-bit frame has |X| < 2^23 (sum of the Hann ROM x 32768), so a square is < 2^46
+sp_engine.sv:* v_toggle ^sq_i\[45\]$  # Im X^2 >= 2^45 needs |Im X| >= 2^22.5, 70% of full scale on the imaginary axis; full-scale DC takes re^2 there (test_engine_fullscale) but no real input puts that much on Im of a 16-bit-limited window
+sp_core.sv:* v_toggle ^cic_out\[\d\]\[0\]$  # the CIC sums 2^16 (even) terms of +-1: its output is always even (beamformer waives the same)
+sp_core.sv:* v_toggle ^overruns\[\d\]$  # at the real sample rate a frame takes 1% of a hop, so nothing is ever skipped; test_engine_overrun drives the counter to 255 at the engine
+sp_core.sv:* v_toggle ^led\[15\]$  # needs a -32768 sample out of the DC blocker; the engine's own LED 15 is covered (test_engine_fullscale)
+nexys_a7_spec_top.sv:* v_toggle ^LED\[15\]$  # (same, the pin)
+nexys_a7_spec_top.sv:* v_toggle ^M_LRSEL$  # tied low (sp_core.sv explains the channel choice); the testbench asserts it
