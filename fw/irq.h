@@ -7,7 +7,7 @@
 //
 // A handler is a plain C function with __attribute__((interrupt("machine"))): gcc saves every
 // register it uses and ends it with mret. Put its address in mtvec (direct mode). Firmware
-// built with this header needs -march=rv32i_zicsr.
+// built with this header needs _zicsr in its -march (fw/Makefile: rv32im_zicsr).
 #pragma once
 #include <stdint.h>
 

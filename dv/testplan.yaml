@@ -143,6 +143,7 @@ sections:
     the core's 1069 bins (union of the four configurations). Machine-mode traps, the Zicsr
     CSRs, interrupts and the CLINT-style timer (docs/interrupts.md in the core) are CORE-11..15;
     Wishbone wait states (a MEM-stage stall) and misaligned-access traps are CORE-16..18.
+    The M extension (rv32i_mdu, multiply and divide) is CORE-19..21.
   scenarios:
   - id: CORE-01
     kind: feature
@@ -287,6 +288,30 @@ sections:
     check: "trap checks include the misaligned causes and mtval; with free waits the instruction, pc, register and trap checks still hold; coverstall reaches a 2-cycle wait, a forward across one and an interrupt right after one; 10 misalign/stall mutants in the core's formal/mutate.py"
     no_bins: "formal: stall_* tasks + coverstall"
     tests: [coreformal/stall_mem_i0d0, coreformal/stall_mem_i1d1, coreformal/stall_pc_i0d0, coreformal/stall_pc_i1d1, coreformal/stall_reg_i0d0, coreformal/stall_reg_i1d1, coreformal/stall_trap_i0d0, coreformal/stall_trap_i1d1, coreformal/coverstall]
+    status: covered
+  - id: CORE-19
+    kind: feature
+    title: "M extension: mul/mulh/mulhsu/mulhu/div/divu/rem/remu, value-class corners on both operands, x0 / same-register, divide by zero, INT_MIN / -1, every sign combination"
+    stimulus: "rvgen M ops in ALU slots and muldiv() corner operands; muldiv.S (168-entry corner table), arith_m.c, muldiv_m.c in the firmware suite"
+    check: "retired-instruction trace against the ISS (iss.mdu, from the spec's table); the core's tb_rv32i_mdu also checks the unit alone against a C model"
+    bins: ["core:mul:*", "core:mulh:*", "core:mulhsu:*", "core:mulhu:*", "core:div:*", "core:divu:*", "core:rem:*", "core:remu:*"]
+    tests: [core/RandomTest, core/FirmwareTest]
+    status: covered
+  - id: CORE-20
+    kind: concurrency
+    title: "M extension in the pipeline: IF/ID/EX held while MEM/WB drain, operands forwarded as it starts, a bus wait before / during / after, an interrupt waiting for it and taken on it, back-to-back M instructions, its result forwarded on, killed in a branch shadow"
+    stimulus: "random programs (M ops as RAW producers and consumers, after MMIO and loads, in redirect shadows) under every wait profile and random interrupts"
+    check: "trace against the ISS; EX never commits or redirects while the unit is busy (illegal bins)"
+    bins: ["core:pipe:mdu:*", "core:raw:mdu:*", "core:raw:*:mdu_rs1:*", "core:raw:*:mdu_rs2:*", "core:squash:*:mdu"]
+    tests: [core/RandomTest, core/FirmwareTest]
+    status: covered
+  - id: CORE-21
+    kind: proof
+    title: "the pipeline around the M unit by bounded model checking (arithmetic swapped for stand-ins, RV32I_MDU_ALTOPS)"
+    stimulus: "any instruction stream including M ops, any interrupts, and (stall_*) free bus waits (solver)"
+    check: "insn/reg/pc/trap checks with M results; the record takes the unit's latched operands; mdu_live and mdu_hold bound the wait; 8 M mutants in the core's formal/mutate.py"
+    no_bins: "formal: every isa.sby task now includes M"
+    tests: [coreformal/alu_i0d0, coreformal/reg_i0d0, coreformal/pc_i0d0, coreformal/trap_i0d0, coreformal/regtrap_i0d0, coreformal/cover, coreformal/covertrap]
     status: covered
 
 # ==================================================================================================
@@ -524,8 +549,8 @@ sections:
     status: covered
   - id: BASE-28
     kind: flow
-    title: "firmware programs: count (M0), memtest (M2), infer (100 images, bit exact), software baseline"
-    stimulus: "make run PROG=count|memtest|infer|swbase"
+    title: "firmware programs: count (M0), memtest (M2), infer (100 images, bit exact), software baseline without and with the hardware multiplier"
+    stimulus: "make run PROG=count|memtest|infer|swbase|swbase_m"
     check: "SIM PASS; infer: every score equals golden/scores.hex, accuracy and cycle counts printed"
     no_bins: "code coverage (soc-cov-*)"
     tests: [make/soc-cov-count, make/soc-cov-memtest, make/soc-cov-infer, make/run]

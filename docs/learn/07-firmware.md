@@ -37,7 +37,8 @@ fw/
 The compile line from `fw/Makefile`:
 
 ```
--march=rv32i -mabi=ilp32      only the base integer ISA, 32-bit ints/longs/pointers
+-march=rv32im_zicsr -mabi=ilp32   the base integer ISA plus M (multiply/divide) and the
+                              CSR instructions; 32-bit ints/longs/pointers
 -Os                           optimise for size (16 KiB total)
 -ffreestanding -nostdlib -nostartfiles -fno-builtin
                               no C library, no default startup, don't assume memcpy etc. exist
@@ -74,10 +75,12 @@ width at every offset on every RAM-like slave.
 
 ### Things the firmware avoids, and why
 
-- **Multiplies.** There's no M extension (see guide 5), so `a * b` is a slow library call.
-  The firmware walks pointers instead (`maxpool_2x2`), converts to decimal by subtracting
-  powers of ten (`putdec`), and uses double-dabble for BCD (`to_bcd`). Even
-  `copy_image(idx)` computes `idx * 784` with a loop of additions.
+- **Multiplies**, in the code written before the core had the M extension, when `a * b` was
+  a slow library call. It walks pointers instead (`maxpool_2x2`), converts to decimal by
+  subtracting powers of ten (`putdec`), and uses double-dabble for BCD (`to_bcd`). Even
+  `copy_image(idx)` computes `idx * 784` with a loop of additions. Now `*` is a 5-cycle
+  `mul` and `/` a 36-cycle `div` ([guide 28](28-hardware-multiply.md)), so new code can
+  just write them.
 - **printf.** In simulation, `putc_()` writes a byte to the GPIO `CONSOLE` register, and the
   Verilator testbench prints it. On the board, that register does nothing.
 
@@ -204,7 +207,8 @@ link status.
 |---|---|---|
 | `count.c` | the very first bring-up: a decimal counter on the 7-seg; in sim, checks every slave answers | display / SCRATCH |
 | `memtest.c` | walks address-unique patterns through every buffer; saves and restores weights and biases | `600d` + 0 errors |
-| `swbase.c` | the digit network computed on the CPU alone, bit-exact; 20.1M cycles vs ~74k accelerated | cycles on the console |
+| `swbase.c` | the digit network computed on the CPU alone, bit-exact; 20.1M cycles vs ~74k accelerated (built rv32i, no hardware multiply) | cycles on the console |
+| `swbase_m` | `swbase.c` again, built rv32im with plain `*`: 5.59M cycles, the hardware multiplier's speedup ([guide 28](28-hardware-multiply.md)) | cycles on the console |
 | `systest.c` | SoC system test on the real core: every load/store width, the default slave, ROM narrow loads, a rejected descriptor, SOFT_RST mid-run, random layers against a C model, UART loopback | `@cov` lines + SCRATCH |
 
 ## 7.7 Running firmware in simulation
