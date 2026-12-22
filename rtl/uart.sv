@@ -9,7 +9,7 @@
 //                W  write 1 to bit 2 to clear RX_OVERRUN
 // Both directions have a FIFO of FIFO_DEPTH bytes. DIV = clock cycles per bit.
 // rx_irq is high while a received byte waits (RX_VALID): the core's machine external interrupt.
-// It comes straight off the FIFO pointer flops, so the read that pops the last byte drops it
+// It is a compare of the FIFO pointer flops (no other logic), so the read that pops the last byte drops it
 // on the same edge, which the core needs (rv32i_core.sv, irq_ext_i).
 module uart #(
     parameter int DIV        = 100,       // 100 MHz / 1 Mbaud

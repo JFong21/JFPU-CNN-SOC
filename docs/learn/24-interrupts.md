@@ -123,7 +123,8 @@ traps, which is what the program meant.
 
 ## 24.5 Keeping it off the critical path
 
-The core closes 100 MHz on the Nexys A7, and its slowest path is already the branch:
+The core closed 100 MHz on the Nexys A7 before this change (re-check `timing.rpt` after the
+next Vivado build), and its slowest path is already the branch:
 compare two registers, decide taken, redirect the pc. Adding interrupt logic in series with
 that would cost timing.
 
@@ -133,7 +134,8 @@ the cycle. The only late signal is still the branch decision, and the trap merel
 with it at the end. Nothing new sits between a register and the branch compare.
 
 An interrupt is taken on the next **valid** instruction in EX. A bubble (from a load-use
-stall or a flush) has no pc to return to, so the core waits one cycle for a real instruction.
+stall or a flush) has no pc to return to, so the core waits for the next real instruction:
+one cycle after a stall, up to two after a taken branch flushed the two behind it.
 And an interrupt beats an exception on the same instruction: the exception isn't lost, it
 happens again when `mret` re-runs that instruction.
 
@@ -201,7 +203,7 @@ static void trap_handler(void) {
     if (cause & MCAUSE_IRQ) {
         switch (cause & 0xF) {
         case IRQ_TIMER: ticks++; next_tick += TICK_US; timer_at(next_tick); break;
-        case IRQ_EXT:   while (UART_STATUS & UART_RX_VALID) ring_put(UART_DATA); break;
+        case IRQ_EXT:   while (UART_STATUS & UART_RX_VALID) { /* UART_DATA into the ring */ } break;
         case IRQ_SOFT:  soft_hits++; MSIP = 0; break;
         }
     } else {
@@ -220,7 +222,15 @@ the mode, not address. Each handler acknowledges its source *inside* the handler
 Variables shared between the handler and the main loop are `volatile`, so the compiler
 re-reads them each time instead of keeping a stale copy in a register. The UART data goes
 into a ring buffer: the handler only writes `rx_head`, the main loop only writes `rx_tail`, so
-neither needs to turn interrupts off to stay consistent.
+neither needs to turn interrupts off to stay consistent. When the ring is full the handler
+drops the byte and counts it, rather than overwrite bytes the main loop hasn't read.
+
+Two more traps the AI review of the demo found. First, the CSR macros in `fw/irq.h` tell gcc
+`"memory"`, or it could move ordinary loads and stores across `irq_disable()`/`irq_enable()`
+and out of the section they were meant to protect. Second, the demo's "work while the timer
+ticks" loop originally called a pure function with the same argument each time; gcc
+noticed, called it once, and the loop became an empty spin that tested nothing.
+`__attribute__((noipa))` stops that.
 
 Firmware that uses CSR instructions is built with `-march=rv32i_zicsr` (`fw/Makefile`).
 
@@ -235,10 +245,11 @@ It checks, in order:
 1. two `ecall`s and one illegal instruction (`mul`, since there's no M extension) trap,
    with the right `mcause` and `mtval`, and the program carries on;
 2. writing `msip` interrupts the program once;
-3. a 100 µs timer tick runs **while** a checksum loop runs, ten times, and the loop still
-   gets the right answer. The run prints
-   `timer ok: 10 ticks in 1000 us, 100029 cycles, 40201 instructions`:
-   1000 µs at 100 MHz is 100,000 cycles, so the measurement agrees with itself;
+3. a 100 µs timer tick runs **while** a checksum loop runs until at least ten ticks have
+   passed (the loop only looks between whole checksums, so it sees 12), and the checksum
+   still comes out right every time. The run prints
+   `timer ok: 12 ticks in 1209 us, 120802 cycles, 72616 instructions`:
+   1209 µs at 100 MHz is 120,900 cycles, so the measurement agrees with itself;
 4. "interrupts!" sent out of the UART comes back through the testbench loopback and is
    received entirely by the interrupt handler;
 5. a software interrupt that is pending but disabled shows in `mip` and is *not* taken.
@@ -253,7 +264,7 @@ New behaviour that only shows up when two things happen at once ("an interrupt a
 a load-use stall, one cycle after a taken branch") is exactly what directed tests miss. It was
 checked three ways:
 
-- **Directed tests** in the core: `tests/asm/csr.S`, `trap.S`, `irq.S` (90 checks), in both
+- **Directed tests** in the core: `tests/asm/csr.S`, `trap.S`, `irq.S` (91 checks), in both
   the C++ firmware sim and cocotb `FirmwareTest`.
 - **Random programs against a reference model.** The core's Python ISS (`dv/tb/iss.py`) now
   models every CSR and trap. Random programs install a handler and throw in CSR ops, illegal

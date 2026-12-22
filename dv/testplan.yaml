@@ -255,7 +255,7 @@ sections:
     status: covered
   - id: CORE-15
     kind: system
-    title: "interrupts on the SoC: ecall / illegal handler, 10 timer ticks at 100 us while working, UART RX by interrupt, msip masked shows in mip"
+    title: "interrupts on the SoC: ecall / illegal handler, a 100 us timer tick while a checksum loop runs, UART RX by interrupt, msip masked shows in mip"
     stimulus: "make run PROG=irqdemo (fw/irqdemo.c, UART loopback)"
     check: "firmware self-checks print irqdemo PASS; the testbench ends with SIM PASS"
     no_bins: "firmware self-check (the core's bins are CORE-11..13)"

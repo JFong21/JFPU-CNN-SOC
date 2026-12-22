@@ -76,6 +76,7 @@ test: fw
 	$(MAKE) run PROG=count
 	$(MAKE) run PROG=memtest
 	$(MAKE) run PROG=systest
+	$(MAKE) run PROG=irqdemo
 	$(MAKE) run PROG=infer
 	$(MAKE) run PROG=detect
 	$(MAKE) uart-sim
