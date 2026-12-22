@@ -12,12 +12,15 @@ package soc_pkg;
     localparam int S_ROM   = 5;
     localparam int S_BIAS  = 6;
     localparam int S_UART  = 7;
-    localparam int S_SND   = 8;    // detector build only (snd_track.sv): elsewhere the default slave
+    localparam int S_SND   = 8;    // detector build: the sound tracker (snd_track.sv); keyword-spotting
+                                   // build (KWS): kws_io; elsewhere the default slave
     localparam int S_SAR   = 9;    // detector build only (sar_io.sv): thermal camera, MAVLink, payload
     // log2 of each slave's window; anything above it inside the 16 MB slot is unmapped
     localparam int WIN_BITS [N_SLAVES] = '{12, 12, 13, 13, 13, 17, 8, 8, 8, 8};
     // the detector build (BIG): 64 KB act buffers, 512 KB weights (8x16), 2 KB bias, video/Ethernet,
     // the sound tracker in slot 8 and the search-and-rescue payload I/O in slot 9
     localparam int WIN_BITS_BIG [N_SLAVES] = '{12, 12, 16, 16, 19, 20, 11, 8, 8, 12};
+    // the keyword-spotting build (small, KWS): slot 8 is kws_io's 4 KB (registers + feature RAM)
+    localparam int WIN_BITS_KWS = 12;
     localparam logic [31:0] DEFAULT_RDATA = 32'hDEAD_BEEF;
 endpackage

@@ -37,6 +37,7 @@ so in the coverage column.
 | `netstack` | pure-RTL UDP/IP stack (RMII MAC, ARP, IPv4, ICMP echo, UDP) with its own board top | netstack/ (separate top) |
 | `beamformer` | stand-alone mic-array beamformer with UDP audio out, display and switches | beamformer/ (separate top) |
 | `spectro` | stand-alone live spectrogram: the board's PDM mic, 512-point FFT, scrolling spectrogram and spectrum bars on VGA | spectro/ (separate top; beamformer front end built with BF_NMIC_OVERRIDE=2) |
+| `kws` | keyword spotter: the MNIST-size SoC with kws_io in slot 8 (the board's PDM mic, FFT, 24 log bands every 21 ms) and an int8 CNN for ten words on the unchanged 8x8 accelerator | BIG=0, KWS=1; board/nexys_a7_kws_top.sv; PROG=kws (fw/kws.c, mem/kws); front end built with BF_NMIC_OVERRIDE=2 |
 
 ## How to read the tables
 
@@ -56,7 +57,7 @@ so in the coverage column.
 
 ## Summary
 
-143 scenarios: 17 closed, 123 covered, 3 gap. Coverage bins claimed: soc 1182, net 166, bf 159, core 1342.
+153 scenarios: 17 closed, 132 covered, 4 gap. Coverage bins claimed: soc 1182, net 166, bf 159, core 1342.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -71,6 +72,7 @@ so in the coverage column.
 | [NET](#net) Netstack: UDP/IP in RTL (separate top) | 5 | 5 | 0 | 0 | 0 |
 | [BF](#bf) Beamformer (separate top) | 4 | 4 | 0 | 0 | 0 |
 | [SPEC](#spec) Live spectrogram (separate top) | 8 | 7 | 0 | 1 | 0 |
+| [KWS](#kws) Keyword spotter (KWS build) | 10 | 9 | 0 | 1 | 0 |
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
 
 ## Gaps
@@ -97,6 +99,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | SAR-06 | beacon: strobe double flash, siren two tones, off | closed | bins added to dv/tb/fcov.py |
 | SAR-15 | open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD (partly closed: fw/sar.c drops a frame whose bytes stop for 5 ms, RX_GAP_MS, so the next frame isn't swallowed; the bytes after a false 0xFD within a burst are still lost); commands unauthenticated | gap | design limitations accepted in PR #25's review, not bugs a test can close today |
 | SPEC-08 | on the board: timing closure at 100 MHz, resource use, the real microphone (which clock half it answers in), a real monitor | gap | not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
+| KWS-10 | on the board: timing at 100 MHz, resource use, the real microphone and real voices in a real room | gap | not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
 | SYS-09 | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | closed | bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack |
 | SYS-08 | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | gap | simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
 
@@ -149,7 +152,7 @@ the real core.
 | BASE-01 | feature | bus decode: every slave read and written, its first and last word | random addresses biased to window edges | bus_tb reference decoder; wb_checker SVAs (one ack per strobe, no ack without strobe) | `soc:bus:*:r`<br>`soc:bus:*:w`<br>`soc:bus:*:first`<br>`soc:bus:*:last` | `dv/bus::test_random`<br>`dv/fabric::FabricRandomTest` | covered |
 | BASE-02 | error | bus holes, empty slots and the default slave (0xDEADBEEF, writes dropped), STB without CYC | addresses above every window, slots 8-15, protocol corner | read data 0xDEADBEEF, ack in one cycle, no slave selected | `soc:bus:*:hole`<br>`soc:bus:empty_slot:*`<br>`soc:bus:stb_without_cyc` | `dv/bus::test_random` | covered |
 | BASE-03 | cross | back-to-back accesses between every pair of targets | random access pairs with no idle cycle | reference decoder per access, data per access | `soc:bus:b2b:*` | `dv/bus::test_random` | covered |
-| BASE-04 | proof | the bus can never hang the CPU: every strobe is acked, decode is one-hot | any bus master behaviour (solver), base and BIG maps | SVA proof (k-induction) and cover | _formal_ | `formal/bus/fabric.sby:prove`<br>`formal/bus/fabric.sby:prove_big`<br>`formal/bus/fabric.sby:cover` | covered |
+| BASE-04 | proof | the bus can never hang the CPU: every strobe is acked, decode is one-hot | any bus master behaviour (solver), base, BIG and KWS maps (KWS: kws_io with its feature engine stubbed) | SVA proof (k-induction) and cover | _formal_ | `formal/bus/fabric.sby:prove`<br>`formal/bus/fabric.sby:prove_big`<br>`formal/bus/fabric.sby:prove_kws`<br>`formal/bus/fabric.sby:cover`<br>`formal/bus/fabric.sby:cover_kws` | covered |
 | BASE-05 | feature | GPIO registers both ways, every byte-lane write select | register sweep with every sel value | read-back model | `soc:gpio:*:r`<br>`soc:gpio:*:w`<br>`soc:gpio:wsel:*` | `dv/gpio::test_registers` | covered |
 | BASE-06 | feature | buttons: press, release, bounce rejected by the debouncer, sticky press bits cleared per lane | bouncing button waveforms, sticky clears on right and wrong lanes | debounce model; sticky bits | `soc:gpio:btn*`<br>`soc:gpio:sticky_clear_wrong_lane` | `dv/gpio::test_buttons` | covered |
 | BASE-07 | feature | 7-segment display: every digit lit and blanked, every glyph, switches, cycle counter | values, blank masks, switch patterns | segment decoder model on the scanned pins; cycle counter monotonic | `soc:gpio:digit*`<br>`soc:gpio:glyph:*`<br>`soc:gpio:sw:*`<br>`soc:gpio:cycles:monotonic` | `dv/gpio::test_display`<br>`dv/gpio::test_registers` | covered |
@@ -336,6 +339,32 @@ reasons in spectro/dv/coverage_waivers.txt) and the bit-exact checks measure it.
 | SPEC-06 | system | board top from the mic pin: PDM in both clock halves, channel select (SW15), switch synchronizer, front end to VGA pins; lint | 2 kHz in the low half, 6 kHz in the high half; every switch moved half way | audio = beamformer model bit exact; FFT, columns, picture = spmodel; peak at the chosen tone | _bit-exact models + code coverage_ | `py/spectro/dv/test_spec.py::test_board_chain`<br>`py/spectro/dv/test_spec.py::test_lint` | covered |
 | SPEC-07 | feature | model sanity: fixed-point FFT against numpy (> 95 dB signal to error), no 26-bit overflow at any input, window/twiddle/colour tables, ROM images current | test_model | numpy references; gen.py regenerates identical files | _model tests_ | `py/spectro/dv/test_model.py` | covered |
 | SPEC-08 | system | on the board: timing closure at 100 MHz, resource use, the real microphone (which clock half it answers in), a real monitor | Vivado (make -C spectro bit) and the board | WNS/WHS >= 0; a whistle shows as a line at its pitch | _lab_ |  | gap: not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
+
+## KWS
+
+**Keyword spotter (KWS build)** (builds: kws)
+
+Ten spoken words (yes no up down left right on off stop go) from the board's own PDM
+microphone. kws_io (slot 8, 0x1800_0000) runs the spectrogram's front end and FFT, sums four
+FFT frames, folds 78 bins into 24 triangular bands and takes their log: one row of 24 bytes
+every 21 ms into a 64-row feature RAM. fw/kws.c subtracts the mean of the newest 48 rows and
+runs a 4-layer int8 CNN on the MNIST build's accelerator, unchanged. The features are bit exact
+with kws/model/kwsmodel.py and the network with kws/ml/kws_intmodel.py; the training set went
+through the same model. No functional bins of its own: the bit-exact checks and line/branch/
+toggle coverage (`make -C kws cov`) measure the RTL.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| KWS-01 | feature | model sanity: the vectorized feature model equals a scalar one built from spectro's window, FFT and log | speech-like audio (harmonics, noise bursts, silence, a full-scale square) | every feature byte equal | _model tests_ | `py/kws/dv/test_kws.py::test_model_matches_reference` | covered |
+| KWS-02 | feature | engine: framing, window, FFT, 4-frame bin sums, the 24-band running pair (slot steps, flush of the last two sums), log, clamps at 0 and 255 | 2 s of speech-like audio, two seeds | every feature byte (frame, band, value) equal to kwsmodel; frame count; no overruns | _bit-exact model + code coverage_ | `py/kws/dv/test_kws.py::test_engine_bit_exact` | covered |
+| KWS-03 | reset | RUN low mid-stream: ring, hop counter, frame count and the band pass all restart | en dropped 250 samples after a feature frame, raised 3000 clocks later | features = model(samples before) + model(samples after); FRAMES counts only the second part | _bit-exact model + code coverage_ | `py/kws/dv/test_kws.py::test_engine_enable` | covered |
+| KWS-04 | error | samples faster than the engine: FFT frames skipped whole and counted, feature rows never mixed | a sample every 8 clocks | OVERRUN > 0; 24 bytes written per frame counted | _code coverage_ | `py/kws/dv/test_kws.py::test_engine_overrun` | covered |
+| KWS-05 | feature | kws_io from the mic pin: PDM in either clock half (CTRL.CH0), front end, engine, feature RAM read over the bus, ID/CTRL/FRAMES/STATUS/SAMPLES, unused words read 0, RUN off clears the counts | a tone and a chirp as PDM bits in one half, noise in the other | features of the samples kws_io took (+kws_samples) = kwsmodel; RAM image = the newest frame per slot; register values | _bit-exact model + code coverage_ | `py/kws/dv/test_kws.py::test_io_from_mic_pin`<br>`make/kws:lint` | covered |
+| KWS-06 | feature | address map of the KWS build: kws_io's 4 KB window in slot 8, the hole above it, the base map unchanged | 30,000 constrained-random requests (test_bus with KWS=1) | strobe, ack and read data from the right slave or the default slave | _the base map's bins are bus:* (BUS scenarios); this run checks the KWS decode_ | `dv/bus_kws::test_random` | covered |
+| KWS-07 | system | the whole SoC on fw/kws.c: 64 test windows from the image ROM, mean-normalised in firmware, 4 layers on the accelerator, firmware pooling | make run PROG=kws (SW15 up): the ROM windows from the official Speech Commands test set | every score of every window equal to kws_intmodel (fw/kws_golden.h); 58/64 correct; 119k cycles a window | _bit-exact integer model_ | `py/kws/dv/test_kws_soc.py::test_rom`<br>`make/kws-sim` | covered |
+| KWS-08 | system | the whole SoC listening: a real test-set yes and stop as PDM bits on the mic pin, the firmware's live loop (a window every 2 rows, scores summed over 2, margin, hold) | make kws-sim: 2 s of audio each through tb_soc.cpp's PDM mic (+pdm) | every window's top class and margin equal to the model on the samples kws_io took; the detections equal the Python detector's; the word is found | _bit-exact models_ | `py/kws/dv/test_kws_soc.py::test_mic` | covered |
+| KWS-09 | perf | accuracy: official 12-class Speech Commands v0.02 test set, and a continuous 30-minute test stream through the detector | kws/ml (make -C kws train): the bit-exact features of real recordings | int8 88.4% (float 88.5%) on the 4,890 test clips; stream: 67% of words found, 5 wrong words, 44 false alarms an hour (kws/EVAL.md) | _dataset evaluation_ | `py/kws/ml/kws_intmodel.py`<br>`py/kws/ml/kws_stream.py` | covered |
+| KWS-10 | system | on the board: timing at 100 MHz, resource use, the real microphone and real voices in a real room | Vivado (scripts/build.tcl -top nexys_a7_kws_top -prog kws -mem mem/kws) and the board | WNS/WHS >= 0; words spoken at the board light their LED | _lab_ |  | gap: not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
 
 ## SYS
 

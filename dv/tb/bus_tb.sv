@@ -1,9 +1,10 @@
 // soc_bus + wb_checker with the slave read data flattened, so cocotb can model
-// all eight slaves. BIG=1 checks the detector build's map. s_dat_flat[32i +: 32] is slave i's read data.
+// all eight slaves. BIG=1 checks the detector build's map, KWS=1 the keyword spotter's (slot 8). s_dat_flat[32i +: 32] is slave i's read data.
 module bus_tb
     import soc_pkg::*;
 #(
-    parameter bit BIG = 0
+    parameter bit BIG = 0,
+    parameter bit KWS = 0
 )(
     input  logic                  clk,
     input  logic                  rst_n,
@@ -20,7 +21,7 @@ module bus_tb
     for (genvar i = 0; i < N_SLAVES; i++) begin : g_d
         assign s_dat[i] = s_dat_flat[32*i +: 32];
     end
-    soc_bus #(.BIG(BIG)) dut (.clk, .rst_n, .m_cyc, .m_stb, .m_adr, .m_ack, .m_dat_r,
+    soc_bus #(.BIG(BIG), .KWS(KWS)) dut (.clk, .rst_n, .m_cyc, .m_stb, .m_adr, .m_ack, .m_dat_r,
                  .s_stb, .s_ack, .s_dat_r (s_dat));
     wb_checker chk (.clk, .rst_n, .cyc (m_cyc), .stb (m_stb), .ack (m_ack),
                     .s_stb, .s_ack);
