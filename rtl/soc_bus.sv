@@ -1,7 +1,8 @@
 // Wishbone interconnect: one master (the core's MMIO port), N_SLAVES slaves and a
 // default slave (spec 5.2).
 //
-// Every slave sees stb & sel_slave and acks the next cycle with registered data.
+// Every slave sees stb & sel_slave and acks with registered data: the next cycle, or the
+// second for a read of a BIG memory (registered read data; the core waits for it).
 // Responses are combined AND-OR, each gated by that slave's own ack, so no
 // registered select is needed. An address that hits no slave window gets the
 // default slave: ack next cycle, read 0xDEAD_BEEF, writes dropped.
