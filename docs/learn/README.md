@@ -37,6 +37,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 23 | [Hearing a shout under the rotors](23-voice-detector.md) | what a drone sounds like, delay-and-sum beams aimed at the ground, decimation, notches that follow the motors' RPM from MAVLink, pitch by autocorrelation, noise floors, one multiplier for everything, how far it can hear and why mics on a boom matter |
 | 24 | [Interrupts and a timer](24-interrupts.md) | traps vs interrupts, CSRs, what the hardware does on a trap and on mret, choosing the commit point in a 5-stage pipeline, keeping it off the branch path, a CLINT timer in microseconds, when a level interrupt must drop, handlers in C, the irqdemo firmware, how it was verified |
 | 25 | [An interrupt-driven serial port for the drone](25-interrupt-driven-uart.md) | where polling breaks (a 1.15 ms copy loop vs a 64-byte FIFO), interrupt enables in the UART, ORing two devices into one line, ring buffers shared with a handler, a TX interrupt at half empty, a handler that saves 10 registers instead of 16, flooding the link in simulation to measure it |
+| 26 | [Bus wait states and misaligned-access traps](26-wait-states-and-misaligned-traps.md) | what a Wishbone wait state is, registered BRAM reads acked on the second cycle, freezing a 5-stage pipeline (and why EX must commit nothing while frozen), holding a load's data in WB, misaligned load/store/jump traps and the not-taken-branch catch, how it was checked, the timing risk |
 
 ## Runnable examples (numpy only)
 

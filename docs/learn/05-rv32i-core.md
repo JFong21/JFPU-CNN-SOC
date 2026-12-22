@@ -160,11 +160,13 @@ The Wishbone contract (B4 pipelined, simplified):
 - `we`, `adr`, `dat_o`, and `sel` (byte lanes) qualify it
 - **the slave must ack on the very next cycle**
 
-That last rule is the big simplification. The core has **no MEM-stage stall**, so it
-can't wait for a slow slave. `stall_i` is ignored, and a late ack reads as 0. Every
-peripheral in this SoC is designed to ack next cycle (`ack <= stb`). The BIG build's
-registered memory reads are the one place this hurts: their data comes a cycle late,
-hence the read-twice rule (see [4. The accelerator RTL](04-accelerator-rtl.md)).
+That last rule used to be the big simplification: the core had no MEM-stage stall, so every
+peripheral had to ack the next cycle. Now the core **waits**: while a bus access waits for its
+ack (or the slave holds `stall_i`), the whole pipeline freezes. Most peripherals in this SoC
+still ack the next cycle (`ack <= stb`); the BIG build's registered memory reads ack on the
+second (see [4. The accelerator RTL](04-accelerator-rtl.md)). The core also traps a misaligned
+load, store or jump target now (mcause 4, 6, 0; guide 24), where it used to touch the aligned
+word.
 
 Read data returns in WB, a cycle after the request, the same timing as RAM, so the
 pipeline sees one rule for both.

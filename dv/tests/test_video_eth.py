@@ -62,15 +62,28 @@ async def setup(dut, clk_ns=10, eth_phase_ns=0):
 
 
 async def xfer(dut, adr, we=0, data=0, sel=0xF):
+    """One bus access. A RAM read is acked on the second cycle (registered read data), the
+    rest on the next; stb is up for one cycle only, and the address wanders while the
+    master waits, as the core's does (its MEM stage already holds the next instruction)."""
     dut.adr.value = adr
     dut.we.value = we
     dut.dat_w.value = data
     dut.sel.value = sel
     dut.stb.value = 1
+    off = adr & 0xFFFFF
+    ram = off >> 18 == 0 or off >> 17 in (5, 6)          # frame, RX or TX RAM
+    lat = 2 if ram and not we else 1
     await RisingEdge(dut.clk)
     await FallingEdge(dut.clk)
     dut.stb.value = 0
-    assert dut.ack.value == 1
+    for waited in range(1, lat):
+        assert dut.ack.value == 0, f'{adr:#x} acked after {waited} cycle(s), expected {lat}'
+        dut.adr.value = _junk.randrange(1 << 32)
+        dut.we.value = _junk.randrange(2)
+        cov().hit('eth:mem:adr_between_reads')
+        await RisingEdge(dut.clk)
+        await FallingEdge(dut.clk)
+    assert dut.ack.value == 1, f'no ack for {adr:#x} after {lat} cycle(s)'
     v = dut.dat_r.value.integer
     # the bus address is a don't-care between transfers, and the core's changes every cycle
     dut.adr.value = _junk.randrange(1 << 32)
@@ -81,9 +94,6 @@ _junk = random.Random(5)
 
 
 async def rd(dut, adr):
-    if not REGS <= adr < RXRAM:
-        await xfer(dut, adr)             # memories answer one read late (video_eth.sv)
-        cov().hit('eth:mem:adr_between_reads')
     return await xfer(dut, adr)
 
 

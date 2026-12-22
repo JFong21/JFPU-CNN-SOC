@@ -137,9 +137,9 @@ sections:
     The core's own testbench runs the RISC-V firmware suite, constrained-random programs
     against a reference ISS, and reset storms, in all four memory configurations; its formal
     harness checks every instruction class against a riscv-formal style RVFI spec. These are
-    the core's 1040 bins (union of the four configurations). Machine-mode traps, the Zicsr
+    the core's 1069 bins (union of the four configurations). Machine-mode traps, the Zicsr
     CSRs, interrupts and the CLINT-style timer (docs/interrupts.md in the core) are CORE-11..15;
-    a MEM-stage stall and misaligned-access traps are not in the RTL (CORE-16).
+    Wishbone wait states (a MEM-stage stall) and misaligned-access traps are CORE-16..18.
   scenarios:
   - id: CORE-01
     kind: feature
@@ -263,13 +263,28 @@ sections:
     status: covered
   - id: CORE-16
     kind: feature
-    title: "misaligned load/store traps, MEM-stage wait states"
-    stimulus: "(not in the RTL)"
-    check: "(none)"
-    no_bins: "not implemented in the core"
-    tests: []
-    status: gap
-    open: "misaligned accesses are not trapped (the bus sees the aligned word) and the MEM stage can't stall; the SoC works around slow memories in firmware (the BIG build's read-twice rd32). Add bins and scenarios when the RTL gets them."
+    title: "misaligned load/store/jump/branch traps: every width and offset, RAM / IO / timer addresses, forwarded base, taken vs not-taken branch, interrupt beats it"
+    stimulus: "rvgen misalign items (bad offsets on every access kind, jal/jalr/branch to +2) and misalign.S in the firmware suite"
+    check: "the ISS traps at the same instruction with mcause 0/4/6 and mtval = address or target; a trapped store writes nothing"
+    bins: ["core:misalign:*", "core:trap:exc:misalign_*", "core:pipe:trap:misalign_*", "core:pipe:trap:irq_beats_misalign"]
+    tests: [core/RandomTest, core/FirmwareTest]
+    status: covered
+  - id: CORE-17
+    kind: concurrency
+    title: "Wishbone wait states: late acks and stall_i (alone and together), long waits, a wait during a load-use stall / redirect / due interrupt / exception / CSR in EX, load data held in WB, reset during a wait"
+    stimulus: "the testbench slave's wait profiles (none, light, heavy: random stall_i, acks up to 8 cycles late) under random programs, the firmware suite and reset storms"
+    check: "trace against the ISS (whose clock skips stalled cycles), one bus request per access, nothing commits twice"
+    bins: ["core:pipe:wait:*", "core:reset:during_bus_wait"]
+    tests: [core/RandomTest, core/FirmwareTest, core/ResetTest]
+    status: covered
+  - id: CORE-18
+    kind: proof
+    title: "misaligned traps and frozen pipeline by bounded model checking"
+    stimulus: "any instruction stream, any interrupt inputs, and (stall_* tasks) a bus that may hold any load or store for any number of cycles (solver)"
+    check: "trap checks include the misaligned causes and mtval; with free waits the instruction, pc, register and trap checks still hold; coverstall reaches a 2-cycle wait, a forward across one and an interrupt right after one; 10 misalign/stall mutants in the core's formal/mutate.py"
+    no_bins: "formal: stall_* tasks + coverstall"
+    tests: [coreformal/stall_mem_i0d0, coreformal/stall_mem_i1d1, coreformal/stall_pc_i0d0, coreformal/stall_pc_i1d1, coreformal/stall_reg_i0d0, coreformal/stall_reg_i1d1, coreformal/stall_trap_i0d0, coreformal/stall_trap_i1d1, coreformal/coverstall]
+    status: covered
 
 # ==================================================================================================
 - id: BASE
@@ -558,8 +573,8 @@ sections:
   title: "Person detector build (BIG=1)"
   builds: [det]
   about: |
-    The bigger accelerator (8x16, pipelined array, padding and stride), the one-access-late
-    memories the CPU must read twice, Ethernet video, and fw/detect.c on the whole SoC.
+    The bigger accelerator (8x16, pipelined array, padding and stride), the memories whose
+    registered reads take a wait state, Ethernet video, and fw/detect.c on the whole SoC.
   scenarios:
   - id: DET-01
     kind: feature
@@ -595,11 +610,11 @@ sections:
     status: covered
   - id: DET-05
     kind: feature
-    title: "one-access-late memories: back to back, with gaps, after a write, byte writes, surviving register reads; immediate slaves"
-    stimulus: "bus sequences to act0/act1/wbuf/bias/video with every spacing"
-    check: "the read-twice contract: the second read returns the addressed word"
+    title: "memories with a read wait state: reads back to back, with gaps, after a write, byte writes, across register traffic; next-cycle slaves"
+    stimulus: "bus sequences to act0/act1/wbuf/bias/video with every spacing, address lines wandering while the master waits"
+    check: "each read returns its own word, acked on exactly the second cycle (writes and registers: the next); wb_checker: one request at a time, acked within 2 cycles"
     bins: ["soc:big:mem:*", "soc:big:act0:*", "soc:big:act1:*", "soc:big:wbuf:*", "soc:big:bias:*", "soc:big:video:*", "soc:big:imm:*"]
-    tests: [dv/accel_big::test_mem_reads, dv/accel_big::test_mem_reads_gap, dv/accel_big::test_mem_reads_random, dv/fabric_big::test_read_twice, dv/fabric_big::test_not_late]
+    tests: [dv/accel_big::test_mem_reads, dv/accel_big::test_mem_reads_gap, dv/accel_big::test_mem_reads_random, dv/fabric_big::test_late_reads, dv/fabric_big::test_not_late]
     status: covered
   - id: DET-06
     kind: feature

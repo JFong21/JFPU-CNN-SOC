@@ -4,7 +4,8 @@
   test_limits   each memory at its exact limit, and the detector's own biggest layer
   test_errors   what the new modes reject, including the size limits
   test_det_layers        every detector layer at its own W_BASE / B_BASE
-  test_mem_reads_random  read twice with the bus address wandering in between
+  test_mem_reads_random  one read each, acked on the second cycle, the bus address wandering
+                         while it waits and between reads
   test_soft_reset_big    SOFT_RST anywhere in a run, then an exact layer
   test_big_extremes      K at the weight buffer's size, a 255x255 output, Cout 255
 
@@ -52,10 +53,13 @@ async def load_weights(bus, words, base=0):
 
 
 class Bus(WbMaster):
-    """BIG memories answer a read one read late (act_buf.sv): read twice."""
+    """BIG memories register their read data and ack a read on the second cycle (act_buf.sv);
+    the core waits for it. Writes and CSR reads are acked on the next cycle."""
     async def read_mem(self, adr):
-        await self.read(adr)
-        return await self.read(adr)
+        return await self._xfer(adr, 0, lat=2)
+
+    async def write(self, adr, data, sel=0xF):
+        await self._xfer(adr, 1, data, sel, lat=1)
 
     async def read_bytes(self, base, n):
         out = bytearray()
@@ -172,7 +176,7 @@ async def test_limits(dut):
 
 @cocotb.test()
 async def test_mem_reads(dut):
-    """read twice, alternating memories and buffers: each returns its own word"""
+    """one read each, alternating memories and buffers: each returns its own word"""
     await start_clock(dut)
     bus = Bus(dut)
     if DDR:
@@ -226,9 +230,9 @@ async def test_errors(dut):
 
 @cocotb.test()
 async def test_mem_reads_gap(dut):
-    """read twice with a cycle between the reads in which the address bus moves, as on the real
-    core: its MMIO address is whatever the instruction in MEM computed, load or not. The second
-    read must still return its own word, whatever was on the bus in between."""
+    """a read of another word, then a cycle in which the address bus moves, as on the real core
+    (its MMIO address is whatever the instruction in MEM computed, load or not), then the read:
+    it must return its own word, whatever was on the bus before it"""
     from cocotb.triggers import RisingEdge, FallingEdge
     await start_clock(dut)
     bus = Bus(dut)
@@ -238,13 +242,14 @@ async def test_mem_reads_gap(dut):
              ACT[1] + 4 * 1: 0x07060504, ACT[1] + 4 * 2: 0x0B0A0908})
     for a, v in words.items():
         await bus.write(a, v)
+    others = list(words)
     for a, v in words.items():
-        for junk in (0x00000000, 0x0000000C, 0x00000004, 0xFFFFFFF8):
-            await bus.read(a)
+        for k, junk in enumerate((0x00000000, 0x0000000C, 0x00000004, 0xFFFFFFF8)):
+            await bus.read_mem(others[(others.index(a) + 1 + k) % len(others)])
             dut.adr.value = junk                    # an ALU result, no strobe
             await RisingEdge(dut.clk)
             await FallingEdge(dut.clk)
-            got = await bus.read(a)
+            got = await bus.read_mem(a)
             assert got == v, f'{a:#x} after bus address {junk:#x} in between: {got:#x}, want {v:#x}'
 
 
@@ -296,8 +301,10 @@ async def test_det_layers(dut):
 
 @cocotb.test()
 async def test_mem_reads_random(dut):
-    """read twice with the bus address wandering in between (the core's address changes every
-    cycle, and an instruction can sit between the two loads): every memory, both weight halves"""
+    """reads in random order with the bus address wandering while each waits for its ack and
+    between them (the core's address changes every cycle): every memory, both weight halves.
+    Each read comes right after a read of some other word, which a slave that answered one
+    read late would return instead"""
     rng = seed()
     await start_clock(dut)
     bus = Bus(dut)
@@ -317,11 +324,11 @@ async def test_mem_reads_random(dut):
         want[a] = (name, v)
     for a in rng.sample(sorted(want), len(want)):
         name, v = want[a]
-        await bus.read(a)
-        for _ in range(rng.randrange(1, 4)):        # idle cycles, a random address on the bus
+        await bus.read_mem(rng.choice(sorted(want)))
+        for _ in range(rng.randrange(0, 4)):        # idle cycles, a random address on the bus
             dut.adr.value = rng.randrange(1 << 32)
             await FallingEdge(dut.clk)
-        got = await bus.read(a)
+        got = await bus.read_mem(a)
         assert got == v, f'{name} {a:#x}: read {got:#x}, wrote {v:#x}'
         cov().hit(f'big:mem:{name}')
     cov().hit('big:mem:adr_between_reads')

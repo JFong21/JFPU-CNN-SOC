@@ -64,9 +64,11 @@ static uint32_t phy_ctl = 0x10;         // PHY out of reset, MDC low
 // .data is loaded with the bitstream and a reset doesn't reload it (crt0 only clears .bss)
 static volatile uint32_t cold_boot = 1, selftest_ok = 1;
 
-// In this build a bus read of a memory returns what the previous read addressed (act_buf.sv)
-static inline uint32_t rd32(const volatile uint32_t *p) { (void)*p; return *p; }
-static inline uint8_t  rd8(const volatile uint8_t *p)   { (void)*p; return *p; }
+// Reads of the accelerator's and the video block's memories: plain reads. They used to be read
+// twice (a bus read returned what the previous one addressed); the core now waits for the
+// memory's second-cycle ack instead (Wishbone wait states)
+static inline uint32_t rd32(const volatile uint32_t *p) { return *p; }
+static inline uint8_t  rd8(const volatile uint8_t *p)   { return *p; }
 
 #include "smartcam.h"
 

@@ -183,7 +183,7 @@ board_base board_mmcm board_det`, `make soc-cov`, `make uart-proto VCOV=1`).
 | layer | what | where |
 |---|---|---|
 | block | the bus block test on the BIG map | `make -C dv bus_big` |
-| integration, no CPU | `soc_fabric` with BIG=1: the BIG map at every window's edges, and a model of the one-access-late memories (act buffers, weight buffer, bias, video_eth's RAMs) checked under every spacing of the "read twice" pair: back to back, idle cycles with junk on the address lines, other slaves in between, after a write, byte lanes; the registers that are not late (CSRs, GPIO, UART, video_eth's) | `dv/tests/test_fabric_big.py` |
+| integration, no CPU | `soc_fabric` with BIG=1: the BIG map at every window's edges, and the memories whose registered reads are acked on the second cycle (act buffers, weight buffer, bias, video_eth's RAMs; until 2026-12-22 they answered one access late and firmware read twice), each read checked for its own word and its exact ack latency under every spacing: back to back, idle cycles with junk on the address lines, junk while the master waits, other slaves in between, after a write, byte lanes; the registers acked the next cycle (CSRs, GPIO, UART, video_eth's) | `dv/tests/test_fabric_big.py` |
 | board | both Nexys A7 tops (direct 100 MHz, the 50 MHz MMCM fallback, the detector top) with stand-ins for MMCME2_BASE / BUFG / ODDR / IOBUF and the real core running `fw/boardtest.c`: reset held until lock, released on the 4th clock edge, asserted at once by CPU_RESETN (also a pulse between edges) and by losing lock; every switch, LED, segment, anode, button and UART pin; the MDIO pad's direction, pull-up and read-back; ETH_REFCLK at 50 MHz; the RMII TX pins | `dv/tests/test_board.py`, `make -C dv board` |
 | system, UART protocol | the PC end of `detect.c`'s and `infer.c`'s UART protocol over TCP (the model's +tcp mode, so it also runs on WSL1, whose ptys reject tcsetattr): ping, unknown commands, frames / images bit-exact against the integer model / golden scores, bad checksum, timeout mid-frame and before the checksum (and in `M`), commands queued while busy (the FIFO overruns; the 64 that fit are answered and the next frame is not blamed), the PHY register read (against a clause 22 PHY model in `tb_soc.cpp`) raw and through `host/detect_cam.py`'s own `UartLink`, and, with a UART faster than the firmware (UART_DIV=3), the mid-frame overrun reply `E 3` | `scripts/uart_proto_sim.py`, `make uart-proto` |
 
@@ -320,3 +320,21 @@ regress, netstack, beamformer, snd/snd_ring, sar, track_soc(+ring), soc-cov, uar
 det_soc, sar_soc and cam_soc: 95 PASS, 0 HOLE, 0 FAIL, 25 NOT RUN. The NOT RUN ones are the
 gaps, the pending DDR2 scenarios, and scenarios checked only by formal proofs, pytest or make
 targets that leave no result file the script reads.
+
+## 2026-12-22: wait states replace "read twice"
+
+The core now waits for slow slaves (core PR jfpu_riscv#6), so the BIG build's registered
+memories ack a read on the second cycle instead of answering one access late, and firmware
+reads them once. `test_fabric_big.py` (`test_late_reads`, `test_not_late`, `test_map`),
+`test_accel_big.py`'s memory tests and `test_video_eth.py` check each access's exact ack
+latency (reads of the late memories 2, everything else 1) with the address lines wandering
+while the master waits; `rtl/wb_checker.sv` now flags a second request while one waits for its
+ack, a missing ack after 2 cycles, and an ack with nothing waiting.
+
+Mutants: 5 new (act buffer / weight buffer reads acked early, bias write acked late,
+video_eth RAM read acked early, video_eth's read-data select off by a cycle), all killed. The
+four "select latched on every cycle" mutants (`big_act_sel_any_cycle`,
+`big_wbuf_half_any_cycle`, `big_act_grp_ungated`, `big_wbuf_lane_ungated`) were removed: the
+select is now used in the cycle right after the strobe, so they are equivalent. Two stale UART
+mutants (`uart_pop_empty`, `uart_clear_any_lane`, text changed by the 2-bit UART offset) are
+current again and killed.

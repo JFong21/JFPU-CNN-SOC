@@ -283,10 +283,10 @@ and the weights' 64 block RAMs are free (the ring takes 8). DDR2 is empty at pow
 after programming run `python host/load_weights.py` (LED14 until then; the script ends with
 the golden self-test, `T`). `scripts/build.tcl -wmem 0` builds the block-RAM version.
 
-The BIG memories also register their bus reads, since the core needs data the cycle after a
-request and the BRAMs are spread across a nearly full device. A bus read there returns what
-the previous read of that memory addressed, so firmware reads twice (`rd32`/`rd8` in
-`fw/detect.c`).
+The BIG memories also register their bus reads, since the BRAMs are spread across a nearly
+full device. They ack a read on the second cycle (one wait state) and the core's MEM stage
+waits for it, so firmware reads them like any other memory. (Until the core had wait states,
+these reads came one access late and firmware read everything twice.)
 
 | Vivado 2023.2, 100 MHz | 8x8 (`-effort ExtraPostPlacementOpt`) | 8x16 (`-effort ExtraTimingOpt`) |
 |---|---|---|

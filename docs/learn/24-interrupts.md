@@ -299,11 +299,10 @@ That's correct behaviour, but the firmware needs a `nop` between them.
 
 ## 24.11 What's not here (yet)
 
-- **Misaligned loads, stores and jump targets don't trap**; loads and stores drop the low
-  address bits as before, and a `jalr` to an address with bit 1 set fetches the aligned word.
-  A compiler never produces the last one without compressed instructions.
-- **No wait states**: MEM can't stall, which is why EX could be the commit point. A slow
-  memory would need MEM-stage stalls, and then the commit point would have to move.
+- **Misaligned accesses and wait states** were added later, in
+  [guide 26](26-wait-states-and-misaligned-traps.md). EX stays the commit point: a misaligned
+  address is known in EX, and a bus wait freezes the whole pipeline, so EX simply commits
+  nothing until MEM's access is acked.
 - **One external line, no PLIC**: several devices are ORed into `irq_ext_i` and the
   handler asks each. [Guide 25](25-interrupt-driven-uart.md) does exactly that for the
   drone's MAVLink port.
