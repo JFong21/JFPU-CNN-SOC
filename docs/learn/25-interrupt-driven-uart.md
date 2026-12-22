@@ -52,12 +52,12 @@ Results, 40 ms of saturated link (4026 bytes in, 44 commands) during five detect
 
 | | polled (`sar_poll`) | interrupts (`sar`) |
 |---|---|---|
-| longest a byte waited in the FIFO | **1152 us** | **1.8 us** |
+| longest a byte waited in the FIFO | **1153 us** | **2.1 us** |
 | most bytes waiting | 64 (full) | 1 |
 | receive FIFO overruns | 11 | 0 |
-| bytes lost | 318 | 0 |
+| bytes lost | 321 | 0 |
 | commands answered | 29 of 44 | 44 of 44 |
-| time spent waiting to send | 3.4 ms | 0 |
+| time spent waiting to send | 3 ms | 0 |
 | CPU time in the handler | none (it spins instead) | 13.4 %, 107 clocks per interrupt |
 
 The handler's cost is real but small: 13.4 % of the CPU with the line saturated in **both**
@@ -67,7 +67,7 @@ board's 115200 baud that is under 2 %. The polled build doesn't spend less: it s
 status registers instead, and still loses bytes.
 
 The testbench's program counter pointed straight at the culprit in the polled build: address
-`0x2608`, inside `infer()`:
+`0x25fc`, inside `infer()`:
 
 ```c
 for (uint32_t i = 0; i < FRAME_BYTES / 4; i++) d[i] = rd32(s + i);   // 57,600-byte frame copy
@@ -81,7 +81,7 @@ firmware's limit at
 
 so at today's 115200 the polled driver is fine, with a factor of about 5 to spare, and at
 921600 it loses data. You could put a drain in that loop too, and then the next slow loop
-would set the limit. With the interrupt, the limit is the handler's latency, under 2 us: the
+would set the limit. With the interrupt, the limit is the handler's latency, about 2 us: the
 FIFO never holds more than one byte.
 
 ## 25.3 Hardware: interrupt enables, and two devices on one line
