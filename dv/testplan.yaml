@@ -757,14 +757,13 @@ sections:
     closed_by: "new test dv/cam_soc::test_camera_zone (this plan)"
   - id: CAM-08
     kind: feature
-    title: "detector board top: camera and VGA pins toggled through the top"
-    stimulus: "(none at the board top)"
-    check: "(none)"
-    no_bins: "code coverage holes in nexys_a7_det_top (dv/COVERAGE.md)"
-    tests: []
-    status: gap
-    open: "board_det runs fw/boardtest.c, which doesn't drive the camera, VGA or tracker pins; the blocks behind them are covered at SoC level (cam_soc, track_soc). Needs boardtest.c to touch each pin and board_tb monitors."
-
+    title: "detector board top: every pin past clocking, reset and Ethernet (camera, VGA, mics, servo, stepper, Lepton, MAVLink, release servo, beacon, alarm) carries its signal through the top"
+    stimulus: "fw/pintest.c (a bus monitor on the USB UART) on nexys_a7_det_top with a model OV7670 (SCCB as an open-drain pad), a model Lepton, noise per PDM data pin, the home switch, the MAVLink line, SW14"
+    check: "XCLK / RESET / PWDN follow CTRL and gate the sensor; SCCB reads the PID and reads back a write; the picture grabbed off the VGA pins equals the camera picture 4x with two rectangles, pixel for pixel; HS / VS timing; each PDM pin raises the beam power; servo and release pulse widths; STEP count and DIR per move; the tile table from MISO equals sar/lepton.py's; MAVLink bytes both ways; strobe and siren"
+    bins: ["soc:board:pins:*"]
+    tests: [dv/board_pins::test_board_pins]
+    status: closed
+    closed_by: "new test dv/board_pins::test_board_pins (fw/pintest.c, board_pins_tb)"
 # ==================================================================================================
 - id: CNT
   title: "People counter (line crossing, JSON over UDP)"
@@ -904,13 +903,12 @@ sections:
   - id: SND-10
     kind: cross
     title: "sound tracking and the camera together on the SoC (SW1 + SW3): the tracked person is kept centred and drawn in magenta"
-    stimulus: "(not run on the SoC)"
-    check: "(none)"
-    no_bins: "tracker_frame() is covered on the PC (SND-09); SW3 with SW1 is not run end to end"
-    tests: [py/fw/test_tracker.py]
-    status: gap
-    open: "needs a testbench with both the PDM mics and the camera model (track_soc_tb + ov7670_model) and a moving person in the world; the parts are each covered (SND-07, CAM-05, SND-09)"
-
+    stimulus: "fw/detect.c with SW1 then SW3; the room's noise source at +40 degrees on the PDM pins; a model OV7670 the servo pans across a panorama with two people at +40 degrees; then the people walk right"
+    check: "the servo swings to the sound, then turns on until the locked person (the box nearest the middle) is within TRK_DEAD of the centre; VGA rectangles equal the integer model's boxes of the picture taken at that pan, the locked one magenta; the camera follows the walk and keeps the same person; SW3 down: home, stop, no magenta"
+    bins: ["soc:camtrack_soc:*"]
+    tests: [dv/camtrack_soc::test_sound_then_track, py/fw/test_tracker.py]
+    status: closed
+    closed_by: "new test dv/camtrack_soc::test_sound_then_track (camtrack_soc_tb: a panning camera model)"
 # ==================================================================================================
 - id: SAR
   title: "Search-and-rescue drone payload"

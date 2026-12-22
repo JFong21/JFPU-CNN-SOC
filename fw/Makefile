@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase systest detect boardtest sar sar_poll irqdemo
+PROGS   := count memtest infer swbase systest detect boardtest pintest sar sar_poll irqdemo
 CLK_MHZ ?= 100
 CFLAGS  := -march=rv32i_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
            -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I. -DCLK_HZ=$(CLK_MHZ)000000u
