@@ -264,7 +264,7 @@ New behaviour that only shows up when two things happen at once ("an interrupt a
 a load-use stall, one cycle after a taken branch") is exactly what directed tests miss. It was
 checked three ways:
 
-- **Directed tests** in the core: `tests/asm/csr.S`, `trap.S`, `irq.S` (91 checks), in both
+- **Directed tests** in the core: `tests/asm/csr.S`, `trap.S`, `irq.S` (94 checks), in both
   the C++ firmware sim and cocotb `FirmwareTest`.
 - **Random programs against a reference model.** The core's Python ISS (`dv/tb/iss.py`) now
   models every CSR and trap. Random programs install a handler and throw in CSR ops, illegal
