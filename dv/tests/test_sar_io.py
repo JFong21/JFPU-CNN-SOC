@@ -215,6 +215,8 @@ async def test_regs(dut):
     for a in (VD + 8, VD + 0x2C, VD + 0x40, VD + 0x7C):
         await b.wr(a, 0)
     c.hit('sar:regs')
+    c.hit('sar:vd:regs')
+    c.save()
 
 
 async def frames_ok(dut, b, frames, seg4, c, n, tag):
@@ -255,6 +257,7 @@ async def test_thermal_frames(dut):
     await Timer(2, 'ms')
     assert dut.lep_cs_n.value == 1 and await b.rd(TH_STAT) == st
     c.hit('sar:th:off')
+    c.save()
 
 
 @cocotb.test()
@@ -275,6 +278,9 @@ async def test_thermal_errors(dut):
     assert got[-1][1] == 0xF and got[-2][1] == 0xF, got
     c.hit('sar:th:crc')
     c.hit('sar:th:order')
+    if any(m != 0xF for m in masks):
+        c.hit('sar:th:partial_frame')
+    c.save()
 
 
 async def mav_send(dut, byte):
@@ -319,6 +325,7 @@ async def test_mavlink_uart(dut):
         await RisingEdge(dut.clk)
     assert (await b.rd(MAV_STATUS)) & 8, 'TX idle'
     c.hit('sar:mav')
+    c.save()
 
 
 async def pwm_after(dut, n=2):
@@ -341,12 +348,15 @@ async def test_drop(dut):
     dut.drop_safe.value = 1
     await ClockCycles(dut.clk, 5)
     assert await b.rd(DROP_ARM) == 4
+    c.hit('sar:drop:refused_unsafe')
     # wrong keys, partial writes, fire before arming
     await b.wr(DROP_ARM, ARM_KEY ^ 1)
     await b.wr(DROP_ARM, ARM_KEY, sel=0x7)
     await b.wr(DROP_FIRE, FIRE_KEY)
     assert await b.rd(DROP_ARM) == 4
     assert await pwm_after(dut) == 1000
+    c.hit('sar:drop:refused_key')
+    c.hit('sar:drop:fire_unarmed')
     # arm, wrong fire key, then fire
     await b.wr(DROP_ARM, ARM_KEY)
     assert await b.rd(DROP_ARM) == 5
@@ -393,6 +403,7 @@ async def test_drop(dut):
     assert await b.rd(DROP_ARM) == 0
     assert await pwm_after(dut) == 1000
     c.hit('sar:drop:safe')
+    c.save()
 
 
 async def edges(sig, clk, n_clk):
@@ -435,6 +446,7 @@ async def test_beacon(dut):
     await ClockCycles(dut.clk, 3)
     assert dut.siren.value == 0 and dut.strobe.value == 0
     c.hit('sar:beacon')
+    c.save()
 
 
 if __name__ == '__main__' and '--gen' in sys.argv:

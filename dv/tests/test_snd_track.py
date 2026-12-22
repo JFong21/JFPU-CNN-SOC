@@ -802,7 +802,7 @@ async def servo_mix(dut, bus, r):
 
 @cocotb.test()
 async def test_cross_blocks(dut):
-    """The mics on, playing the scene over and over: about 40 blocks, and between them, at
+    """The mics on, playing the scene over and over: 40 blocks or more, and between them, at
     random, the servo jumping, the stepper making a short move, both, or nothing, and PEAK
     cleared (whole word, a partial write that carries the sequence byte, one that doesn't,
     a stale number). Every block, PEAK must match a model fed with the block's DOA, power and
@@ -833,7 +833,15 @@ async def test_cross_blocks(dut):
 
     m = (None, 0)
     n = (await bus.read(DOA)) >> 8 & 0xFF
-    for k in range(40):
+    # every crossed bin of this build, over test_cross_regs and this test: at least 40 blocks,
+    # then on until the last bin is hit (a bin like "louder" needs the random scene to
+    # produce it, and 40 blocks weren't always enough for every seed), at most 160
+    other = 'line' if RING else 'ring'
+    want = [b for b in xsnd_bins() if not b.startswith(f'xsnd:blk:{other}')]
+    blk = [b for b in want if b.startswith('xsnd:blk:')]       # the ones this test drives
+    for k in range(160):
+        if k >= 40 and all(XHITS[b] for b in blk):
+            break
         act = r.choice(('none', 'none', 'servo', 'stepper', 'both'))
         if act in ('servo', 'both'):
             await bus.write(TGT, r.choice((1000, 1500, 2000)) + r.randrange(1, 50))
@@ -876,9 +884,6 @@ async def test_cross_blocks(dut):
                 m = take(m, beam, await bus.read(DOA_POW), moved)
         assert n2 == (n + 1) & 0xFF
         n = n2
-    # every crossed bin of this build, over test_cross_regs and this test
-    other = 'line' if RING else 'ring'
-    want = [b for b in xsnd_bins() if not b.startswith(f'xsnd:blk:{other}')]
     missing = [b for b in want if not XHITS[b]]
     assert not missing, missing
     cov().save()

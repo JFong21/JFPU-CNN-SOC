@@ -20,6 +20,8 @@
 #   make -C dv det_soc         the detector SoC on fw/detect.c: RMII, UART frames (~15 min)
 #   make -C dv track_soc       the detector SoC with mics and servo: a sound turns the servo
 #   make -C dv sar_soc         the detector SoC running fw/sar.c: thermal finds, MAVLink, release
+#   make -C dv cam_soc         the detector SoC on fw/detect.c with a model camera: smart camera,
+#                              people counter over UDP, zone alarm, CPU reset mid-frame
 #   make -C dv cov-regress     every block + fabric + board + the firmware SoC runs and the
 #                              UART protocol suites (make uart-proto) with coverage,
 #                              then both reports (build/cov/*.json, COVERAGE.md has the numbers)
@@ -210,9 +212,20 @@ sar_soc:
 		-GBIAS_INIT='\"$(ROOT)/mem/det_aerial/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det_aerial/images.hex\"',\
 		VOICE_JSON=$(abspath build/sar_soc/voice.json) PLUSARGS="+LEP=$(abspath build/sar_soc/lep.hex) +LEP_SYNC=$(abspath build/sar_soc/lep_sync.txt) +WORLD=$(abspath build/sar_soc/world.hex) +MIC=$(abspath build/sar_soc/mic.hex)")
 
+# the smart camera and the people counter on fw/detect.c: a model OV7670, the PC on RMII
+# (UDP commands, crossings, zone alarm, VGA rectangles), and a CPU reset mid-frame
+cam_soc:
+	@mkdir -p build/cam_soc
+	python3 tests/test_cam_soc.py --gen $(abspath build/cam_soc)
+	$(call run,cam_soc,cam_soc_tb,test_cam_soc,$(shell cat ../rtl/soc.f) dv/tb/ov7670_model.sv dv/tb/cam_soc_tb.sv,\
+		--timing $(SND_INC) $(SND_MEMS) -F $(ROOT)/ip/riscv-core/rv32i_core.f -GCOLS=$(COLS) \
+		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
+		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"',\
+		PLUSARGS="+WORLD=$(abspath build/cam_soc/world.hex)")
+
 cov-regress:
 	rm -rf build/cov build/fcov results
-	$(MAKE) --no-print-directory $(BLOCKS) det_soc track_soc track_soc_ring sar_soc VCOV=1
+	$(MAKE) --no-print-directory $(BLOCKS) det_soc cam_soc track_soc track_soc_ring sar_soc VCOV=1
 	$(MAKE) --no-print-directory -C $(ROOT) soc-cov
 	$(MAKE) --no-print-directory -C $(ROOT) uart-proto VCOV=1
 	$(MAKE) --no-print-directory cov-report
@@ -226,4 +239,4 @@ cov-report:
 clean:
 	rm -rf sim_build results results.xml build __pycache__ tests/__pycache__ tb/__pycache__
 
-.PHONY: all clean cov-regress cov-report board track_soc track_soc_ring sar_soc $(BLOCKS)
+.PHONY: all clean cov-regress cov-report board track_soc track_soc_ring sar_soc cam_soc $(BLOCKS)

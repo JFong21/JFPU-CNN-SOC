@@ -206,6 +206,16 @@ def _bins():
           'sar_soc:beacon', 'sar_soc:config', 'sar_soc:not_ours', 'sar_soc:bench',
           'sar_soc:zoom2_sweep', 'sar_soc:zoom2_finds', 'sar_soc:zoom4_sweep',
           'sar_soc:voice_plan', 'sar_soc:voice_alert']
+    # ---- sar: the search-and-rescue payload slot on its own (test_sar_io) ----
+    b += [f'sar:{k}' for k in ('regs', 'vd:regs', 'th:clean', 'th:off', 'th:after_error', 'th:crc',
+                               'th:order', 'th:partial_frame', 'mav', 'drop:refused_unsafe',
+                               'drop:refused_key', 'drop:fire_unarmed', 'drop:fire', 'drop:closes',
+                               'drop:timeout', 'drop:disarm', 'drop:safe', 'beacon')]
+    # ---- cam_soc: fw/detect.c's smart camera and people counter on the SoC (test_cam_soc) ----
+    b += [f'cam_soc:{k}' for k in ('cmd:status', 'cmd:errors', 'cmd:line', 'cmd:period', 'cmd:host',
+                                   'eth:boxes', 'cross:in', 'cross:out', 'btn:zero', 'btn:line',
+                                   'cam:start', 'cam:boxes', 'cam:stop', 'zone:alarm', 'zone:quiet',
+                                   'zone:none', 'reset:mid_run', 'reset:recovers')]
     b += [f'snd:servo:{k}' for k in ('on', 'slew_up', 'slew_down', 'clamp', 'lo_gt_hi', 'off_mid_pulse')]
     b += xstp_bins()
     b += xsnd_bins()
