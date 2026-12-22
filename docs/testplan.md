@@ -55,7 +55,7 @@ so in the coverage column.
 
 ## Summary
 
-125 scenarios: 15 closed, 102 covered, 5 gap, 3 pending. Coverage bins claimed: soc 1106, net 166, bf 159, core 1040.
+126 scenarios: 15 closed, 106 covered, 5 gap. Coverage bins claimed: soc 1145, net 166, bf 159, core 1040.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -66,7 +66,7 @@ so in the coverage column.
 | [CNT](#cnt) People counter (line crossing, JSON over UDP) | 6 | 2 | 4 | 0 | 0 |
 | [SND](#snd) Sound tracker: line array + servo, ring array + stepper | 10 | 9 | 0 | 1 | 0 |
 | [SAR](#sar) Search-and-rescue drone payload | 15 | 8 | 6 | 1 | 0 |
-| [DDR](#ddr) Detector weights in DDR2 (PR #27) | 3 | 0 | 0 | 0 | 3 |
+| [DDR](#ddr) Detector weights in DDR2 (PR #27) | 4 | 4 | 0 | 0 | 0 |
 | [NET](#net) Netstack: UDP/IP in RTL (separate top) | 5 | 5 | 0 | 0 | 0 |
 | [BF](#bf) Beamformer (separate top) | 4 | 4 | 0 | 0 | 0 |
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
@@ -95,9 +95,6 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | SAR-05 | drop interlock: refused without the safety switch, wrong keys, partial writes, fire unarmed; arm and fire; auto close; arm timeout; disarm and safety close the hook | closed | bins added to dv/tb/fcov.py |
 | SAR-06 | beacon: strobe double flash, siren two tones, off | closed | bins added to dv/tb/fcov.py |
 | SAR-15 | open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD; commands unauthenticated | gap | design limitations accepted in PR #25's review, not bugs a test can close today |
-| DDR-01 | wcache ring: request/grant/take, live bit per read in flight, write combining, CPU readback CSRs | pending | PR #27 |
-| DDR-02 | ddr_bridge reset handshake across clock domains; outstanding MIG reads drained | pending | PR #27 |
-| DDR-03 | golden frame with DDR2 weights: 1,429,030 cycles (+55), bit exact; 'W' upload / 'T' self-test | pending | PR #27 |
 | SYS-09 | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | closed | bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack |
 | SYS-08 | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | gap | simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
 
@@ -272,15 +269,17 @@ memories the CPU must read twice, Ethernet video, and fw/detect.c on the whole S
 
 **Detector weights in DDR2 (PR #27)** (builds: ddr2)
 
-PR #27 (rtl/accel/wcache.sv, rtl/ddr/) is not merged into main, so its tests don't exist
-here yet. Its scenarios are listed so they join the plan the day it merges: change their
-status to covered and add their test references and bins then.
+The detector build streams its weights from DDR2 (WMEM=1, guide 22): rtl/accel/wcache.sv is
+a ring stream buffer in front of rtl/ddr/ddr_bridge.sv, which crosses into the MIG's UI
+clock. In simulation rtl/ddr/mig_ui_model.sv stands in for the MIG, preloaded with the
+weights.
 
 | id | kind | scenario | stimulus | check | coverage | tests | status |
 |---|---|---|---|---|---|---|---|
-| DDR-01 | feature | wcache ring: request/grant/take, live bit per read in flight, write combining, CPU readback CSRs | make -C dv wcache (6 tests on the PR branch) | weight stream equals the BRAM build's | _on the PR branch_ |  | pending. Note: PR #27 |
-| DDR-02 | reset | ddr_bridge reset handshake across clock domains; outstanding MIG reads drained | accel_ddr test, formal accel_engine prove_big_wc / cover_big_wc | no lost or duplicated read | _on the PR branch_ |  | pending. Note: PR #27 |
-| DDR-03 | system | golden frame with DDR2 weights: 1,429,030 cycles (+55), bit exact; 'W' upload / 'T' self-test | uart-proto det_weights, det_soc with WMEM=1 | grid bit exact, WSTALL/WFILL counters | _on the PR branch_ |  | pending. Note: PR #27 |
+| DDR-01 | feature | wcache ring: request/grant/take, hits and misses, wrap, live bit per read in flight, write combining, CPU readback CSRs | make -C dv wcache: weight streams against a Python engine, random block lengths, CPU writes and readback | every word the engine takes equals the weight image; readback equals what was written | `soc:ddr:req:*`<br>`soc:ddr:wr:*`<br>`soc:ddr:rb:*` | `dv/wcache::test_stream`<br>`dv/wcache::test_random_blocks`<br>`dv/wcache::test_writes`<br>`dv/wcache::test_restart_storm` | covered |
+| DDR-02 | reset | ddr_bridge across clock domains: reset handshake with MIG reads outstanding, before calibration, command / write-data stalls, refresh, row misses | wcache tests with the MIG model's stalls and refreshes; resets with reads in flight | no lost or duplicated read after a reset; the stream restarts from the right address | `soc:ddr:link:*` | `dv/wcache::test_reset_inflight`<br>`dv/wcache::test_wdf_stall`<br>`dv/wcache::test_stream` | covered |
+| DDR-03 | feature | the detector accelerator fed from DDR2: every layer shape, random layers, ring errors, soft reset, exact stall count | make -C dv accel_ddr (the BIG accelerator tests with ACCEL_DDR=1); formal accel_engine prove_big_wc / cover_big_wc | outputs bit exact against the Python model; WSTALL equals the predicted stalls | `soc:ddr:big:*` | `dv/accel_ddr::test_random`<br>`dv/accel_ddr::test_limits`<br>`dv/accel_ddr::test_mem_reads`<br>`dv/accel_ddr::test_errors`<br>`dv/accel_ddr::test_mem_reads_gap`<br>`formal/accel_engine/accel_engine.sby:prove_big_wc`<br>`formal/accel_engine/accel_engine.sby:cover_big_wc` | covered |
+| DDR-04 | system | weights over the UART: 'W' upload, range and checksum errors, golden frame again with good and bad weights, restore | make uart-proto-detect (det_weights) | replies and the golden frame's grid match host/load_weights.py's expectations | `soc:ddr:proto:*` | `make/uart-proto-detect` | covered |
 
 ## NET
 

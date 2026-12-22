@@ -170,7 +170,7 @@ void main(void) {
 
     // default slave, through every load width
     e = errors;
-    static const uint32_t holes[] = {0x18000000u, 0x1F000ABCu & ~3u, 0x11001000u, 0x17000100u, 0x16000100u};
+    static const uint32_t holes[] = {0x18000000u, 0x1E000ABCu & ~3u, 0x11001000u, 0x17000100u, 0x16000100u};
     for (unsigned i = 0; i < sizeof holes / sizeof holes[0]; i++) {
         uint32_t a = holes[i];
         REG(a) = 0x12345678u;

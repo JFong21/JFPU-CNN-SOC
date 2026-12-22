@@ -172,10 +172,16 @@ can wrap between the two reads), which `mtime_now()` solves by reading the high 
 The external interrupt input `irq_ext_i` is *level-sensitive*: the core takes an interrupt
 whenever it is high and enabled. The device keeps it high until software acknowledges it.
 
-Here is the trap that's easy to fall into. The handler reads the UART's data register (which
-empties the FIFO and should drop the line), then a couple of instructions later runs `mret`,
-which turns interrupts back on. If the line fell **one cycle late**, the core would see it
-still high right after `mret` and enter the handler a second time for nothing.
+Here is the trap that's easy to fall into. Code acknowledges the device (a store or a read
+that should drop the line) and turns interrupts on in the very next instruction:
+`sw ack; csrsi mstatus, 8`. The store is taken at the end of its MEM cycle, while the `csrsi`
+is in EX, so the instruction after the `csrsi` reaches EX **one cycle** later with interrupts
+on. If the line fell one cycle late, that instruction would see it still high and the core
+would take an interrupt for nothing. (A handler's `mret` right behind the acknowledgement is
+more forgiving: the instruction it returns to needs three cycles to come back through IF and
+ID, so a late line has fallen by then. The AI review of this design caught that the first
+draft of the docs gave `mret` as the reason, and showed which sequence really breaks by
+making the testbench's line a cycle late.)
 
 So the rule, written into the core's integration notes: the line must come straight from
 flops and fall on the **same clock edge** that takes the acknowledging access. On this SoC
@@ -257,6 +263,16 @@ checked three ways:
   every later register write and store must still match. New coverage bins (`trap:*`,
   `csr:*`, `illegal:*`, `mret:*`, `timer:*`, and 18 `pipe:trap:*` pipeline situations such as
   `irq_during_stall`, `irq_beats_redirect`, `irq_kills_store`) make sure each case was seen.
+- **A clock for the reference model.** Some values depend on *when* an instruction runs:
+  `mcycle`, `time`, `mip`, a load from the timer. The first version of the scoreboard simply
+  accepted whatever the core returned for those, and an AI review showed what that cost: four
+  deliberate bugs (MTIP and MSIP swapped in `mip`, wrong interrupt priority, `mcycle` writes
+  dropped, `time` off by a constant) all passed 150 random programs. The fix gives the ISS a
+  clock. The testbench records the cycle each instruction was in EX and runs its own
+  cycle-accurate timer model, fed by the stores the core makes. Now those reads are
+  predicted exactly, each interrupt must be the highest-priority one due in its cycle, and
+  an instruction that runs while an interrupt is due is an error. The same four bugs, plus a
+  timer that compares with `>` instead of `>=`, now fail.
 - **Formal.** The core's RVFI harness ([guide 15](15-formal.md), 15.11) gained a shadow copy of
   the CSRs written from the *spec*, and 12 assertions: an interrupt that's enabled is never
   missed, every trap lands at the right vector with the right `mepc`/`mcause`/`mtval`, `mret`
@@ -272,7 +288,9 @@ That's correct behaviour, but the firmware needs a `nop` between them.
 
 ## 24.11 What's not here (yet)
 
-- **Misaligned loads and stores don't trap**; they drop the low address bits as before.
+- **Misaligned loads, stores and jump targets don't trap**; loads and stores drop the low
+  address bits as before, and a `jalr` to an address with bit 1 set fetches the aligned word.
+  A compiler never produces the last one without compressed instructions.
 - **No wait states**: MEM can't stall, which is why EX could be the commit point. A slow
   memory would need MEM-stage stalls, and then the commit point would have to move.
 - **One external line, no PLIC**: several devices would be ORed into `irq_ext_i` and the

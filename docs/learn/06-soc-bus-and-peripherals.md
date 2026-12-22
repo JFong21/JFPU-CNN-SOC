@@ -38,6 +38,7 @@ The next nibble, `adr[27:24]`, picks the slave (`rtl/soc_pkg.sv`):
 | `0x1500_0000` | image ROM / video | 128 KB (78 KB used) | 1 MB | 100 MNIST images / frame RAM + Ethernet |
 | `0x1600_0000` | bias RAM | 256 B | 2 KB | int32 biases |
 | `0x1700_0000` | UART | 256 B | 256 B | DATA, STATUS |
+| `0x1F00_0000` | the core's timer (64 KB) | | | `msip`, `mtimecmp`, `mtime`; inside the core, never on this bus ([24](24-interrupts.md)) |
 | anything else in `0x1xxx_xxxx` | default slave | | | reads `0xDEAD_BEEF`, writes dropped |
 
 `fw/soc.h` has the same map as C macros, like `#define ACC_CTRL REG(ACC_BASE + 0x00)`, where
