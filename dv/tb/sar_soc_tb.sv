@@ -52,7 +52,17 @@ module sar_soc_tb #(
     output int          mic_n,              // mic samples played
     output logic [15:0] vd_en,              // taps into voice/rtl/vd_core.sv: notch enables,
     output logic [16*18-1:0] vd_nc,         // the 16 notch coefficients (notch k at [18k +: 18])
-    output logic [127:0] vd_lmask           // and the rotor lag mask
+    output logic [127:0] vd_lmask,          // and the rotor lag mask
+    // the MAVLink UART's receive FIFO, measured since mav_clr (test_link_flood): the most bytes
+    // ever waiting, the longest a byte waited at the FIFO's head before the CPU took it, clocks
+    input  logic        mav_clr,
+    output int          mav_peak,
+    output int          mav_wait_max,
+    output int          mav_irqs,           // rising edges of the core's external interrupt
+    output int          isr_cycles,         // clocks from taking an interrupt to its mret
+    output logic [31:0] mav_wait_pc,        // the fetch address as the longest wait began: where
+                                            // the CPU was while it wasn't looking (fw/build/sar*.elf)
+    output int          accel_layers        // layers the accelerator finished (busy falling)
 );
     initial clk = 1'b0;
     always #5 clk = !clk;
@@ -76,7 +86,7 @@ module sar_soc_tb #(
         .vga_r (), .vga_g (), .vga_b (), .vga_hs (), .vga_vs (), .vga_sof (),
         .pdm_clk (), .pdm_dat (4'd0), .servo (), .stp_step (), .stp_dir (), .stp_en_n (), .stp_home (1'b1),
         .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
-        .scratch_we (), .console_we (), .scratch, .console_data (), .accel_busy ());
+        .scratch_we (), .console_we (), .scratch, .console_data (), .accel_busy (acc_busy));
     assign seg7 = dut.u_fabric.u_gpio.seg7_r;
     assign sar_drop_state = dut.u_fabric.g_sar.u_sar.drop_state;
     assign sar_band_lo    = dut.u_fabric.g_sar.u_sar.band_lo;
@@ -125,6 +135,42 @@ module sar_soc_tb #(
                 @(negedge clk); dut.u_fabric.tb_mic_v = 1'b0;
                 mic_n++;
                 repeat (gap - 9) @(negedge clk);
+            end
+        end
+    end
+
+    logic acc_busy, acc_q;
+    always @(posedge clk) begin
+        acc_q <= acc_busy;
+        if (!rst_n) accel_layers <= 0;
+        else if (acc_q && !acc_busy) accel_layers <= accel_layers + 1;
+    end
+
+    // (the receive FIFO's pointers: uart.sv, inside rtl/sar_io.sv)
+    int   mav_used, mav_wait;
+    logic irq_q;
+    logic [31:0] wait_pc;
+    logic in_isr;
+    assign mav_used = int'(7'(dut.u_fabric.g_sar.u_sar.u_mav.rx_wp - dut.u_fabric.g_sar.u_sar.u_mav.rx_rp));
+    always @(posedge clk) begin
+        if (!rst_n || mav_clr) begin
+            mav_peak <= 0; mav_wait <= 0; mav_wait_max <= 0; mav_irqs <= 0; irq_q <= 1'b0;
+            mav_wait_pc <= '0; wait_pc <= '0; isr_cycles <= 0; in_isr <= 1'b0;
+        end else begin
+            irq_q <= dut.irq_ext;
+            // (the core's CSR unit: a trap taken in EX, and mret leaving it)
+            if (dut.u_cpu.dp.u_csr.trap && dut.u_cpu.dp.u_csr.trap_irq) in_isr <= 1'b1;
+            else if (dut.u_cpu.dp.u_csr.mret) in_isr <= 1'b0;
+            if (in_isr) isr_cycles <= isr_cycles + 1;
+            if (dut.irq_ext && !irq_q) mav_irqs <= mav_irqs + 1;
+            if (mav_used > mav_peak) mav_peak <= mav_used;
+            // the head byte's age: restarts at each pop, idle while the FIFO is empty
+            if (mav_used == 0 || dut.u_fabric.g_sar.u_sar.u_mav.pop_rx) mav_wait <= 0;
+            else mav_wait <= mav_wait + 1;
+            if (mav_wait == 0) wait_pc <= dut.u_cpu.dp.pc;
+            if (mav_wait > mav_wait_max) begin
+                mav_wait_max <= mav_wait;
+                mav_wait_pc  <= wait_pc;
             end
         end
     end

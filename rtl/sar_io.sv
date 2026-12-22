@@ -20,7 +20,9 @@
 //   0x014 TH_BAD    R  [15:0] segments thrown away (repeats, errors)
 //   0x01C SAR_ID    R  0x5A52_0001
 //   0x200..0x3FC    R  the tile table, word i = thermal_stats word i (2 per tile, 64 tiles)
-//   0x400 MAV_DATA, 0x404 MAV_STATUS   the MAVLink UART, as uart.sv (DATA, STATUS)
+//   0x400 MAV_DATA, 0x404 MAV_STATUS, 0x408 MAV_IRQ_EN   the MAVLink UART, as uart.sv
+//                   (DATA, STATUS, IRQ_EN; both interrupts off at reset): its irq is this
+//                   slot's irq, ORed into the core's external interrupt (soc_top)
 //   0x600 DROP_ARM  W  ARM_KEY arms for 10 s, 0 disarms
 //                   R  [1:0] 0 disarmed, 1 armed, 2 releasing; [2] safety switch on
 //   0x604 DROP_FIRE W  FIRE_KEY opens the hook (1.5 s) if armed
@@ -48,6 +50,7 @@ module sar_io #(
     input  logic [3:0]  sel,
     output logic        ack,
     output logic [31:0] dat_r,
+    output logic        irq,             // the MAVLink UART wants the CPU (fw/sar.c's handler)
     // Lepton
     output logic        lep_sck,
     output logic        lep_cs_n,
@@ -100,9 +103,9 @@ module sar_io #(
     // ---- MAVLink serial port -----------------------------------------------------------
     logic        mav_ack;
     logic [31:0] mav_dat;
-    uart #(.DIV (CLK_HZ / MAV_BAUD), .FIFO_DEPTH (64)) u_mav (
+    uart #(.DIV (CLK_HZ / MAV_BAUD), .FIFO_DEPTH (64), .IRQ_EN_RESET (2'b00)) u_mav (
         .clk, .rst_n, .stb (sel_mav), .we, .adr, .dat_w, .sel, .ack (mav_ack), .dat_r (mav_dat),
-        .rxd (mav_rxd), .txd (mav_txd), .rx_irq ()
+        .rxd (mav_rxd), .txd (mav_txd), .irq
     );
 
     // ---- payload release and beacon -------------------------------------------------------

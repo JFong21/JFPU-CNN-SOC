@@ -2,10 +2,11 @@
 # whose LENGTH matches the SoC's MEM_WORDS (4096 words = 16 KiB).
 #   make -C fw            all programs -> build/<prog>.hex
 #   make -C fw clean all CLK_MHZ=50   for a -clk_mhz 50 build (fw/people.h's uptime and periods)
+.DEFAULT_GOAL := all
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase systest detect boardtest sar irqdemo
+PROGS   := count memtest infer swbase systest detect boardtest sar sar_poll irqdemo
 CLK_MHZ ?= 100
 CFLAGS  := -march=rv32i_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
            -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I. -DCLK_HZ=$(CLK_MHZ)000000u
@@ -19,14 +20,22 @@ $(BUILD)/detect.elf: LDSCRIPT := link32.ld
 # .bss grows into that. It was 864 bytes before fw/boxes.h kept its candidates as cell numbers,
 # which ran the stack into the people counter's variables
 $(BUILD)/detect.elf: LDFLAGS += -Wl,--defsym=STACK_MIN=576
-$(BUILD)/sar.elf: CFLAGS += -msave-restore
+$(BUILD)/sar.elf $(BUILD)/sar_poll.elf: CFLAGS += -msave-restore
 # the drone payload (thermal + colour + MAVLink + voice) outgrew 16 KiB: it links for 32 KiB
 # (link32.ld), the detector board top's MEM_WORDS = 8192
-$(BUILD)/sar.elf: LDSCRIPT := link32.ld
+$(BUILD)/sar.elf $(BUILD)/sar_poll.elf: LDSCRIPT := link32.ld
 # gp-relative relaxation of crt0's _stack_top load overflows in this layout (ld 2.42)
-$(BUILD)/sar.elf: LDFLAGS += -Wl,--no-relax-gp
-# its deepest call path takes ~1 KB of stack (-fstack-usage, see rgb_boxes in sar.c); 32 KiB leaves room
-$(BUILD)/sar.elf: LDFLAGS += -Wl,--defsym=STACK_MIN=2048
+$(BUILD)/sar.elf $(BUILD)/sar_poll.elf: LDFLAGS += -Wl,--no-relax-gp
+# its deepest call path takes ~1 KB of stack (-fstack-usage, see rgb_boxes in sar.c), plus the
+# MAVLink interrupt handler's 48 bytes on top of it; 32 KiB leaves room
+$(BUILD)/sar.elf $(BUILD)/sar_poll.elf: LDFLAGS += -Wl,--defsym=STACK_MIN=2048
+# sar_poll: the same program with the old polled MAVLink driver (-DSAR_POLL), kept so
+# make -C dv sar_link can measure what the interrupts buy (docs/learn/25-interrupt-driven-uart.md)
+$(BUILD)/sar_poll.elf: CFLAGS += -DSAR_POLL
+$(BUILD)/sar_poll.elf: sar.c $(wildcard *.h) link32.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
 LDSCRIPT ?= link.ld
 LDFLAGS = -T $(LDSCRIPT) -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 

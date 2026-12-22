@@ -7,7 +7,8 @@
 #include MODEL_PARAMS_H
 
 // ACCEL_IDLE(): defined before this file by a program with work that can't wait for a whole
-// layer (fw/sar.c drains the flight controller's serial port, whose FIFO is 64 bytes)
+// layer (fw/sar.c answers the flight controller's commands; its interrupt handler has already
+// moved the bytes out of the UART, guide 25)
 #ifndef ACCEL_IDLE
 #define ACCEL_IDLE() ((void)0)
 #endif

@@ -46,7 +46,8 @@ module soc_fabric
     output logic [7:0]  an_n,
     input  logic        uart_rxd,
     output logic        uart_txd,
-    output logic        uart_irq,       // a received byte waits: the core's external interrupt
+    output logic        irq_ext,        // the core's external interrupt: the console UART's irq OR
+                                        // the MAVLink UART's (sar_io, BIG); the handler asks each
     // Ethernet, BIG only
     input  logic        eth_clk,
     input  logic        rmii_crs_dv,
@@ -153,6 +154,9 @@ module soc_fabric
         .console_data (console_data)
     );
 
+    logic uart_irq, sar_irq;
+    assign irq_ext = uart_irq | sar_irq;    // straight from flops in both: no PLIC (docs/learn/25)
+
     uart #(.DIV(UART_DIV)) u_uart (
         .clk   (clk),
         .rst_n (rst_n),
@@ -165,7 +169,7 @@ module soc_fabric
         .dat_r (s_dat[S_UART]),
         .rxd   (uart_rxd),
         .txd   (uart_txd),
-        .rx_irq(uart_irq)
+        .irq   (uart_irq)
     );
 
     if (BIG) begin : g_video
@@ -244,7 +248,7 @@ module soc_fabric
                  .BEACON_CLK_HZ (CLK_HZ / SAR_TIME_DIV)) u_sar (
             .clk (clk), .rst_n (rst_n),
             .stb (s_stb[S_SAR]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
-            .ack (s_ack[S_SAR]), .dat_r (s_dat[S_SAR]),
+            .ack (s_ack[S_SAR]), .dat_r (s_dat[S_SAR]), .irq (sar_irq),
             .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
             .mic_v (vd_v), .mic_ch (vd_ch), .mic_y (vd_y)
         );
@@ -252,6 +256,7 @@ module soc_fabric
         // slot 9 is the default slave here too
         assign s_ack[S_SAR] = 1'b0;
         assign s_dat[S_SAR] = '0;
+        assign sar_irq      = 1'b0;
         assign {lep_sck, lep_cs_n, mav_txd} = 3'b111;
         assign {drop_pwm, strobe, siren}    = 3'b000;
     end
