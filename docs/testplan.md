@@ -55,7 +55,7 @@ so in the coverage column.
 
 ## Summary
 
-130 scenarios: 17 closed, 111 covered, 2 gap. Coverage bins claimed: soc 1181, net 166, bf 159, core 1069.
+132 scenarios: 17 closed, 113 covered, 2 gap. Coverage bins claimed: soc 1182, net 166, bf 159, core 1069.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -65,7 +65,7 @@ so in the coverage column.
 | [CAM](#cam) Smart camera (OV7670 in, VGA overlay out, zone alarm) | 8 | 4 | 4 | 0 | 0 |
 | [CNT](#cnt) People counter (line crossing, JSON over UDP) | 6 | 2 | 4 | 0 | 0 |
 | [SND](#snd) Sound tracker: line array + servo, ring array + stepper | 10 | 9 | 1 | 0 | 0 |
-| [SAR](#sar) Search-and-rescue drone payload | 16 | 9 | 6 | 1 | 0 |
+| [SAR](#sar) Search-and-rescue drone payload | 18 | 11 | 6 | 1 | 0 |
 | [DDR](#ddr) Detector weights in DDR2 (PR #27) | 4 | 4 | 0 | 0 | 0 |
 | [NET](#net) Netstack: UDP/IP in RTL (separate top) | 5 | 5 | 0 | 0 | 0 |
 | [BF](#bf) Beamformer (separate top) | 4 | 4 | 0 | 0 | 0 |
@@ -262,10 +262,12 @@ registered reads take a wait state, Ethernet video, and fw/detect.c on the whole
 | SAR-09 | system | colour zoom scan: 2x sweep in serpentine order with finds at sarcore.h's positions; 4x sweep; zoom 3 denied | model OV7670, MAVLink commands | window order and size per frame; finds within 5 cm of the PC model | `soc:sar_soc:zoom*` | `dv/sar_soc::test_zoom_camera` | covered |
 | SAR-10 | system | voice: RPM -> notch plan equals vdmodel; a shout under rotors gives one V alert at the model's beam | ESC_STATUS, +MIC samples into the voice detector | notch registers and lag mask; alert position | `soc:sar_soc:voice_*` | `dv/sar_soc::test_voice` | covered |
 | SAR-11 | feature | voice detector core bit exact: shout under rotors, manoeuvring, clean voice every direction, saturation, board rate | voice/dv/test_vd.py scenes | voice/model/vdmodel.py bit exact | _bit-exact model; no functional bins in vd_core yet_ | `py/voice/dv/test_vd.py::test_shout_under_rotors`<br>`py/voice/dv/test_vd.py::test_rotors_manoeuvring`<br>`py/voice/dv/test_vd.py::test_clean_voice_all_directions`<br>`py/voice/dv/test_vd.py::test_saturation_and_notch_edges`<br>`py/voice/dv/test_vd.py::test_board_rate` | covered |
-| SAR-12 | flow | SAR firmware on the PC: geotag math, MAVLink codec, fusion/merge, zoom, voice plan | fw/test_sar.py | against sar/ Python models | _PC-side firmware test_ | `py/fw/test_sar.py::test_geo`<br>`py/fw/test_sar.py::test_mavlink`<br>`py/fw/test_sar.py::test_sarcore`<br>`py/fw/test_sar.py::test_zoom`<br>`py/fw/test_sar.py::test_voice` | covered |
+| SAR-12 | flow | SAR firmware on the PC: geotag math, MAVLink codec, fusion/merge, zoom, voice plan | fw/test_sar.py | against sar/ Python models | _PC-side firmware test_ | `py/fw/test_sar.py::test_geo`<br>`py/fw/test_sar.py::test_mavlink`<br>`py/fw/test_sar.py::test_sarcore`<br>`py/fw/test_sar.py::test_fusion`<br>`py/fw/test_sar.py::test_zoom`<br>`py/fw/test_sar.py::test_voice` | covered |
 | SAR-13 | flow | ground tools: search plans, POD, exports; alert merge, coverage, GeoJSON/KML/CoT; Lepton model | pytest sar/tests | geometry and formats | _pytest_ | `py/sar/tests/test_plan.py`<br>`py/sar/tests/test_gcs.py`<br>`py/sar/tests/test_lepton_model.py` | covered |
 | SAR-14 | concurrency | MAVLink commands served while a detector layer runs (ACCEL_IDLE hook) | heartbeats and commands during zoom-scan inference | every command ACKed while frames keep coming (test_zoom_camera's fly loop) | `soc:sar_soc:zoom2_finds` | `dv/sar_soc::test_zoom_camera` | covered |
 | SAR-16 | concurrency | interrupt-driven MAVLink: the line saturated (1 Mbaud, positions, heartbeats, RPM, commands that each want an ACK, half also a 66-byte STATUSTEXT) while the detector runs frames back to back: every byte taken, nothing lost, no FIFO overrun, every command answered; the polled build measured beside it | make -C dv sar_link: test_link_flood on fw/hex/sar.hex and fw/hex/sar_poll.hex (SW11\|SW13) | the firmware's own 'SAR link' counters (rx = bytes sent, lost 0, ovr 0); ACK count; the bench's FIFO peak and head-of-line wait | `soc:sar_soc:link_flood` | `dv/sar_link::test_link_flood` | covered |
+| SAR-17 | feature | thermal + colour fusion (guide 27): the cameras matched on the map with each frame's own position, across 4 m of flight; geo_unproject inverts geo_project; cool-ground, warm-ground, too-high, stale and crowded-frame votes; one vote per frame; by day heat alone waits for a colour box on its warm spot and starts no find | fw/test_sar.py test_fusion; sar/fusion_eval.py simulated search legs (models, not cameras) | alert counts and kinds frame by frame; matched/cold counters; unproject within 2 half pixels; the eval's fused firmware beats thermal alone on false alarms and colour alone on recall | _PC-side firmware test and a simulation_ | `py/fw/test_sar.py::test_fusion`<br>`py/sar/tests/test_fusion_eval.py` | covered |
+| SAR-18 | system | day rule on the SoC: a daylight colour picture (bench frame) sets day, and the thermal scene's warm person, reported by heat alone with no colour camera (SAR-07), is never reported | SW13 bench frames with the model Lepton streaming | no 'SAR T' alert after 6 thermal frames; colour finds still come once the thermal camera has no vote | `soc:sar_soc:day_no_heat_alone` | `dv/sar_soc::test_bench_detect` | covered |
 | SAR-15 | error | open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD; commands unauthenticated | (not tested) | (none) | _known limitations, documented in docs/learn/20_ |  | gap: design limitations accepted in PR #25's review, not bugs a test can close today |
 
 ## DDR

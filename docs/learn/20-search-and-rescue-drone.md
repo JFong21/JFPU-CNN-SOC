@@ -98,11 +98,15 @@ car engine, a sunny rock). Together:
 
 | kind | evidence | confirmed after |
 |---|---|---|
-| `W` warm person | a colour box over a tile with 2–60 body-band pixels | 3 sightings |
-| `P` person | a colour box alone | 3 sightings |
-| `T` heat only | body-band pixels, no colour box there (night, under trees) | 4 sightings |
+| `W` warm person | colour boxes and body heat at the same place on the map (within 3 m) | 12 points: a colour box on a warm spot 6, a warm spot alone 3 |
+| `P` person | colour boxes alone (no thermal frame, or it can't tell) | 3 sightings (4 points each); 6 on cool ground where the thermal camera saw nothing (2 each) |
+| `T` heat only | body-band pixels, no colour box there; **only at night or with no colour camera** | 4 sightings (3 points each) |
 | `F` fire | any pixel over the fire threshold | 2 sightings |
 | `V` voice | a shout heard by the mic ring, placed where its beam meets the ground ([guide 23](23-voice-detector.md)) | 3 sightings, 250 ms apart, within 30 m |
+
+How the two cameras are lined up (on the map, with each frame's own position), why heat alone
+never alerts by day, the thermal camera's boresight, and a simulated comparison of each camera
+alone against both: [guide 27](27-thermal-colour-fusion.md).
 
 A tile with more than 60 body-band pixels is a roof or a car, not a person seen from 20–60 m
 up. A **sighting** counts once per camera frame, however many boxes land on it. Sightings
