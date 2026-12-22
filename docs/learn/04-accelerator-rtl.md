@@ -115,12 +115,11 @@ always lands in 4 banks of one row, so it's simple.
 
 **`RD_REG` (BIG only).** The detector build has 64 KB per buffer, spread across a
 nearly full chip, so the BRAM-to-CPU path is long. `RD_REG=1` adds a register on both
-ports' read data. The engine just accounts for the extra cycle (`RD_LAT = 4`), but the
-CPU can't wait, because the core needs data the cycle after its request (see
-[5. The RV32I core](05-rv32i-core.md)). So **a CPU read of a BIG memory returns what the
-*previous* read of that memory addressed.** Firmware reads twice: `rd32()` and `rd8()`
-in `fw/detect.c`. It's an honest shortcut and it's documented. The proper fix is a
-stall in the core's MEM stage.
+ports' read data. The engine just accounts for the extra cycle (`RD_LAT = 4`), and so does
+the bus: a CPU read of a BIG memory is **acked on the second cycle** (`ack <= rd_q`, one
+wait state), and the core's MEM stage waits for it (see [5. The RV32I core](05-rv32i-core.md)).
+Before the core could wait, such a read returned what the *previous* read had addressed and
+firmware read everything twice; that workaround is gone.
 
 ## 4.6 The weight buffer and bias RAM
 
@@ -280,7 +279,7 @@ One RTL, two configurations, selected by the `BIG` parameter (set by
 | bias RAM | 64 entries | 512 |
 | conv modes | stride 1, no padding | + stride 2, + pad 1 |
 | read latency | RD_LAT 2 | RD_LAT 4 (address reg + BRAM + data reg + edge reg), +1 on the write |
-| bus reads of memories | next cycle | one read late, so read twice |
+| bus reads of memories | acked next cycle | acked on the second cycle (one wait state) |
 | array | 8x8 | 8x8 (unchanged) |
 
 The array is the same 8x8 in both. The memories are what limit model size.

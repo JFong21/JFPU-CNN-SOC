@@ -76,8 +76,8 @@ PHY turns the cable signal into 2-bit RMII nibbles at 50 MHz (guide 6.5).
 for (i = 0; i < FRAME_BYTES/4; i++) d[i] = rd32(s + i);    // frame RAM → act buf 0, word by word
 ```
 
-That's 14,400 word copies over the bus, each read twice (`rd32`) because the BIG memories return
-read data one read late (guide 4.5).
+That's 14,400 word copies over the bus; each read waits one extra cycle because the BIG
+memories register their read data (guide 4.5).
 
 ## Step 5: eight layers on the accelerator (1.08 M cycles = 10.8 ms)
 
