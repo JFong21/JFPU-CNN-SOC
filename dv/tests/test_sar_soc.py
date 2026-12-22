@@ -35,7 +35,7 @@ MAVLink serial pins (make -C dv sar_soc).
   test_link_flood    (make -C dv sar_link, also with fw/hex/sar_poll.hex) the flight controller
                      sends back to back at the line rate (1 Mbaud here) - positions, heartbeats,
                      motor RPM (each costs the firmware ~2 ms of notch planning) and commands
-                     that each want an ACK and a 66-byte STATUSTEXT back - while SW11|SW13 run the
+                     that each want an ACK (half also a 66-byte STATUSTEXT) - while SW11|SW13 run the
                      detector on bench frames back to back. The interrupt-driven firmware must
                      take every byte (its "SAR link" statistics: received = sent, nothing lost,
                      no FIFO overrun) and answer every command; the polled one is only
@@ -647,10 +647,10 @@ if __name__ == '__main__':
 
 
 def link_stats(text):
-    """'SAR link rx 1234 lost 0 ovr 0 txw 0us' -> dict"""
+    """'SAR link rx 1234 lost 0 ovr 0 txw 0ms' -> dict"""
     t = text.split()
     assert t[:3] == ['SAR', 'link', 'rx'] and t[4] == 'lost' and t[6] == 'ovr' and t[8] == 'txw', text
-    return dict(rx=int(t[3]), lost=int(t[5]), ovr=int(t[7]), txw_us=int(t[9][:-2]))
+    return dict(rx=int(t[3]), lost=int(t[5]), ovr=int(t[7]), txw_ms=int(t[9][:-2]))
 
 
 @cocotb.test()
@@ -702,8 +702,9 @@ async def test_link_flood(dut):
             json.dump(res, f, indent=1)
     assert layers >= 2 * 8, f'the detector ran only {layers} layers during the flood'
     if not poll:
-        # the stats command's own bytes are counted too
-        want_rx = flood + (fc.sent - sent0 - flood)
+        # every byte the bench ever sent (boot() sends none, so all came after the firmware
+        # zeroed its counters), the stats command's own included
+        want_rx = fc.sent
         assert st['lost'] == 0 and st['ovr'] == 0, st
         assert st['rx'] == want_rx, (st, want_rx)
         assert acks == cmds, f'{acks} ACKs for {cmds} commands'

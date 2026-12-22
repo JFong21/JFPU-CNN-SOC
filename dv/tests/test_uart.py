@@ -48,6 +48,7 @@ class UartEnv:
         self.overrun = False
         self.irq_en = IE_RESET
         self.irq_was = 0
+        self.past_half = 0
         self.sent = collections.deque()     # good frames the agent sent, in order
         self.dropped = 0
         self.errors = []
@@ -101,7 +102,8 @@ class UartEnv:
                         self.c.hit('uart:irq:en_off')
                     self.irq_en = data & 3
                 if we and off == 0 and sel & 1 and tx_len == DEPTH // 2 and self.irq_en == 2 and not pop_tx:
-                    self.c.hit('uart:irq:tx_past_half')
+                    self.c.hit('uart:irq:tx_past_half')     # the monitor checks irq fell on it
+                    self.past_half += 1
                 if we and off == 0 and sel & 1 and tx_len < DEPTH:
                     self.txq.append(data & 0xFF)
                     self.tx_expect.append(data & 0xFF)
@@ -404,9 +406,11 @@ async def test_irq(dut):
     # TX: up while the FIFO holds at most DEPTH/2
     await env.xfer(8, 1, 2)
     assert dut.irq.value == 1, 'TX interrupt, FIFO empty'
-    for b in range(DEPTH // 2 + 1):
+    for b in range(DEPTH // 2 + 2):                    # the shifter takes the first at once
         await env.write_data(b)
-    assert dut.irq.value == 0 or len(env.txq) <= DEPTH // 2, 'TX interrupt with the FIFO past half'
+    # the write that took the FIFO from DEPTH/2 to DEPTH/2 + 1 happened (the model's per-cycle
+    # check saw irq fall on its edge), and the FIFO is past half now: irq is low
+    assert env.past_half == 1 and len(env.txq) > DEPTH // 2 and dut.irq.value == 0, (env.past_half, len(env.txq))
     for _ in range(DEPTH):                               # back up as the line drains it
         if dut.irq.value == 1:
             break
