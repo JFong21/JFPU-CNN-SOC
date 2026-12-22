@@ -12,9 +12,11 @@
 #include <stdint.h>
 
 #define csr_read(csr) ({ uint32_t v_; __asm__ volatile("csrr %0, " #csr : "=r"(v_)); v_; })
-#define csr_write(csr, v) __asm__ volatile("csrw " #csr ", %0" :: "rK"(v))
-#define csr_set(csr, v)   __asm__ volatile("csrs " #csr ", %0" :: "rK"(v))
-#define csr_clear(csr, v) __asm__ volatile("csrc " #csr ", %0" :: "rK"(v))
+// "memory": gcc may not move ordinary loads and stores across a CSR write, so code between
+// irq_disable() and irq_enable() really runs with interrupts off
+#define csr_write(csr, v) __asm__ volatile("csrw " #csr ", %0" :: "rK"(v) : "memory")
+#define csr_set(csr, v)   __asm__ volatile("csrs " #csr ", %0" :: "rK"(v) : "memory")
+#define csr_clear(csr, v) __asm__ volatile("csrc " #csr ", %0" :: "rK"(v) : "memory")
 
 #define MSTATUS_MIE  (1u << 3)
 #define MIE_MSIE     (1u << 3)          // software (msip)
@@ -49,7 +51,9 @@ static inline uint64_t mtime_now(void) {
     return ((uint64_t)hi << 32) | lo;
 }
 
-// the usual three-write sequence: never a moment where mtimecmp is below both values
+// the usual three-write sequence: never a moment where mtimecmp is below both values.
+// Call it from the timer handler, or with the timer interrupt off: a handler that also writes
+// mtimecmp could land between the three writes.
 static inline void timer_at(uint64_t t) {
     MTIMECMP_HI = 0xFFFFFFFFu;
     MTIMECMP_LO = (uint32_t)t;

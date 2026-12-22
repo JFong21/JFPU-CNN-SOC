@@ -17,7 +17,7 @@
 #define RING      64u
 
 static volatile uint32_t ticks, soft_hits, ecalls, illegals, last_tval;
-static volatile uint32_t rx_count, rx_head, rx_tail;
+static volatile uint32_t rx_count, rx_head, rx_tail, rx_dropped;
 static volatile uint8_t  ring[RING];
 static uint64_t next_tick;
 static int errors;
@@ -44,6 +44,10 @@ static void trap_handler(void) {
         case IRQ_EXT:
             while (UART_STATUS & UART_RX_VALID) {   // reading DATA pops, and drops the line
                 uint8_t c = (uint8_t)UART_DATA;
+                if (rx_head - rx_tail == RING) {    // full: drop it rather than overwrite
+                    rx_dropped++;
+                    continue;
+                }
                 ring[rx_head % RING] = c;
                 rx_head++;
                 rx_count++;
@@ -68,7 +72,9 @@ static int ring_get(void) {
     return c;
 }
 
-static uint32_t busy_work(uint32_t n) {            // something for the interrupts to land in
+// noipa: gcc may not see that the result never changes and call it only once, so the loop
+// below really does work for the interrupts to land in
+__attribute__((noipa)) static uint32_t busy_work(uint32_t n) {            // something for the interrupts to land in
     uint32_t sum = 0;
     for (uint32_t i = 1; i <= n; i++) sum += i ^ (sum >> 3);
     return sum;
@@ -116,6 +122,7 @@ int main(void) {
     uint64_t deadline = mtime_now() + 5000;
     while (rx_count < sizeof msg - 1 && mtime_now() < deadline) ;
     check("rx count", rx_count, sizeof msg - 1);
+    check("rx dropped", rx_dropped, 0);
     for (unsigned i = 0; i < sizeof msg - 1; i++) check("rx byte", (uint32_t)ring_get(), (uint8_t)msg[i]);
     puts_("uart rx ok\n");
 
