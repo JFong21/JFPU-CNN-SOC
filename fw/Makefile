@@ -41,7 +41,7 @@ $(BUILD)/sar_poll.elf: sar.c $(wildcard *.h) link32.ld $(CORE)/sw/crt0.S
 # rv32i. swbase_m is the same network with plain '*' built for rv32im: the CPU with its
 # hardware multiplier, for docs/learn/28-hardware-multiply.md's numbers
 $(BUILD)/swbase.elf: CFLAGS := $(subst -march=rv32im_zicsr,-march=rv32i_zicsr,$(CFLAGS))
-$(BUILD)/swbase_m.elf: CFLAGS += -DLIBGCC_MUL
+$(BUILD)/swbase_m.elf: CFLAGS += -DHW_MUL
 $(BUILD)/swbase_m.elf: swbase.c $(wildcard *.h) link.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc

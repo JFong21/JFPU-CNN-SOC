@@ -62,7 +62,7 @@ Four partial products, each at most 17 x 17 signed, so each fits one DSP. They a
 over two more cycles. The whole multiply takes 4 cycles after the instruction reaches EX:
 
 ```
-cycle  S     a_q, b_q <- the operands           (the DSPs' input registers)
+cycle  S     a_q, b_q <- the operands           (fabric flops: they have a reset)
        S+1   ll, lh, hl, hh <- the four products (the DSPs' multiplier registers)
        S+2   mid <- lh + hl
        S+3   result <- low or high word of ll + (mid << 16) + (hh << 32)
@@ -140,8 +140,8 @@ the moment the interrupt arrives) is a little faster to respond and a little mor
 - **Random programs** (`dv/`): the testbench's reference model (the ISS) learned the M
   instructions, the program generator puts them everywhere, and coverage now has bins for
   every op's corner operands, divide by zero, overflow, and 19 pipeline events read off the
-  RTL (an interrupt waiting for a divide, a bus wait in the middle of one, a result forwarded
-  on, ...). Two of those must never happen (EX committing, or anything redirecting, while
+  RTL (an interrupt waiting for a divide, a bus wait just before one starts, a result
+  forwarded on, ...). Two of those must never happen (EX committing, or anything redirecting, while
   the unit is busy).
 - **Formal** (`formal/` in the core): proving a 32-bit multiplier correct is hopeless for an
   SMT solver (guide 15: never ask one to compare two multipliers). So the formal run builds
