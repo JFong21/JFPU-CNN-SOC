@@ -19,6 +19,10 @@ module soc_top
     parameter int    LEP_RESYNC      = 0,        // Lepton resync hold, clocks; 0 = 185 ms (tests: shorter)
     parameter int    SAR_TIME_DIV    = 1,        // tests: payload/beacon timers this many times faster
     parameter bit    BIG         = 0,
+    parameter bit    KWS         = 0,          // keyword spotter in slot 8 (BIG = 0; docs/learn/29)
+    parameter        KWS_HANN    = "",
+    parameter        KWS_TW      = "",
+    parameter        KWS_MEL     = "",
     parameter int    COLS        = 8,
     parameter bit    WMEM        = 0,          // 1: the accelerator's weights in DDR2 (guide 22)
     parameter bit    DDR_MODEL   = 1,          // WMEM: 1 = mig_ui_model here, preloaded with WEIGHT_INIT
@@ -154,6 +158,10 @@ module soc_top
         .LEP_RESYNC      (LEP_RESYNC),
         .SAR_TIME_DIV    (SAR_TIME_DIV),
         .BIG             (BIG),
+        .KWS             (KWS),
+        .KWS_HANN        (KWS_HANN),
+        .KWS_TW          (KWS_TW),
+        .KWS_MEL         (KWS_MEL),
         .COLS            (COLS),
         .WMEM            (WMEM),
         .CLK_HZ          (CLK_HZ),

@@ -129,6 +129,9 @@ builds:
   spectro:
     what: "stand-alone live spectrogram: the board's PDM mic, 512-point FFT, scrolling spectrogram and spectrum bars on VGA"
     select: "spectro/ (separate top; beamformer front end built with BF_NMIC_OVERRIDE=2)"
+  kws:
+    what: "keyword spotter: the MNIST-size SoC with kws_io in slot 8 (the board's PDM mic, FFT, 24 log bands every 21 ms) and an int8 CNN for ten words on the unchanged 8x8 accelerator"
+    select: "BIG=0, KWS=1; board/nexys_a7_kws_top.sv; PROG=kws (fw/kws.c, mem/kws); front end built with BF_NMIC_OVERRIDE=2"
 
 sections:
 
@@ -350,10 +353,10 @@ sections:
   - id: BASE-04
     kind: proof
     title: "the bus can never hang the CPU: every strobe is acked, decode is one-hot"
-    stimulus: "any bus master behaviour (solver), base and BIG maps"
+    stimulus: "any bus master behaviour (solver), base, BIG and KWS maps (KWS: kws_io with its feature engine stubbed)"
     check: "SVA proof (k-induction) and cover"
     no_bins: "formal"
-    tests: [formal/bus/fabric.sby:prove, formal/bus/fabric.sby:prove_big, formal/bus/fabric.sby:cover]
+    tests: [formal/bus/fabric.sby:prove, formal/bus/fabric.sby:prove_big, formal/bus/fabric.sby:prove_kws, formal/bus/fabric.sby:cover, formal/bus/fabric.sby:cover_kws]
     status: covered
   - id: BASE-05
     kind: feature
@@ -1307,6 +1310,102 @@ sections:
     title: "on the board: timing closure at 100 MHz, resource use, the real microphone (which clock half it answers in), a real monitor"
     stimulus: "Vivado (make -C spectro bit) and the board"
     check: "WNS/WHS >= 0; a whistle shows as a line at its pitch"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built or run yet: Joseph's PC wasn't available for Vivado when this was written"
+
+# ==================================================================================================
+- id: KWS
+  title: "Keyword spotter (KWS build)"
+  builds: [kws]
+  about: |
+    Ten spoken words (yes no up down left right on off stop go) from the board's own PDM
+    microphone. kws_io (slot 8, 0x1800_0000) runs the spectrogram's front end and FFT, sums four
+    FFT frames, folds 78 bins into 24 triangular bands and takes their log: one row of 24 bytes
+    every 21 ms into a 64-row feature RAM. fw/kws.c subtracts the mean of the newest 48 rows and
+    runs a 4-layer int8 CNN on the MNIST build's accelerator, unchanged. The features are bit exact
+    with kws/model/kwsmodel.py and the network with kws/ml/kws_intmodel.py; the training set went
+    through the same model. No functional bins of its own: the bit-exact checks and line/branch/
+    toggle coverage (`make -C kws cov`) measure the RTL.
+  scenarios:
+  - id: KWS-01
+    kind: feature
+    title: "model sanity: the vectorized feature model equals a scalar one built from spectro's window, FFT and log"
+    stimulus: "speech-like audio (harmonics, noise bursts, silence, a full-scale square)"
+    check: "every feature byte equal"
+    no_bins: "model tests"
+    tests: [py/kws/dv/test_kws.py::test_model_matches_reference]
+    status: covered
+  - id: KWS-02
+    kind: feature
+    title: "engine: framing, window, FFT, 4-frame bin sums, the 24-band running pair (slot steps, flush of the last two sums), log, clamps at 0 and 255"
+    stimulus: "2 s of speech-like audio, two seeds"
+    check: "every feature byte (frame, band, value) equal to kwsmodel; frame count; no overruns"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/kws/dv/test_kws.py::test_engine_bit_exact]
+    status: covered
+  - id: KWS-03
+    kind: reset
+    title: "RUN low mid-stream: ring, hop counter, frame count and the band pass all restart"
+    stimulus: "en dropped 250 samples after a feature frame, raised 3000 clocks later"
+    check: "features = model(samples before) + model(samples after); FRAMES counts only the second part"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/kws/dv/test_kws.py::test_engine_enable]
+    status: covered
+  - id: KWS-04
+    kind: error
+    title: "samples faster than the engine: FFT frames skipped whole and counted, feature rows never mixed"
+    stimulus: "a sample every 8 clocks"
+    check: "OVERRUN > 0; 24 bytes written per frame counted"
+    no_bins: "code coverage"
+    tests: [py/kws/dv/test_kws.py::test_engine_overrun]
+    status: covered
+  - id: KWS-05
+    kind: feature
+    title: "kws_io from the mic pin: PDM in either clock half (CTRL.CH0), front end, engine, feature RAM read over the bus, ID/CTRL/FRAMES/STATUS/SAMPLES, unused words read 0, RUN off clears the counts"
+    stimulus: "a tone and a chirp as PDM bits in one half, noise in the other"
+    check: "features of the samples kws_io took (+kws_samples) = kwsmodel; RAM image = the newest frame per slot; register values"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/kws/dv/test_kws.py::test_io_from_mic_pin, make/kws:lint]
+    status: covered
+  - id: KWS-06
+    kind: feature
+    title: "address map of the KWS build: kws_io's 4 KB window in slot 8, the hole above it, the base map unchanged"
+    stimulus: "30,000 constrained-random requests (test_bus with KWS=1)"
+    check: "strobe, ack and read data from the right slave or the default slave"
+    no_bins: "the base map's bins are bus:* (BUS scenarios); this run checks the KWS decode"
+    tests: [dv/bus_kws::test_random]
+    status: covered
+  - id: KWS-07
+    kind: system
+    title: "the whole SoC on fw/kws.c: 64 test windows from the image ROM, mean-normalised in firmware, 4 layers on the accelerator, firmware pooling"
+    stimulus: "make run PROG=kws (SW15 up): the ROM windows from the official Speech Commands test set"
+    check: "every score of every window equal to kws_intmodel (fw/kws_golden.h); 58/64 correct; 119k cycles a window"
+    no_bins: "bit-exact integer model"
+    tests: [py/kws/dv/test_kws_soc.py::test_rom, make/kws-sim]
+    status: covered
+  - id: KWS-08
+    kind: system
+    title: "the whole SoC listening: a real test-set yes and stop as PDM bits on the mic pin, the firmware's live loop (a window every 2 rows, scores summed over 2, margin, hold)"
+    stimulus: "make kws-sim: 2 s of audio each through tb_soc.cpp's PDM mic (+pdm)"
+    check: "every window's top class and margin equal to the model on the samples kws_io took; the detections equal the Python detector's; the word is found"
+    no_bins: "bit-exact models"
+    tests: [py/kws/dv/test_kws_soc.py::test_mic]
+    status: covered
+  - id: KWS-09
+    kind: perf
+    title: "accuracy: official 12-class Speech Commands v0.02 test set, and a continuous 30-minute test stream through the detector"
+    stimulus: "kws/ml (make -C kws train): the bit-exact features of real recordings"
+    check: "int8 88.4% (float 88.5%) on the 4,890 test clips; stream: 67% of words found, 5 wrong words, 44 false alarms an hour (kws/EVAL.md)"
+    no_bins: "dataset evaluation"
+    tests: [py/kws/ml/kws_intmodel.py, py/kws/ml/kws_stream.py]
+    status: covered
+  - id: KWS-10
+    kind: system
+    title: "on the board: timing at 100 MHz, resource use, the real microphone and real voices in a real room"
+    stimulus: "Vivado (scripts/build.tcl -top nexys_a7_kws_top -prog kws -mem mem/kws) and the board"
+    check: "WNS/WHS >= 0; words spoken at the board light their LED"
     no_bins: "lab"
     tests: []
     status: gap

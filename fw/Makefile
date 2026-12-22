@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m systest detect boardtest pintest sar sar_poll irqdemo
+PROGS   := count memtest infer swbase swbase_m systest detect boardtest pintest sar sar_poll irqdemo kws
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \

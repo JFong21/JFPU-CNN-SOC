@@ -6,6 +6,7 @@
 #   make -C dv                 every block below, then the fabric
 #   make -C dv pe | array | act_buf | requant | uart | gpio | rom | bus | accel | fabric
 #   make -C dv accel_big | video_eth | bus_big | fabric_big     the detector (BIG) build
+#   make -C dv bus_kws         the keyword-spotting build's map (kws_io in slot 8)
 #   make -C dv accel_ddr | wcache   the detector's weights in DDR2 (guide 22)
 #   make -C dv snd             the sound tracker (mic array direction + pan servo + stepper)
 #   make -C dv snd_ring        the same with the circular mic array (72 beams, 360 degrees)
@@ -36,7 +37,7 @@
 ROOT  := $(abspath ..)
 , := ,
 BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load accel_ddr wcache video_eth video_eth_50 vga cam video_sys snd snd_ring stepper sar \
-          bus_big fabric_big board_base board_mmcm board_det board_pins
+          bus_big bus_kws fabric_big board_base board_mmcm board_det board_pins
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
 export FCOV_DIR := $(abspath build/fcov)
@@ -54,8 +55,10 @@ endef
 
 # the sound tracker (detector build only) and the beamformer front end it reuses
 SND_SRCS := beamformer/rtl/bf_pkg.sv beamformer/rtl/pdm_rx.sv beamformer/rtl/cic_decim.sv beamformer/rtl/fir_dc.sv \
-            beamformer/rtl/beamformer.sv rtl/servo_pwm.sv rtl/stepper_ctl.sv rtl/snd_track.sv
-SND_INC  := -I$(ROOT)/beamformer/rtl
+            beamformer/rtl/beamformer.sv rtl/servo_pwm.sv rtl/stepper_ctl.sv rtl/snd_track.sv \
+            spectro/rtl/sp_pkg.sv spectro/rtl/sp_fft.sv kws/rtl/kws_pkg.sv kws/rtl/kws_engine.sv kws/rtl/kws_io.sv
+# (the keyword spotter's kws_io sits in the same slot in the KWS build: soc_fabric names it)
+SND_INC  := -I$(ROOT)/beamformer/rtl -I$(ROOT)/spectro/rtl -I$(ROOT)/kws/rtl
 SND_MEMS := -GSND_COEF='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GSND_DELAY='\"$(ROOT)/beamformer/mem/delay_tab.hex\"'
 SND_MEMS_RING := -GSND_COEF='\"$(ROOT)/beamformer/mem/fir_coef.hex\"' -GSND_DELAY='\"$(ROOT)/beamformer/mem/delay_tab_ring.hex\"'
 # the SAR payload slot's own files (uart.sv and servo_pwm.sv are already in the lists above)
@@ -85,6 +88,9 @@ rom:
 	$(call run,rom,image_rom,test_rom,rtl/image_rom.sv,-GINIT='\"$(abspath build/rom_test.hex)\"')
 bus:
 	$(call run,bus,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv)
+# the keyword-spotting build's map: kws_io's 4 KB window in slot 8 (docs/learn/29)
+bus_kws:
+	$(call run,bus_kws,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv,-GKWS=1)
 accel:
 	$(call run,accel,accel_top,test_accel,$(ACCEL_SRCS))
 fabric:

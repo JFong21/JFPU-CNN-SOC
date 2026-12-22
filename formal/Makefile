@@ -38,7 +38,9 @@ TASKS := \
 	accel_top/accel_top.sby:cover \
 	bus/fabric.sby:prove \
 	bus/fabric.sby:prove_big \
+	bus/fabric.sby:prove_kws \
 	bus/fabric.sby:cover \
+	bus/fabric.sby:cover_kws \
 	servo/servo.sby:prove \
 	drop/drop.sby:prove \
 	drop/drop.sby:cover \

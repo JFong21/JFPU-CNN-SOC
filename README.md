@@ -46,6 +46,7 @@ for bit, image by image.
 | `rtl/video_sys.sv`, `cam_dvp.sv`, `vga_overlay.sv` | the smart camera's video subsystem (BIG build): camera in, VGA out, see below |
 | `rtl/snd_track.sv`, `servo_pwm.sv`, `fw/tracker.h` | the sound-tracking pan head (BIG build): the mic array finds a sound, a servo turns the camera, the detector keeps the person centred. See below and `docs/learn/18-sound-tracking-camera.md` |
 | `spectro/` | a live sound spectrogram with its own board top: the board's PDM mic, a 512-point FFT in RTL, a scrolling spectrogram on VGA. See `spectro/README.md` |
+| `kws/`, `fw/kws.c`, `board/nexys_a7_kws_top.sv` | a keyword spotter on the MNIST-size SoC: the board's PDM mic, an FFT and 24 log bands in RTL (`kws_io`, slot 8), and an int8 CNN for ten spoken words on the unchanged 8x8 accelerator. See `kws/README.md` and `docs/learn/29-keyword-spotting.md` |
 | `rtl/sar_io.sv`, `fw/sar.c`, `sar/` | the search-and-rescue drone payload (BIG build): FLIR Lepton thermal camera, MAVLink to the flight controller, geotagged finds, a drop release behind a hardware interlock, strobe and siren; ground tools for search plans and maps. See below and `docs/learn/20-search-and-rescue-drone.md` |
 
 ## Running it

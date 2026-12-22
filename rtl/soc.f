@@ -24,6 +24,11 @@ rtl/beacon.sv
 voice/rtl/vd_pkg.sv
 voice/rtl/vd_core.sv
 rtl/sar_io.sv
+spectro/rtl/sp_pkg.sv
+spectro/rtl/sp_fft.sv
+kws/rtl/kws_pkg.sv
+kws/rtl/kws_engine.sv
+kws/rtl/kws_io.sv
 rtl/accel/pe.sv
 rtl/accel/pe_array.sv
 rtl/accel/pe_array_pipe.sv

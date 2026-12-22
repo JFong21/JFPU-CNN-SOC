@@ -7,6 +7,10 @@
 # the voice detector ~+7 on a build that was at 123 of 135: it needs the weights in DDR2
 # (-wmem, JFPU-CNN-SOC PR #27) to fit; check build/sar/utilization.rpt.
 #
+# The keyword spotter (docs/learn/29): -top nexys_a7_kws_top -prog kws -mem mem/kws. The MNIST-size
+# SoC with kws_io in slot 8 and the board's own PDM mic; its front end is built for 2 channels
+# (BF_NMIC_OVERRIDE=2, as in spectro/).
+#
 # The detector top's microphones: -mics ring (default: circular array, 72 beams, for the
 # 360-degree stepper pan head) or -mics line (straight array, 37 beams, for the servo).
 #
@@ -79,21 +83,31 @@ if {$wmem} {
 # applied before opt/place/route. Timing still closes at 100 MHz (WNS +0.214 ns on
 # 2026-11-05). -synth_xdc 1 brings back timing-driven synthesis, to retry the crash.
 set xdcs [list $root/constraints/nexys_a7.xdc]
-if {$top ne "nexys_a7_top"} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
+set kws_top [expr {$top eq "nexys_a7_kws_top"}]
+if {$kws_top} { lappend xdcs $root/constraints/nexys_a7_kws.xdc }
+if {$top ne "nexys_a7_top" && !$kws_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
 # DDR2: the clock crossing into the MIG's ui_clk, or the idle pins when there's no MIG
 if {$det_top} { lappend xdcs $root/constraints/[expr {$wmem ? "nexys_a7_ddr.xdc" : "nexys_a7_ddr_idle.xdc"}] }
 if {$synth_xdc} { read_xdc $xdcs }
 
 # the detector top also has the sound tracker (rtl/snd_track.sv), built from beamformer/rtl
 set snd_generics {}
-if {$top ne "nexys_a7_top"} {
+set defines {}
+if {$kws_top} {
+    set snd_generics [list -generic "SND_COEF=\"$root/beamformer/mem/fir_coef.hex\"" \
+                           -generic "KWS_HANN=\"$root/spectro/mem/sp_hann.hex\"" \
+                           -generic "KWS_TW=\"$root/spectro/mem/sp_twiddle.hex\"" \
+                           -generic "KWS_MEL=\"$root/kws/mem/kws_mel.hex\""]
+    set defines [list -verilog_define BF_NMIC_OVERRIDE=2]
+} elseif {$top ne "nexys_a7_top"} {
     set ring [expr {$mics eq "ring"}]
     set dtab [expr {$ring ? "delay_tab_ring.hex" : "delay_tab.hex"}]
     set snd_generics [list -generic "SND_COEF=\"$root/beamformer/mem/fir_coef.hex\"" \
                            -generic "SND_DELAY=\"$root/beamformer/mem/$dtab\"" \
                            -generic SND_RING=$ring]
 }
-synth_design -top $top -part $part -include_dirs [list $root/beamformer/rtl] {*}$snd_generics \
+synth_design -top $top -part $part \
+    -include_dirs [list $root/beamformer/rtl $root/spectro/rtl $root/kws/rtl] {*}$snd_generics {*}$defines \
     -generic "FW_HEX=\"$fw_hex\"" \
     -generic "WEIGHT_INIT=\"$root/$mem/weights.hex\"" \
     -generic "BIAS_INIT=\"$root/$mem/bias.hex\"" \

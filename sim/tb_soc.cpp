@@ -11,6 +11,9 @@
 // +uart_loop sends every byte the SoC transmits straight back to it (fw/systest.c).
 // A clause 22 PHY model answers MDIO reads (MdioModel). eth_clk runs at half the clock.
 // +cov=FILE writes Verilator coverage there when the model was built with VCOV=1.
+// +pdm=FILE plays a PDM microphone on pdm_dat[0] (the keyword spotter's mic, PROG=kws): one hex
+// digit per mic clock, bit 0 = the line while pdm_clk is high, bit 1 = while it is low, each
+// driven 20 ns after the clock edge (a MEMS mic's output delay). After the file the line holds 0.
 // Prints the firmware's console output, ends when firmware writes SCRATCH
 // (1 = pass, anything else = fail) or on timeout. Exit code 0 only on pass.
 // SVAs in wb_checker / accel_top stop the run with an error if they fire.
@@ -282,6 +285,33 @@ struct MdioModel {
     }
 };
 
+// a PDM mic (or two, one per clock half) on pdm_dat[0]
+struct PdmModel {
+    std::vector<uint8_t> d;
+    size_t i = 0;
+    int last_clk = 0;
+    int dly[2] = {0, 0};          // pdm_clk two clocks ago: the mic answers 20 ns after an edge
+    bool open(const char *fn) {
+        FILE *f = fopen(fn, "r");
+        if (!f) { fprintf(stderr, "can't open %s\n", fn); return false; }
+        char line[64];
+        while (fgets(line, sizeof line, f)) if (line[0] > ' ') d.push_back((uint8_t)strtoul(line, nullptr, 16));
+        fclose(f);
+        return true;
+    }
+    // called once per clk cycle with the pdm_clk the SoC drives; returns the data line
+    int tick(int clk_now) {
+        int c = dly[1];
+        dly[1] = dly[0];
+        dly[0] = clk_now;
+        if (c && !last_clk) i++;                     // a new mic clock period
+        last_clk = c;
+        if (i == 0 || i > d.size()) return 0;
+        uint8_t v = d[i - 1];
+        return c ? (v & 1) : ((v >> 1) & 1);
+    }
+};
+
 int main(int argc, char **argv) {
     auto ctx = std::make_unique<VerilatedContext>();
     ctx->commandArgs(argc, argv);
@@ -295,7 +325,10 @@ int main(int argc, char **argv) {
     EthModel eth;
     int tcp_port = 0;
     MdioModel mdio;
+    PdmModel pdm;
+    bool pdm_on = false;
     for (int i = 1; i < argc; i++) {
+        if (!strncmp(argv[i], "+pdm=", 5))    { if (!pdm.open(argv[i] + 5)) return 2; pdm_on = true; }
         if (!strncmp(argv[i], "+tcp=", 5))    tcp_port = atoi(argv[i] + 5);
         if (!strncmp(argv[i], "+udp=", 5))    eth.open(atoi(argv[i] + 5));
         if (!strncmp(argv[i], "+cycles=", 8)) max_cycles = strtoull(argv[i] + 8, nullptr, 0);
@@ -390,6 +423,7 @@ int main(int argc, char **argv) {
         }
         mdio.tick(top->mdc, top->mdio_o, top->mdio_oe);
         top->mdio_i = mdio.line;
+        if (pdm_on) top->pdm_dat = pdm.tick(top->pdm_clk);
         if (top->console_we) { putchar(top->console_data); fflush(stdout); }
         // with a host on +udp only END! ends the run: a stray 'Z' in a frame's pixels mustn't
         if (top->scratch_we && eth.fd < 0) { result = top->scratch; break; }
