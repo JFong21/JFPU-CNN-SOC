@@ -5,7 +5,7 @@
 #   make -C netstack/formal slow       the long ones: bmc depths for the mutants, and the
 #                                      TX-to-RX loopback with a symbolic frame (~30 min)
 #   make -C netstack/formal rmii       one directory's quick tasks
-#   python3 netstack/formal/mutate.py  inject 22 known bugs, check each is caught (~15 min)
+#   python3 netstack/formal/mutate.py  inject 34 known bugs, check each is caught (~15 min)
 #
 # Each directory has <name>.sby (the tasks) and <name>_formal.sv (the harness, with the
 # properties and what each one means at the top).
@@ -22,7 +22,9 @@ QUICK := \
 	ptpclk/ptpclk.sby:prove \
 	ptpclk/ptpclk.sby:cover \
 	appmux/appmux.sby:prove \
-	appmux/appmux.sby:cover
+	appmux/appmux.sby:cover \
+	tcpsrv/tcpsrv.sby:prove \
+	tcpsrv/tcpsrv.sby:cover
 SLOW := \
 	csum/csum.sby:bmc \
 	echo/echo.sby:bmc \
@@ -34,9 +36,10 @@ SLOW := \
 	engine/engine.sby:bmc \
 	rmii/rmii.sby:loopback \
 	ptpclk/ptpclk.sby:bmc \
-	appmux/appmux.sby:bmc
+	appmux/appmux.sby:bmc \
+	tcpsrv/tcpsrv.sby:bmc
 
-DIRS := crc csum rmii echo engine netrx ptpclk appmux
+DIRS := crc csum rmii echo engine netrx ptpclk appmux tcpsrv
 
 .PHONY: all slow clean $(DIRS)
 all:

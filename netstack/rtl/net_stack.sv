@@ -15,7 +15,13 @@
 // stamps are taken right at the RMII pins, so the only error is the PHY's own latency and
 // the 20 ns clock (see rmii_rx/rmii_tx sfd). ts_now = {seconds[47:0], ns[31:0]}; tie it to 0
 // when nothing needs it and synthesis removes the lot.
+//
+// TCP (TCP_EN = 1): segments to my_ip go to a TCP app on tm_* and the app's segments come back
+// on ts_*, in the same style as UDP (net_pkg tcp_rx_meta_t / tcp_tx_meta_t). The stack keeps
+// no connection state; tcp_server.sv does. With TCP_EN = 0 a TCP segment is dropped like any
+// unknown protocol: tie tm_tready high and ts_tvalid low.
 module net_stack #(
+    parameter int TCP_EN      = 0,
     parameter int ARP_TIMEOUT = 5_000_000,
     parameter int ARP_TRIES   = 3,
     parameter int MIN_FRAME   = 64,
@@ -47,7 +53,20 @@ module net_stack #(
     input  logic                    s_tsreq,     // with s_*: timestamp this datagram's frame
     output logic                    tx_ts_v,     // pulse: tx_ts is a timestamped frame's
     output logic [79:0]             tx_ts,
-    output net_pkg::stats_t         stats
+    // TCP app
+    output logic                    tm_tvalid,
+    input  logic                    tm_tready,
+    output logic [7:0]              tm_tdata,
+    output logic                    tm_tlast,
+    output net_pkg::tcp_rx_meta_t   tm_tuser,
+    input  logic                    ts_tvalid,
+    output logic                    ts_tready,
+    input  logic [7:0]              ts_tdata,
+    input  logic                    ts_tlast,
+    input  net_pkg::tcp_tx_meta_t   ts_tuser,
+    output net_pkg::stats_t         stats,
+    output logic [15:0]             tcp_rx,      // segments given to the TCP app
+    output logic [15:0]             tcp_tx       // segments sent for it
 );
     import net_pkg::*;
 
@@ -68,7 +87,7 @@ module net_stack #(
     logic [1:0]  pend;
     desc_t [1:0] desc;
     logic [1:0][79:0] slot_ts;
-    net_rx u_net_rx (
+    net_rx #(.TCP_EN (TCP_EN)) u_net_rx (
         .clk, .rst_n, .my_mac, .my_ip, .mc_ip, .rx_ts, .slot_ts,
         .sof, .bv, .bd, .bn, .eof, .fcs_ok, .len (rlen),
         .buf_we (rb_we), .buf_waddr (rb_waddr), .buf_wdata (rb_wdata),
@@ -92,6 +111,8 @@ module net_stack #(
         .tx_start, .tx_len, .tx_busy,
         .m_tvalid, .m_tready, .m_tdata, .m_tlast, .m_tuser,
         .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq, .tx_tag,
+        .tm_tvalid, .tm_tready, .tm_tdata, .tm_tlast, .tm_tuser,
+        .ts_tvalid, .ts_tready, .ts_tdata, .ts_tlast, .ts_tuser, .tcp_rx, .tcp_tx,
         .arp_tx (stats.arp_tx), .icmp_tx (stats.icmp_tx), .udp_rx (stats.udp_rx),
         .udp_tx (stats.udp_tx), .udp_drop (stats.udp_drop)
     );

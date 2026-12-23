@@ -64,8 +64,8 @@ module netrx_formal (
     desc_t [1:0] desc;
     desc_t       arp_desc;
     logic [15:0] rx_ok, rx_bad, rx_drop;
-    net_rx dut (
-        // multicast on (PTP's group): its frames take slots like any other datagram
+    net_rx #(.TCP_EN (1)) dut (
+        // multicast on (PTP's group) and TCP on: their frames take slots like any other datagram
         .clk, .rst_n, .my_mac, .my_ip, .mc_ip (32'hE000_0181), .rx_ts (80'd0), .slot_ts (),
         .sof, .bv, .bd, .bn (n), .eof, .fcs_ok, .len,
         .buf_we, .buf_waddr, .buf_wdata, .pend, .older, .desc, .rel, .rel_slot,

@@ -22,6 +22,7 @@ module ptp_tb #(
     net_ptp #(.KP_Q16 (KP_Q16), .KI_Q16 (KI_Q16), .KF_Q16 (KF_Q16), .FEST (FEST), .DREQ_TIMEOUT (DREQ_TIMEOUT),
               .MASTER_TIMEOUT (MASTER_TIMEOUT), .ARP_TIMEOUT (ARP_TIMEOUT)) u (
         .clk, .rst_n, .my_mac, .my_ip, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
+        .sw (16'd0), .tcp_rx (), .tcp_tx (), .n_conn (), .n_page (), .n_404 (), .n_rst (),
         .stats (), .echoed (), .other (), .time_sec (), .time_ns (), .pps (), .servo (),
         .have_master (), .offset (), .mpd (), .rate (), .n_sync (), .n_dreq (), .n_dresp (),
         .n_step ()

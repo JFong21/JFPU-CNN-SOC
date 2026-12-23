@@ -16,8 +16,13 @@
 //     (or, UDP only, to the multicast group mc_ip and its MAC 01:00:5e + mc_ip's low 23 bits:
 //     PTP's 224.0.1.129. mc_ip = 0 turns that off)
 //     ICMP echo request (type 8, code 0) with a right ICMP checksum, or
-//     UDP with a payload of at least one byte and a right checksum (or none: 0)
-module net_rx (
+//     UDP with a payload of at least one byte and a right checksum (or none: 0), or
+//     (TCP_EN only, unicast only) TCP with a header of 20..60 bytes inside the datagram, a
+//     right checksum, and a source IP one host could own (not 0, not 224.0.0.0 and up, not
+//     my_ip): any flags, with or without payload. The TCP app decides what it means
+module net_rx #(
+    parameter int TCP_EN = 0              // 0: TCP is dropped like any other protocol
+)(
     input  logic                    clk,
     input  logic                    rst_n,
     input  logic [47:0]             my_mac,
@@ -79,6 +84,12 @@ module net_rx (
     // ICMP / UDP (offsets 34..41): ICMP type+code / UDP source port, UDP destination port,
     // UDP length, UDP checksum
     logic [15:0] w34, w36, w38, w40;
+    // TCP (offsets 38..47): sequence number = {w38, w40}, acknowledgment number, data offset
+    // and flags
+    logic [15:0] w42, w44;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [15:0] w46;                    // [11:6] are reserved bits, CWR and ECE: not used
+    /* verilator lint_on UNUSEDSIGNAL */
     // checksums: the IPv4 header's, and ICMP's or UDP's (with its pseudo header)
     logic [15:0] ip_acc, l4_acc;
     logic        rep_v;                  // add rep_w to l4_acc next clock
@@ -86,11 +97,12 @@ module net_rx (
 
     // which bytes belong to the ICMP message / UDP datagram (not the Ethernet padding)
     logic [16:0] bn17, ip_end, udp_end;
-    logic        is_udp_p, in_l4;
+    logic        is_udp_p, is_tcp_p, in_l4;
     assign bn17     = {6'd0, bn};
     assign ip_end   = 17'(ETH_HDR) + {1'b0, tot_len};
     assign udp_end  = 17'(L4) + {1'b0, w38};
     assign is_udp_p = proto == IP_UDP;
+    assign is_tcp_p = TCP_EN != 0 && proto == IP_TCP;
     assign in_l4    = bn >= 11'(L4) && bn17 < ip_end && (!is_udp_p || bn < 11'(L4 + 6) || bn17 < udp_end);
 
     // a big-endian field of nb_ (>= 2) bytes at offset off_: shift each of its bytes in
@@ -135,15 +147,23 @@ module net_rx (
             `NET_CAP(w36,     36, 2)
             `NET_CAP(w38,     38, 2)
             `NET_CAP(w40,     40, 2)
+            `NET_CAP(w42,     42, 2)
+            `NET_CAP(w44,     44, 2)
+            `NET_CAP(w46,     46, 2)
             // IPv4 header checksum: the 10 words at 14..33, the checksum field included
             if (bn >= 11'(ETH_HDR) && bn < 11'(L4)) ip_acc <= csum_add(ip_acc, csum_lane(bn[0], bd));
             // ICMP checksum: the ICMP message. UDP checksum: the UDP datagram plus a pseudo
             // header of source IP, destination IP, zero byte + protocol, UDP length. The IPs
             // (26..33) and protocol (23) are summed where they pass by, at the same parity
             // as in the pseudo header; the UDP length (38, 39) is summed a second time.
-            if (in_l4 || (bn == 11'd23 && bd == IP_UDP) ||
-                (is_udp_p && bn >= 11'd26 && bn < 11'(L4)))
+            // TCP's pseudo header is the same with protocol 6 and the TCP length, which isn't
+            // a header field: it is the IP total length - 20, added at byte 24 (no other byte
+            // is summed there; the protocol came in at 23)
+            if (in_l4 || (bn == 11'd23 && (bd == IP_UDP || (TCP_EN != 0 && bd == IP_TCP))) ||
+                ((is_udp_p || is_tcp_p) && bn >= 11'd26 && bn < 11'(L4)))
                 l4_acc <= csum_add(l4_acc, csum_lane(bn[0], bd));
+            if (is_tcp_p && bn == 11'd24)
+                l4_acc <= csum_add(l4_acc, tot_len - 16'(IP_HDR));
             if (is_udp_p && (bn == 11'd38 || bn == 11'd39)) begin
                 rep_v <= 1'b1;
                 rep_w <= csum_lane(bn[0], bd);
@@ -154,7 +174,8 @@ module net_rx (
 
     // ---- the verdict, at eof --------------------------------------------------------------
     logic [10:0] flen;                   // frame bytes without the FCS
-    logic        is_arp, is_ip, is_icmp, is_udp, ip_ok, to_us, to_mc;
+    logic        is_arp, is_ip, is_icmp, is_udp, is_tcp, ip_ok, to_us, to_mc, sip_host;
+    logic [5:0]  thl;                    // TCP header bytes (4 x data offset)
     kind_t       kind;
     desc_t       d_new;
     assign flen    = len - 11'd4;
@@ -172,19 +193,29 @@ module net_rx (
     assign is_udp  = ip_ok && (to_us || to_mc) && proto == IP_UDP && w38 >= 16'd9 &&
                      w38 <= tot_len - 16'(IP_HDR) &&
                      (w40 == 16'd0 || l4_acc == 16'hFFFF);
+    assign thl      = {w46[15:12], 2'b00};
+    assign sip_host = sip != 32'd0 && sip[31:29] != 3'b111 && sip != my_ip;
+    assign is_tcp   = TCP_EN != 0 && is_ip && proto == IP_TCP && sip_host && w46[15:12] >= 4'd5 &&
+                      tot_len >= 16'(IP_HDR) + 16'(thl) && l4_acc == 16'hFFFF;
     always_comb begin
         kind = K_NONE;
         if (is_arp && a_oper == 16'd1) kind = K_ARP_REQ;
         if (is_arp && a_oper == 16'd2) kind = K_ARP_REP;
         if (is_icmp)                   kind = K_ICMP;
         if (is_udp)                    kind = K_UDP;
+        if (is_tcp)                    kind = K_TCP;
         d_new       = '0;
         d_new.kind  = kind;
         d_new.smac  = is_arp ? a_sha : smac;
         d_new.sip   = is_arp ? a_spa : sip;
         d_new.sport = w34;
         d_new.dport = w36;
-        d_new.len   = is_udp ? 11'(w38 - 16'd8) : 11'(tot_len - 16'(IP_HDR));
+        d_new.len   = is_udp ? 11'(w38 - 16'd8) :
+                      is_tcp ? 11'(tot_len - 16'(IP_HDR) - 16'(thl)) : 11'(tot_len - 16'(IP_HDR));
+        d_new.seq   = {w38, w40};
+        d_new.ack   = {w42, w44};
+        d_new.flags = w46[5:0];
+        d_new.doff  = w46[15:12];
     end
 
     // ---- slots ------------------------------------------------------------------------------

@@ -29,7 +29,9 @@ module net_echo #(
         .m_tvalid, .m_tready, .m_tdata, .m_tlast, .m_tuser,
         /* verilator lint_off PINCONNECTEMPTY */
         .m_tts (), .tx_ts_v (), .tx_ts (),
+        .tm_tvalid (), .tm_tdata (), .tm_tlast (), .tm_tuser (), .ts_tready (), .tcp_rx (), .tcp_tx (),
         /* verilator lint_on PINCONNECTEMPTY */
+        .tm_tready (1'b1), .ts_tvalid (1'b0), .ts_tdata (8'd0), .ts_tlast (1'b0), .ts_tuser ('0),
         .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq (1'b0), .stats
     );
     udp_echo #(.PORT (ECHO_PORT)) u_echo (

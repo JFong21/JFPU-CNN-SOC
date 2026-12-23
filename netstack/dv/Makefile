@@ -19,14 +19,14 @@ export ARP_TIMEOUT SEED
 export PYTHONPATH := $(abspath .):$(PYTHONPATH)
 export FCOV_DIR := $(abspath build/fcov)
 
-.PHONY: all net stack board ptp clean cov cov-report
-all: net stack board ptp
+.PHONY: all net stack board ptp http web tap clean cov cov-report rom-check
+all: rom-check net stack board http web ptp
 
-# $(call run,name,toplevel,module[,extra sources[,extra parameters]])
+# $(call run,name,toplevel,module[,extra sources[,extra parameters[,1 = no ARP_TIMEOUT]]])
 define run
 	@mkdir -p results build/cov
 	FCOV_RUN=$(1) $(MAKE) --no-print-directory -f $(abspath cocotb.mk) NAME=$(1) TOPLEVEL=$(2) MODULE=$(3) \
-		SRCS="$(SRCS) $(4)" PARAMS="-GARP_TIMEOUT=$(ARP_TIMEOUT) $(5)" VCOV=$(VCOV) FAST=$(FAST)
+		SRCS="$(SRCS) $(4)" PARAMS="$(if $(6),,-GARP_TIMEOUT=$(ARP_TIMEOUT)) $(5)" VCOV=$(VCOV) FAST=$(FAST)
 	@if [ "$(VCOV)" = 1 ]; then mv -f coverage.dat build/cov/$(1).dat; fi
 	@! grep -q "<failure" results/$(1).xml
 endef
@@ -34,7 +34,20 @@ endef
 net:
 	$(call run,net,net_echo,test_net)
 stack:
-	$(call run,stack,net_stack,test_stack)
+	$(call run,stack,net_stack,test_stack,,-GTCP_EN=1)
+# the web server: http_status alone, then the whole board design (web_tb.sv) against a
+# scapy TCP client; tap: against Linux's own TCP (curl, a browser's requests) through a TAP
+# device (needs root or CAP_NET_ADMIN; not in "all")
+rom-check:
+	python3 $(NET)/http/gen_rom.py --check
+http:
+	$(call run,http,http_status,test_http,,,1)
+web: FAST = 1
+web:
+	$(call run,web,web_tb,test_web,$(abspath web_tb.sv),-GEPOCH_LOG2=18 -GUPTIME_DIV=50000 --timing)
+tap: FAST = 1
+tap:
+	$(call run,tap,web_tb,test_tap,$(abspath web_tb.sv),-GUPTIME_DIV=500000 --timing)
 board:
 	$(call run,board,nexys_a7_net_top,test_board,$(abspath xilinx_stubs.sv) $(NET)/board/nexys_a7_net_top.sv,\
 		-GPHY_RST_CYCLES=20 -GFLASH_CYCLES=5000 -GSCAN_LOG2=2)

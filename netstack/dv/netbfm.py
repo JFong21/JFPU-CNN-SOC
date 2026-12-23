@@ -219,3 +219,60 @@ def stats(dut):
     v = int(dut.stats.value)
     n = len(STATS)
     return {name: (v >> (16 * (n - 1 - k))) & 0xFFFF for k, name in enumerate(STATS)}
+
+
+# ---- fast line models, for toplevels that make their own clock (web_tb.sv) -----------------
+# PhyDriver/PhyMonitor wait for every falling edge, a Python callback each. These two use
+# timers while the line is idle, so a quiet millisecond costs nothing: LineDriver drives a
+# dibit every 20 ns with Timer, LineMonitor sleeps until TX_EN rises.
+CLK_NS = 20
+
+
+class LineDriver:
+    def __init__(self, dut, crs_dv=None, rxd=None):
+        self.crs_dv = crs_dv or dut.rmii_crs_dv
+        self.rxd = rxd or dut.rmii_rxd
+        self.crs_dv.value = 0
+        self.rxd.value = 0
+        self.lock = cocotb.triggers.Lock()
+        self.dut = dut
+
+    async def send(self, frame_with_fcs: bytes, gap=48):
+        async with self.lock:
+            # line up with the clock: change the pins half a period after a rising edge
+            await FallingEdge(self.dut.clk)
+            for d in dibits(bytes([0x55] * 7 + [0xD5]) + frame_with_fcs):
+                self.crs_dv.value = 1
+                self.rxd.value = d
+                await Timer(CLK_NS, "ns")
+            self.crs_dv.value = 0
+            self.rxd.value = 0
+            await Timer(CLK_NS * gap, "ns")
+
+
+class LineMonitor(PhyMonitor):
+    """PhyMonitor's checks and queue, but asleep between frames"""
+
+    def __init__(self, dut, min_gap=48):
+        self.last_end = None
+        super().__init__(dut, min_gap)
+
+    async def _run(self):
+        from cocotb.triggers import RisingEdge
+        from cocotb.utils import get_sim_time
+        while True:
+            await RisingEdge(self.tx_en)
+            t0 = get_sim_time("ns")
+            # idle clocks = falling edges with TX_EN low: from the first one (last_end) to the
+            # one before this rising edge
+            idle = round((t0 - self.last_end) / CLK_NS + 0.5) if self.last_end is not None else 10 ** 9
+            if idle < self.min_gap:
+                self.errors.append(f"inter-packet gap {idle} clocks < {self.min_gap}")
+            dbs = []
+            while True:
+                await FallingEdge(self.clk)
+                if not int(self.tx_en.value):
+                    break
+                dbs.append(int(self.txd.value))
+            self.last_end = get_sim_time("ns")
+            self._frame(dbs)
