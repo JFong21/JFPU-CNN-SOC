@@ -173,6 +173,14 @@ module engine_formal (
         .arp_tx, .icmp_tx, .udp_rx, .udp_tx, .udp_drop, .tcp_rx, .tcp_tx
     );
     always_ff @(posedge clk) if (tx_start) snd_half <= tb_addr[11];
+    logic [3:0]   optw;                  // TCP header bytes 54..57 written for this frame
+    logic [10:0]  hwa;
+    assign hwa = tb_addr[10:0] - 11'd54;
+    always_ff @(posedge clk)
+        if (!rst_n || dut.st == 4'd0) optw <= '0;
+        else if (tb_we && dut.st == 4'd1 && dut.jk == 3'd4 && tb_addr[10:0] >= 11'd54 &&
+                 tb_addr[10:0] <= 11'd57)
+            optw[hwa[1:0]] <= 1'b1;
 
     // ---- properties ---------------------------------------------------------------------------
     logic        m_wait;
@@ -239,6 +247,7 @@ module engine_formal (
                              tb_addr[10:0] == 11'd55 ? tb_data == 8'd4 :
                              tb_addr[10:0] == 11'd56 ? tb_data == 8'(TCP_MSS >> 8) :
                              tb_addr[10:0] == 11'd57 ? tb_data == 8'(TCP_MSS) : 1'b0));
+        p_mss2:     assert (!(tx_start && dut.jk == 3'd4) || optw == (ts_ms ? 4'hF : 4'h0));
     end
 
     // helpers for the induction (net_engine states: 0 IDLE 1 HDR 2 COPY 3 PAY 4 PATCH 5 SEND
@@ -274,6 +283,12 @@ module engine_formal (
         h_tcp:   assert (!(dut.jk == 3'd4 && dut.st inside {4'd1, 4'd3, 4'd4, 4'd5}) ||
                          dut.j_len <= 11'(MAX_TCP_PAY) - dut.topt);
         h_ms:    assert (!(dut.jk == 3'd4 && dut.st inside {4'd1, 4'd4, 4'd5}) || dut.j_mss == ts_ms);
+        h_optw:  assert (!(dut.jk == 3'd4 && dut.st inside {4'd3, 4'd4, 4'd5}) ||
+                         optw == (dut.st == 4'd3 ? 4'h0 : dut.j_mss ? 4'hF : 4'h0));
+        h_optw2: assert (!(dut.jk == 3'd4 && dut.st == 4'd1) ||
+                         optw == (dut.i <= 11'd54 ? 4'h0 : dut.i == 11'd55 ? 4'h1 :
+                                  dut.i == 11'd56 ? 4'h3 : 4'h7));
+        h_optw3: assert (!(dut.jk == 3'd4 && dut.st == 4'd1) || dut.j_mss || dut.i <= 11'd53);
         h_ms2:   assert (!(dut.jk == 3'd4 && dut.st == 4'd3) || (ts_in ? dut.j_mss == ts_ms :
                          (ts_wait && ts_u.mss == dut.j_mss)));
         h_hdr:   assert (!(dut.st == 4'd1) || dut.i <= dut.hdr_last);
