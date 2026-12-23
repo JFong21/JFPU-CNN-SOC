@@ -26,7 +26,7 @@ so in the coverage column.
 | build | what it is | how it is selected |
 |---|---|---|
 | `core` | jfpu_riscv RV32I core, 5-stage pipeline with forwarding, four memory configurations (sync/async IMEM x DMEM) | submodule ip/riscv-core; IMEM_SYNC, DMEM_SYNC |
-| `base` | MNIST digit SoC: 8x8 output-stationary array, act/weight/bias buffers, image ROM, GPIO/7-seg, UART | BIG=0; board/nexys_a7_top.sv; PROG=count\|memtest\|systest\|infer\|swbase |
+| `base` | MNIST digit SoC: 8x8 output-stationary array, act/weight/bias buffers, image ROM, GPIO/7-seg, UART | BIG=0; board/nexys_a7_top.sv; PROG=count\|memtest\|systest\|infer\|swbase\|irqdemo\|rtos (rtos: MEM_WORDS=8192) |
 | `det` | person detector: 8x16 pipelined array (PIPE=1), padding/stride, one-access-late memories, Ethernet video (video_eth), 4 Mbaud UART | BIG=1; board/nexys_a7_det_top.sv; PROG=detect |
 | `smartcam` | OV7670 camera input, VGA box overlay, zone alarm on the detector build | det build, fw/detect.c SW1 (camera), BTNL/BTNR (zone) |
 | `counter` | privacy-first people counter: line-crossing counts and status as JSON over UDP, commands on port 5006 | det build, fw/detect.c (fw/counter.h, fw/people.h), BTNU/BTND, SW2 |
@@ -57,11 +57,11 @@ so in the coverage column.
 
 ## Summary
 
-167 scenarios: 20 closed, 141 covered, 6 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1342.
+168 scenarios: 20 closed, 142 covered, 6 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1342.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
-| [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 21 | 21 | 0 | 0 | 0 |
+| [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 22 | 22 | 0 | 0 | 0 |
 | [BASE](#base) Base SoC: MNIST build (BIG=0) | 34 | 34 | 0 | 0 | 0 |
 | [DET](#det) Person detector build (BIG=1) | 19 | 15 | 4 | 0 | 0 |
 | [CAM](#cam) Smart camera (OV7670 in, VGA overlay out, zone alarm) | 8 | 4 | 4 | 0 | 0 |
@@ -143,6 +143,7 @@ The M extension (rv32i_mdu, multiply and divide) is CORE-19..21.
 | CORE-19 | feature | M extension: mul/mulh/mulhsu/mulhu/div/divu/rem/remu, value-class corners on both operands, x0 / same-register, divide by zero, INT_MIN / -1, every sign combination | rvgen M ops in ALU slots and muldiv() corner operands; muldiv.S (168-entry corner table), arith_m.c, muldiv_m.c in the firmware suite | retired-instruction trace against the ISS (iss.mdu, from the spec's table); the core's tb_rv32i_mdu also checks the unit alone against a C model | `core:mul:*`<br>`core:mulh:*`<br>`core:mulhsu:*`<br>`core:mulhu:*`<br>`core:div:*`<br>`core:divu:*`<br>`core:rem:*`<br>`core:remu:*` | `core/RandomTest`<br>`core/FirmwareTest` | covered |
 | CORE-20 | concurrency | M extension in the pipeline: IF/ID/EX held while MEM/WB drain, operands forwarded as it starts, a bus wait before / during / after, an interrupt waiting for it and taken on it, back-to-back M instructions, its result forwarded on, killed in a branch shadow | random programs (M ops as RAW producers and consumers, after MMIO and loads, in redirect shadows) under every wait profile and random interrupts | trace against the ISS; EX never commits or redirects while the unit is busy (illegal bins) | `core:pipe:mdu:*`<br>`core:raw:mdu:*`<br>`core:raw:*:mdu_rs1:*`<br>`core:raw:*:mdu_rs2:*`<br>`core:squash:*:mdu` | `core/RandomTest`<br>`core/FirmwareTest` | covered |
 | CORE-21 | proof | the pipeline around the M unit by bounded model checking (arithmetic swapped for stand-ins, RV32I_MDU_ALTOPS) | any instruction stream including M ops, any interrupts, and (stall_*) free bus waits (solver) | insn/reg/pc/trap checks with M results; the record takes the unit's latched operands; mdu_live and mdu_hold bound the wait; 8 M mutants in the core's formal/mutate.py | _formal: every isa.sby task now includes M_ | `coreformal/alu_i0d0`<br>`coreformal/reg_i0d0`<br>`coreformal/pc_i0d0`<br>`coreformal/trap_i0d0`<br>`coreformal/regtrap_i0d0`<br>`coreformal/cover`<br>`coreformal/covertrap` | covered |
+| CORE-22 | system | FreeRTOS on the SoC: the timer tick time-slicing three never-blocking tasks, ecall yields, a UART interrupt waking a higher-priority task through a queue, a periodic task, a mutex, every register kept across every kind of switch | make run PROG=rtos (fw/rtos.c on FreeRTOS V11.3.3, UART loopback): 100 MNIST images on the accelerator, a ROM CRC-32 and the preempt register test sharing priority 1; the yield register test; 12 ping lines over the UART; a 10 ms beat | the monitor task: scores bit exact vs the integer model, CRC equal to the one computed before the scheduler, no register test error, each busy task preempted > 10 times, every line back, interrupt -> task < 3000 cycles, beat < 200 us late, no stack overflow / assert / stray trap; the testbench ends with SIM PASS | _firmware self-check (the core's trap and interrupt bins are CORE-11..13)_ | `make/run` | covered |
 
 ## BASE
 

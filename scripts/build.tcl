@@ -6,6 +6,7 @@
 # (MEM_WORDS 8192: fw/sar.c with the voice detector doesn't fit 16 KiB). That is +8 BRAM36 and
 # the voice detector ~+7 on a build that was at 123 of 135: it needs the weights in DDR2
 # (-wmem, JFPU-CNN-SOC PR #27) to fit; check build/sar/utilization.rpt.
+# -prog rtos (FreeRTOS, docs/learn/33-freertos.md) on the default MNIST top also gets 32 KiB.
 #
 # The keyword spotter (docs/learn/29): -top nexys_a7_kws_top -prog kws -mem mem/kws. The MNIST-size
 # SoC with kws_io in slot 8 and the board's own PDM mic; its front end is built for 2 channels
@@ -115,7 +116,7 @@ synth_design -top $top -part $part \
     -generic CLK_MHZ=$clk_mhz \
     {*}[expr {$det_top ? [list -generic WMEM=$wmem] : {}}] \
     {*}[expr {$baud ne "" ? [list -generic UART_BAUD=$baud] : {}}] \
-    {*}[expr {$prog eq "sar" ? [list -generic MEM_WORDS=8192] : {}}]
+    {*}[expr {$prog in {sar rtos} ? [list -generic MEM_WORDS=8192] : {}}]
 # apply the XDC before writing the checkpoint, so post_synth.dcp opens with its clock
 # and pins (otherwise the GUI reports "no timing constraints")
 if {!$synth_xdc} { read_xdc $xdcs }

@@ -98,7 +98,7 @@ builds:
     select: "submodule ip/riscv-core; IMEM_SYNC, DMEM_SYNC"
   base:
     what: "MNIST digit SoC: 8x8 output-stationary array, act/weight/bias buffers, image ROM, GPIO/7-seg, UART"
-    select: "BIG=0; board/nexys_a7_top.sv; PROG=count|memtest|systest|infer|swbase"
+    select: "BIG=0; board/nexys_a7_top.sv; PROG=count|memtest|systest|infer|swbase|irqdemo|rtos (rtos: MEM_WORDS=8192)"
   det:
     what: "person detector: 8x16 pipelined array (PIPE=1), padding/stride, one-access-late memories, Ethernet video (video_eth), 4 Mbaud UART"
     select: "BIG=1; board/nexys_a7_det_top.sv; PROG=detect"
@@ -315,6 +315,14 @@ sections:
     check: "insn/reg/pc/trap checks with M results; the record takes the unit's latched operands; mdu_live and mdu_hold bound the wait; 8 M mutants in the core's formal/mutate.py"
     no_bins: "formal: every isa.sby task now includes M"
     tests: [coreformal/alu_i0d0, coreformal/reg_i0d0, coreformal/pc_i0d0, coreformal/trap_i0d0, coreformal/regtrap_i0d0, coreformal/cover, coreformal/covertrap]
+    status: covered
+  - id: CORE-22
+    kind: system
+    title: "FreeRTOS on the SoC: the timer tick time-slicing three never-blocking tasks, ecall yields, a UART interrupt waking a higher-priority task through a queue, a periodic task, a mutex, every register kept across every kind of switch"
+    stimulus: "make run PROG=rtos (fw/rtos.c on FreeRTOS V11.3.3, UART loopback): 100 MNIST images on the accelerator, a ROM CRC-32 and the preempt register test sharing priority 1; the yield register test; 12 ping lines over the UART; a 10 ms beat"
+    check: "the monitor task: scores bit exact vs the integer model, CRC equal to the one computed before the scheduler, no register test error, each busy task preempted > 10 times, every line back, interrupt -> task < 3000 cycles, beat < 200 us late, no stack overflow / assert / stray trap; the testbench ends with SIM PASS"
+    no_bins: "firmware self-check (the core's trap and interrupt bins are CORE-11..13)"
+    tests: [make/run]
     status: covered
 
 # ==================================================================================================

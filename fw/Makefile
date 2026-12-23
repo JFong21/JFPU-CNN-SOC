@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m systest detect boardtest pintest sar sar_poll irqdemo kws
+PROGS   := count memtest infer swbase swbase_m systest detect boardtest pintest sar sar_poll irqdemo kws rtos
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -45,6 +45,19 @@ $(BUILD)/swbase_m.elf: CFLAGS += -DHW_MUL
 $(BUILD)/swbase_m.elf: swbase.c $(wildcard *.h) link.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+# rtos: FreeRTOS (the unmodified kernel in freertos/, V11.3.3, with its GCC/RISC-V port) and
+# fw/rtos.c's tasks (docs/learn/33-freertos.md). 32 KiB like detect; the port's interrupt stack
+# is the top of RAM that main() ran on, which nothing uses once the scheduler has started
+RTOS_PORT := freertos/portable/GCC/RISC-V
+RTOS_SRC  := rtos.c rtos/libc.c rtos/regtest.S freertos/tasks.c freertos/queue.c freertos/list.c \
+             $(RTOS_PORT)/port.c $(RTOS_PORT)/portASM.S
+RTOS_INC  := -Irtos -Ifreertos/include -I$(RTOS_PORT) -I$(RTOS_PORT)/chip_specific_extensions/RV32I_CLINT_no_extensions
+$(BUILD)/rtos.elf: $(RTOS_SRC) $(wildcard rtos/*.h freertos/include/*.h $(RTOS_PORT)/*.h $(RTOS_PORT)/*/*/*.h) soc.h irq.h accel.h model_params.h golden_scores.h link32.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CFLAGS) $(RTOS_INC) -T link32.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		-Wl,--defsym=__freertos_irq_stack_top=_stack_top -Wl,--defsym=STACK_MIN=512 \
+		$(CORE)/sw/crt0.S $(RTOS_SRC) -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1
 LDSCRIPT ?= link.ld
 LDFLAGS = -T $(LDSCRIPT) -Wl,--gc-sections -Wl,--no-warn-rwx-segments

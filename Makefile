@@ -13,6 +13,7 @@
 #   make run PROG=detect        the person detector's golden frame through every layer, weights in
 #                               DDR2 (the model preloaded); WMEM=0: the block RAM build
 #   make run PROG=systest       the SoC system test (fw/systest.c), UART looped back
+#   make run PROG=rtos          FreeRTOS: tasks sharing the CPU by the timer tick (fw/rtos.c, guide 33)
 #   make run PROG=kws           the keyword spotter (KWS build, docs/learn/29): the 64 ROM test
 #                               windows through the CNN, scores against the integer model
 #   make kws-sim                the keyword spotter hearing a real test clip through the mic pin
@@ -40,6 +41,7 @@ VFLAGS  += --coverage-line --coverage-toggle --coverage-underscore
 endif
 RUN_ARGS_systest := +uart_loop
 RUN_ARGS_irqdemo := +uart_loop
+RUN_ARGS_rtos    := +uart_loop +cycles=100000000
 # the detector (fw/detect.c) has its own memory images and the BIG configuration
 MEMDIR = $(if $(filter detect,$(PROG)),mem/det,$(if $(filter kws,$(PROG)),mem/kws,mem))
 # the detector's weights live in DDR2 (WMEM=1, guide 22) unless WMEM=0 asks for the block RAM build
@@ -52,7 +54,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              -GIMAGE_INIT='"$(ROOT)/$(MEMDIR)/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
              $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16 $(SND_PARAMS)) \
              $(if $(filter 1,$(DET_WMEM)),-GWMEM=1 -CFLAGS -DDDR_CLK) \
-             $(if $(filter detect,$(PROG)),-GMEM_WORDS=8192) \
+             $(if $(filter detect rtos,$(PROG)),-GMEM_WORDS=8192) \
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
@@ -87,6 +89,7 @@ test: fw
 	$(MAKE) run PROG=memtest
 	$(MAKE) run PROG=systest
 	$(MAKE) run PROG=irqdemo
+	$(MAKE) run PROG=rtos
 	$(MAKE) run PROG=infer
 	$(MAKE) run PROG=detect
 	$(MAKE) run PROG=kws
