@@ -6,7 +6,9 @@
 // register, in any of the ways a switch can happen, shows up as a mismatch:
 //   regtest_yield    yields (ecall) after every pass: the synchronous switch path
 //   regtest_preempt  never yields or blocks: it only stops when an interrupt (the tick, the
-//                    UART) takes the CPU in the middle of its checks, with every register live
+//                    UART) takes the CPU in the middle of its checks, with every register live.
+//                    It also checks that it always runs with interrupts on (mstatus.MIE)
+// regtest_yield also yields with interrupts off every other pass (mstatus is per task)
 // x31 is the scratch register: it holds each expected value in turn.
 //
 // a0 = a regtest_t (fw/rtos.c): +0 passes (incremented after every full check), +4 errors.
@@ -54,14 +56,40 @@
     bne     x\r, x31, 9f
     .endr
 
+    // mstatus is part of each task's context too. Outside a critical section a task always
+    // runs with interrupts on (MIE); a port that handed this task another task's mstatus
+    // could leave them off, and a task like this one, which never calls the kernel, would
+    // then keep the CPU for good
+    .if !\yield
+    csrr    x31, mstatus
+    andi    x31, x31, 8
+    beqz    x31, 9f
+    .endif
+
     // passes++ (x30 borrowed, put back below)
     lw      x31, 0(sp)
     lw      x30, 0(x31)
     addi    x30, x30, 1
     sw      x30, 0(x31)
-    li      x30, \base + 30
     .if \yield
+    // every other pass yields with interrupts off, as the kernel does when it yields inside
+    // a critical section: the task switched to must still get its own mstatus (MIE on), and
+    // this task must come back with MIE still off
+    andi    x30, x30, 1
+    li      x31, \base + 30
+    beqz    x30, 2f
+    li      x30, \base + 30
+    csrci   mstatus, 8
     ecall                               // portYIELD(): the port's trap handler switches tasks
+    csrr    x31, mstatus
+    andi    x31, x31, 8
+    csrsi   mstatus, 8
+    bnez    x31, 9f
+    j       1b
+2:  mv      x30, x31
+    ecall
+    .else
+    li      x30, \base + 30
     .endif
     j       1b
 

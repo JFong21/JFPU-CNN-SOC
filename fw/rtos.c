@@ -40,7 +40,7 @@
 #define BEATS_MIN   20                  // the monitor wants at least this many on-time beats
 
 // stack sizes in words (fw/rtos.c's own high-water marks: the stats table, 'free' column)
-#define STK_MON     256
+#define STK_MON     160
 #define STK_UART    192
 #define STK_BEAT    128
 #define STK_SEND    128
@@ -224,7 +224,7 @@ static void infer_task(void *arg) {
 static uint32_t crc_ref;
 static volatile uint32_t hog_passes, hog_bad, hog_last, hog_us;
 
-static uint32_t crc32_rom(void) {                    // bit by bit, on purpose: ~4M cycles
+static uint32_t crc32_rom(void) {                    // bit by bit, on purpose: ~6M cycles
     volatile uint32_t *p = (volatile uint32_t *)IMG_ROM;
     uint32_t c = 0xFFFFFFFFu;
     for (uint32_t i = 0; i < ROM_WORDS; i++) {
@@ -263,20 +263,23 @@ void regtest_preempt(void *);
 static volatile uint32_t beats, beat_late_max;
 
 extern uint64_t ullNextTime;                            // the port's (port.c)
+// one tick in mtime counts: the port's own step (configCPU_CLOCK_HZ is mtime's rate, 1 MHz)
+#define TICK_MTIME  (configCPU_CLOCK_HZ / configTICK_RATE_HZ)
 
 static void beat_task(void *arg) {
     (void)arg;
     // when tick 0 was, in mtime: the port keeps ullNextTime two ticks ahead of the tick count
-    // (mtimecmp holds the next tick, ullNextTime the one after), so tick k is at base + k * 1000
+    // (mtimecmp holds the next tick, ullNextTime the one after), so tick k is at
+    // base + k * TICK_MTIME. Read both with interrupts off so no tick lands in between
     taskENTER_CRITICAL();
-    uint32_t base = (uint32_t)ullNextTime - 2u * 1000u - xTaskGetTickCount() * 1000u;
+    uint32_t base = (uint32_t)ullNextTime - (2u + xTaskGetTickCount()) * TICK_MTIME;
     taskEXIT_CRITICAL();
     TickType_t last = xTaskGetTickCount();
     for (uint32_t n = 1;; n++) {
         xTaskDelayUntil(&last, pdMS_TO_TICKS(BEAT_MS));
         // how long after its tick's interrupt this task got the CPU: the tick handler, the
         // switch, and anything of higher priority that was running (uart)
-        uint32_t late = MTIME_LO - (base + last * 1000u);
+        uint32_t late = MTIME_LO - (base + last * TICK_MTIME);
         if (late > beat_late_max) beat_late_max = late;
         beats = n;
         if (n % 25 == 0) LEDS ^= 1u;                    // 4 toggles a second: 2 Hz blink
@@ -394,6 +397,21 @@ static uint32_t isr_stack_used(void) {
     return (uint32_t)(_stack_top - (char *)p);
 }
 
+// -- does a critical section really keep the tick out? ---------------------------------------------
+// Everything the kernel does to its lists relies on taskENTER_CRITICAL masking interrupts. A port
+// that got that wrong would still pass almost everything else here (a race needs an interrupt in
+// a window of a few instructions), so ask directly: spin 1.5 ticks with interrupts off and the
+// tick count must not move. On leaving, the pending tick comes in and the count catches up
+static uint32_t crit_ticks_moved(void) {
+    taskENTER_CRITICAL();
+    TickType_t t0 = xTaskGetTickCount();
+    uint32_t m0 = MTIME_LO;
+    while (MTIME_LO - m0 < TICK_MTIME * 3 / 2) ;
+    TickType_t t1 = xTaskGetTickCount();
+    taskEXIT_CRITICAL();
+    return t1 - t0;
+}
+
 // -- monitor: the self-test's verdict ------------------------------------------------------------
 static int errors;
 static uint32_t golden_correct(void) {              // what the integer model gets right
@@ -427,6 +445,11 @@ static void monitor_task(void *arg) {
     uint32_t y0 = rt_yield.passes, p0 = rt_preempt.passes;
     vTaskDelay(pdMS_TO_TICKS(5));
     print_stats();
+    uint32_t late_max = beat_late_max;              // before the critical section test delays it
+    TickType_t c0 = xTaskGetTickCount();
+    uint32_t crit_moved = crit_ticks_moved();
+    vTaskDelay(1);
+    uint32_t crit_after = xTaskGetTickCount() - c0; // 1.5 ticks spun + 1 slept: 2 or 3
 
     lock();
     out_s("checks:\n");
@@ -443,7 +466,9 @@ static void monitor_task(void *arg) {
     check(slices > 100, "time slices between busy priority 1 tasks", slices);
     check(rx_lines == PINGS && rx_bad == 0 && rx_dropped == 0, "uart lines back intact", rx_lines);
     check(rx_first == PINGS && rx_lat_max < 3000, "uart interrupt -> task worst latency, cycles", rx_lat_max);
-    check(beats >= BEATS_MIN && beat_late_max < 200, "beat worst lateness, us", beat_late_max);
+    check(beats >= BEATS_MIN && late_max < 200, "beat worst lateness, us", late_max);
+    check(crit_moved == 0, "ticks counted inside a 1.5-tick critical section", crit_moved);
+    check(crit_after >= 2 && crit_after <= 3, "ticks counted once it ended (+1 slept)", crit_after);
     check(stray_irqs == 0, "stray interrupts", stray_irqs);
     uint32_t room = (uint32_t)(_stack_top - _end), used = isr_stack_used();
     check(used + 128 <= room, "interrupt stack deepest use, bytes (128 spare wanted)", used);
