@@ -613,7 +613,7 @@ sections:
     stimulus: "the detector's layers on random frames, random legal descriptors, limit descriptors"
     check: "ml/det_netdef.py integer model, bit exact"
     bins: ["soc:big:layer:*", "soc:big:mode:*", "soc:big:width:*", "soc:big:in:max", "soc:big:out:*", "soc:big:w_end:max", "soc:big:b_end:max", "soc:big:pad:*", "soc:big:pad", "soc:big:no_pad", "soc:big:h:255", "soc:big:w:255", "soc:big:nt:3plus", "soc:big:k:max", "soc:big:cout:255", "soc:big:back_to_back"]
-    tests: [dv/accel_big::test_det_layers, dv/accel_big::test_random, dv/accel_big::test_limits, dv/accel_big::test_big_extremes, dv/accel_big_load::test_det_layers]
+    tests: [dv/accel_big::test_det_layers, dv/accel_big::test_random, dv/accel_big::test_limits, dv/accel_big::test_big_extremes, dv/accel_big_pipe::test_det_layers, dv/accel_big_pipe::test_random, dv/accel_big_load::test_det_layers]
     status: covered
   - id: DET-02
     kind: error
@@ -736,6 +736,33 @@ sections:
     tests: [dv/cam_soc::test_warm_reset]
     status: closed
     closed_by: "new test dv/cam_soc::test_warm_reset (this plan)"
+  - id: DET-17
+    kind: feature
+    title: "zero skipping (ZSKIP, MODE[5]): all-zero feed cycles dropped, outputs unchanged, on and off per run"
+    stimulus: "random layers with dense, sparse, all-zero and zero-block inputs, MODE[5] random; every detector layer on the golden frame's own activations with skipping on"
+    check: "ml/intmodel.py, bit exact; RUN_CYCLES equal to dv/tb/zs_model.py's cycle-exact count (with MODE[5] off: the PIPE formula; DDR2 weights with skipping on: between that and that plus WSTALL)"
+    bins: ["soc:zs:mode:*", "soc:zs:input:*", "soc:zs:tile:*", "soc:zs:slot:part", "soc:zs:stride2:two_reads", "soc:zs:kw:gt3", "soc:zs:nt:change", "soc:zs:fewer_cycles", "soc:zs:det_layers", "soc:zs:ddr:stall_overlap"]
+    tests: [dv/accel_big::test_random, dv/accel_big::test_det_layers, dv/accel_big::test_limits, dv/accel_big::test_big_extremes, dv/accel_ddr::test_random, dv/accel_ddr::test_det_layers]
+    status: closed
+    closed_by: "zero skipping (guide 30)"
+  - id: DET-18
+    kind: reset
+    title: "SOFT_RST during a zero-skipping run (reader, FIFO and feeder emptied)"
+    stimulus: "SOFT_RST at random cycles of BIAS, FEED, PUSH, FLUSH of runs with MODE[5] on"
+    check: "nothing written after it, next run exact and cycle-exact"
+    bins: ["soc:zs:soft_rst_in:*"]
+    tests: [dv/accel_big::test_soft_reset_big]
+    status: closed
+    closed_by: "zero skipping (guide 30)"
+  - id: DET-19
+    kind: proof
+    title: "zero-skipping engine keeps the pipelined array's contracts; weight reads inside the block; FIFO never overflows; empty when idle"
+    stimulus: "solver"
+    check: "bounded check (depth 40) of every engine property, covers of a dropped slot and a whole two-tile run"
+    no_bins: "formal"
+    tests: [formal/accel_engine/accel_engine.sby:bmc_big_zs, formal/accel_engine/accel_engine.sby:cover_big_zs]
+    status: closed
+    closed_by: "zero skipping (guide 30)"
 
 # ==================================================================================================
 - id: CAM

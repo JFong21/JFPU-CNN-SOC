@@ -127,6 +127,12 @@ def _bins():
     b += [f'big:soft_rst_in:{s}' for s in ('BIAS', 'LOAD', 'FEED', 'PAD', 'PUSH', 'FLUSH')]
     b += ['big:soft_rst:draining', 'big:pad', 'big:no_pad']
     b += [f'big:err:{c}' for c in ('pad_not_3x3', 'kh_gt_h', 'in_big', 'out_big', 'w_end', 'b_end')]
+    # ---- zs: zero skipping in the detector build (accel_engine ZSKIP, MODE[5]; guide 30) ----
+    b += ['zs:mode:on', 'zs:mode:off'] + [f'zs:input:{k}' for k in ('dense', 'sparse', 'zero', 'blocks', 'golden')]
+    b += ['zs:tile:all_zero', 'zs:tile:first_slot_zero', 'zs:slot:part', 'zs:stride2:two_reads',
+          'zs:kw:gt3', 'zs:nt:change', 'zs:fewer_cycles', 'zs:det_layers',
+          'zs:ddr:stall_overlap']
+    b += [f'zs:soft_rst_in:{s}' for s in ('BIAS', 'FEED', 'PUSH', 'FLUSH')]
     # ---- eth: video_eth (test_video_eth) ----
     b += ['eth:video:frame', 'eth:video:back_to_back_frames', 'eth:video:padded_packet',
           'eth:video:last_byte', 'eth:video:straddles_end', 'eth:video:past_end',

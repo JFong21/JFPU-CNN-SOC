@@ -278,7 +278,7 @@ module soc_fabric
         assign {drop_pwm, strobe, siren}    = 3'b000;
     end
 
-    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS), .WMEM(WMEM)) u_accel (
+    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS), .WMEM(WMEM), .ZSKIP(BIG)) u_accel (
         .clk      (clk),
         .rst_n    (rst_n),
         .we       (we),
