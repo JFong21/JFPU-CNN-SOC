@@ -14,6 +14,13 @@ tests, so a bin only closes when the hardware really did the thing:
           again), a frame waiting in SEND for rmii_tx, the app stalling a delivery, the UDP
           checksum that is sent as FFFF, and the ARP cache (new entry, refresh, replace,
           rejected address)
+    tcp   the engine's TCP paths (stack suite, TCP_EN = 1): a segment in (with and without
+          payload, with options), one out (without payload, cut at 1460), the TCP app and the
+          UDP app taking turns, a segment held back while the TCP app is busy or waiting to
+          send, the TCP app stalling a delivery or a send
+    srv   tcp_server and http_status (web suite, sampled on events by web_sampler): every
+          answer the server gives or withholds, cookies from this epoch and the one before,
+          every page
 
     ptp   the PTP slave (test_ptp.py, sampled on events by ptp_sampler, not every clock: those
           runs are seconds of simulated time): every servo transition, coarse and fine steps,
@@ -37,12 +44,17 @@ ENG_ST = ['IDLE', 'HDR', 'COPY', 'PAY', 'PATCH', 'SEND', 'DELIV_F', 'DELIV_V', '
 ENG_TRANS = ['IDLE>PAY', 'IDLE>SINK', 'IDLE>HDR', 'IDLE>DELIV_F', 'HDR>COPY', 'HDR>PATCH',
              'HDR>SEND', 'COPY>PATCH', 'PAY>HDR', 'PATCH>SEND', 'SEND>IDLE', 'DELIV_F>DELIV_V',
              'DELIV_V>DELIV_F', 'DELIV_V>IDLE', 'SINK>IDLE']
-KINDS = {1: 'arp_req', 2: 'arp_rep', 3: 'icmp', 4: 'udp'}
+KINDS = {1: 'arp_req', 2: 'arp_rep', 3: 'icmp', 4: 'udp', 5: 'tcp'}
 
 
 def _bins():
     b = ['rx:ok', 'rx:bad_fcs', 'rx:pre_abort', 'rx:jabber', 'rx:both_pending']
     b += [f'rx:kind:{k}' for k in KINDS.values()]
+    b += [f'eng:tcp:{k}' for k in ('in', 'in_empty', 'in_opts', 'out', 'out_nodata',
+                                   'out_truncate', 'turn_tcp', 'turn_udp', 'held_busy',
+                                   'held_sending', 'deliver_stall', 'pay_stall')]
+    b += [f'x:send:tcp:{w}' for w in ('now', 'wait')]
+    b += srv_bins()
     b += ['rx:arp:bcast', 'rx:arp:unicast']
     b += [f'rx:drop:{k}' for k in ('not_for_us', 'slots_full', 'arp_busy')]
     b += [f'rx:slot:{s}' for s in (0, 1)]
@@ -57,6 +69,18 @@ def _bins():
     b += [f'eng:cache:{k}' for k in ('new', 'refresh', 'replace', 'reject')]
     b += xbins()
     b += ptp_bins()
+    return b
+
+
+SRV_ANS = ('synack', 'response', 'close', 'ack', 'rst_port', 'rst_synack', 'rst_cookie',
+           'ign_rst', 'ign_noack', 'ign_bare_ack')
+
+
+def srv_bins():
+    b = [f'srv:ans:{a}' for a in SRV_ANS]
+    b += ['srv:cookie:this_epoch', 'srv:cookie:last_epoch', 'srv:cookie:too_old']
+    b += [f'srv:page:{p}' for p in ('index', 'json', '404')]
+    b += ['srv:rsp_stall', 'srv:busy_hold']
     return b
 
 
@@ -124,6 +148,9 @@ def xsize(n):
     if 42 + n < 60:
         return 'pad'
     return 'max' if n >= 1472 else 'mid'
+
+
+DESC_W = 3 + 48 + 32 + 16 + 16 + 11 + 32 + 32 + 6 + 4     # net_pkg desc_t, kind on top
 
 
 def _pop(x):
@@ -198,24 +225,42 @@ async def sampler(stack, clk):
         if st != prev_st:
             c.hit(f'eng:fsm:{ENG_ST[prev_st]}>{ENG_ST[st]}')
             if prev_st == 0:                  # the job IDLE started (jk is set with st)
-                job = ('udp_in' if st == 6 else 'udp_out' if st == 3 else 'drop' if st == 8 else
-                       ['arp_rep', 'arp_req', 'icmp', 'udp_out'][_i(e.jk)])
-                c.hit('eng:job:' + job)
+                tcp_job = (st == 6 and _i(e.j_tcp) == 1) or (st == 3 and _i(e.jk) == 4)
+                job = ('tcp_in' if st == 6 and _i(e.j_tcp) == 1 else 'udp_in' if st == 6 else
+                       'tcp_out' if st == 3 and _i(e.jk) == 4 else 'udp_out' if st == 3 else
+                       'drop' if st == 8 else ['arp_rep', 'arp_req', 'icmp', 'udp_out'][_i(e.jk)])
+                if tcp_job:
+                    c.hit('eng:tcp:' + job[4:])
+                    if job == 'tcp_in':
+                        d = _i(e.tm_tuser)
+                        if d & 0x7FF == 0:
+                            c.hit('eng:tcp:in_empty')
+                        if _i(e.i) > 54:          # the payload starts past a 20-byte header
+                            c.hit('eng:tcp:in_opts')
+                    elif (_i(e.ts_tuser) & 1) == 1:
+                        c.hit('eng:tcp:out_nodata')
+                    if _i(e.s_tvalid) == 1 and job == 'tcp_out':
+                        c.hit('eng:tcp:turn_tcp')
+                else:
+                    c.hit('eng:job:' + job)
+                    if job == 'udp_out' and _i(e.ts_tvalid) == 1:
+                        c.hit('eng:tcp:turn_udp')
                 # other work still waiting: frames in the slots (one is this job's own until
                 # it releases it), the ARP descriptor, the app's datagram (unless it's this job)
                 others = _pop(_i(e.pend)) - (job in ('icmp', 'udp_in')) + _i(e.arp_pend) + \
                     (_i(e.s_tvalid) if job not in ('arp_req', 'udp_out', 'drop') else 0)
-                c.hit(f'x:job:{job}:{"tx_busy" if _i(e.tx_busy) else "tx_idle"}:'
-                      f'{"others" if others > 0 else "alone"}')
+                if job in XJOBS:
+                    c.hit(f'x:job:{job}:{"tx_busy" if _i(e.tx_busy) else "tx_idle"}:'
+                          f'{"others" if others > 0 else "alone"}')
                 if job == 'udp_in':
                     c.hit(f'x:udp_in:{xsize(_i(e.j_len))}:slot{_i(e.j_slot)}')
                 elif job == 'icmp':
                     c.hit(f'x:icmp:{xsize(_i(e.j_len) - 8)}')
-            if prev_st == 3 and st == 1:      # PAY -> HDR: the app's datagram is in
+            if prev_st == 3 and st == 1 and _i(e.jk) == 3:   # PAY -> HDR: the app's datagram is in
                 c.hit(f'x:udp_out:{xsize(_i(e.j_len))}:'
                       f'{"bcast" if _i(e.j_mac) == 0xFFFFFFFFFFFF else "unicast"}')
             if st == 5:                       # a frame ready for rmii_tx
-                c.hit(f'x:send:{["arp_rep", "arp_req", "icmp", "udp"][_i(e.jk)]}:'
+                c.hit(f'x:send:{["arp_rep", "arp_req", "icmp", "udp", "tcp"][_i(e.jk)]}:'
                       f'{"wait" if _i(e.tx_busy) else "now"}')
         elif st == 0 and learned:             # an ARP reply: learned, nothing to send
             c.hit('eng:job:arp_learn')
@@ -250,6 +295,13 @@ async def sampler(stack, clk):
                 learned = _i(e.learn) == 1
             if _i(e.s_tvalid) == 1 and _i(e.hit) == 1 and _i(e.prio_rx) == 1 and _i(e.cand_v) == 1:
                 c.hit('eng:app:yield_to_rx')
+            # a TCP segment waiting in a slot that the engine leaves there
+            kinds = [(_i(e.desc) >> (DESC_W * k + DESC_W - 3)) & 7 for k in (0, 1)]
+            if any(_i(e.pend) >> k & 1 and kinds[k] == 5 for k in (0, 1)):
+                if _i(e.ts_tvalid) == 1:
+                    c.hit('eng:tcp:held_sending')
+                elif _i(e.tm_tready) == 0:
+                    c.hit('eng:tcp:held_busy')
             if (_i(e.s_tvalid) == 1 and _i(e.hit) == 0 and _i(e.arp_ans) == 1 and
                     _i(e.arp_wait) == 1 and _i(e.arp_tmr) == 0):
                 c.hit('eng:app:answer_first')
@@ -263,6 +315,11 @@ async def sampler(stack, clk):
                 else:
                     learn_out = 'new'
                 c.hit(f'eng:cache:{learn_out}')
+        elif st == 3 and _i(e.jk) == 4:                   # PAY, the TCP app's segment
+            if _i(e.ts_tvalid) == 0:
+                c.hit('eng:tcp:pay_stall')
+            elif _i(e.j_len) >= 1460:
+                c.hit('eng:tcp:out_truncate')
         elif st == 3:                                     # PAY
             if _i(e.s_tvalid) == 0:
                 c.hit('eng:app:pay_stall')
@@ -272,6 +329,9 @@ async def sampler(stack, clk):
             c.hit('eng:udp_csum_ffff')
         elif st == 5 and _i(e.tx_busy) == 1:
             c.hit('eng:send_wait')
+        elif st == 7 and _i(e.j_tcp) == 1:
+            if _i(e.tm_tready) == 0:
+                c.hit('eng:tcp:deliver_stall')
         elif st == 7 and _i(e.m_tready) == 0:
             c.hit('eng:deliver_stall')
         prev_st = st
@@ -296,7 +356,8 @@ async def sampler(stack, clk):
             c.hit(f'rx:kind:{kind}')
             eng = ('idle' if st == 0 else 'deliver' if st in (6, 7) else 'sink' if st == 8
                    else 'tx')
-            c.hit(f'x:arrive:{kind}:{eng}:{XOCC[_pop(_i(rx.pend))]}')
+            if kind in XKINDS:
+                c.hit(f'x:arrive:{kind}:{eng}:{XOCC[_pop(_i(rx.pend))]}')
             if kind in ('arp_req', 'arp_rep'):
                 c.hit('rx:arp:bcast' if _i(rx.dst_bc) == 1 else 'rx:arp:unicast')
                 if _i(rx.acc_arp) == 0:
@@ -441,4 +502,63 @@ async def ptp_sampler(top):
                     (p.n_dreq, on_nd), (p.dq_out, on_dq), (p.have_master, on_have),
                     (p.rate, on_rate), (p.tx_ts_v, on_txts), (mux.a_s_tvalid, on_mux),
                     (mux.b_s_tvalid, on_mux), (mux.m_tvalid, on_mrx), (rx.eof, on_eof)):
+        cocotb.start_soon(_watch(sig, fn))
+
+
+# ---- the web server, sampled on events ------------------------------------------------------
+async def web_sampler(top, epoch_log2):
+    """top: net_ptp. Watches tcp_server's state and http_status's: one sample per segment the
+    server decides on, so long web runs cost nothing per clock."""
+    c = cov()
+    t, h = top.u_tcp, top.u_http
+
+    def on_st():
+        st = _i(t.st)
+        if st == 2:                                       # S_DEC: the decision is on the wires
+            f = _i(t.r) >> 11 & 0x3F
+            syn, ack, rst = f >> 1 & 1, f >> 4 & 1, f >> 2 & 1
+            port_ok, ck_ok, req, none = _i(t.port_ok), _i(t.ck_ok), _i(t.req), _i(t.none)
+            fl = _i(t.t_flags)
+            if rst:
+                c.hit('srv:ans:ign_rst')
+            elif not port_ok:
+                c.hit('srv:ans:rst_port')
+            elif syn and ack:
+                c.hit('srv:ans:rst_synack')
+            elif syn:
+                c.hit('srv:ans:synack')
+            elif not ack:
+                c.hit('srv:ans:ign_noack')
+            elif not ck_ok:
+                c.hit('srv:ans:rst_cookie')
+            elif req:
+                c.hit('srv:ans:response')
+            elif none:
+                c.hit('srv:ans:ign_bare_ack')
+            elif fl & 1:
+                c.hit('srv:ans:close')
+            else:
+                c.hit('srv:ans:ack')
+            if port_ok and ack and not syn and not rst:
+                d, ep = _i(t.d), _i(t.ep)
+                if ck_ok:
+                    c.hit('srv:cookie:this_epoch' if d >> 24 == ep else 'srv:cookie:last_epoch')
+                elif (d & 0xFFFFFF) <= 1024 and ((ep - (d >> 24)) & 0xFF) in (2, 3):
+                    c.hit('srv:cookie:too_old')
+
+    def on_hst():
+        if _i(h.st) == 1:                                 # S_CONV: the page was picked
+            c.hit('srv:page:' + ('index', 'json', '404')[_i(h.page)])
+
+    def on_ts():
+        # the server waits for its response's first byte: tm_tready low, nothing offered yet
+        if _i(t.st) == 3 and _i(t.ts_tvalid) == 0 and _i(top.u_stack.u_net_rx.pend) != 0:
+            c.hit('srv:busy_hold')
+
+    def on_rv():
+        if _i(h.rsp_valid) == 1 and _i(t.rsp_ready) == 0 and _i(t.st) == 3:
+            c.hit('srv:rsp_stall')
+
+    for sig, fn in ((t.st, on_st), (h.st, on_hst), (top.u_stack.u_net_rx.pend, on_ts),
+                    (h.rsp_valid, on_rv)):
         cocotb.start_soon(_watch(sig, fn))

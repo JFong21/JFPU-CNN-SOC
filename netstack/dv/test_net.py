@@ -15,7 +15,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge
 
 from scapy.layers.l2 import ARP, Ether
-from scapy.layers.inet import IP, UDP
+from scapy.layers.inet import IP, UDP, TCP
 
 import netbfm as B
 import fcov
@@ -320,7 +320,8 @@ async def test_drops(dut):
         ("zero-length UDP", zero_udp()),
         ("IPv6", ipv6()),
         ("echo reply, not request", raw(Ether(dst=B.MY_MAC, src=B.PC_MAC) / IP(src=B.PC_IP, dst=B.MY_IP) / B.ICMP(type=0) / b"x")),
-        ("TCP", raw(Ether(dst=B.MY_MAC, src=B.PC_MAC) / IP(src=B.PC_IP, dst=B.MY_IP, proto=6) / bytes(20))),
+        ("TCP (net_echo is built with TCP_EN = 0)",
+         raw(Ether(dst=B.MY_MAC, src=B.PC_MAC) / IP(src=B.PC_IP, dst=B.MY_IP) / TCP(dport=80, flags="S"))),
         ("bad SFD", None),
     ]
     for name, frame in cases:

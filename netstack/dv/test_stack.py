@@ -1,7 +1,8 @@
 """cocotb tests of net_stack with the app side driven directly: what an app other than the
 echo would do. Covers sending to any IP (ARP lookup, broadcast), payloads longer than one
 datagram can carry, an app that is slow to take received data (tready low), and the AXI-Stream
-rules on m_* (tvalid holds until tready, data and tuser stay still).
+rules on m_* (tvalid holds until tready, data and tuser stay still). Built with TCP_EN = 1:
+the TCP app's streams (tm_*, ts_*) are driven directly too (TcpApp, the test_tcp_* tests).
 
     make -C netstack/dv stack
 """
@@ -12,7 +13,9 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly
 
-from scapy.layers.inet import UDP
+from scapy.layers.inet import IP, TCP, UDP
+from scapy.layers.l2 import Ether
+from scapy.packet import Raw
 
 import netbfm as B
 import fcov
@@ -88,13 +91,111 @@ class App:
         dut.s_tlast.value = 0
 
 
-async def setup(dut, ready_prob=1.0):
+TCP_RX_F = [("smac", 48), ("sip", 32), ("sport", 16), ("dport", 16), ("seq", 32), ("ack", 32),
+            ("flags", 6), ("len", 11)]
+TCP_TX_F = [("dmac", 48), ("dip", 32), ("dport", 16), ("sport", 16), ("seq", 32), ("ack", 32),
+            ("flags", 6), ("win", 16), ("nodata", 1)]
+
+
+def unpack(v, fields):
+    out = {}
+    for name, w in reversed(fields):
+        out[name] = v & ((1 << w) - 1)
+        v >>= w
+    return out
+
+
+def pack(d, fields):
+    v = 0
+    for name, w in fields:
+        v = (v << w) | (d[name] & ((1 << w) - 1))
+    return v
+
+
+tcp_app = None                            # this test's TcpApp (setup makes it)
+
+
+class TcpApp:
+    """drives ts_* (segments to send) and takes tm_* (segments received), like App"""
+
+    def __init__(self, dut, rng, ready_prob=1.0):
+        self.dut = dut
+        self.rng = rng
+        self.ready_prob = ready_prob
+        self.hold = False                 # keep tm_tready low (busy)
+        self.rx = []                      # (meta dict, payload)
+        self.errors = []
+        dut.ts_tvalid.value = 0
+        dut.ts_tlast.value = 0
+        dut.ts_tdata.value = 0
+        dut.ts_tuser.value = 0
+        dut.tm_tready.value = 1
+        cocotb.start_soon(self._rx())
+
+    async def _rx(self):
+        dut = self.dut
+        cur = []
+        held = None
+        while True:
+            await FallingEdge(dut.clk)
+            dut.tm_tready.value = int(not self.hold and self.rng.random() < self.ready_prob)
+            await ReadOnly()
+            v = int(dut.tm_tvalid.value)
+            r = int(dut.tm_tready.value)
+            if held is not None and not v:
+                self.errors.append("tm_tvalid dropped before tready")
+            if v:
+                beat = (int(dut.tm_tdata.value), int(dut.tm_tlast.value), int(dut.tm_tuser.value))
+                if held is not None and beat != held:
+                    self.errors.append(f"tm_* changed while waiting for tready: {held} -> {beat}")
+                held = None if r else beat
+                if r:
+                    cur.append(beat[0])
+                    if beat[1]:
+                        m = unpack(beat[2], TCP_RX_F)
+                        pay = bytes(cur) if m["len"] else b""
+                        if m["len"] == 0 and len(cur) != 1:
+                            self.errors.append("a segment without payload must be one beat")
+                        self.rx.append((m, pay))
+                        cur = []
+            else:
+                held = None
+
+    async def send(self, meta, payload, gaps=False):
+        """meta: TCP_TX_F fields (nodata is set from the payload); payload b"" sends one beat.
+        gaps: tvalid goes low between beats now and then"""
+        dut = self.dut
+        meta = dict(meta, nodata=int(len(payload) == 0))
+        user = pack(meta, TCP_TX_F)
+        beats = payload or bytes([0xEE])  # the nodata beat's data must be ignored
+        await FallingEdge(dut.clk)
+        for k, b in enumerate(beats):
+            while gaps and k and self.rng.random() < 0.3:
+                dut.ts_tvalid.value = 0
+                await FallingEdge(dut.clk)
+            dut.ts_tvalid.value = 1
+            dut.ts_tdata.value = b
+            dut.ts_tlast.value = int(k == len(beats) - 1)
+            dut.ts_tuser.value = user
+            while True:
+                await ReadOnly()
+                ready = int(dut.ts_tready.value)
+                await FallingEdge(dut.clk)
+                if ready:
+                    break
+        dut.ts_tvalid.value = 0
+        dut.ts_tlast.value = 0
+
+
+async def setup(dut, ready_prob=1.0, tcp_ready_prob=1.0):
     cocotb.start_soon(Clock(dut.clk, 20, "ns").start())
     dut.my_mac.value = B.mac_int(B.MY_MAC)
     dut.my_ip.value = B.ip_int(B.MY_IP)
     phy = B.PhyDriver(dut)
     mon = B.PhyMonitor(dut)
     app = App(dut, random.Random(SEED), ready_prob)
+    global tcp_app
+    tcp_app = TcpApp(dut, random.Random(SEED + 100), tcp_ready_prob)
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 5)
     dut.rst_n.value = 1
@@ -624,4 +725,164 @@ async def test_arrive_during_sink(dut):
             # both slots full: a ping or datagram has nowhere to go (ARP has its own descriptor)
             assert B.stats(dut)["rx_drop"] - drop0 == int(kind in ("udp", "icmp") and occ == 2)
     assert not app.errors, app.errors[:5]
+    mon.check()
+
+
+# ---- TCP: the engine only carries segments; tcp_server's rules are tested in test_web.py ----
+def tcp_seg(payload=b"", sip=B.PC_IP, smac=B.PC_MAC, sport=40000, dport=80, seq=1, ack=2,
+            flags="A", opts=None, window=1000):
+    return (Ether(dst=B.MY_MAC, src=smac) / IP(src=sip, dst=B.MY_IP) /
+            TCP(sport=sport, dport=dport, seq=seq, ack=ack, flags=flags, window=window,
+                options=opts or []) / Raw(payload))
+
+
+def want_tcp(m, payload, ip_id):
+    return B.pad60(bytes(
+        Ether(dst=":".join(f"{(m['dmac'] >> (8 * k)) & 0xFF:02x}" for k in range(5, -1, -1)),
+              src=B.MY_MAC) /
+        IP(src=B.MY_IP, dst=f"{m['dip'] >> 24}.{(m['dip'] >> 16) & 255}.{(m['dip'] >> 8) & 255}.{m['dip'] & 255}",
+           ttl=64, flags="DF", id=ip_id, tos=0) /
+        TCP(sport=m["sport"], dport=m["dport"], seq=m["seq"], ack=m["ack"], flags=m["flags"],
+            window=m["win"], options=[]) / Raw(payload[:1460])))
+
+
+def rand_opts(rng):
+    """TCP options of 0..40 bytes (a header of 20..60)"""
+    return rng.choice([[], [("MSS", 1460)], [("NOP", None), ("NOP", None), ("Timestamp", (1, 2))],
+                       [("MSS", 536), ("SAckOK", b""), ("Timestamp", (7, 0)), ("NOP", None),
+                        ("WScale", 7)],
+                       [("NOP", None)] * 40])
+
+
+@cocotb.test()
+async def test_tcp_receive(dut):
+    """segments with every kind of header (options up to 40 bytes), flags and payload (none,
+    padded, up to 1460 bytes) reach the TCP app with their fields, and the payload alone;
+    the app takes them slowly"""
+    phy, mon, app = await setup(dut, tcp_ready_prob=0.4)
+    rng = random.Random(SEED + 20)
+    tcp = tcp_app
+    for k in range(24):
+        n = rng.choice([0, 0, 1, 5, 100, 1000, 1460 - 40])
+        opts = rand_opts(rng)
+        f = rng.getrandbits(6)
+        sip = f"192.168.7.{rng.randint(1, 9)}"
+        smac = f"02:00:00:00:00:{rng.randint(1, 255):02x}"
+        p = tcp_seg(B.rand_payload(rng, n), sip=sip, smac=smac, sport=rng.randint(1, 65535),
+                    dport=rng.randint(1, 65535), seq=rng.getrandbits(32), ack=rng.getrandbits(32),
+                    flags=f, opts=opts if n <= 1420 else [])
+        await phy.send(B.wire(p))
+        for _ in range(100):
+            if len(tcp.rx) == k + 1:
+                break
+            await ClockCycles(dut.clk, 200)
+        assert len(tcp.rx) == k + 1, f"segment {k} not delivered"
+        m, pay = tcp.rx[-1]
+        t = p[TCP]
+        want = {"smac": B.mac_int(smac), "sip": B.ip_int(sip), "sport": t.sport, "dport": t.dport,
+                "seq": t.seq, "ack": t.ack, "flags": f & 0x3F, "len": n}
+        assert m == want and pay == bytes(t.payload), (k, m, want)
+    assert int(dut.tcp_rx.value) == 24
+    assert not tcp.errors, tcp.errors[:5]
+    assert await mon.get(timeout_us=5) is None
+    mon.check()
+
+
+@cocotb.test()
+async def test_tcp_send(dut):
+    """the TCP app's segments: no payload (one beat, ignored), padded, middling, 1460 bytes
+    and more (cut at 1460), any flags and window, some with gaps between beats: each frame
+    as scapy builds it, straight to the MAC in tuser (no ARP)"""
+    phy, mon, app = await setup(dut)
+    rng = random.Random(SEED + 21)
+    tcp = tcp_app
+    for k, n in enumerate([0, 1, 5, 6, 300, 1459, 1460, 1500, 0]):
+        m = {"dmac": rng.getrandbits(48) & ~(1 << 40), "dip": B.ip_int("192.168.7.3"),
+             "dport": rng.randint(1, 65535), "sport": 80, "seq": rng.getrandbits(32),
+             "ack": rng.getrandbits(32), "flags": rng.getrandbits(6), "win": rng.getrandbits(16)}
+        pay = B.rand_payload(rng, n)
+        await tcp.send(m, pay, gaps=k % 2 == 1)
+        got = await mon.get()
+        assert got is not None, k
+        w = want_tcp(m, pay, B.ip_id_of(got))
+        assert got == w, (k, n, Ether(got).summary(), got[:60].hex(), w[:60].hex())
+    assert int(dut.tcp_tx.value) == 9 and B.stats(dut)["arp_tx"] == 0
+    mon.check()
+
+
+@cocotb.test()
+async def test_tcp_and_udp_apps(dut):
+    """both apps send nonstop: they take turns, frame for frame; meanwhile UDP and TCP
+    arrive and are delivered between the sends (never to an app that waits to send)"""
+    phy, mon, app = await setup(dut, ready_prob=0.7, tcp_ready_prob=0.7)
+    rng = random.Random(SEED + 22)
+    tcp = tcp_app
+    N = 8
+    tm = [{"dmac": 0x020000000001, "dip": B.ip_int("192.168.7.3"), "dport": 5000 + k, "sport": 80,
+           "seq": k, "ack": 0, "flags": 0x18, "win": 100} for k in range(N)]
+    tp = [B.rand_payload(rng, rng.randint(1, 300)) for _ in range(N)]
+    up = [B.rand_payload(rng, rng.randint(1, 300)) for _ in range(N)]
+
+    async def tsend():
+        for m, p in zip(tm, tp):
+            await tcp.send(m, p)
+
+    async def usend():
+        for k, p in enumerate(up):
+            await app.send("255.255.255.255", 6000 + k, 7, p)
+    t1 = cocotb.start_soon(tsend())
+    t2 = cocotb.start_soon(usend())
+    for k in range(3):
+        await phy.send(B.wire(tcp_seg(b"in %d" % k, seq=k)), gap=300)
+        await phy.send(B.wire(B.udp(b"udp in %d" % k, dport=99)), gap=300)
+    await t1
+    await t2
+    frames = []
+    while (got := await mon.get(timeout_us=50)) is not None:
+        frames.append(got)
+    kinds = ["tcp" if f[23] == 6 else "udp" for f in frames]
+    assert kinds.count("tcp") == N and kinds.count("udp") == N, kinds
+    # while both are waiting they alternate: no app gets two frames in a row before the
+    # other has sent all of its own
+    last_t = max(i for i, k in enumerate(kinds) if k == "tcp")
+    last_u = max(i for i, k in enumerate(kinds) if k == "udp")
+    both = kinds[:min(last_t, last_u)]
+    assert all(a != b for a, b in zip(both, both[1:])), kinds
+    ti = ui = 0
+    for f in frames:
+        if f[23] == 6:
+            assert f == want_tcp(tm[ti], tp[ti], B.ip_id_of(f)), ti
+            ti += 1
+        else:
+            assert f == B.want_udp(up[ui], "255.255.255.255", 6000 + ui, 7, B.ip_id_of(f),
+                                   dst_mac=B.BCAST), ui
+            ui += 1
+    await ClockCycles(dut.clk, 3000)
+    got_t = [p for _, p in tcp.rx]
+    got_u = [r[4] for r in app.rx]
+    drops = B.stats(dut)["rx_drop"]
+    assert len(got_t) + len(got_u) + drops == 6, (got_t, got_u, drops)
+    assert not tcp.errors and not app.errors, (tcp.errors[:3], app.errors[:3])
+    mon.check()
+
+
+@cocotb.test()
+async def test_tcp_app_busy(dut):
+    """the TCP app holds tm_tready low (busy): a segment waits in its slot, a ping that comes
+    after it is answered meanwhile, and the segment is delivered once the app is ready"""
+    phy, mon, app = await setup(dut)
+    tcp = tcp_app
+    tcp.hold = True
+    n0 = fcov.cov().bins["eng:tcp:held_busy"]
+    await phy.send(B.wire(tcp_seg(b"wait for me", flags="PA")))
+    req = B.ping(b"go ahead")
+    await phy.send(B.wire(req))
+    got = await mon.get()
+    assert got == B.want_ping_reply(req, B.ip_id_of(got))
+    assert tcp.rx == [] and int(dut.u_net_rx.pend.value) != 0
+    assert fcov.cov().bins["eng:tcp:held_busy"] > n0
+    tcp.hold = False
+    await ClockCycles(dut.clk, 200)
+    assert [p for _, p in tcp.rx] == [b"wait for me"]
+    assert not tcp.errors, tcp.errors[:5]
     mon.check()

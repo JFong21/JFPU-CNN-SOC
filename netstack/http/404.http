@@ -1,0 +1,5 @@
+HTTP/1.1 404 Not Found
+Content-Type: text/plain
+Connection: close
+
+Not found. This board serves / and /json
