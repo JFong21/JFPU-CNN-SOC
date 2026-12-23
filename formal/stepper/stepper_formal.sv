@@ -15,7 +15,8 @@
 //   p_limit     outside homing, a step never leaves [lim_lo, lim_hi] (as they were)
 //   p_on        a step only while the driver is enabled
 //   p_vcap      the speed never exceeds what the pulse timing allows
-//   p_vmax      the speed only rises to at most vmax (outside homing)
+//   p_vmax      the speed only rises to at most vmax (outside homing); the vmax input of two
+//               clocks before, since stepper_ctl registers it (vlim) before the update reads it
 //   p_acc       outside homing, the speed changes by at most acc, except straight to 0
 //   p_upd       and only in the clock after an update's braking test (or to 0)
 //   p_off       nothing moves while en is low
@@ -56,7 +57,7 @@ module stepper_formal (
     // the harness's own view of the pins
     logic               past_ok, step_q, dir_q, homing_q, en_q, homed_q, set_q, t3_q, h2_q;
     logic signed [31:0] pos_q, lo_q, hi_q, setv_q;
-    logic [19:0]        vel_q, vlim_q;
+    logic [19:0]        vel_q, vmax_q, vmax_qq;
     logic [15:0]        acc_q;
     logic [7:0]         since_dir, hi_cnt, lo_cnt;
     always @(posedge clk) begin
@@ -74,7 +75,8 @@ module stepper_formal (
         lo_q     <= lim_lo;
         hi_q     <= lim_hi;
         vel_q    <= vel;
-        vlim_q   <= dut.vlim;
+        vmax_q   <= vmax;
+        vmax_qq  <= vmax_q;
         acc_q    <= acc;
         if (!rst_n) begin
             since_dir <= 8'd255; hi_cnt <= 0; lo_cnt <= 8'd255;
@@ -114,7 +116,7 @@ module stepper_formal (
                 end
                 if (!step && step_q) p_high: assert(hi_cnt == 8'(SW));
                 // ---- the speed ----
-                if (!homing && !homing_q && vel > vel_q) p_vmax: assert(vel <= vlim_q);
+                if (!homing && !homing_q && vel > vel_q) p_vmax: assert(vel <= (vmax_qq > 20'(VCAP) ? 20'(VCAP) : vmax_qq));
                 if (!homing && !homing_q && vel != 0 && vel_q != 0)
                     p_acc: assert((vel > vel_q ? vel - vel_q : vel_q - vel) <= 20'(acc_q));
                 if (!homing && !homing_q && vel != 0 && vel != vel_q) p_upd: assert(t3_q);
