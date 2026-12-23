@@ -25,6 +25,9 @@
 //   WAIT1     an offset o1, nothing else
 //   WAIT2     FEST Syncs later, an offset o2: the clock drifted (o2 - o1) over FEST intervals,
 //             so rate -= KF (o2 - o1), KF = 1 / (FEST x interval); the integral starts there.
+//             "FEST Syncs later" is counted in sequenceIds, not in Syncs that got through: if
+//             one was lost (or its Follow_Up), the gap is longer than KF assumes, so o2
+//             becomes the new o1 and the wait starts again.
 //             If |o2| > FIRST_STEP_NS, step by -o2. -> LOCKED
 //             (linuxptp uses FEST = 1. Each offset carries up to 20 ns of stamp granularity,
 //             so at fast sync rates a longer baseline gives a much better first estimate.
@@ -43,9 +46,9 @@
 // host/ptp_status.py: see the STATUS layout below.
 module ptp_slave #(
     parameter logic [7:0]  DOMAIN         = 8'd0,
-    parameter int          KP_Q16         = 3_940_738,     // kp 0.7 at 1 sync/s
-    parameter int          KI_Q16         = 1_688_888,     // ki 0.3
-    parameter int          KF_Q16         = 5_629_499,     // 1 ppb per ns over 1 s
+    parameter int          KP_Q16         = 3_940_650,     // kp 0.7 at 1 sync/s
+    parameter int          KI_Q16         = 1_688_850,     // ki 0.3
+    parameter int          KF_Q16         = 5_629_500,     // 1 ppb per ns over 1 s
     parameter int          FEST           = 1,             // Syncs between the two offsets
     parameter int          FIRST_STEP_NS  = 100,           // see WAIT2 above
     parameter int          RELOCK_NS      = 1_000_000,
@@ -220,7 +223,7 @@ module ptp_slave #(
     logic [31:0]        dq_tmr;
     logic               mpd_v;
     logic signed [63:0] o1, integ;
-    logic [7:0]         fcnt;            // WAIT2: Syncs since o1
+    logic [15:0]        o1_seq;          // WAIT2: the sequenceId of o1's Sync
 
     // the work after a message, a few clocks long
     typedef enum logic [3:0] {
@@ -228,6 +231,9 @@ module ptp_slave #(
     } wst_t;
     wst_t               w;
     logic [79:0]        w_t1;            // W_SYNC: the master's t1
+    logic [15:0]        w_seq;           // W_SYNC: that Sync's sequenceId
+    logic [15:0]        gap;             // W_F: Syncs since o1, by sequenceId
+    assign gap = w_seq - o1_seq;
     logic signed [63:0] w_c;             // W_SYNC: correction ns for t1; W_DLY: for t4
     logic [64:0]        w_d;             // tdiff result
     logic signed [63:0] o;               // the offset being served
@@ -260,7 +266,7 @@ module ptp_slave #(
             w <= W_IDLE; servo <= S_UNLOCKED; have_master <= 1'b0; m_id <= '0; m_tmr <= '0;
             sync_v <= 1'b0; s_seq <= '0; s_t2 <= '0; s_corr <= '0; ms_v <= 1'b0; ms <= '0;
             dq_out <= 1'b0; dq_t3v <= 1'b0; dq_seq <= '0; dq_t3 <= '0; dq_tmr <= '0;
-            mpd_v <= 1'b0; mpd <= '0; o1 <= '0; integ <= '0; fcnt <= '0; rate <= '0; offset <= '0;
+            mpd_v <= 1'b0; mpd <= '0; o1 <= '0; integ <= '0; o1_seq <= '0; w_seq <= '0; rate <= '0; offset <= '0;
             step <= 1'b0; step_sec <= '0; step_ns <= '0; w_t1 <= '0; w_c <= '0; w_d <= '0;
             o <= '0; mul_x <= '0; mul_k <= '0; dreq_want <= 1'b0;
             n_sync <= '0; n_dreq <= '0; n_dresp <= '0; n_step <= '0;
@@ -271,7 +277,9 @@ module ptp_slave #(
                 if (m_tmr == 32'(MASTER_TIMEOUT)) have_master <= 1'b0;
                 else                               m_tmr <= m_tmr + 32'd1;
             end
-            if (tx_ts_v && ts_due == 2'd1 && dq_out && !dq_t3v) begin
+            // (t != T_DREQ_S: while the newest is still being handed over, a stamp that comes
+            // back now is an older frame's, which ts_due doesn't count yet)
+            if (tx_ts_v && ts_due == 2'd1 && t != T_DREQ_S && dq_out && !dq_t3v) begin
                 dq_t3  <= tx_ts;
                 dq_t3v <= 1'b1;
             end
@@ -299,12 +307,14 @@ module ptp_slave #(
                             sync_v <= 1'b0;
                             s_t2   <= ev_ts;
                             w_t1   <= r_ts;
+                            w_seq  <= r_seq;
                             w_c    <= corr_ns(r_corr);
                             w      <= W_SYNC;
                         end
                     end else if (is_fu && sync_v && r_seq == s_seq) begin
                         sync_v <= 1'b0;
                         w_t1   <= r_ts;
+                        w_seq  <= s_seq;
                         w_c    <= s_corr + corr_ns(r_corr);
                         w      <= W_SYNC;
                     end else if (is_dresp && r_req == my_port && dq_out && dq_t3v &&
@@ -358,10 +368,13 @@ module ptp_slave #(
                         // too far for a fine step (only after a long outage): start again
                         servo <= S_UNLOCKED;
                     end else case (servo)
-                        S_WAIT1: begin o1 <= o; fcnt <= 8'd1; servo <= S_WAIT2; end
+                        S_WAIT1: begin o1 <= o; o1_seq <= w_seq; servo <= S_WAIT2; end
                         S_WAIT2: begin
-                            if (fcnt != 8'(FEST)) fcnt <= fcnt + 8'd1;
-                            else begin mul_x <= sat34(o - o1); mul_k <= 32'(KF_Q16); w <= W_F2; end
+                            if (gap == 16'(FEST)) begin
+                                mul_x <= sat34(o - o1); mul_k <= 32'(KF_Q16); w <= W_F2;
+                            end else if (gap > 16'(FEST)) begin   // a Sync went missing
+                                o1 <= o; o1_seq <= w_seq;
+                            end
                         end
                         default: begin                                  // LOCKED
                             if (abs64(o) > 64'(RELOCK_NS)) servo <= S_WAIT1;

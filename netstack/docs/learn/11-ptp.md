@@ -124,7 +124,7 @@ clocks with one shared multiplier. It is the same PI servo linuxptp uses (`pi.c`
 |---|---|
 | UNLOCKED | first Sync, or more than 0.5 s off: jump by t1 - t2 (to the master's time, less the path delay, which isn't known yet) and forget every timestamp from before |
 | WAIT1 | remember this offset, o1 |
-| WAIT2 | FEST Syncs later, offset o2: the clock drifted o2 - o1, so rate -= KF (o2 - o1). Step by -o2 if over FIRST_STEP_NS. → LOCKED |
+| WAIT2 | FEST Syncs later (counted by sequenceId), offset o2: the clock drifted o2 - o1, so rate -= KF (o2 - o1). Step by -o2 if over FIRST_STEP_NS. → LOCKED. If a Sync (or its Follow_Up) went missing, the gap is longer than KF assumes: o2 becomes the new o1 and the wait starts again |
 | LOCKED | integ -= KI × offset; rate = integ - KP × offset. Over RELOCK_NS (1 ms) off: back to WAIT1 |
 
 The path delay is smoothed: `mpd += (sample - mpd) / 8`.
@@ -134,7 +134,7 @@ converted to the clock's units and fixed point (× 2^16):
 
 | T | kp (ppb/ns) | ki (ppb/ns) | KP_Q16 | KI_Q16 |
 |---|---|---|---|---|
-| 1 s (the board build) | 0.7 | 0.3 | 3,940,738 | 1,688,888 |
+| 1 s (the board build) | 0.7 | 0.3 | 3,940,650 | 1,688,850 |
 | 1/32 s (the cocotb tests) | 1.98 | 0.075 | 11,145,840 | 422,212 |
 
 Two changes from linuxptp, both parameters:
@@ -210,6 +210,18 @@ Build as before (chapter 08); the top now has PTP in it. Then:
 
 Timing (one 34x32 multiply, 64-bit subtracts, all at 50 MHz) and resources are unconfirmed
 until Vivado runs.
+
+Network notes for the real test:
+* **The master's Sync interval must be the build's** (1 s, `logSyncInterval 0`). KF and the PI
+  gains are worked out for it; the board doesn't read logMessageInterval. A master at 8/s
+  with the 1 s build makes the first frequency estimate 8x too big.
+* **Direct cable, or an unmanaged switch.** The board never sends IGMP joins, so a switch
+  with IGMP snooping and a querier stops forwarding 224.0.1.129 to it (224.0.1.x is not in the
+  always-flooded 224.0.0.x range).
+* **The PHY's receive latency may not be constant**: an RMII PHY re-times the clock it
+  recovers from the wire onto REF_CLK through a small FIFO, so t2 can move frame to frame
+  on top of the 20 ns grain (how much isn't in this repo: measure it). PHY_RX_NS /
+  PHY_TX_NS take out the fixed part only.
 
 ## 11.10 Limits
 

@@ -71,6 +71,7 @@ PTP_MSG = ('sync_two_step', 'sync_one_step', 'follow_up', 'delay_resp', 'status'
 def ptp_bins():
     b = [f'ptp:servo:{t}' for t in PTP_TRANS]
     b += ['ptp:step:coarse', 'ptp:step:fine', 'ptp:step:borrow', 'ptp:step:carry']
+    b += ['ptp:servo:baseline_restart']   # WAIT2: a Sync went missing, o1 taken again
     b += [f'ptp:msg:{k}' for k in PTP_MSG]
     b += ['ptp:dreq:sent', 'ptp:dreq:held', 'ptp:dreq:resent', 'ptp:dreq:stamp_skipped']
     b += ['ptp:master:taken', 'ptp:master:lost', 'ptp:rate:clamp_hi', 'ptp:rate:clamp_lo']
@@ -367,6 +368,9 @@ async def ptp_sampler(top):
         if _i(p.w) == 2:                                  # W_MS: the Sync's verdict is next
             if _i(p.dq_out) == 1 and _i(p.dq_tmr) != 0:
                 c.hit('ptp:dreq:held')
+        if _i(p.w) == 6 and _i(p.servo) == 2:            # W_F in WAIT2: a Sync went missing?
+            if (_i(p.w_seq) - _i(p.o1_seq)) & 0xFFFF > int(os.environ.get('PTP_FEST', '16')):
+                c.hit('ptp:servo:baseline_restart')
 
     def on_servo():
         new = _i(p.servo)

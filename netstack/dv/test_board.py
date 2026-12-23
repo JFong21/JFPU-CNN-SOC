@@ -212,6 +212,8 @@ async def test_board_ptp(dut):
         if int(dut.PPS_OUT.value):
             break
     assert int(dut.PPS_OUT.value) == 1 and int(dut.u_net.time_sec.value) == 1_766_000_001
+    # it rose at the first edge past the second (the time now is that edge's), not 20-40 ns late
+    assert int(dut.u_net.time_ns.value) < 20, int(dut.u_net.time_ns.value)
     assert (int(dut.LED.value) >> 3) & 1 == 1
     # second exchange: Sync, Follow_Up, then the board's Delay_Req
     await phy.send(msg(0, 2, bytes(10), two=True))

@@ -4,8 +4,8 @@
 // design as dut.u.
 `timescale 1ns/1ps
 module ptp_tb #(
-    parameter int KP_Q16 = 3_940_738, parameter int KI_Q16 = 1_688_888,
-    parameter int KF_Q16 = 5_629_499, parameter int FEST = 1, parameter int DREQ_TIMEOUT = 100_000_000,
+    parameter int KP_Q16 = 3_940_650, parameter int KI_Q16 = 1_688_850,
+    parameter int KF_Q16 = 5_629_500, parameter int FEST = 1, parameter int DREQ_TIMEOUT = 100_000_000,
     parameter int MASTER_TIMEOUT = 200_000_000, parameter int ARP_TIMEOUT = 5_000_000
 )(
     input  logic               rst_n,

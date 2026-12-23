@@ -25,10 +25,10 @@ Wireshark, the verification, and ten labs.
 | | |
 |---|---|
 | RTL | done: `rtl/` (`net.f` lists the files), `board/nexys_a7_net_top.sv`, `constraints/nexys_a7_net.xdc`. Verilator `-Wall` clean |
-| Simulation | 39 cocotb tests, every reply compared byte for byte with scapy: `make -C netstack/dv` (the PTP suite takes ~20 minutes of that); coverage `make -C netstack/dv cov` (100% line / branch / toggle after waivers, [dv/COVERAGE.md](dv/COVERAGE.md), measured before PTP was added: the PTP RTL's code coverage isn't closed yet; its functional bins are, see `ptp:` in dv/fcov.py) |
+| Simulation | 42 cocotb tests, every reply compared byte for byte with scapy: `make -C netstack/dv` (the PTP suite takes ~20 minutes of that); coverage `make -C netstack/dv cov` (100% line / branch / toggle after waivers, [dv/COVERAGE.md](dv/COVERAGE.md), measured before PTP was added: the PTP RTL's code coverage isn't closed yet; its functional bins are, see `ptp:` in dv/fcov.py) |
 | Formal | SymbiYosys proves the CRC residue, the checksum adder, the RMII framing, the receive buffer bookkeeping, the engine's buffer/stream rules and the echo; a TX-to-RX loopback with a symbolic frame; 17/17 injected bugs caught: `make -C netstack/formal` |
 | Vivado | 2023.2, xc7a100t-1, 2026-12-18: timing met, worst setup slack 3.197 ns (an RMII input pin), worst hold 0.036 ns; 1687 LUTs (2.7%), 2069 flip-flops (1.6%), 2.5 block RAM tiles; no critical warnings. DRC warns (REQP-1839/1840) that block RAM addresses come from flip-flops with an asynchronous reset: harmless here, since nothing is written or read while reset is asserted |
-| PTP | slave-only ordinary clock, E2E, UDP/IPv4, linuxptp's PI servo in RTL. 9 cocotb tests against a simulated ptp4l master (`make -C netstack/dv ptp`, ~20 min), RTL bit-exact with `ptp/ptp_model.py`; two proofs (`ptpclk`, `appmux`). **Simulated** accuracy over an hour (`python3 ptp/ptp_sim.py`): ~30 ns rms on a direct cable with hardware stamps at 1 Sync/s, ~15 ns at 8/s. Not yet built in Vivado or run on the board |
+| PTP | slave-only ordinary clock, E2E, UDP/IPv4, linuxptp's PI servo in RTL. 10 cocotb tests against a simulated ptp4l master (`make -C netstack/dv ptp`, ~20 min), RTL bit-exact with `ptp/ptp_model.py`; two proofs (`ptpclk`, `appmux`). **Simulated** accuracy over an hour (`python3 ptp/ptp_sim.py`): ~30 ns rms on a direct cable with hardware stamps at 1 Sync/s, ~15 ns at 8/s. Not yet built in Vivado or run on the board |
 | Board | not yet run on hardware |
 
 ## Run it

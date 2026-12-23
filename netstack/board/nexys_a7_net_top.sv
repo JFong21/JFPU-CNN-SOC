@@ -136,9 +136,12 @@ module nexys_a7_net_top #(
         .rate, .n_sync, .n_dreq, .n_dresp, .n_step
     );
 
-    // PPS: high while the PTP time is in the first 100 ms of a second
+    // PPS: high while the PTP time is in the first 100 ms of a second. time_ns is the time
+    // of the edge before (ptp_clock), so compare one clock ahead: the pin then rises at the
+    // first edge whose time is past the second, not one or two clocks (20-40 ns) after it
     (* IOB = "TRUE" *) logic pps_o;
-    always_ff @(posedge eth_clk) pps_o <= time_ns < 32'd100_000_000;
+    always_ff @(posedge eth_clk)
+        pps_o <= time_ns >= 32'd999_999_980 || time_ns < 32'd99_999_980;
     assign PPS_OUT = pps_o;
     /* verilator lint_off UNUSEDSIGNAL */
     logic pps_seen;                      // (pps itself: the pulse at the second's first clock)

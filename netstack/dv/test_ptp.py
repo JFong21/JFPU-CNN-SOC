@@ -39,7 +39,7 @@ import netbfm as B
 import fcov
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ptp"))
-from ptp_model import BILLION, Servo, from_ns, gains  # noqa: E402
+from ptp_model import BILLION, Servo, corr_ns, from_ns, gains  # noqa: E402
 from ptp_sim import Master  # noqa: E402
 
 SEED = int(os.environ.get("SEED", "1"))
@@ -192,8 +192,11 @@ class PtpMaster:
 
     def __init__(self, dut, rng, ppm=40.0, temp_ppm=1.0, temp_period_s=60.0, walk_ppb=2.0,
                  delay_ns=600.0, jitter_ns=40.0, g_ns=8, start_ns=1_766_000_000 * BILLION + 7,
-                 one_step=False):
+                 one_step=False, tc_ns=0.0):
         self.dut, self.rng = dut, rng
+        # a transparent clock on the path: each message waits up to tc_ns in it, and the wait
+        # (in ns * 2^16, so with a part below 1 ns) goes in the correctionField
+        self.tc_ns = tc_ns
         self.clock = Master(rng, ppm, temp_ppm, temp_period_s, walk_ppb, start_ns, g_ns)
         self.delay, self.jitter, self.one_step = delay_ns, jitter_ns, one_step
         self.line = Line(dut)
@@ -243,16 +246,18 @@ class PtpMaster:
                 if rtl_t3 is not None:
                     assert rtl_t3 == t3, f"t3 {rtl_t3} != time at launch {t3}"
                     self.stamp_checks += 1
-                t4 = self.mstamp(edge * CLK_NS + self.delay + self.jit())
+                res = self.rng.uniform(0, self.tc_ns)
+                dr_corr = int(res * 65536)
+                t4 = self.mstamp(edge * CLK_NS + self.delay + self.jit() + res)
                 ok = self.dreq_ok
                 self.dreq_ok = False
                 if seq in self.drop_dresp:
                     continue
                 await Timer(20, "us")
-                self.tx.put_nowait(ptp_frame(ptp_msg(T_DRESP, seq, ts_bytes(t4) + MY_PORT, src=self.src),
-                                             False))
+                self.tx.put_nowait(ptp_frame(ptp_msg(T_DRESP, seq, ts_bytes(t4) + MY_PORT, src=self.src,
+                                                     corr=dr_corr), False))
                 if ok:
-                    self.model.delay_resp(t3, t4)
+                    self.model.delay_resp(t3, t4, corr=corr_ns(dr_corr))
             else:
                 self.other.append(frame)
 
@@ -272,11 +277,16 @@ class PtpMaster:
 
         def pick(edge):
             # it lands on `edge`: it reached the PHY up to a clock before, after the path delay
-            depart = edge * CLK_NS - self.rng.random() * CLK_NS - self.delay - self.jit()
+            res = self.rng.uniform(0, self.tc_ns)
+            depart = edge * CLK_NS - self.rng.random() * CLK_NS - self.delay - self.jit() - res
             got["t1"] = t1 = self.mstamp(depart)
+            # a two-step transparent clock may put the wait in the Sync or the Follow_Up:
+            # split it, so the slave has to add both
+            q = int(res * 65536)
+            got["cs"], got["cf"] = (q, 0) if self.one_step else (q // 3, q - q // 3)
             body = ts_bytes(t1 if self.one_step else (t1[0], 0))
             return edge, ptp_frame(ptp_msg(T_SYNC, seq, body, src=src, domain=domain,
-                                           two_step=not self.one_step), True)
+                                           two_step=not self.one_step, corr=got["cs"]), True)
         t2 = await self.line.send(None, pick=pick)
         t1 = got["t1"]
         await ClockCycles(self.dut.clk, 300)            # delivered to the slave by then
@@ -286,10 +296,11 @@ class PtpMaster:
             self.stamp_checks += 1
         if not self.one_step and seq not in self.drop_fu:
             fseq = seq ^ 0x5A if seq in self.fu_bad_seq else seq
-            await self.line.send(ptp_frame(ptp_msg(T_FU, fseq, ts_bytes(t1), src=src, domain=domain), False))
+            await self.line.send(ptp_frame(ptp_msg(T_FU, fseq, ts_bytes(t1), src=src, domain=domain,
+                                                   corr=got["cf"]), False))
         accepted = model and (self.one_step or (seq not in self.drop_fu and seq not in self.fu_bad_seq))
         if accepted:
-            res = self.model.sync(t1, t2)
+            res = self.model.sync(t1, t2, corr=corr_ns(got["cs"]) + corr_ns(got["cf"]), seq=seq)
             self.dreq_ok = res is None
         return t1, t2
 
@@ -435,6 +446,32 @@ async def test_ptp_faults(dut):
     await m.run(8)
     assert int(dut.u.have_master.value) == 1 and int(dut.u.servo.value) == 3
     assert int(dut.u.u_ptp.m_id.value) == int.from_bytes(stranger, "big")
+
+
+@cocotb.test()
+async def test_ptp_wait2_loss_and_correction(dut):
+    """Through a transparent clock (up to 5 us in it each way, put in correctionField with a
+    part below 1 ns, split over Sync and Follow_Up), and the Follow_Up that would end the
+    frequency measurement (WAIT2) is lost: the servo must not take the two intervals for
+    one, so it starts the baseline again from the next Sync. Bit-exact with the model,
+    locks, and holds as well as with no transparent clock."""
+    m = await setup(dut, tc_ns=5000.0)
+    for _ in range(N(1.0)):
+        await m.run(1)
+        if int(dut.u.servo.value) == 2:
+            break
+    assert int(dut.u.servo.value) == 2
+    s0 = int(dut.u.u_ptp.o1_seq.value)
+    assert s0 == m.seq
+    m.drop_fu.add((s0 + G["FEST"]) & 0xFFFF)
+    await m.run(G["FEST"] + 1)
+    assert int(dut.u.servo.value) == 2
+    assert int(dut.u.u_ptp.o1_seq.value) == (s0 + G["FEST"] + 1) & 0xFFFF
+    await m.run(N(1.2))
+    assert int(dut.u.servo.value) == 3
+    lock_s = next(x[0] for x in m.errs if x[2] == 3)
+    mean, rms, worst = summary(dut, m, lock_s + 0.3)
+    assert rms < 100 and worst < 150, (rms, worst)
 
 
 @cocotb.test()

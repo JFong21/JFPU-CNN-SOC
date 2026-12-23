@@ -104,6 +104,7 @@ def run(scenario="direct", hours=1.0, interval_s=1.0, seed=1, sample_s=0.25, fes
     next_sample = sample_s * 1e9
     errs = []                          # (t_s, true error ns, servo state, reported offset)
     lock_t = None
+    seq = 0                            # the Syncs' sequenceId
     while t < end:
         # sample the true error up to this Sync (the clock's history is final up to here)
         while next_sample < t:
@@ -119,7 +120,8 @@ def run(scenario="direct", hours=1.0, interval_s=1.0, seed=1, sample_s=0.25, fes
         t2 = phc.ts(n2)
         # Follow_Up arrives ~30 us later; the servo works on it then
         n_fu = n2 + 1500
-        res = servo.sync(t1, t2)
+        seq = (seq + 1) & 0xFFFF
+        res = servo.sync(t1, t2, seq=seq)
         apply(n_fu + proc_clk, res)
         if res is None:
             # Delay_Req goes out right after (unless the clock just jumped)

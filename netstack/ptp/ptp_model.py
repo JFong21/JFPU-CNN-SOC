@@ -71,9 +71,9 @@ def sat34(v):
 
 @dataclass
 class Servo:
-    KP_Q16: int = 3_940_738
-    KI_Q16: int = 1_688_888
-    KF_Q16: int = 5_629_499
+    KP_Q16: int = 3_940_650
+    KI_Q16: int = 1_688_850
+    KF_Q16: int = 5_629_500
     FEST: int = 1
     FIRST_STEP_NS: int = 100
     RELOCK_NS: int = 1_000_000
@@ -85,7 +85,8 @@ class Servo:
     rate: int = 0
     integ: int = 0
     o1: int = 0
-    fcnt: int = 0
+    o1_seq: int = 0
+    auto_seq: int = 0
     ms: int = 0
     ms_v: bool = False
     mpd: int = 0
@@ -105,10 +106,14 @@ class Servo:
         self.n_step = (self.n_step + 1) & 0xFFFF
         return (sec, ns)
 
-    def sync(self, t1, t2, corr=0):
+    def sync(self, t1, t2, corr=0, seq=None):
         """a Sync with its t1 (from the Follow_Up, or the Sync itself) and corr, the sum of
-        the correction fields in ns (corr_ns of each). Returns the step done, or None. The
-        caller must forget an outstanding Delay_Req when a step is returned (the RTL does)."""
+        the correction fields in ns (corr_ns of each), and its sequenceId (None: one more
+        than the last, i.e. no Sync was lost). Returns the step done, or None. The caller
+        must forget an outstanding Delay_Req when a step is returned (the RTL does)."""
+        if seq is None:
+            seq = (self.auto_seq + 1) & 0xFFFF
+        self.auto_seq = seq
         self.n_sync = (self.n_sync + 1) & 0xFFFF
         far, d = tdiff(t2, t1)
         v = s64(d - corr - self.PHY_RX_NS)
@@ -132,11 +137,13 @@ class Servo:
             self.servo = 0
             return None
         if self.servo == 1:
-            self.o1, self.servo, self.fcnt = o, 2, 1
+            self.o1, self.o1_seq, self.servo = o, seq, 2
             return None
         if self.servo == 2:
-            if self.fcnt != self.FEST:
-                self.fcnt += 1
+            gap = (seq - self.o1_seq) & 0xFFFF
+            if gap > self.FEST:                 # a Sync went missing: start the baseline again
+                self.o1, self.o1_seq = o, seq
+            if gap != self.FEST:
                 return None
             prod = sat34(o - self.o1) * self.KF_Q16
             self.rate = self.integ = self.clamp(self.rate - (prod >> 16))
