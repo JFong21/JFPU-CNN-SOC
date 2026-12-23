@@ -318,9 +318,9 @@ sections:
     status: covered
   - id: CORE-22
     kind: system
-    title: "FreeRTOS on the SoC: the timer tick time-slicing three never-blocking tasks, ecall yields, a UART interrupt waking a higher-priority task through a queue, a periodic task, a mutex, every register kept across every kind of switch"
+    title: "FreeRTOS on the SoC: the timer tick time-slicing three never-blocking tasks, ecall yields, a UART interrupt waking a higher-priority task through a queue, a periodic task, a mutex, every register and mstatus kept across every kind of switch, critical sections masking the tick"
     stimulus: "make run PROG=rtos (fw/rtos.c on FreeRTOS V11.3.3, UART loopback): 100 MNIST images on the accelerator, a ROM CRC-32 and the preempt register test sharing priority 1; the yield register test; 12 ping lines over the UART; a 10 ms beat"
-    check: "the monitor task: scores bit exact vs the integer model, CRC equal to the one computed before the scheduler, no register test error, each busy task preempted > 10 times, every line back, interrupt -> task < 3000 cycles, beat < 200 us late, no stack overflow / assert / stray trap; the testbench ends with SIM PASS"
+    check: "the monitor task: scores bit exact vs the integer model, CRC equal to the one computed before the scheduler, no register test error (mstatus kept per task: regtest_yield yields with interrupts off every other pass, regtest_preempt checks MIE), each busy task preempted > 10 times, every line back, interrupt -> task < 3000 cycles, beat < 200 us late, no tick counted inside a 1.5-tick critical section, no stack overflow / assert / stray trap; the testbench ends with SIM PASS"
     no_bins: "firmware self-check (the core's trap and interrupt bins are CORE-11..13)"
     tests: [make/run]
     status: covered

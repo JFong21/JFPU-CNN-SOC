@@ -106,7 +106,7 @@ list updates.
 | `mtvec` direct mode, `mepc`, `mcause`, `mstatus.MIE/MPIE`, `mret` | guide 24 | the handler is 256-byte aligned (`.align 8`); `mtvec` needs only 4 |
 | `ecall` as a trap, mcause 11 | guide 24 | the yield |
 | a timer interrupt: `mtime`, `mtimecmp`, MTIE | guide 24 (CLINT at 0x1F00_0000) | addresses go in `configMTIME_BASE_ADDRESS` / `configMTIMECMP_BASE_ADDRESS` |
-| `mtimecmp` written high, low, high | the core's rule since guide 24 | the port does exactly that sequence: never below both the old and the new time |
+| a safe 64-bit `mtimecmp` update | guide 24 | the port writes the high word, then the low word. In between, `mtimecmp` holds the new high word with the old low word: if the low word wrapped, that is far above the new time; if not, it is the old time, already passed, and the handler runs with interrupts off. So no extra interrupt (guide 24's three-write sequence is for code that can be interrupted) |
 | `mhartid` | reads 0 | the port picks `mtimecmp` for hart 0 |
 | `mie` MEIE for the UART | guide 25 | the port turns on MTIE + MEIE when the scheduler starts |
 | loads/stores of the saved frame | word aligned | no misaligned traps can come from the port (guide 26) |
@@ -129,9 +129,9 @@ what was copied). The application's side is `fw/rtos/` and `fw/rtos.c`.
 |---|---|---|
 | kernel code: `tasks.c` 7.6 k, `queue.c` 3.0 k, port 1.0 k, `list.c` 0.2 k | 11 800 | after `--gc-sections`; built without `configASSERT` the kernel would be about a quarter smaller |
 | application code: `fw/rtos.c` 5.9 k, the register tests 1.2 k, `libc.c`, `crt0.S` | 7 400 | |
-| read-only data | 5 500 | 4 000 of it is the integer model's scores for the 100 images |
-| `.bss`: stacks, TCBs, the queue, kernel state (all static) | 7 400 | 9 tasks, 96 to 256 words of stack each |
-| the interrupt stack | 568 | whatever is left between `.bss` and the top of RAM |
+| read-only data | 5 700 | 4 000 of it is the integer model's scores for the 100 images |
+| `.bss`: stacks, TCBs, the queue, kernel state (all static) | 7 000 | 9 tasks, 96 to 192 words of stack each |
+| the interrupt stack | 600 | whatever is left between `.bss` and the top of RAM (the top 16 bytes are kept free by `link32.ld`) |
 | **total** | **32 768** | |
 
 Three choices keep it small and predictable:
@@ -148,7 +148,10 @@ Three choices keep it small and predictable:
   never comes back, so its stack at the top of RAM is free. The linker symbol
   `__freertos_irq_stack_top = _stack_top` (fw/Makefile) gives it to the port. `main()` paints
   that area before starting the scheduler and the monitor measures the deepest byte that
-  changed: 112 bytes used of 568.
+  changed: 112 bytes used of 600. The link itself fails if fewer than 512 bytes are left
+  (`STACK_MIN=512` in fw/Makefile), so there are only about 90 bytes of room for more code or
+  data before something has to give: the monitor's stack (95 words still free) or the
+  interrupt stack's margin are the places to take it from.
 
 It needs `MEM_WORDS = 8192` (32 KiB of instruction and data memory, like the detector and the
 drone builds): `make run PROG=rtos` sets it, and so does `scripts/build.tcl -prog rtos` (the
@@ -207,7 +210,7 @@ reason accelerators and DMA engines have interrupts, and a good next project.
 
 ## 33.6 Results (simulation)
 
-`make run PROG=rtos`, 28.3 M cycles (283 ms at 100 MHz):
+`make run PROG=rtos`, 28.5 M cycles (285 ms at 100 MHz):
 
 ```
 FreeRTOS V11.3.3 on jfpu_riscv, simulation self-test
@@ -217,7 +220,7 @@ beat: 20 beats
 hog: ROM CRC 3d10159f in 206426 us
 infer: 100 images in 214368 us
 task      prio   cpu us    cpu%  stack free (words)
-monitor      4      136     0.0     191
+monitor      4      136     0.0      95
 rt_yld       1      388     0.1      59
 rt_pre       1    79325    36.2      57
 IDLE         0        0     0.0      93
@@ -241,10 +244,13 @@ ticks 219, context switches 406, preempted while busy: infer 76 hog 72 regtest_p
   UART runs at `UART_DIV = 16`), faster than a byte's trip through the kernel, so those bytes
   queue up (the queue holds 32; none were dropped).
 - **The 10 ms beat woke at most 6 us after its tick.**
-- **No register was ever lost**: `rt_pre` checked all 27 registers 84 000 times and was
-  preempted mid-check 81 times; `rt_yld` went through the `ecall` path 80 times.
+- **No register was ever lost**: `rt_pre` checked all 27 registers and `mstatus.MIE` 82 000
+  times and was preempted mid-check more than 80 times; `rt_yld` went through the `ecall` path 81 times,
+  every other time with interrupts off, and always came back with its own `mstatus`.
+- **Critical sections hold the tick off**: spinning 1.5 ticks inside `taskENTER_CRITICAL`, the
+  tick count didn't move; once it ended, the pending tick came in and the count caught up.
 - **Stacks**: every task kept at least 57 words free (`uxTaskGetStackHighWaterMark`, also
-  checked by `configCHECK_FOR_STACK_OVERFLOW = 2` at every switch). Interrupt stack: 112 of 568
+  checked by `configCHECK_FOR_STACK_OVERFLOW = 2` at every switch). Interrupt stack: 112 of 600
   bytes.
 
 ## 33.7 How it was checked
@@ -252,8 +258,9 @@ ticks 219, context switches 406, preempted while busy: infer 76 hog 72 regtest_p
 The monitor's checks (all must pass for `SIM PASS`): every task reported in; 100 correct and 0
 mismatched scores; no accelerator errors; `infer`, `hog` and `rt_pre` each preempted more than
 10 times while busy; more than 100 time slices; CRC equal to the reference; both register tests
-still passing with no error; 12 lines back intact; interrupt-to-task under 3000 cycles; beat
-under 200 us late; no stray interrupt; at least 128 bytes of interrupt stack spare. A kernel
+still passing with no error (and `rt_pre` always running with interrupts on); 12 lines back
+intact; interrupt-to-task under 3000 cycles; beat under 200 us late; no tick counted inside a
+1.5-tick critical section, and the count caught up after it; no stray interrupt; at least 128 bytes of interrupt stack spare. A kernel
 `configASSERT`, a stack overflow or an unexpected trap (mcause, mepc, mtval printed) ends the run
 as a failure; so does the monitor not hearing from everyone within 600 ms of simulated time, and
 the testbench's 100 M cycle limit.
@@ -265,10 +272,21 @@ re-done:
 |---|---|
 | the port doesn't restore x28 after a switch | FAIL: both register tests see a wrong register and suspend themselves, and `infer` (whose compiled code keeps values in t3) never finishes its 100 images |
 | the port doesn't save x28 | FAIL: the same checks |
+| the port doesn't restore `mstatus` (a task gets the previous task's interrupt enable) | FAIL: `rt_pre` finds itself running with interrupts off after `rt_yld` yields with them off |
+| `portDISABLE_INTERRUPTS()` does nothing (critical sections don't mask) | FAIL: 2 ticks counted inside the 1.5-tick critical section. Nothing else notices: a race needs an interrupt inside a few instructions, which 28 M cycles never happened to hit |
+| interrupts return to `mepc + 4`, like an `ecall` | FAIL: a trap (load address misaligned) as soon as a skipped instruction matters |
+| an `ecall` returns to `mepc`, not `mepc + 4` | FAIL (timeout): the yielding task yields again forever |
+| the tick handler never switches (ignores `xTaskIncrementTick`) | FAIL (timeout) |
 | `configUSE_TIME_SLICING = 0` | FAIL: 0 time slices. Everything still finishes, because every higher-priority wake rotates the priority-1 list too; only the slice count tells the two apart |
-| the UART interrupt doesn't call `portYIELD_FROM_ISR` | FAIL: interrupt to task 99 341 cycles (it waits for the tick) |
+| the UART interrupt doesn't call `portYIELD_FROM_ISR` | FAIL: interrupt to task 99 332 cycles (it waits for the tick) |
 | the tick handler doesn't write `mtimecmp`'s low word | FAIL (timeout): the tick stops, so does every delay, and the monitor's own deadline with them; the testbench's cycle limit ends it |
-| `beat` uses `vTaskDelay` instead of `xTaskDelayUntil` | FAIL: lateness 210 ms (each period adds the time the task itself ran: drift) |
+| the register test stacks cut to 34 words | FAIL: `configCHECK_FOR_STACK_OVERFLOW` reports `rt_yld` |
+
+One that is *not* caught, on purpose: `beat` using `vTaskDelay(10)` instead of
+`xTaskDelayUntil`. `vTaskDelay` counts from the tick the task calls it in, and `beat`'s work is
+a few microseconds, far less than a tick, so it still wakes on every tenth tick. The difference
+shows when a task's own work crosses a tick boundary: then each `vTaskDelay` period stretches
+by a tick and the schedule drifts, while `xTaskDelayUntil` keeps it.
 
 The testplan entry is CORE-22 (`dv/testplan.yaml`), and `make test` runs it after `irqdemo`.
 
