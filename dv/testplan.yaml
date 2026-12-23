@@ -1200,6 +1200,55 @@ sections:
     no_bins: "formal"
     tests: [netformal/crc/crc.sby:prove, netformal/csum/csum.sby:prove, netformal/rmii/rmii.sby:prove, netformal/echo/echo.sby:prove, netformal/engine/engine.sby:prove, netformal/netrx/netrx.sby:prove, py/netstack/formal/mutate.py]
     status: covered
+  - id: NET-06
+    kind: feature
+    title: "PTP slave: two-step and one-step Syncs, Follow_Up, Delay_Req/Resp, correctionField from a transparent clock (Sync + Follow_Up + Delay_Resp), a Sync lost during the frequency measurement, every servo state and transition, coarse and fine steps (second borrow and carry), master taken / lost / handed over, the master's time jumping 3 ms and 100 s, rate clamped both ways"
+    stimulus: "test_ptp against a simulated ptp4l master: 40 ppm, temperature swing, random walk, 8 ns stamps, 600 ns path with jitter, frames landing on the board's 50 MHz edges"
+    check: "ptp/ptp_model.py bit exact before every Sync (servo state, offset, path delay, rate, steps, counters); true board - master error bounds"
+    bins: ["net:ptp:servo:*", "net:ptp:step:*", "net:ptp:msg:sync*", "net:ptp:msg:follow_up", "net:ptp:msg:delay_resp", "net:ptp:dreq:*", "net:ptp:master:*", "net:ptp:rate:*", "net:ptp:x:*"]
+    tests: [net/ptp::test_ptp_lock, net/ptp::test_ptp_negative_ppm, net/ptp::test_ptp_one_step, net/ptp::test_ptp_master_jump, net/ptp::test_ptp_out_of_range, net/ptp::test_ptp_faults, net/ptp::test_ptp_wait2_loss_and_correction]
+    status: covered
+  - id: NET-07
+    kind: error
+    title: "PTP messages ignored: other domain, version, too short, other master, Announce, Follow_Up with a wrong seq or no Sync, Delay_Resp for another port or stale; Follow_Ups and Delay_Resps lost (Delay_Req held, then resent after DREQ_TIMEOUT)"
+    stimulus: "test_ptp_faults"
+    check: "the servo still matches the model and stays locked; counters"
+    bins: ["net:ptp:msg:ign:*", "net:ptp:msg:status"]
+    tests: [net/ptp::test_ptp_faults, net/ptp::test_ptp_status_and_echo]
+    status: covered
+  - id: NET-08
+    kind: feature
+    title: "hardware timestamps at the RMII SFD (receive and transmit, exact to the launch edge), multicast receive (224.0.1.129 only, at its MAC, UDP only) and send (no ARP), PTP sharing the stack with echo and ping (app mux), the status port, the board's PPS pin, LEDs and decimal display"
+    stimulus: "test_ptp_stamps, test_ptp_multicast_filter, test_ptp_status_and_echo, test_board_ptp"
+    check: "every t2/t3 equals the board's time at the launch edge; drop counters; echo/ping/status replies; PPS_OUT, LEDs and display read off the pins"
+    bins: ["net:ptp:rx:*", "net:ptp:mux:*", "net:eng:app:mcast"]
+    tests: [net/ptp::test_ptp_stamps, net/ptp::test_ptp_multicast_filter, net/ptp::test_ptp_status_and_echo, net/board::test_board_ptp]
+    status: covered
+  - id: NET-09
+    kind: proof
+    title: "ptp_clock never loses or invents a nanosecond for any rate and step (and why steps are limited to 0.5 s); the app mux keeps every datagram whole and steady and routes received ones by port"
+    stimulus: "solver"
+    check: "SVA proofs and covers; mutate.py (5 PTP mutants)"
+    no_bins: "formal"
+    tests: [netformal/ptpclk/ptpclk.sby:prove, netformal/ptpclk/ptpclk.sby:cover, netformal/appmux/appmux.sby:prove, netformal/appmux/appmux.sby:cover, py/netstack/formal/mutate.py]
+    status: covered
+  - id: NET-10
+    kind: perf
+    title: "sync accuracy over an hour (SIMULATED): direct cable with hardware stamps ~30 ns rms at 1 Sync/s, 15 ns at 8/s; a switch, software stamps and fast drift each measured"
+    stimulus: "ptp/ptp_sim.py: the bit-exact servo and clock against modelled master, oscillators and network"
+    check: "rms / p99 / worst of the true error per scenario (docs/learn/11-ptp.md table)"
+    no_bins: "model run"
+    tests: [py/netstack/ptp/ptp_sim.py]
+    status: covered
+  - id: NET-11
+    kind: system
+    title: "PTP on the board: Vivado timing and resources with PTP in, a real PHY's latencies and asymmetry (PHY_RX_NS / PHY_TX_NS), against ptp4l with a hardware-stamping NIC; PPS_OUT on a scope against the PC's PPS"
+    stimulus: "Vivado (netstack/scripts/build.tcl), the board, a Linux PC (host/ptp4l-master.conf) or host/ptp_master.py"
+    check: "WNS/WHS >= 0; LED2 locked; PPS edge-to-edge error"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "needs Joseph's PC (Vivado) and the board, plus a Linux PC with a hardware-stamping NIC for the real number"
 
 # ==================================================================================================
 - id: BF

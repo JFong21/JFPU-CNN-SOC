@@ -20,6 +20,9 @@ module rmii_rx #(
     input  logic        crs_dv,
     input  logic [1:0]  rxd,
     output logic        sof,             // pulse: SFD seen, the frame's bytes follow
+    output logic        sfd,             // high the clock the SFD's last dibit is in rxd_i: a
+                                         // timestamp taken at the next edge reads the time of
+                                         // the edge the PHY launched the frame's first dibit at
     output logic        bv,              // pulse: bd is byte bn of the frame
     output logic [7:0]  bd,
     output logic [10:0] bn,
@@ -47,6 +50,10 @@ module rmii_rx #(
     logic [31:0] crc;
     logic [7:0]  byte_w;
     assign byte_w = {rxd_i, sh};         // the dibit arriving now is the byte's top two bits
+    // The PHY launches the SFD's last dibit at edge a-1 and the first frame dibit at edge a;
+    // the IOB flop holds the SFD dibit during [a, a+1). Sampling ptp_clock at edge a+1 gives
+    // its value during [a, a+1): the time of edge a, the first dibit's launch on RMII.
+    assign sfd    = st == PRE && dv_i && rxd_i == 2'b11 && pre_q;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin

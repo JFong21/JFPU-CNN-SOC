@@ -1,13 +1,21 @@
 // Nexys A7-100T top for the hardware UDP/IP stack: plug the board into a PC's Ethernet port
-// and it answers ping and echoes UDP on port 7, with no CPU and no firmware.
+// and it answers ping, echoes UDP on port 7, and follows a PTP master's clock (ptp4l on the
+// PC: docs/learn/11-ptp.md), with no CPU and no firmware.
 //
 //   address   192.168.7.10, or 192.168.7.<SW[7:0]> when SW[7:0] isn't 0 (read at any time)
 //   MAC       02:4a:46:50:00:<last octet of the IP> (02 = locally administered)
 //   LED0      flashes for every frame received with a good FCS, LED1 for every frame sent
 //   LED15..8  the IP's last octet
-//   7-segment eight hex digits, a pair of 16-bit counters picked by SW[15:14]:
+//   LED2      PTP: locked to a master     LED3  PPS: on for the first 100 ms of every second
+//   LED4      PTP: a master is being followed
+//   JA1       PPS out (Pmod JA pin 1): high for the first 100 ms of each second of PTP time,
+//             from an IOB flip-flop, for a scope against the PC's PPS
+//   7-segment SW13 = 0: eight hex digits, a pair of 16-bit counters picked by SW[15:14]:
 //             00 pings answered | UDP sent       01 frames OK | frames with a bad FCS
 //             10 frames ignored | ARP sent       11 UDP received | UDP dropped (no ARP answer)
+//             SW13 = 1: PTP, in decimal with a sign (saturating at 9,999,999):
+//             00 offset from the master, ns      01 mean path delay, ns
+//             10 frequency correction, ppb       11 (hex) Syncs | Delay_Resps
 //
 // Clocking is the detector SoC's (board/nexys_a7_det_top.sv in the repo root): one MMCM makes
 // the 50 MHz RMII clock and the PHY's 50 MHz REF_CLK at 306 degrees (3 ns early), forwarded
@@ -32,7 +40,8 @@ module nexys_a7_net_top #(
     output logic        ETH_TXEN,
     output logic [1:0]  ETH_TXD,
     output logic        ETH_MDC,
-    inout  wire         ETH_MDIO
+    inout  wire         ETH_MDIO,
+    output logic        PPS_OUT
 );
     import net_pkg::*;
 
@@ -109,16 +118,35 @@ module nexys_a7_net_top #(
         my_mac <= {40'h02_4A_46_50_00, octet};
     end
 
-    // ---- the stack and the echo app -----------------------------------------------------------
+    // ---- the stack, the echo app and PTP ------------------------------------------------------
     /* verilator lint_off UNUSEDSIGNAL */
     stats_t      stats;                  // the app's own counters aren't shown
-    logic [15:0] echoed, other;
+    logic [15:0] echoed, other, n_dreq, n_step;
+    logic [47:0] time_sec;
     /* verilator lint_on UNUSEDSIGNAL */
-    net_echo #(.ARP_TIMEOUT (ARP_TIMEOUT)) u_net (
+    logic [31:0] time_ns;
+    logic        pps, have_master;
+    logic [1:0]  servo;
+    logic signed [31:0] offset, mpd, rate;
+    logic [15:0] n_sync, n_dresp;
+    net_ptp #(.ARP_TIMEOUT (ARP_TIMEOUT)) u_net (
         .clk (eth_clk), .rst_n, .my_mac, .my_ip,
         .rmii_crs_dv (ETH_CRSDV), .rmii_rxd (ETH_RXD), .rmii_tx_en (ETH_TXEN), .rmii_txd (ETH_TXD),
-        .stats, .echoed, .other
+        .stats, .echoed, .other, .time_sec, .time_ns, .pps, .servo, .have_master, .offset, .mpd,
+        .rate, .n_sync, .n_dreq, .n_dresp, .n_step
     );
+
+    // PPS: high while the PTP time is in the first 100 ms of a second. time_ns is the time
+    // of the edge before (ptp_clock), so compare one clock ahead: the pin then rises at the
+    // first edge whose time is past the second, not one or two clocks (20-40 ns) after it
+    (* IOB = "TRUE" *) logic pps_o;
+    always_ff @(posedge eth_clk)
+        pps_o <= time_ns >= 32'd999_999_980 || time_ns < 32'd99_999_980;
+    assign PPS_OUT = pps_o;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic pps_seen;                      // (pps itself: the pulse at the second's first clock)
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign pps_seen = pps;
 
     // ---- LEDs ---------------------------------------------------------------------------------
     logic [15:0] rx_q, tx_q;
@@ -136,12 +164,59 @@ module nexys_a7_net_top #(
             tx_fl <= (tx_q != tx_frames)   ? FW'(FLASH_CYCLES) : (tx_fl != '0 ? tx_fl - 1'b1 : tx_fl);
         end
     end
-    assign LED = {octet, 6'd0, tx_fl != 0, rx_fl != 0};
+    assign LED = {octet, 3'd0, have_master, pps_o, servo == 2'd3, tx_fl != 0, rx_fl != 0};
 
-    // ---- 7-segment: two counters as eight hex digits -----------------------------------------
-    logic [31:0] shown;
+    // ---- 7-segment: two counters as eight hex digits, or a PTP number in decimal -------------
+    // ppb from the rate: 1 ppb = 85.9 units, and 763 / 2^16 = 1 / 85.9
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic signed [47:0] ppb_w;           // |rate| < 2^31: the top bits only copy the sign
+    /* verilator lint_on UNUSEDSIGNAL */
+    assign ppb_w = (48'(rate) * 48'sd763) >>> 16;
+    logic signed [31:0] dec_in;          // the signed number to show in decimal
     always_ff @(posedge eth_clk) begin
         case (sw_s[15:14])
+            2'd0:    dec_in <= offset;
+            2'd1:    dec_in <= mpd;
+            default: dec_in <= 32'(ppb_w);
+        endcase
+    end
+    // binary to BCD, one bit a clock (double dabble), 7 digits: |v| saturates at 9,999,999
+    logic [23:0] mag, bin_sh;
+    logic [27:0] bcd, bcd_q;
+    logic        neg, neg_q;
+    logic [4:0]  dd_n;
+    logic signed [32:0] dec_abs;
+    assign dec_abs = (dec_in < 0) ? -33'(dec_in) : 33'(dec_in);
+    assign mag     = (dec_abs > 33'sd9_999_999) ? 24'd9_999_999 : 24'(dec_abs);
+    always_ff @(posedge eth_clk or negedge rst_n) begin
+        if (!rst_n) begin
+            dd_n <= '0; bcd <= '0; bin_sh <= '0; bcd_q <= '0; neg <= 1'b0; neg_q <= 1'b0;
+        end else if (dd_n == 5'd0) begin
+            bcd_q  <= bcd;                   // the last conversion is done: show it
+            neg_q  <= neg;
+            bcd    <= '0;
+            bin_sh <= mag;
+            neg    <= dec_in < 0;
+            dd_n   <= 5'd24;
+        end else begin
+            /* verilator lint_off UNUSEDSIGNAL */
+            logic [27:0] adj;                // its top bit shifts out
+            /* verilator lint_on UNUSEDSIGNAL */
+            for (int d = 0; d < 7; d++)
+                adj[4*d +: 4] = (bcd[4*d +: 4] >= 4'd5) ? bcd[4*d +: 4] + 4'd3 : bcd[4*d +: 4];
+            bcd    <= {adj[26:0], bin_sh[23]};
+            bin_sh <= {bin_sh[22:0], 1'b0};
+            dd_n   <= dd_n - 5'd1;
+        end
+    end
+    logic        ptp_view, dec_view;
+    logic [31:0] shown;
+    assign ptp_view = sw_s[13];
+    assign dec_view = ptp_view && sw_s[15:14] != 2'd3;
+    always_ff @(posedge eth_clk) begin
+        if (ptp_view)
+            shown <= dec_view ? {neg_q ? 4'hA : 4'hB, bcd_q} : {n_sync, n_dresp};
+        else case (sw_s[15:14])
             2'd0: shown <= {stats.icmp_tx, stats.udp_tx};
             2'd1: shown <= {stats.rx_ok, stats.rx_bad};
             2'd2: shown <= {stats.rx_drop, stats.arp_tx};
@@ -158,7 +233,9 @@ module nexys_a7_net_top #(
     assign dig = scan[SCAN_LOG2+2:SCAN_LOG2];
     assign nib = shown[4*dig +: 4];
     always_comb begin
-        case (nib)
+        if (dec_view && dig == 3'd7)     // the sign digit: A = minus, B = blank
+            seg = (nib == 4'hA) ? 7'b1000000 : 7'b0000000;
+        else case (nib)
             4'h0: seg = 7'b0111111; 4'h1: seg = 7'b0000110; 4'h2: seg = 7'b1011011; 4'h3: seg = 7'b1001111;
             4'h4: seg = 7'b1100110; 4'h5: seg = 7'b1101101; 4'h6: seg = 7'b1111101; 4'h7: seg = 7'b0000111;
             4'h8: seg = 7'b1111111; 4'h9: seg = 7'b1101111; 4'hA: seg = 7'b1110111; 4'hB: seg = 7'b1111100;

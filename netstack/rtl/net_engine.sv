@@ -24,6 +24,11 @@
 // The app contract: take m_* whenever you can (the stack never delivers while s_tvalid is up,
 // so an app that waits to send is never handed a datagram), and keep s_* steady once valid.
 //
+// A datagram to a multicast group (224.0.0.0/4) needs no ARP either: its MAC is 01:00:5e and
+// the group's low 23 bits (RFC 1112). The app can ask for the transmit time of a datagram
+// (s_tsreq with its first beat, held like s_tuser): tx_tag goes up with tx_start for that
+// frame, and net_stack timestamps its first dibit.
+//
 // The TX buffer has two halves: the engine builds the next frame in one while rmii_tx sends
 // the other, so replies can go out back to back at line rate. A finished frame waits in
 // SEND until rmii_tx is free; the halves swap when it starts.
@@ -68,6 +73,8 @@ module net_engine #(
     input  logic [7:0]              s_tdata,
     input  logic                    s_tlast,
     input  net_pkg::udp_tx_meta_t   s_tuser,
+    input  logic                    s_tsreq,     // timestamp this datagram when it's sent
+    output logic                    tx_tag,      // with tx_start: the frame wants a timestamp
     // counters
     output logic [15:0]             arp_tx,
     output logic [15:0]             icmp_tx,
@@ -86,6 +93,7 @@ module net_engine #(
     logic [31:0] j_ip;
     logic [15:0] j_sport, j_dport;
     logic [10:0] j_len;                  // ICMP message bytes / UDP payload bytes
+    logic        j_tsreq;                // TX_UDP: the app asked for a transmit timestamp
     logic [10:0] i;                      // byte index in the frame
     logic        cv;                     // COPY: rb_data is the byte at ca
     logic [10:0] ca;
@@ -108,6 +116,10 @@ module net_engine #(
         hit_mac = 48'hFFFF_FFFF_FFFF;
         for (int e = 0; e < ARP_ENTRIES; e++)
             if (c_v[e] && c_ip[e] == s_tuser.dip) begin hit = 1'b1; hit_mac = c_mac[e]; end
+        if (s_tuser.dip[31:28] == 4'hE) begin        // multicast: the group's MAC
+            hit     = 1'b1;
+            hit_mac = {24'h01_00_5E, 1'b0, s_tuser.dip[22:0]};
+        end
         if (s_tuser.dip == 32'hFFFF_FFFF) begin       // broadcast wins over any cache entry
             hit     = 1'b1;
             hit_mac = 48'hFFFF_FFFF_FFFF;
@@ -213,6 +225,7 @@ module net_engine #(
     assign m_tlast  = i == 11'(UDP_PAY - 1) + m_tuser.len;
     assign rb_addr  = {j_slot, i};
     assign tx_start = st == SEND && !tx_busy;
+    assign tx_tag   = jk == TX_UDP && j_tsreq;
     always_comb begin
         tb_we = 1'b0; tb_a = i; tb_data = hb;
         case (st)
@@ -263,7 +276,7 @@ module net_engine #(
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            st <= IDLE; jk <= TX_ARP_REP; j_slot <= 1'b0; j_mac <= '0; j_ip <= '0;
+            st <= IDLE; jk <= TX_ARP_REP; j_slot <= 1'b0; j_mac <= '0; j_ip <= '0; j_tsreq <= 1'b0;
             j_sport <= '0; j_dport <= '0; j_len <= '0; i <= '0; cv <= 1'b0; ca <= '0; p <= '0;
             ip_acc <= '0; l4_acc <= '0; ip_id <= '0; tx_len <= '0; m_tuser <= '0; tb_half <= 1'b0;
             arp_wait <= 1'b0; arp_tmr <= '0; arp_try <= '0; prio_rx <= 1'b0;
@@ -279,6 +292,7 @@ module net_engine #(
                     if (app_send) begin
                         jk <= TX_UDP; j_mac <= hit_mac; j_ip <= s_tuser.dip;
                         j_sport <= s_tuser.sport; j_dport <= s_tuser.dport; j_len <= '0;
+                        j_tsreq <= s_tsreq;
                         arp_wait <= 1'b0;
                         st <= PAY;
                     end else if (app_drop) begin

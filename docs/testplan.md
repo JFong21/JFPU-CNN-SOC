@@ -57,7 +57,7 @@ so in the coverage column.
 
 ## Summary
 
-153 scenarios: 17 closed, 132 covered, 4 gap. Coverage bins claimed: soc 1182, net 166, bf 159, core 1342.
+159 scenarios: 17 closed, 137 covered, 5 gap. Coverage bins claimed: soc 1182, net 220, bf 159, core 1342.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -69,7 +69,7 @@ so in the coverage column.
 | [SND](#snd) Sound tracker: line array + servo, ring array + stepper | 10 | 9 | 1 | 0 | 0 |
 | [SAR](#sar) Search-and-rescue drone payload | 18 | 11 | 6 | 1 | 0 |
 | [DDR](#ddr) Detector weights in DDR2 (PR #27) | 4 | 4 | 0 | 0 | 0 |
-| [NET](#net) Netstack: UDP/IP in RTL (separate top) | 5 | 5 | 0 | 0 | 0 |
+| [NET](#net) Netstack: UDP/IP in RTL (separate top) | 11 | 10 | 0 | 1 | 0 |
 | [BF](#bf) Beamformer (separate top) | 4 | 4 | 0 | 0 | 0 |
 | [SPEC](#spec) Live spectrogram (separate top) | 8 | 7 | 0 | 1 | 0 |
 | [KWS](#kws) Keyword spotter (KWS build) | 10 | 9 | 0 | 1 | 0 |
@@ -98,6 +98,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | SAR-05 | drop interlock: refused without the safety switch, wrong keys, partial writes, fire unarmed; arm and fire; auto close; arm timeout; disarm and safety close the hook | closed | bins added to dv/tb/fcov.py |
 | SAR-06 | beacon: strobe double flash, siren two tones, off | closed | bins added to dv/tb/fcov.py |
 | SAR-15 | open items from the SAR review: late tile-table read mixes frames; MAVLink parser doesn't rescan after a false 0xFD (partly closed: fw/sar.c drops a frame whose bytes stop for 5 ms, RX_GAP_MS, so the next frame isn't swallowed; the bytes after a false 0xFD within a burst are still lost); commands unauthenticated | gap | design limitations accepted in PR #25's review, not bugs a test can close today |
+| NET-11 | PTP on the board: Vivado timing and resources with PTP in, a real PHY's latencies and asymmetry (PHY_RX_NS / PHY_TX_NS), against ptp4l with a hardware-stamping NIC; PPS_OUT on a scope against the PC's PPS | gap | needs Joseph's PC (Vivado) and the board, plus a Linux PC with a hardware-stamping NIC for the real number |
 | SPEC-08 | on the board: timing closure at 100 MHz, resource use, the real microphone (which clock half it answers in), a real monitor | gap | not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
 | KWS-10 | on the board: timing at 100 MHz, resource use, the real microphone and real voices in a real room | gap | not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
 | SYS-09 | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | closed | bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack |
@@ -307,6 +308,12 @@ weights.
 | NET-03 | cross | crossed: job x TX busy x waiting work, arrival kind x engine state x slots, sizes x addressing, ARP learn and lookup x cache fill | test_cross_traffic (eight moods) and test_arrive_during_sink | Board scoreboard and the stack's own counters | `net:x:*` | `net/stack::test_cross_traffic`<br>`net/stack::test_arrive_during_sink` | covered |
 | NET-04 | system | netstack board top: address switches, display, link | board test | pins | _code coverage_ | `net/board::test_board`<br>`net/board::test_board_address_switches`<br>`net/board::test_board_display` | covered |
 | NET-05 | proof | CRC, checksum, RMII, echo, engine and netrx proofs | solver | SVA proofs, BMC and covers; netstack/formal/mutate.py | _formal_ | `netformal/crc/crc.sby:prove`<br>`netformal/csum/csum.sby:prove`<br>`netformal/rmii/rmii.sby:prove`<br>`netformal/echo/echo.sby:prove`<br>`netformal/engine/engine.sby:prove`<br>`netformal/netrx/netrx.sby:prove`<br>`py/netstack/formal/mutate.py` | covered |
+| NET-06 | feature | PTP slave: two-step and one-step Syncs, Follow_Up, Delay_Req/Resp, every servo state and transition, coarse and fine steps (second borrow and carry), master taken / lost / handed over, the master's time jumping 3 ms and 100 s, rate clamped both ways | test_ptp against a simulated ptp4l master: 40 ppm, temperature swing, random walk, 8 ns stamps, 600 ns path with jitter, frames landing on the board's 50 MHz edges | ptp/ptp_model.py bit exact before every Sync (servo state, offset, path delay, rate, steps, counters); true board - master error bounds | `net:ptp:servo:*`<br>`net:ptp:step:*`<br>`net:ptp:msg:sync*`<br>`net:ptp:msg:follow_up`<br>`net:ptp:msg:delay_resp`<br>`net:ptp:dreq:*`<br>`net:ptp:master:*`<br>`net:ptp:rate:*`<br>`net:ptp:x:*` | `net/ptp::test_ptp_lock`<br>`net/ptp::test_ptp_negative_ppm`<br>`net/ptp::test_ptp_one_step`<br>`net/ptp::test_ptp_master_jump`<br>`net/ptp::test_ptp_out_of_range`<br>`net/ptp::test_ptp_faults` | covered |
+| NET-07 | error | PTP messages ignored: other domain, version, too short, other master, Announce, Follow_Up with a wrong seq or no Sync, Delay_Resp for another port or stale; Follow_Ups and Delay_Resps lost (Delay_Req held, then resent after DREQ_TIMEOUT) | test_ptp_faults | the servo still matches the model and stays locked; counters | `net:ptp:msg:ign:*`<br>`net:ptp:msg:status` | `net/ptp::test_ptp_faults`<br>`net/ptp::test_ptp_status_and_echo` | covered |
+| NET-08 | feature | hardware timestamps at the RMII SFD (receive and transmit, exact to the launch edge), multicast receive (224.0.1.129 only, at its MAC, UDP only) and send (no ARP), PTP sharing the stack with echo and ping (app mux), the status port, the board's PPS pin, LEDs and decimal display | test_ptp_stamps, test_ptp_multicast_filter, test_ptp_status_and_echo, test_board_ptp | every t2/t3 equals the board's time at the launch edge; drop counters; echo/ping/status replies; PPS_OUT, LEDs and display read off the pins | `net:ptp:rx:*`<br>`net:ptp:mux:*`<br>`net:eng:app:mcast` | `net/ptp::test_ptp_stamps`<br>`net/ptp::test_ptp_multicast_filter`<br>`net/ptp::test_ptp_status_and_echo`<br>`net/board::test_board_ptp` | covered |
+| NET-09 | proof | ptp_clock never loses or invents a nanosecond for any rate and step (and why steps are limited to 0.5 s); the app mux keeps every datagram whole and steady and routes received ones by port | solver | SVA proofs and covers; mutate.py (5 PTP mutants) | _formal_ | `netformal/ptpclk/ptpclk.sby:prove`<br>`netformal/ptpclk/ptpclk.sby:cover`<br>`netformal/appmux/appmux.sby:prove`<br>`netformal/appmux/appmux.sby:cover`<br>`py/netstack/formal/mutate.py` | covered |
+| NET-10 | perf | sync accuracy over an hour (SIMULATED): direct cable with hardware stamps ~30 ns rms at 1 Sync/s, 15 ns at 8/s; a switch, software stamps and fast drift each measured | ptp/ptp_sim.py: the bit-exact servo and clock against modelled master, oscillators and network | rms / p99 / worst of the true error per scenario (docs/learn/11-ptp.md table) | _model run_ | `py/netstack/ptp/ptp_sim.py` | covered |
+| NET-11 | system | PTP on the board: Vivado timing and resources with PTP in, a real PHY's latencies and asymmetry (PHY_RX_NS / PHY_TX_NS), against ptp4l with a hardware-stamping NIC; PPS_OUT on a scope against the PC's PPS | Vivado (netstack/scripts/build.tcl), the board, a Linux PC (host/ptp4l-master.conf) or host/ptp_master.py | WNS/WHS >= 0; LED2 locked; PPS edge-to-edge error | _lab_ |  | gap: needs Joseph's PC (Vivado) and the board, plus a Linux PC with a hardware-stamping NIC for the real number |
 
 ## BF
 

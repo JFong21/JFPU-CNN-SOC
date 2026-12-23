@@ -15,6 +15,12 @@ tests, so a bin only closes when the hardware really did the thing:
           checksum that is sent as FFFF, and the ARP cache (new entry, refresh, replace,
           rejected address)
 
+    ptp   the PTP slave (test_ptp.py, sampled on events by ptp_sampler, not every clock: those
+          runs are seconds of simulated time): every servo transition, coarse and fine steps,
+          each message kind accepted and each reason one is ignored, Delay_Req sent / held
+          back / sent again after a timeout, master taken and lost, the rate clamped, the app
+          mux holding one app back for the other, and multicast frames taken or dropped
+
 Each run writes build/fcov/<NAME>.json; scripts/func_report.py (the SoC's, with
 --model netstack/dv/fcov.py) merges them.
 """
@@ -46,10 +52,34 @@ def _bins():
     b += [f'eng:pick:{p}' for p in ('arp', 'older', 'newer_overtakes')]
     b += [f'eng:app:{k}' for k in ('send', 'bcast', 'arp_try1', 'arp_try2', 'arp_try3',
                                    'give_up', 'yield_to_rx', 'pay_stall', 'pay_truncate',
-                                   'answer_first')]
+                                   'answer_first', 'mcast')]
     b += ['eng:send_wait', 'eng:deliver_stall', 'eng:udp_csum_ffff']
     b += [f'eng:cache:{k}' for k in ('new', 'refresh', 'replace', 'reject')]
     b += xbins()
+    b += ptp_bins()
+    return b
+
+
+PTP_SERVO = ('unlocked', 'wait1', 'wait2', 'locked')
+PTP_TRANS = ('unlocked>wait1', 'wait1>wait2', 'wait2>locked', 'locked>wait1', 'wait1>unlocked',
+             'wait2>unlocked', 'locked>unlocked')
+PTP_MSG = ('sync_two_step', 'sync_one_step', 'follow_up', 'delay_resp', 'status',
+           'ign:version', 'ign:domain', 'ign:short', 'ign:other_master', 'ign:type',
+           'ign:fu_seq', 'ign:fu_no_sync', 'ign:dresp_port', 'ign:dresp_stale')
+
+
+def ptp_bins():
+    b = [f'ptp:servo:{t}' for t in PTP_TRANS]
+    b += ['ptp:step:coarse', 'ptp:step:fine', 'ptp:step:borrow', 'ptp:step:carry']
+    b += ['ptp:servo:baseline_restart']   # WAIT2: a Sync went missing, o1 taken again
+    b += [f'ptp:msg:{k}' for k in PTP_MSG]
+    b += ['ptp:dreq:sent', 'ptp:dreq:held', 'ptp:dreq:resent', 'ptp:dreq:stamp_skipped']
+    b += ['ptp:master:taken', 'ptp:master:lost', 'ptp:rate:clamp_hi', 'ptp:rate:clamp_lo']
+    b += ['ptp:mux:a_waits', 'ptp:mux:b_waits', 'ptp:mux:rx_a', 'ptp:mux:rx_b']
+    b += ['ptp:rx:mcast_ok', 'ptp:rx:mcast_wrong_group', 'ptp:rx:mcast_wrong_mac',
+          'ptp:rx:mcast_icmp', 'ptp:rx:unicast_ptp']
+    b += [f'ptp:x:{st}:{m}' for st in PTP_SERVO for m in ('sync', 'follow_up', 'delay_resp')
+          if not (st == 'unlocked' and m == 'delay_resp')]
     return b
 
 
@@ -198,7 +228,11 @@ async def sampler(stack, clk):
                 c.hit('eng:app:send')
                 if _i(e.hit_mac) == 0xFFFFFFFFFFFF:
                     c.hit('eng:app:bcast')
-                c.hit(f'x:lookup:{"bcast" if _i(e.hit_mac) == 0xFFFFFFFFFFFF else "hit"}:{fill}')
+                hm = _i(e.hit_mac)
+                if hm != 0xFFFFFFFFFFFF and (hm >> 40) & 1:
+                    c.hit('eng:app:mcast')       # a multicast group's MAC, no cache involved
+                else:
+                    c.hit(f'x:lookup:{"bcast" if hm == 0xFFFFFFFFFFFF else "hit"}:{fill}')
             elif _i(e.app_drop) == 1:
                 c.hit('eng:app:give_up')
             elif _i(e.app_arp) == 1:
@@ -271,3 +305,140 @@ async def sampler(stack, clk):
                 c.hit(f'rx:slot:{_i(rx.wslot)}')
             else:
                 c.hit('rx:drop:slots_full')
+
+
+# ---- the PTP slave, sampled on events --------------------------------------------------------
+async def _watch(sig, fn):
+    from cocotb.triggers import Edge
+    while True:
+        await Edge(sig)
+        await ReadOnly()
+        fn()
+
+
+async def ptp_sampler(top):
+    """top: net_ptp. Watches a handful of signals that change only on events (the slave's work
+    state, its servo state, the step pulse, the receiver's end of frame, the mux's valids), so
+    seconds of simulated time cost almost nothing."""
+    c = cov()
+    p, rx, mux, clk = top.u_ptp, top.u_stack.u_net_rx, top.u_mux, top.u_clock
+    st = {'servo': 0, 'dq_out': 0, 'have': 0, 'rate': 0}
+    max_rate = 42_949_673
+
+    def on_ev():
+        if _i(p.ev) != 1:
+            return
+        sv = PTP_SERVO[_i(p.servo)]
+        dport = (_i(p.ev_u) >> 11) & 0xFFFF
+        if dport == 1588:
+            c.hit('ptp:msg:status')
+            return
+        typ, ver, dom, ln = _i(p.r_type), _i(p.r_ver), _i(p.r_dom), _i(p.ev_u) & 0x7FF
+        if ln < 44:
+            c.hit('ptp:msg:ign:short')
+        elif ver != 2:
+            c.hit('ptp:msg:ign:version')
+        elif dom != 0:
+            c.hit('ptp:msg:ign:domain')
+        elif _i(p.is_sync) == 1:
+            c.hit('ptp:msg:sync_two_step' if _i(p.r_two) == 1 else 'ptp:msg:sync_one_step')
+            c.hit(f'ptp:x:{sv}:sync')
+        elif typ in (0, 8, 9) and _i(p.have_master) == 1 and _i(p.from_m) == 0:
+            c.hit('ptp:msg:ign:other_master')
+        elif _i(p.is_fu) == 1:
+            if _i(p.sync_v) == 0:
+                c.hit('ptp:msg:ign:fu_no_sync')
+            elif _i(p.r_seq) != _i(p.s_seq):
+                c.hit('ptp:msg:ign:fu_seq')
+            else:
+                c.hit('ptp:msg:follow_up')
+                c.hit(f'ptp:x:{sv}:follow_up')
+        elif _i(p.is_dresp) == 1:
+            if _i(p.r_req) != _i(p.my_port):
+                c.hit('ptp:msg:ign:dresp_port')
+            elif not (_i(p.dq_out) and _i(p.dq_t3v) and _i(p.r_seq) == _i(p.dq_seq)):
+                c.hit('ptp:msg:ign:dresp_stale')
+            else:
+                c.hit('ptp:msg:delay_resp')
+                c.hit(f'ptp:x:{sv}:delay_resp')
+        else:
+            c.hit('ptp:msg:ign:type')
+
+    def on_w():
+        if _i(p.w) == 2:                                  # W_MS: the Sync's verdict is next
+            if _i(p.dq_out) == 1 and _i(p.dq_tmr) != 0:
+                c.hit('ptp:dreq:held')
+        if _i(p.w) == 6 and _i(p.servo) == 2:            # W_F in WAIT2: a Sync went missing?
+            if (_i(p.w_seq) - _i(p.o1_seq)) & 0xFFFF > int(os.environ.get('PTP_FEST', '16')):
+                c.hit('ptp:servo:baseline_restart')
+
+    def on_servo():
+        new = _i(p.servo)
+        t = f'{PTP_SERVO[st["servo"]]}>{PTP_SERVO[new]}'
+        if f'ptp:servo:{t}' in _ALL:
+            c.hit(f'ptp:servo:{t}')
+        st['servo'] = new
+
+    def on_step():
+        if _i(p.step) != 1:
+            return
+        coarse = _i(p.w) == 0 and _i(p.servo) == 1        # W_MS returned to idle with WAIT1
+        c.hit('ptp:step:coarse' if coarse else 'ptp:step:fine')
+        if _i(clk.borrow) == 1:
+            c.hit('ptp:step:borrow')
+        if _i(clk.carry) == 1:
+            c.hit('ptp:step:carry')
+
+    def on_nd():
+        c.hit('ptp:dreq:resent' if st['dq_out'] else 'ptp:dreq:sent')
+
+    def on_dq():
+        st['dq_out'] = _i(p.dq_out)
+
+    def on_have():
+        h = _i(p.have_master)
+        c.hit('ptp:master:taken' if h else 'ptp:master:lost')
+
+    def on_rate():
+        r = p.rate.value.signed_integer
+        if r == max_rate:
+            c.hit('ptp:rate:clamp_hi')
+        elif r == -max_rate:
+            c.hit('ptp:rate:clamp_lo')
+
+    def on_txts():
+        if _i(p.tx_ts_v) == 1 and _i(p.ts_due) > 1:
+            c.hit('ptp:dreq:stamp_skipped')
+
+    def on_mux():
+        a, b = _i(mux.a_s_tvalid), _i(mux.b_s_tvalid)
+        if a and b:
+            c.hit('ptp:mux:b_waits' if _i(mux.sel_b) == 0 else 'ptp:mux:a_waits')
+
+    def on_mrx():
+        if _i(mux.m_tvalid) == 1:
+            c.hit('ptp:mux:rx_a' if _i(mux.to_a) == 1 else 'ptp:mux:rx_b')
+
+    def on_eof():
+        if _i(rx.eof) != 1 or _i(rx.fcs_ok) != 1:
+            return
+        dip = _i(rx.dip)
+        if _i(rx.etype) != 0x0800:
+            return
+        if dip >> 28 == 0xE:
+            if dip != _i(rx.mc_ip):
+                c.hit('ptp:rx:mcast_wrong_group')
+            elif _i(rx.dst_mc) == 0:
+                c.hit('ptp:rx:mcast_wrong_mac')
+            elif _i(rx.proto) != 17:
+                c.hit('ptp:rx:mcast_icmp')
+            elif _i(rx.kind) == 4:
+                c.hit('ptp:rx:mcast_ok')
+        elif _i(rx.kind) == 4 and _i(rx.w36) in (319, 320):
+            c.hit('ptp:rx:unicast_ptp')
+
+    for sig, fn in ((p.ev, on_ev), (p.w, on_w), (p.servo, on_servo), (p.step, on_step),
+                    (p.n_dreq, on_nd), (p.dq_out, on_dq), (p.have_master, on_have),
+                    (p.rate, on_rate), (p.tx_ts_v, on_txts), (mux.a_s_tvalid, on_mux),
+                    (mux.b_s_tvalid, on_mux), (mux.m_tvalid, on_mrx), (rx.eof, on_eof)):
+        cocotb.start_soon(_watch(sig, fn))

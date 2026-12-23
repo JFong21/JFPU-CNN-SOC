@@ -8,6 +8,13 @@
 //
 // The app sees bytes as AXI-Stream (tvalid/tready/tdata/tlast) with the IPs and ports in
 // tuser. See docs/learn/07-the-rtl.md for a walk through every block.
+//
+// Hardware timestamps (for PTP, docs/learn/11-ptp.md): every received frame is stamped with
+// ts_now at its SFD, and a datagram given to the app carries its stamp in m_tts. A datagram
+// the app sends with s_tsreq is stamped as its first dibit goes out: tx_ts_v and tx_ts. The
+// stamps are taken right at the RMII pins, so the only error is the PHY's own latency and
+// the 20 ns clock (see rmii_rx/rmii_tx sfd). ts_now = {seconds[47:0], ns[31:0]}; tie it to 0
+// when nothing needs it and synthesis removes the lot.
 module net_stack #(
     parameter int ARP_TIMEOUT = 5_000_000,
     parameter int ARP_TRIES   = 3,
@@ -18,6 +25,8 @@ module net_stack #(
     input  logic                    rst_n,
     input  logic [47:0]             my_mac,      // first byte on the wire in [47:40]
     input  logic [31:0]             my_ip,       // 192.168.7.10 = 32'hC0A8_070A
+    input  logic [31:0]             mc_ip,       // also take UDP to this multicast group (0: none)
+    input  logic [79:0]             ts_now,      // ptp_clock's time
     // RMII
     input  logic                    rmii_crs_dv,
     input  logic [1:0]              rmii_rxd,
@@ -29,22 +38,28 @@ module net_stack #(
     output logic [7:0]              m_tdata,
     output logic                    m_tlast,
     output net_pkg::udp_rx_meta_t   m_tuser,
+    output logic [79:0]             m_tts,       // with m_*: when the datagram's frame arrived
     input  logic                    s_tvalid,
     output logic                    s_tready,
     input  logic [7:0]              s_tdata,
     input  logic                    s_tlast,
     input  net_pkg::udp_tx_meta_t   s_tuser,
+    input  logic                    s_tsreq,     // with s_*: timestamp this datagram's frame
+    output logic                    tx_ts_v,     // pulse: tx_ts is a timestamped frame's
+    output logic [79:0]             tx_ts,
     output net_pkg::stats_t         stats
 );
     import net_pkg::*;
 
-    logic        sof, bv, eof, fcs_ok;
+    logic        sof, bv, eof, fcs_ok, rx_sfd;
     logic [7:0]  bd;
     logic [10:0] bn, rlen;
     rmii_rx #(.MIN_FRAME (MIN_FRAME)) u_rmii_rx (
         .clk, .rst_n, .crs_dv (rmii_crs_dv), .rxd (rmii_rxd),
-        .sof, .bv, .bd, .bn, .eof, .fcs_ok, .len (rlen)
+        .sof, .sfd (rx_sfd), .bv, .bd, .bn, .eof, .fcs_ok, .len (rlen)
     );
+    logic [79:0] rx_ts;
+    always_ff @(posedge clk) if (rx_sfd) rx_ts <= ts_now;
 
     logic        rb_we, rel, rel_slot, older, arp_pend, arp_rel;
     desc_t       arp_desc;
@@ -52,8 +67,9 @@ module net_stack #(
     logic [7:0]  rb_wdata, rb_rdata;
     logic [1:0]  pend;
     desc_t [1:0] desc;
+    logic [1:0][79:0] slot_ts;
     net_rx u_net_rx (
-        .clk, .rst_n, .my_mac, .my_ip,
+        .clk, .rst_n, .my_mac, .my_ip, .mc_ip, .rx_ts, .slot_ts,
         .sof, .bv, .bd, .bn, .eof, .fcs_ok, .len (rlen),
         .buf_we (rb_we), .buf_waddr (rb_waddr), .buf_wdata (rb_wdata),
         .pend, .older, .desc, .rel, .rel_slot, .arp_pend, .arp_desc, .arp_rel,
@@ -63,7 +79,7 @@ module net_stack #(
         .clk, .we (rb_we), .waddr (rb_waddr), .wdata (rb_wdata), .raddr (rb_raddr), .rdata (rb_rdata)
     );
 
-    logic        tb_we, tx_start, tx_busy;
+    logic        tb_we, tx_start, tx_busy, tx_tag, tx_tag_q, tx_sfd;
     logic [11:0] tb_waddr;
     logic [10:0] tb_raddr, tx_len;
     logic        tx_half;                // the half rmii_tx is sending: the engine's at start
@@ -75,20 +91,29 @@ module net_stack #(
         .tb_we, .tb_addr (tb_waddr), .tb_data (tb_wdata),
         .tx_start, .tx_len, .tx_busy,
         .m_tvalid, .m_tready, .m_tdata, .m_tlast, .m_tuser,
-        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser,
+        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq, .tx_tag,
         .arp_tx (stats.arp_tx), .icmp_tx (stats.icmp_tx), .udp_rx (stats.udp_rx),
         .udp_tx (stats.udp_tx), .udp_drop (stats.udp_drop)
     );
     always_ff @(posedge clk or negedge rst_n)
-        if (!rst_n)        tx_half <= 1'b0;
-        else if (tx_start) tx_half <= tb_waddr[11];
+        if (!rst_n)        begin tx_half <= 1'b0; tx_tag_q <= 1'b0; end
+        else if (tx_start) begin tx_half <= tb_waddr[11]; tx_tag_q <= tx_tag; end
+    // the delivered datagram's slot is the one the engine will release (rel_slot = its job's)
+    assign m_tts = slot_ts[rel_slot];
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) begin
+            tx_ts_v <= 1'b0; tx_ts <= '0;
+        end else begin
+            tx_ts_v <= tx_sfd && tx_tag_q;
+            if (tx_sfd) tx_ts <= ts_now;
+        end
     net_ram #(.DEPTH (4096)) u_tx_buf (
         .clk, .we (tb_we), .waddr (tb_waddr), .wdata (tb_wdata), .raddr ({tx_half, tb_raddr}),
         .rdata (tb_rdata)
     );
 
     rmii_tx #(.MIN_LEN (MIN_LEN)) u_rmii_tx (
-        .clk, .rst_n, .start (tx_start), .len (tx_len), .busy (tx_busy),
+        .clk, .rst_n, .start (tx_start), .len (tx_len), .busy (tx_busy), .sfd (tx_sfd),
         /* verilator lint_off PINCONNECTEMPTY */ .done (), /* verilator lint_on PINCONNECTEMPTY */
         .rd_addr (tb_raddr), .rd_data (tb_rdata), .tx_en (rmii_tx_en), .txd (rmii_txd)
     );

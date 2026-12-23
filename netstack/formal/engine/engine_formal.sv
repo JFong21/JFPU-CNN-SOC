@@ -125,7 +125,7 @@ module engine_formal (
         .arp_pend, .arp_desc, .arp_rel,
         .rb_addr, .rb_data, .tb_we, .tb_addr, .tb_data, .tx_start, .tx_len, .tx_busy,
         .m_tvalid, .m_tready, .m_tdata, .m_tlast, .m_tuser,
-        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser,
+        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq (1'b0), .tx_tag (),
         .arp_tx, .icmp_tx, .udp_rx, .udp_tx, .udp_drop
     );
     always_ff @(posedge clk) if (tx_start) snd_half <= tb_addr[11];
