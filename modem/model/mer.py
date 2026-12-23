@@ -43,10 +43,10 @@ def trial(args):
 
 def noise_minutes(args):
     kind, minutes, seed = args
-    tot = dict(kind=kind, minutes=minutes, det=0, hdr=0, msg=0)
+    tot = dict(kind=kind, minutes=minutes, det=0, ver=0, hdr=0, msg=0)
     for k in range(int(math.ceil(minutes))):
         r = noise_chunk(kind, min(1.0, minutes - k), seed * 1000 + k)
-        for key in ("det", "hdr", "msg"):
+        for key in ("det", "ver", "hdr", "msg"):
             tot[key] += r[key]
     return tot
 
@@ -71,7 +71,8 @@ def noise_chunk(kind, minutes, seed):
     b, a = signal.butter(1, 500, "highpass", fs=M.FS)
     w = np.clip(np.round(signal.lfilter(b, a, w)), -32768, 32767).astype(np.int64)
     ev = M.rx(w)
-    return dict(det=len(ev), hdr=sum(e["hdr_ok"] for e in ev), msg=sum(e["ok"] for e in ev))
+    return dict(det=len(ev), ver=sum(bool(e.get("ver") and e["ver"][0]) for e in ev),
+                hdr=sum(e["hdr_ok"] for e in ev), msg=sum(e["ok"] for e in ev))
 
 
 def main():
@@ -135,9 +136,11 @@ def report(out):
             cells.append("%.0f%%" % (100 * (1 - sum(x["ok"] for x in r) / len(r))))
         lines.append("| +-%g | %s | %s |" % (ppm, cells[0], cells[1]))
     lines += ["", "## False alarms (no modem signal at all)", "",
-              "| noise | minutes | preambles detected | headers passed | messages |", "|---|---|---|---|---|"]
+              "| noise | minutes | preambles detected | passed the frame check | headers passed | messages |",
+              "|---|---|---|---|---|---|"]
     for n in out["noise"]:
-        lines.append("| %s | %g | %d | %d | %d |" % (n["kind"], n["minutes"], n["det"], n["hdr"], n["msg"]))
+        lines.append("| %s | %g | %d | %d | %d | %d |" % (n["kind"], n["minutes"], n["det"], n["ver"],
+                                                       n["hdr"], n["msg"]))
     wrong = sum(x["wrong"] for x in res)
     lines += ["", "Wrong messages delivered with a good CRC in all %d trials: %d." % (len(res), wrong), ""]
     with open(os.path.join(DOCS, "mer.md"), "w") as f:
