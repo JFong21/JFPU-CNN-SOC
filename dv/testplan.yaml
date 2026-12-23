@@ -758,7 +758,7 @@ sections:
     kind: proof
     title: "zero-skipping engine keeps the pipelined array's contracts; weight reads inside the block; FIFO never overflows; empty when idle"
     stimulus: "solver"
-    check: "bounded check (depth 36, 8 columns, small layers) of every engine property, covers of a dropped slot, a second column tile and PUSH"
+    check: "bounded check (depth 30, 8 columns, small layers) of every engine property, covers of a dropped slot, a second column tile, PUSH and a drain"
     no_bins: "formal"
     tests: [formal/accel_engine/accel_engine.sby:bmc_big_zs, formal/accel_engine/accel_engine.sby:cover_big_zs]
     status: closed

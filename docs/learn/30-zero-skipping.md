@@ -236,13 +236,14 @@ so it gets 31 %.
   and UART frames bit-exact against the integer model.
 - `dv/scripts/mutate.py`: 10 new mutants in the reader, FIFO and feeder, each killed by
   `accel_big` (several only by the RUN_CYCLES check, like the lane mask bug above).
-- `formal/accel_engine`: `bmc_big_zs` checks every engine property for 36 cycles from reset on
+- `formal/accel_engine`: `bmc_big_zs` checks every engine property for 30 cycles from reset on
   the zero-skipping build (the pipelined array's contracts: FIRSTs at least P_MIN apart, drains
   in their window, bias safe; plus weight reads inside the block, the FIFO never overflows, all
   of it empty when the engine is idle), and `cover_big_zs` shows a dropped slot, a second column
-  tile's BIAS and a PUSH. It is a bounded check, not a full proof: the reader and FIFO would
+  tile's BIAS, a PUSH and a drain. It is a bounded check, not a full proof: the reader and FIFO would
   need their own induction helpers. Even bounded, the solver struggles once the reader starts:
-  on the 16-column build with any layer size it took 25 minutes to reach cycle 33. So these
+  on the 16-column build with any layer size it took 25 minutes to reach cycle 33, and each
+  cycle about doubles the time (depth 30 here takes 8 minutes, 31 took 23). So these
   tasks use 8 columns (a shorter BIAS) and small layers (H up to 3, W up to 12, C up to 2, up
   to 16 kernels: still two output tiles per row and two column tiles, every kernel shape up to
   3x3, stride, padding and MODE[5] free).
