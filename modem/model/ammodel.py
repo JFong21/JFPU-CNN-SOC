@@ -85,6 +85,8 @@ LMAX      = 640
 MID_OFS   = 447                    # preamble body start = middle of the stretch - 447
 BACKOFF   = 48                     # FFT window starts this far into the cyclic prefix
 RING_LOG2 = 12                     # 4096-sample ring
+VER_NUM   = 2                      # frame check: 5 C >= 2 A (see verify)
+VER_DEN   = 5
 RESUME    = 8                      # samples after a frame's last window: detector back on
 UART_DIV  = 868                    # 115200 baud at 100 MHz
 
@@ -189,9 +191,45 @@ def pre_phases():
     return _TABLES["pre"]
 
 
+def impostor_score(ref):
+    """How well a pure linear phase ramp across the carriers (what a sound with a 256-sample
+    period gives between two windows 640 apart) can pass verify(): max over the ramp of
+    |sum w_k exp(j (beta k - d_k pi/4))| / (20 * 4/pi), d = ref - pre on the even carriers,
+    w = sqrt 2 where d is odd (verify's 45-degree rotation scales). A real frame scores ~1."""
+    pre = dict(zip(PRE_CARRIERS, pre_phases()))
+    ks = np.array(PRE_CARRIERS)
+    d = np.array([(ref[k - K0] - pre[k]) & 7 for k in PRE_CARRIERS])
+    w = np.where(d & 1, math.sqrt(2), 1.0) * np.exp(-1j * d * math.pi / 4)
+    beta = np.linspace(0, math.pi, 2048, endpoint=False)       # k even: beta and beta + pi agree
+    s = np.abs((w[None, :] * np.exp(1j * np.outer(beta, ks))).sum(1))
+    return float(s.max() / (len(ks) * 4 / math.pi))
+
+
 def ref_phases():
+    """Reference octants. The even carriers (the ones verify() looks at) are tuned so that a
+    linear phase ramp matches them as badly as possible (impostor_score; coordinate descent
+    from a random start); the odd carriers then keep the symbol's peak-to-rms low."""
     if "ref" not in _TABLES:
-        _TABLES["ref"] = _pick_phases(DATA_CARRIERS, 12)
+        rng = np.random.default_rng(12)
+        o = [int(v) for v in rng.integers(0, 8, NC)]
+        best = impostor_score(o)
+        for _ in range(4):
+            for c in range(0, NC, 2):
+                for v in range(8):
+                    t = list(o)
+                    t[c] = v
+                    sc = impostor_score(t)
+                    if sc < best - 1e-9:
+                        best, o = sc, t
+        bp = None
+        for _ in range(400):
+            t = list(o)
+            for c in range(1, NC, 2):
+                t[c] = int(rng.integers(0, 8))
+            p = _papr(t, DATA_CARRIERS)
+            if bp is None or p < bp[0]:
+                bp = (p, t)
+        _TABLES["ref"] = bp[1]
     return _TABLES["ref"]
 
 
@@ -461,6 +499,32 @@ def combine(slots, rep):
     return [sum(slots[r * nc + i] for r in range(rep)) for i in range(nc)]
 
 
+def verify(Yref, Ypre):
+    """Is this really our preamble + reference? Anything with a 256-sample period (a sung or
+    whistled note at a multiple of 190.7 Hz, some voices) also makes the detector fire. The
+    reference's carriers must turn from the preamble's by the known phase steps ref - pre (the
+    room's own phase per carrier cancels, as in the data). On the even carriers: rotate each
+    z = Yref conj(Ypre) back by that step; C = sum Re, A = sum |Re z| + |Im z|. Pass when
+    VER_DEN C >= VER_NUM A. A 45-degree rotation is done as z (1 - j), which also scales by
+    sqrt 2: fine for a threshold."""
+    pre = dict(zip(PRE_CARRIERS, pre_phases()))
+    ref = dict(zip(DATA_CARRIERS, ref_phases()))
+    C = A = 0
+    for c, k in enumerate(DATA_CARRIERS):
+        if k % 2:
+            continue
+        (a, b), (cc, d) = Yref[c], Ypre[c]
+        zr, zi = a * cc + b * d, b * cc - a * d
+        A += abs(zr) + abs(zi)
+        dl = (ref[k] - pre[k]) & 7
+        for _ in range(dl >> 1):                # -90 degrees: (zr, zi) -> (zi, -zr)
+            zr, zi = zi, -zr
+        if dl & 1:                              # -45 degrees (x sqrt 2): z (1 - j)
+            zr, zi = zr + zi, zi - zr
+        C += zr
+    return VER_DEN * C >= VER_NUM * A, C, A
+
+
 def check_header(bits):
     length = sum(bits[i] << i for i in range(8))
     mode = bits[8] | (bits[9] << 1)
@@ -535,10 +599,17 @@ def _frame(r, s, n_det, vit, trace, fidx):
 
     if window(1)[1] <= n_det:          # detected too late for the reference window
         return ev, n_det + 1
+    o = sym(0, None)                   # the preamble itself (still in the ring)
+    Ypre = o[0]
     o = sym(1, None)
     if o is None:
         return ev, L
     Yp = o[0]
+    ev["ver"] = verify(Yp, Ypre)
+    if trace is not None:
+        trace.append(dict(frame=fidx, sym="ver", c=ev["ver"][1], a=ev["ver"][2]))
+    if not ev["ver"][0]:
+        return ev, window(1)[1] + RESUME
     hsoft = []
     for j in range(2, 2 + HDR_SYMS):
         o = sym(j, Yp)

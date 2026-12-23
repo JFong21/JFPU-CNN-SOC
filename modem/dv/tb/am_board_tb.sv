@@ -23,7 +23,8 @@ module am_board_tb #(parameter MEM = ".", parameter SPMEM = ".", parameter BFMEM
 
     nexys_a7_modem_top #(
         .COEF_INIT ({BFMEM, "/fir_coef.hex"}), .TW_INIT ({SPMEM, "/sp_twiddle.hex"}),
-        .COMB_INIT ({MEM, "/am_comb.hex"}), .COS_INIT ({MEM, "/am_cos.hex"}),
+        .COMB_INIT ({MEM, "/am_comb.hex"}), .VDL_INIT ({MEM, "/am_vdl.hex"}),
+        .COS_INIT ({MEM, "/am_cos.hex"}),
         .PRE_INIT ({MEM, "/am_pre.hex"}), .REF_INIT ({MEM, "/am_ref.hex"}),
         .ILV_INIT ({MEM, "/am_ilv.hex"}), .DEB_LOG2 (8)) dut (
         .CLK100MHZ (clk), .CPU_RESETN (rst_n), .SW (sw), .BTNC (btn), .LED (led), .AN (an),

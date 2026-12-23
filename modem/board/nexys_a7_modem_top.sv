@@ -9,6 +9,7 @@ module nexys_a7_modem_top #(
     parameter COEF_INIT = "fir_coef.hex",
     parameter TW_INIT   = "sp_twiddle.hex",
     parameter COMB_INIT = "am_comb.hex",
+    parameter VDL_INIT  = "am_vdl.hex",
     parameter COS_INIT  = "am_cos.hex",
     parameter PRE_INIT  = "am_pre.hex",
     parameter REF_INIT  = "am_ref.hex",
@@ -43,7 +44,7 @@ module nexys_a7_modem_top #(
     end
 
     logic aud;
-    am_core #(.COEF_INIT (COEF_INIT), .TW_INIT (TW_INIT), .COMB_INIT (COMB_INIT),
+    am_core #(.COEF_INIT (COEF_INIT), .TW_INIT (TW_INIT), .COMB_INIT (COMB_INIT), .VDL_INIT (VDL_INIT),
               .COS_INIT (COS_INIT), .PRE_INIT (PRE_INIT), .REF_INIT (REF_INIT),
               .ILV_INIT (ILV_INIT), .UART_DIV (UART_DIV), .DEB_LOG2 (DEB_LOG2)) u_core (
         .clk (CLK100MHZ), .rst_n (rst_sr[3]), .pdm_clk (M_CLK), .pdm_dat (M_DATA), .sw (sw2),

@@ -1,6 +1,7 @@
 // am_rx alone: one sample every 2048 clocks from a file, everything it reports to a log.
 //   +IN=<file of decimal samples> +OUT=<log>
-// Log lines: D n s | Y j sh zs | W addr val | H ok len mode | M ok len <hex bytes>
+// Log lines: D n s | C ok c a (frame check) | Y j sh zs | W addr val | H ok len mode |
+//            M ok len <hex bytes>
 module am_rx_tb #(parameter MEM = ".", parameter SPMEM = ".")();
     logic clk = 0, rst_n = 0;
     always #5 clk = !clk;
@@ -15,7 +16,11 @@ module am_rx_tb #(parameter MEM = ".", parameter SPMEM = ".")();
     logic [5:0] sym_zs;
     logic [11:0] soft_wa;
     logic signed [6:0] soft_wd;
-    am_rx #(.TW_INIT ({SPMEM, "/sp_twiddle.hex"}), .COMB_INIT ({MEM, "/am_comb.hex"})) dut (.*);
+    logic ver_v, ver_ok;
+    logic signed [38:0] ver_c;
+    logic [38:0] ver_a;
+    am_rx #(.TW_INIT ({SPMEM, "/sp_twiddle.hex"}), .COMB_INIT ({MEM, "/am_comb.hex"}),
+            .VDL_INIT ({MEM, "/am_vdl.hex"})) dut (.*);
 
     int fi, fo, v, nsmp;
     string ifile, ofile;
@@ -46,6 +51,7 @@ module am_rx_tb #(parameter MEM = ".", parameter SPMEM = ".")();
         #2;
         if (det_v)   $fwrite(fo, "D %0d %0d\n", det_n, det_s);
         if (sym_v)   $fwrite(fo, "Y %0d %0d %0d\n", sym_j, sym_sh, sym_zs);
+        if (ver_v)   $fwrite(fo, "C %0d %0d %0d\n", ver_ok, ver_c, ver_a);
         if (soft_we) $fwrite(fo, "W %0d %0d\n", soft_wa, soft_wd);
         if (hdr_v)   $fwrite(fo, "H %0d %0d %0d\n", hdr_ok, hdr_len, hdr_mode);
         if (dut.vit_bwe && dut.vit_hdr) $fwrite(fo, "V %0d %0d\n", dut.vit_ba, dut.vit_bd);

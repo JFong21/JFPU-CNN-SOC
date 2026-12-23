@@ -9,7 +9,8 @@
 //   stretch LMIN..LMAX long is a preamble; its middle is MID_OFS samples after the preamble
 //   body starts (s). Symbol j's FFT window is then [s + 640 j - BACKOFF, +512).
 //
-// Per symbol (j = 1 reference, 2..4 header, 5.. payload), when its window's last sample is in:
+// Per symbol (j = 0 preamble, 1 reference, 2..4 header, 5.. payload), when its window's last
+// sample is in (the preamble's is already in when the detector fires: it comes from the ring):
 //   LOAD   512 samples from the ring into the spectrogram's FFT (spectro/rtl/sp_fft.sv)
 //   FFT    5192 clocks
 //   P1     read the 40 carriers, find the largest |re|, |im|: block shift sh to 16 bits
@@ -18,7 +19,10 @@
 //          b0, Re for b1); position p -> coded bit (comb ROM: deinterleave + which copy); the
 //          copies of a coded bit are summed
 //   P4     the symbol's 80/rep summed soft values -> soft RAM
-// After header symbol 4: Viterbi over 30 bits, check CRC-8, length and mode. After the last
+// After the reference: the frame check. Its carriers must have turned from the preamble's by the
+// known steps (VDL ROM); C = sum of Re(z rotated back), A = sum |Re z| + |Im z| over the even
+// carriers; 5 C >= 2 A or the frame is dropped at once (a hum or a note at a multiple of
+// 190.7 Hz also fires the detector). After header symbol 4: Viterbi over 30 bits, check CRC-8, length and mode. After the last
 // payload symbol (the one that brings the info bit count to 8 len + 22): Viterbi, then a pass
 // that descrambles, checks the CRC-16 and writes the bytes to the output buffer.
 //
@@ -26,7 +30,8 @@
 // lasts; the payload's Viterbi (~40k clocks) runs while the detector already listens again.
 module am_rx import am_pkg::*; #(
     parameter TW_INIT   = "sp_twiddle.hex",
-    parameter COMB_INIT = "am_comb.hex"
+    parameter COMB_INIT = "am_comb.hex",
+    parameter VDL_INIT  = "am_vdl.hex"
 )(
     input  logic               clk,
     input  logic               rst_n,
@@ -47,6 +52,10 @@ module am_rx import am_pkg::*; #(
     output logic               det_v,        // a preamble was found
     output logic [15:0]        det_n,        //   at this sample
     output logic [15:0]        det_s,        //   body start
+    output logic               ver_v,        // the frame check was made
+    output logic               ver_ok,
+    output logic signed [38:0] ver_c,
+    output logic [38:0]        ver_a,
     output logic               sym_v,        // a symbol was demodulated
     output logic [7:0]         sym_j,
     output logic [3:0]         sym_sh,
@@ -189,7 +198,11 @@ module am_rx import am_pkg::*; #(
 
     // ---- per-symbol state --------------------------------------------------------------------
     logic [6:0]  comb_rom [512];
-    initial $readmemh(COMB_INIT, comb_rom);
+    logic [2:0]  vdl_rom [NC];
+    initial begin
+        $readmemh(COMB_INIT, comb_rom);
+        $readmemh(VDL_INIT, vdl_rom);
+    end
 
     logic signed [15:0] ypr [NC], ypi [NC];         // last symbol's carriers
     logic signed [32:0] zr [NC], zi [NC];           // this symbol's z
@@ -203,7 +216,7 @@ module am_rx import am_pkg::*; #(
     end
 
     typedef enum logic [3:0] {F_IDLE, F_WAIT, F_LOAD, F_FFT, F_P1, F_P2, F_P3, F_P4, F_HDR,
-                              F_HDRW, F_NEXT} fst_t;
+                              F_HDRW, F_NEXT, F_VER, F_VEND} fst_t;
     fst_t        fst;
     logic [15:0] fs;                    // preamble body start
     logic [15:0] wend;                  // last sample of the window we wait for
@@ -215,6 +228,8 @@ module am_rx import am_pkg::*; #(
     logic [3:0]  sh;
     logic [38:0] S;
     logic [5:0]  zs;
+    logic signed [38:0] vc;             // frame check sums
+    logic [38:0] va;
     logic [1:0]  msel;                  // comb ROM table: repetition mode of this symbol
     logic [6:0]  ncb;                   // coded bits per symbol (80/rep)
     logic [11:0] sbase;
@@ -268,6 +283,7 @@ module am_rx import am_pkg::*; #(
             f_ra <= '0; soft_we <= 1'b0; soft_wa <= '0; soft_wd <= '0; sym_v <= 1'b0;
             sym_j <= '0; sym_sh <= '0; sym_zs <= '0; hdr_v <= 1'b0; hdr_ok <= 1'b0;
             hdr_len <= '0; hdr_mode <= '0; p2v <= '0; pay_go <= 1'b0; rra <= '0;
+            ver_v <= 1'b0; ver_ok <= 1'b0; ver_c <= '0; ver_a <= '0; vc <= '0; va <= '0;
             for (int i = 0; i < 3; i++) p2c[i] <= '0;
             for (int c = 0; c < NC; c++) begin
                 ypr[c] <= '0; ypi[c] <= '0; zr[c] <= '0; zi[c] <= '0;
@@ -280,6 +296,7 @@ module am_rx import am_pkg::*; #(
             f_in_v     <= 1'b0;
             soft_we    <= 1'b0;
             sym_v      <= 1'b0;
+            ver_v      <= 1'b0;
             hdr_v      <= 1'b0;
             pay_go     <= 1'b0;
             // the ring's read port: the Schmidl-Cox reads right after each sample, the FFT load
@@ -295,10 +312,12 @@ module am_rx import am_pkg::*; #(
                     if ($signed(w1 - det_n) <= 0) begin                 // too late for it
                         resume_set <= 1'b1;
                         resume_val <= det_n + 1'b1;
-                    end else begin
-                        wend <= w1;
-                        j    <= 8'd1;
-                        fst  <= F_WAIT;
+                    end else begin                                      // preamble window:
+                        wend <= det_s + 16'(AM_N - 1 - AM_BACKOFF);     //   already in the ring
+                        lra  <= RL'(det_s - 16'(AM_BACKOFF));
+                        cnt  <= '0;
+                        j    <= 8'd0;
+                        fst  <= F_LOAD;
                     end
                 end
                 F_WAIT: if (sc_step && n == wend) begin
@@ -364,15 +383,45 @@ module am_rx import am_pkg::*; #(
                         zi[p2c[2]] <= i_;
                         S <= S + 39'(abs33(r_)) + 39'(abs33(i_));
                         if (p2c[2] == 6'(NC - 1)) begin
-                            if (j == 8'd1) begin
+                            if (j == 8'd0) begin
                                 sym_v <= 1'b1; sym_j <= j; sym_sh <= sh; sym_zs <= '0;
                                 fst <= F_NEXT;
+                            end else if (j == 8'd1) begin
+                                vc  <= '0; va <= '0; cnt <= '0;
+                                fst <= F_VER;
                             end else begin
                                 fst <= F_P3;
                                 cnt <= '0;
                                 acc <= '0;
                             end
                         end
+                    end
+                end
+                F_VER: begin                        // even carrier cnt: rotate z back by vdl
+                    logic signed [34:0] r_, i_, t_;
+                    logic [2:0] dl;
+                    r_ = 35'(zr[cnt[5:0]]);
+                    i_ = 35'(zi[cnt[5:0]]);
+                    dl = vdl_rom[cnt[5:0]];
+                    va <= va + 39'(abs33(zr[cnt[5:0]])) + 39'(abs33(zi[cnt[5:0]]));
+                    if (dl[2]) begin r_ = -r_; i_ = -i_; end          // -180
+                    if (dl[1]) begin t_ = r_; r_ = i_; i_ = -t_; end    // -90: (r, i) -> (i, -r)
+                    if (dl[0]) r_ = r_ + i_;                            // -45 (x sqrt 2): Re of z (1 - j)
+                    vc  <= vc + 39'(r_);
+                    cnt <= cnt + 10'd2;
+                    if (cnt == 10'(NC - 2)) fst <= F_VEND;
+                end
+                F_VEND: begin
+                    logic ok;
+                    ok = 42'(vc) * 42'(AM_VER_DEN) >= 42'($signed({1'b0, va})) * 42'(AM_VER_NUM);
+                    ver_v <= 1'b1; ver_ok <= ok; ver_c <= vc; ver_a <= va;
+                    if (ok) begin
+                        sym_v <= 1'b1; sym_j <= j; sym_sh <= sh; sym_zs <= '0;
+                        fst <= F_NEXT;
+                    end else begin
+                        resume_set <= 1'b1;
+                        resume_val <= wend + 16'(AM_RESUME);
+                        fst <= F_IDLE;
                     end
                 end
                 F_P3: begin                         // position cnt: carrier cnt/2, Im then Re
