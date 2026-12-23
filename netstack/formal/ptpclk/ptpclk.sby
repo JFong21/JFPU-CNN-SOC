@@ -1,0 +1,24 @@
+# ptp_clock: the time never loses or invents a nanosecond, for any rate and step
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 6
+prove: mode prove
+prove: depth 3
+cover: mode cover
+cover: depth 4
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL ptp_clock.sv ptpclk_formal.sv --top ptpclk_formal
+prep -top ptpclk_formal
+
+[files]
+../../rtl/ptp_clock.sv
+ptpclk_formal.sv

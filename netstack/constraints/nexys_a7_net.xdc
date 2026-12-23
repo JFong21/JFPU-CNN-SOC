@@ -52,11 +52,15 @@ set_property -dict { PACKAGE_PIN P14 IOSTANDARD LVCMOS33 } [get_ports {AN[4]}]
 set_property -dict { PACKAGE_PIN T14 IOSTANDARD LVCMOS33 } [get_ports {AN[5]}]
 set_property -dict { PACKAGE_PIN K2  IOSTANDARD LVCMOS33 } [get_ports {AN[6]}]
 set_property -dict { PACKAGE_PIN U13 IOSTANDARD LVCMOS33 } [get_ports {AN[7]}]
+## PPS out on Pmod JA pin 1 (a scope probe against the PC's PPS)
+set_property -dict { PACKAGE_PIN C17 IOSTANDARD LVCMOS33 } [get_ports PPS_OUT]
 set_property CFGBVS VCCO [current_design]
 set_property CONFIG_VOLTAGE 3.3 [current_design]
 set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]
 set_false_path -from [get_ports {CPU_RESETN SW[*]}]
 set_false_path -to   [get_ports {LED[*] CA CB CC CD CE CF CG DP AN[*]}]
+# PPS: a fixed delay from an IOB flip-flop; what matters is that it doesn't vary, not a deadline
+set_false_path -to   [get_ports PPS_OUT]
 
 ## LAN8720A RMII. Pins from the Digilent master XDC.
 set_property -dict { PACKAGE_PIN C9  IOSTANDARD LVCMOS33 } [get_ports ETH_MDC]

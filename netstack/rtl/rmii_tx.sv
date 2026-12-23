@@ -14,6 +14,9 @@ module rmii_tx #(
     input  logic [10:0] len,             // with start: bytes in the buffer, from offset 0
     output logic        busy,
     output logic        done,            // pulse, after the gap
+    output logic        sfd,             // high the clock after the frame's first dibit went
+                                         // out: sample ptp_clock at the next edge for the time
+                                         // of that dibit's launch on RMII
     output logic [10:0] rd_addr,
     input  logic [7:0]  rd_data,
     output logic        tx_en,
@@ -42,9 +45,13 @@ module rmii_tx #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             st <= IDLE; n <= '0; d <= '0; len_q <= '0; last <= '0; crc <= CRC_INIT;
-            en_o <= 1'b0; txd_o <= '0; done <= 1'b0;
+            en_o <= 1'b0; txd_o <= '0; done <= 1'b0; sfd <= 1'b0;
         end else begin
             done <= 1'b0;
+            // BODY with n = 0, d = 0 is the clock before the edge that launches the first
+            // frame dibit (edge e); sfd is high during [e, e+1), so a sample at e+1 reads the
+            // time of edge e
+            sfd  <= st == BODY && n == 11'd0 && d == 2'd0;
             case (st)
                 IDLE: begin
                     en_o  <= 1'b0;

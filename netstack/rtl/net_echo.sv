@@ -25,9 +25,12 @@ module net_echo #(
     udp_tx_meta_t  s_tuser;
 
     net_stack #(.ARP_TIMEOUT (ARP_TIMEOUT), .ARP_TRIES (ARP_TRIES)) u_stack (
-        .clk, .rst_n, .my_mac, .my_ip, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
+        .clk, .rst_n, .my_mac, .my_ip, .mc_ip (32'd0), .ts_now (80'd0), .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
         .m_tvalid, .m_tready, .m_tdata, .m_tlast, .m_tuser,
-        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .stats
+        /* verilator lint_off PINCONNECTEMPTY */
+        .m_tts (), .tx_ts_v (), .tx_ts (),
+        /* verilator lint_on PINCONNECTEMPTY */
+        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq (1'b0), .stats
     );
     udp_echo #(.PORT (ECHO_PORT)) u_echo (
         .clk, .rst_n,

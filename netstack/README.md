@@ -2,7 +2,8 @@
 
 Ethernet, ARP, IPv4, ICMP echo and UDP for the Nexys A7-100T's 100 Mbit/s port, written as
 plain SystemVerilog state machines. No CPU, no firmware, no vendor IP. Plug the board into a
-PC and it answers `ping` and echoes UDP on port 7.
+PC and it answers `ping`, echoes UDP on port 7, and keeps its clock on the PC's with PTP
+(IEEE 1588, hardware timestamps at the RMII pins: [docs/learn/11-ptp.md](docs/learn/11-ptp.md)).
 
 ```
  RMII ─► rmii_rx ─► net_rx ─► RX buffer ─► net_engine ─► TX buffer ─► rmii_tx ─► RMII
@@ -10,8 +11,10 @@ PC and it answers `ping` and echoes UDP on port 7.
                     checksums              UDP in/out    (ping-pong)  pad, FCS, gap
                                              │  ▲
                                              ▼  │  AXI-Stream bytes + IP/ports
-                                            udp_echo  (or your app)
+                               net_app_mux ─ udp_echo (port 7, any other port)
+                                            └ ptp_slave (319, 320, 1588) ── steers ── ptp_clock
 ```
+`ptp_clock` is the board's time; `rmii_rx`/`rmii_tx` stamp every frame's SFD with it.
 
 **Start here:** [docs/learn/README.md](docs/learn/README.md), a beginner's guide that walks
 through every header field of every protocol, the RTL block by block, the board with
@@ -22,9 +25,10 @@ Wireshark, the verification, and ten labs.
 | | |
 |---|---|
 | RTL | done: `rtl/` (`net.f` lists the files), `board/nexys_a7_net_top.sv`, `constraints/nexys_a7_net.xdc`. Verilator `-Wall` clean |
-| Simulation | 29 cocotb tests, every reply compared byte for byte with scapy: `make -C netstack/dv`; coverage `make -C netstack/dv cov` (100% line / branch / toggle after waivers, 58/58 functional bins, [dv/COVERAGE.md](dv/COVERAGE.md)) |
+| Simulation | 39 cocotb tests, every reply compared byte for byte with scapy: `make -C netstack/dv` (the PTP suite takes ~20 minutes of that); coverage `make -C netstack/dv cov` (100% line / branch / toggle after waivers, [dv/COVERAGE.md](dv/COVERAGE.md), measured before PTP was added: the PTP RTL's code coverage isn't closed yet; its functional bins are, see `ptp:` in dv/fcov.py) |
 | Formal | SymbiYosys proves the CRC residue, the checksum adder, the RMII framing, the receive buffer bookkeeping, the engine's buffer/stream rules and the echo; a TX-to-RX loopback with a symbolic frame; 17/17 injected bugs caught: `make -C netstack/formal` |
 | Vivado | 2023.2, xc7a100t-1, 2026-12-18: timing met, worst setup slack 3.197 ns (an RMII input pin), worst hold 0.036 ns; 1687 LUTs (2.7%), 2069 flip-flops (1.6%), 2.5 block RAM tiles; no critical warnings. DRC warns (REQP-1839/1840) that block RAM addresses come from flip-flops with an asynchronous reset: harmless here, since nothing is written or read while reset is asserted |
+| PTP | slave-only ordinary clock, E2E, UDP/IPv4, linuxptp's PI servo in RTL. 9 cocotb tests against a simulated ptp4l master (`make -C netstack/dv ptp`, ~20 min), RTL bit-exact with `ptp/ptp_model.py`; two proofs (`ptpclk`, `appmux`). **Simulated** accuracy over an hour (`python3 ptp/ptp_sim.py`): ~30 ns rms on a direct cable with hardware stamps at 1 Sync/s, ~15 ns at 8/s. Not yet built in Vivado or run on the board |
 | Board | not yet run on hardware |
 
 ## Run it
@@ -34,6 +38,11 @@ make -C netstack/dv              # simulation (Verilator 5.020, cocotb 1.9.2, sc
 make -C netstack/formal          # proofs (formal/setup.sh at the repo root installs the tools)
 cd netstack && vivado -mode batch -nojournal -log build/vivado.log -source scripts/build.tcl
 python3 netstack/host/udp_echo_test.py      # with the board on 192.168.7.10
+make -C netstack/dv ptp                     # PTP against a simulated master (~20 min)
+python3 netstack/ptp/ptp_sim.py             # an hour of simulated sync per scenario, in a second
+sudo ptp4l -i eth0 -f netstack/host/ptp4l-master.conf -m   # a Linux PC as the board's master
+python3 netstack/host/ptp_master.py --ip 192.168.7.1       # ...or a software-stamped one (Windows ok)
+python3 netstack/host/ptp_status.py         # the board's offset, delay, ppb once a second
 ```
 
 ## The board
@@ -43,8 +52,10 @@ python3 netstack/host/udp_echo_test.py      # with the board on 192.168.7.10
 | IP | 192.168.7.10, or 192.168.7.<SW7..0> |
 | MAC | 02:4a:46:50:00:<last octet> |
 | LED0 / LED1 | frame received / sent |
+| LED2 / LED3 / LED4 | PTP locked / PPS / following a master |
+| Pmod JA1 | PPS out (first 100 ms of every second of PTP time) |
 | LED15..8 | the IP's last octet |
-| 7-segment | two counters, picked by SW15..14: pings / UDP sent, good / bad FCS, ignored / ARP sent, UDP received / dropped |
+| 7-segment | two counters, picked by SW15..14: pings / UDP sent, good / bad FCS, ignored / ARP sent, UDP received / dropped. SW13 up: PTP offset / path delay (ns) / correction (ppb) in decimal, or Syncs / Delay_Resps |
 
 ## Limits
 
