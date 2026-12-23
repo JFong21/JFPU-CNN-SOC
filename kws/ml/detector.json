@@ -1,6 +1,6 @@
 {
  "INF_HOP": 2,
- "N_AVG": 2,
+ "N_AVG": 3,
  "HOLD_FRAMES": 40,
- "DET_MARGIN": 7000
+ "DET_MARGIN": 11250
 }

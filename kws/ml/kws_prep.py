@@ -17,7 +17,9 @@ training clip is used --passes times with fresh augmentation. Validation and tes
 clip centred, a white noise floor at -70 dBFS so zero padding never reads as digital silence).
 
 Classes (the usual 12): _silence_, _unknown_ and the ten keywords. _unknown_ is every other word,
-subsampled to 10% of the training set; _silence_ is background noise alone, also 10%.
+subsampled to --unknown (30%) of the training set; _silence_ is background noise alone, 10%. The
+usual 10% unknown gives ~2 points more on the clip test set (whose unknown share is ~8%) but about
+twice the false alarms in a stream, where most false alarms are other words (EVAL.md).
 """
 import argparse
 import os
@@ -108,13 +110,18 @@ def split_lists(root):
     return tr, va
 
 
-def balance(items, rng):
-    """Keep every keyword clip, unknown and silence each 10% of the result."""
+SIL_FRAC = 0.1
+
+
+def balance(items, rng, unk_frac):
+    """Keep every keyword clip; unknown words unk_frac and silence SIL_FRAC of the result."""
     kw = [it for it in items if it[1] >= 2]
     unk = [it for it in items if it[1] == 1]
-    n_extra = int(round(len(kw) * 0.1 / 0.8))
-    unk = [unk[i] for i in rng.choice(len(unk), n_extra, replace=False)]
-    sil = [(None, 0)] * n_extra
+    kw_frac = 1.0 - unk_frac - SIL_FRAC
+    n_unk = int(round(len(kw) * unk_frac / kw_frac))
+    n_sil = int(round(len(kw) * SIL_FRAC / kw_frac))
+    unk = [unk[i] for i in rng.choice(len(unk), n_unk, replace=False)]
+    sil = [(None, 0)] * n_sil
     return kw + unk + sil
 
 
@@ -129,6 +136,7 @@ def main():
     ap.add_argument("--test", required=True)
     ap.add_argument("--out", default=os.path.join(HERE, "build", "kws_data.npz"))
     ap.add_argument("--passes", type=int, default=3)
+    ap.add_argument("--unknown", type=float, default=0.3, help="share of other words")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     a = ap.parse_args()
     rng = np.random.default_rng(0)
@@ -138,14 +146,14 @@ def main():
     # training passes, each with its own unknown subsample and augmentation
     xs, ys = [], []
     for p in range(a.passes):
-        items = balance(tr, rng)
+        items = balance(tr, rng, a.unknown)
         jobs = [(path, lab, seed + i, True) for i, (path, lab) in enumerate(items)]
         seed += len(jobs)
         xs.append(run(jobs, a.jobs, a.data))
         ys.append(np.array([lab for _, lab in items]))
         print(f"train pass {p}: {len(jobs)} examples", flush=True)
     out["x_train"], out["y_train"] = np.concatenate(xs), np.concatenate(ys)
-    items = balance(va, rng)
+    items = balance(va, rng, a.unknown)
     jobs = [(path, lab, seed + i, False) for i, (path, lab) in enumerate(items)]
     seed += len(jobs)
     out["x_val"], out["y_val"] = run(jobs, a.jobs, a.data), np.array([lab for _, lab in items])

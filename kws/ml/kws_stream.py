@@ -3,7 +3,7 @@
 pauses one after another over background noise; features over the whole stream (the bit-exact
 model), a window every INF_HOP rows, the integer network, and fw/kws.c's detector exactly.
 
-  python3 kws_stream.py --data DIR --tune            validation stream: pick DET_MARGIN -> detector.json
+  python3 kws_stream.py --data DIR --tune            validation stream: pick N_AVG, DET_MARGIN -> detector.json
   python3 kws_stream.py --data DIR                   test stream: hits, wrong words, false alarms
 
 A word counts as found if the same word is detected between its start and 0.7 s after its end;
@@ -61,9 +61,13 @@ def make_stream(root, which, minutes, seed):
     return x, ev
 
 
-def stream_features(x16k, seed):
+def stream_features(x16k, seed, chunk=2000):
+    """K.features over the whole stream, chunk feature rows at a time so that a 2-hour stream
+    fits in memory: feature row j only needs samples 1024 j .. 1024 j + 1279."""
     s = P.to_board(x16k, 0.0, -70.0, np.random.default_rng(seed))
-    return K.features(s)
+    n = (len(s) - (K.N - K.HOP)) // K.FHOP
+    return np.concatenate([K.features(s[K.FHOP * k:K.FHOP * min(k + chunk, n) + K.N - K.HOP])
+                           for k in range(0, n, chunk)])
 
 
 def row_time(j):
@@ -73,8 +77,11 @@ def row_time(j):
 
 def window_scores(params, feats, inf_hop):
     ends = np.arange(K.T, feats.shape[0] + 1, inf_hop)      # rows in = f; window = f-48 .. f-1
-    wins = np.stack([feats[f - K.T:f] for f in ends])
-    return ends, km.scores_batch(params, K.net_input_batch(wins))
+    sc = []
+    for i in range(0, len(ends), 4000):
+        wins = np.stack([feats[f - K.T:f] for f in ends[i:i + 4000]])
+        sc.append(km.scores_batch(params, K.net_input_batch(wins)))
+    return ends, np.concatenate(sc)
 
 
 def detector(ends, scores, cfg):
@@ -123,10 +130,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--data', required=True, help='extracted speech_commands_v0.02')
     ap.add_argument('--params', default=os.path.join(HERE, 'build', 'kws_qparams.npz'))
-    ap.add_argument('--minutes', type=float, default=20)
+    # 2 hours: a 20-minute stream has ~7 false alarms, too few to tune on (21/h on 20 minutes
+    # was 41/h on 2 hours with the same setting)
+    ap.add_argument('--minutes', type=float, default=120)
     ap.add_argument('--tune', action='store_true')
     ap.add_argument('--detector', default=os.path.join(HERE, 'detector.json'))
-    ap.add_argument('--fa_target', type=float, default=30.0, help='--tune: false alarms per hour')
+    ap.add_argument('--err_target', type=float, default=30.0,
+                    help='--tune: false alarms + wrong words per hour')
     a = ap.parse_args()
     params = km.load_params(a.params)
     which = 'validation_list.txt' if a.tune else 'testing_list.txt'
@@ -135,16 +145,18 @@ def main():
     cfg = dict(DEFAULT) if a.tune else json.load(open(a.detector))
     ends, sc = window_scores(params, feats, cfg['INF_HOP'])
     if a.tune:
-        # every N_AVG in 1..3 and margins in steps of 500: the most words found with at most
-        # fa_target false alarms an hour; the whole curve goes to stdout
+        # every N_AVG in 1..3 and margins in steps of 250: the most words found with at most
+        # err_target errors an hour, a false alarm or a wrong word (both light a wrong LED);
+        # the whole curve goes to stdout
         best = None
         for n_avg in (1, 2, 3):
-            for m in range(0, 30001, 500):
+            for m in range(0, 15001, 250):
                 c = dict(cfg, N_AVG=n_avg, DET_MARGIN=m * n_avg)
                 r = score(detector(ends, sc, c), ev, a.minutes)
+                err = r['fa_per_hour'] + r['wrong'] / (a.minutes / 60)
                 print(f"N_AVG {n_avg} margin {m * n_avg}: hit {r['hit_rate']:.3f} wrong {r['wrong']} "
-                      f"fa/h {r['fa_per_hour']:.0f}")
-                if r['fa_per_hour'] <= a.fa_target and (best is None or r['hits'] > best[1]['hits']):
+                      f"fa/h {r['fa_per_hour']:.1f} errors/h {err:.1f}")
+                if err <= a.err_target and (best is None or r['hits'] > best[1]['hits']):
                     best = (c, r)
         cfg = best[0]
         json.dump(cfg, open(a.detector, 'w'), indent=1)
