@@ -740,7 +740,7 @@ sections:
     kind: feature
     title: "zero skipping (ZSKIP, MODE[5]): all-zero feed cycles dropped, outputs unchanged, on and off per run"
     stimulus: "random layers with dense, sparse, all-zero and zero-block inputs, MODE[5] random; every detector layer on the golden frame's own activations with skipping on"
-    check: "ml/intmodel.py, bit exact; RUN_CYCLES equal to dv/tb/zs_model.py's cycle-exact count (with MODE[5] off: the PIPE formula; DDR2 weights with skipping on: between that and that plus WSTALL)"
+    check: "ml/intmodel.py, bit exact; RUN_CYCLES equal to dv/tb/zs_model.py's cycle-exact count (with MODE[5] off: the PIPE formula; DDR2 weights: the model replaying each BIAS's weight stall)"
     bins: ["soc:zs:mode:*", "soc:zs:input:*", "soc:zs:tile:*", "soc:zs:slot:part", "soc:zs:stride2:two_reads", "soc:zs:kw:gt3", "soc:zs:nt:change", "soc:zs:fewer_cycles", "soc:zs:det_layers", "soc:zs:ddr:stall_overlap"]
     tests: [dv/accel_big::test_random, dv/accel_big::test_det_layers, dv/accel_big::test_limits, dv/accel_big::test_big_extremes, dv/accel_ddr::test_random, dv/accel_ddr::test_det_layers]
     status: closed

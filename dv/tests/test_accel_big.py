@@ -17,15 +17,15 @@ read back (DDR_RDATA can, see test_wcache), and K is limited by the ring (2048 w
 ACCEL_ZSKIP=1 (a ZSKIP=1 model, the detector build's default): every run picks MODE[5] (zero
 skipping) at random and the input's sparsity (dense, sparse, all zero, zero blocks). Outputs
 must still be exact, and RUN_CYCLES must be dv/tb/zs_model.py's count: with MODE[5] off that
-is the PIPE formula, with it on the count of the cycles the RTL can skip. With DDR2 weights and
-skipping on, weight stalls partly overlap the reader's work, so RUN_CYCLES must lie between
-the model's count and that plus WSTALL.
+is the PIPE formula, with it on the count of the cycles the RTL can skip. With DDR2 weights,
+weight stalls partly overlap the reader's work, so a monitor records each BIAS's stall (wwait
+cycles up to its wtake) and the model replays them: RUN_CYCLES must still match exactly.
 """
 import os
 
 import numpy as np
 import cocotb
-from cocotb.triggers import RisingEdge, FallingEdge
+from cocotb.triggers import RisingEdge, FallingEdge, ReadOnly
 
 from common import start_clock, seed
 from wb_bfm import WbMaster
@@ -82,6 +82,30 @@ def regs_for(L, in_buf, out_buf, M, S, relu, zs=0):
                   L['w_base'], L['b_base'], M, S, relu)
     r[0x18] |= L['st2'] << 3 | L['pad'] << 4 | zs << 5
     return r
+
+
+class StallMon:
+    """DDR2 + ZSKIP: each BIAS's weight stall, in order: the engine's wwait cycles up to each
+    wtake (the one cycle a BIAS takes its block). zs_model replays them for an exact count."""
+    def __init__(self, dut):
+        self.e = dut.u_accel.u_engine
+        self.clk = dut.clk
+        self.stalls, self.n = [], 0
+        self.task = cocotb.start_soon(self._run())
+
+    async def _run(self):
+        while True:
+            await RisingEdge(self.clk)
+            await ReadOnly()
+            if self.e.wwait.value == 1:
+                self.n += 1
+            if self.e.wtake.value == 1:
+                self.stalls.append(self.n)
+                self.n = 0
+
+    def stop(self):
+        self.task.kill()
+        return self.stalls
 
 
 def sparse_input(rng, nrng, C, H, W):
@@ -175,19 +199,26 @@ async def run_one(bus, dut, rng, nrng, L, tag='', zs=None, x=None):
     await load_weights(bus, pack_weights(w, n_pad, COLS), L['w_base'])
     await load_bias(bus, list(b) + [0] * (n_pad - Cout), L['b_base'])
     await bus.write_bytes(ACT[in_buf], as_bytes(x))
+    smon = StallMon(dut) if DDR and ZSKIP else None
     st, cyc = await run(bus, dut, regs_for(L, in_buf, 1 - in_buf, M, S, relu, zs), max_cycles=2000000)
+    stalls = smon.stop() if smon else None
     assert not st & 4, f'{tag}{L}: unexpected ERR'
     ws = await bus.read(CSR + 0x88) if DDR else 0
     if DDR:     # no weight write was dropped on its way to DDR2
         assert not (await bus.read(CSR + 0x80)) & 8, f'{tag}{L}: DDR_STAT.OVF'
     want_cyc = expect_cycles(L, x, zs)
-    if DDR and zs and ws:
+    if smon:
         # zero skipping and weight stalls overlap: while BIAS waits for its block the row reader
         # keeps going, and slots it drops take no FIFO room, so it can get further ahead than the
-        # FIFO's 8 entries. The stalls can't make a run faster, and add at most themselves
-        assert want_cyc <= cyc <= want_cyc + ws, \
-            f'{tag}{L} zs={zs} {kind}: RUN_CYCLES {cyc}, want {want_cyc} .. {want_cyc} + {ws} stalled'
-        if cyc < want_cyc + ws:
+        # FIFO's 8 entries. The model replays each BIAS's stall (as the monitor saw it) and must
+        # match exactly, with or without skipping
+        assert sum(stalls) == ws, f'{tag}{L}: monitor saw {sum(stalls)} stall cycles, WSTALL {ws}'
+        n_nt = (L['Cout'] + COLS - 1) // COLS
+        assert len(stalls) == n_nt, f'{tag}{L}: {len(stalls)} weight blocks taken, want {n_nt}'
+        exact = zs_model.zs_run_cycles(x, L, COLS, bool(zs), stalls)
+        assert cyc == exact, \
+            f'{tag}{L} zs={zs} {kind}: RUN_CYCLES {cyc}, want {exact} (stalls {stalls}, no-stall {want_cyc})'
+        if zs and cyc < want_cyc + ws:
             cov().hit('zs:ddr:stall_overlap')
     else:
         assert cyc == want_cyc + ws, f'{tag}{L} zs={zs} {kind}: RUN_CYCLES {cyc}, want {want_cyc} + {ws} stalled'
@@ -313,7 +344,7 @@ async def test_mem_reads_gap(dut):
     """a read of another word, then a cycle in which the address bus moves, as on the real core
     (its MMIO address is whatever the instruction in MEM computed, load or not), then the read:
     it must return its own word, whatever was on the bus before it"""
-    from cocotb.triggers import RisingEdge, FallingEdge
+    from cocotb.triggers import RisingEdge, FallingEdge, ReadOnly
     await start_clock(dut)
     bus = Bus(dut)
     words = {} if DDR else {WBUF + 8 * 7 + 4: 0x55667788, WBUF + 8 * 7: 0x11223344}
@@ -447,13 +478,18 @@ async def test_soft_reset_big(dut):
                      Cout=rng.randrange(1, 20), st2=rng.randrange(2), pad=rng.randrange(2), w_base=0, b_base=0)
         else:
             L = sweep
-        # ZSKIP: every third one skips zeros (the input is all zeros: every tile is one cycle)
+        # ZSKIP: every third one skips zeros, on sparse input so the FIFO holds a mix of kept
+        # and dropped slots when SOFT_RST lands (all zeros would make every tile one cycle)
         zs = int(ZSKIP and t >= len(offs) and t % 3 == 2)
-        await bus.write_bytes(ACT[0], bytes(L['C'] * L['H'] * L['W']))
+        if zs:
+            x0, _ = sparse_input(rng, nrng, L['C'], L['H'], L['W'])
+        else:
+            x0 = np.zeros((L['C'], L['H'], L['W']), np.int8)
+        await bus.write_bytes(ACT[0], as_bytes(x0))
         for o, v in regs_for(L, 0, 1, 1, 0, 0, zs).items():
             await bus.write(CSR + o, v)
         await bus.write(CSR, 1)
-        n = expect_cycles(L, np.zeros((L['C'], L['H'], L['W']), np.int8), zs)
+        n = expect_cycles(L, x0, zs)
         if t < len(offs):
             wait = offs[t]
         else:

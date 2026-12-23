@@ -228,8 +228,9 @@ so it gets 31 %.
   aborts skipping runs in every state. New coverage group `zs` in `dv/tb/fcov.py`.
 - `make -C dv accel_ddr`: the same tests with the weights in DDR2 behind the weight ring, the
   detector board's real combination. There, while BIAS waits for a weight block, the row reader
-  keeps going (and slots it drops take no FIFO room), so weight stalls partly hide behind it:
-  RUN_CYCLES must lie between the model's count and that plus WSTALL.
+  keeps going (and slots it drops take no FIFO room), so weight stalls partly hide behind it.
+  A monitor records each BIAS's stall (the engine's `wwait` cycles up to its `wtake`), the cycle
+  model replays them, and RUN_CYCLES must match that exactly.
 - `make -C dv accel_big_pipe`: the pipelined engine without zero skipping (`ZSKIP=0`), so the
   old FEED loop stays tested.
 - `make -C dv det_soc`: the detect firmware (skipping on by default) on the whole SoC, Ethernet
