@@ -17,8 +17,9 @@ a noise source sounds from +40 degrees the whole time.
        took at that pan, the locked one magenta and the other green; the 7-seg says TRACK.
     3. The people walk right (the scene moves 16 frame pixels): the camera follows, and the
        same person is centred again, still magenta.
-    4. SW3 down: the next decoded frames, people still in view, have only green boxes; the
-       servo goes home (1500 us) and stops pulsing.
+    4. SW3 down: the first boxes the overlay shows after it (a frame taken before the camera had
+       swung far) are lit and all green, and no later frame brings the magenta back; the servo
+       goes home (1500 us) and stops pulsing.
 """
 import os
 import sys
@@ -221,16 +222,30 @@ async def test_sound_then_track(dut):
     c.hit('camtrack_soc:follow')
 
     # 4. tracking off: the lock colour goes at once (people still in view), then home and stop
+    # The servo starts home as soon as the firmware sees the switch and the people leave the
+    # picture within about three frames, so which frame's boxes are up at a fixed time after the
+    # switch depends on where the switch fell in the decode cycle. Instead watch the overlay: the
+    # first boxes it shows after the switch (from a frame taken before the camera had moved far)
+    # must be lit and all green, and no later frame may bring the magenta back.
     dut.sw.value = THRESH_LOG2 << 8 | SW_CAM
+    before = CS.rects(dut)[:6]
+    shown = []
     n0 = int(dut.cam_captured.value)
-    for _ in range(200):
-        await Timer(1, 'ms')
-        if int(dut.cam_captured.value) >= n0 + 2:
+    for _ in range(1000):
+        await Timer(200, 'us')
+        r = CS.rects(dut)[:6]
+        await Timer(20, 'us')                 # not halfway through overlay()'s register writes
+        if r == CS.rects(dut)[:6] and r != (shown[-1] if shown else before):
+            shown.append(r)
+        if int(dut.cam_captured.value) >= n0 + 4:
             break
-    await CS.vga_frame(dut)
-    on = [(p, col) for p, col in CS.rects(dut)[:6] if col & RECT_EN]
-    assert on, 'nobody on screen right after tracking went off'
-    assert all(col == RECT_EN | COL_BOX for _, col in on), f'still magenta with SW3 down: {on}'
+    dut._log.info(f'overlay after SW3 down: {[[(p, hex(c)) for p, c in r if c & RECT_EN] for r in shown]}')
+    assert shown, 'the overlay never changed after tracking went off'
+    on = [(p, col) for p, col in shown[0] if col & RECT_EN]
+    assert on, f'nobody on screen right after tracking went off: {shown}'
+    for r in shown:
+        lit = [(p, col) for p, col in r if col & RECT_EN]
+        assert all(col == RECT_EN | COL_BOX for _, col in lit), f'still magenta with SW3 down: {shown}'
     stopped = False
     for _ in range(200):
         n = int(dut.n_pulse.value)
