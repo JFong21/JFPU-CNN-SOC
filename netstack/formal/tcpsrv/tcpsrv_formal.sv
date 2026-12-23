@@ -18,6 +18,7 @@
 //               PORT that acknowledges H + (e << 24) + 1 + o, for e this epoch or the last
 //               and o <= OMAX, is never answered with a RST; one from any other epoch is
 //   p_go        go only for a response; rsp_ready only while sending one
+//   p_mss       the MSS option goes on a SYN+ACK, and only there
 module tcpsrv_formal (
     input logic        clk,
     input logic        rst_n,
@@ -128,6 +129,7 @@ module tcpsrv_formal (
         p_cookie1:  assert (!(dut.st == 2'd2 && dut.t_flags[1]) || dut.t_seq == ck);
         p_cookie2:  assert (!dec_rst_case || ((dd[31:24] == dut.ep || dd[31:24] == dut.ep - 8'd1) &&
                             dd[23:0] <= 24'(OMAX)) == !dut.t_flags[2]);
+        p_mss:      assert (!ts_tvalid || ts_tuser.mss == (ts_tuser.flags[1] && ts_tuser.flags[4]));
         p_go:       assert ((!go || (dut.st == 2'd2 && dut.req)) && (!rsp_ready || (dut.st == 2'd3 && !dut.o_nodata)));
     end
     // helpers for the induction (tcp_server states: 0 S_RX 1 S_HASH 2 S_DEC 3 S_TX)

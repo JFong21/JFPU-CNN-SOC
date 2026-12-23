@@ -17,7 +17,8 @@
 //   p_m_data    each byte given to the app is the RX buffer byte at 42 + its index in the slot
 //   p_s_only    s_tready only in the states that take the app's bytes (PAY for UDP, SINK)
 //   p_len       every frame sent is 42 bytes (ARP) or 34 + the ICMP length or 42 + the UDP
-//               payload or 54 + the TCP payload, never more than the 2 KB half
+//               payload or 54 (58 with the MSS option) + the TCP payload, never more than
+//               a 1500-byte IP datagram (the 2 KB half for ICMP)
 //   TCP (the same rules on the TCP app's streams):
 //   p_tm_hold   tm_tvalid holds until tm_tready, with tm_tdata/tm_tlast/tm_tuser unchanged
 //   p_tm_len    a segment given to the TCP app has exactly tm_tuser.len bytes (one beat if
@@ -26,6 +27,8 @@
 //   p_tm_start  a segment is only handed over if the TCP app is ready and not sending
 //   p_apps      m_* carries only UDP, tm_* only TCP; s_tready and ts_tready never together
 //   p_nodata    a segment the TCP app marked nodata goes out without payload
+//   p_mss       a segment the TCP app marked mss gets a 24-byte header ending in the MSS
+//               option (02 04 TCP_MSS), and one not marked a 20-byte header
 module engine_formal (
     input logic        clk,
     input logic        rst_n,
@@ -133,12 +136,13 @@ module engine_formal (
     logic [7:0]  ts_d;
     logic        ts_l;
     tcp_tx_meta_t ts_u, ts_pu;
+    logic         ts_ms;                 // the segment's mss bit, from its first beat
     always_ff @(posedge clk) begin
         if (!rst_n) begin ts_wait <= 1'b0; ts_in <= 1'b0; end
         else begin
             ts_wait <= ts_tvalid && !ts_tready;
             if (ts_tvalid && ts_tready) begin ts_in <= !ts_tlast; ts_pu <= ts_tuser; end
-            if (ts_tvalid && ts_tready && !ts_in) ts_nd <= ts_tuser.nodata;
+            if (ts_tvalid && ts_tready && !ts_in) begin ts_nd <= ts_tuser.nodata; ts_ms <= ts_tuser.mss; end
         end
         ts_d <= ts_tdata; ts_l <= ts_tlast; ts_u <= ts_tuser;
     end
@@ -214,9 +218,9 @@ module engine_formal (
         p_s_only: assert (!s_tready || udp_st);
         p_len:    assert (!tx_start || tx_len == (dut.jk inside {3'd0, 3'd1} ? 11'(ARP_END) :
                           dut.jk == 3'd2 ? 11'(L4) + dut.j_len : dut.jk == 3'd3 ?
-                          11'(UDP_PAY) + dut.j_len : 11'(TCP_PAY) + dut.j_len));
+                          11'(UDP_PAY) + dut.j_len : 11'(TCP_PAY) + (ts_ms ? 11'd4 : 11'd0) + dut.j_len));
         p_len2:   assert (!tx_start || dut.jk inside {3'd0, 3'd1} || dut.j_len <= (dut.jk == 3'd3 ?
-                          11'(MAX_UDP_PAY) : dut.jk == 3'd4 ? 11'(MAX_TCP_PAY) : 11'd2000));
+                          11'(MAX_UDP_PAY) : dut.jk == 3'd4 ? 11'(MAX_TCP_PAY) - (ts_ms ? 11'd4 : 11'd0) : 11'd2000));
         // TCP
         p_tm_hold:  assert (!tm_wait || (tm_tvalid && tm_tdata == tm_d && tm_tlast == tm_l && tm_tuser == tm_u));
         p_tm_len:   assert (!(tm_tvalid && tm_tlast) || m_n == (tm_tuser.len == '0 ? 11'd0 : tm_tuser.len - 11'd1));
@@ -227,6 +231,14 @@ module engine_formal (
                             !(tm_tvalid && jd.kind != K_TCP) && !(s_tready && ts_tready));
         p_ts_only:  assert (!ts_tready || (dut.st == 4'd3 && dut.jk == 3'd4));
         p_nodata:   assert (!(tx_start && dut.jk == 3'd4 && ts_nd) || dut.j_len == '0);
+        p_mss:      assert (!(tb_we && dut.st == 4'd1 && dut.jk == 3'd4) ||
+                            (tb_addr[10:0] == 11'd46 ? tb_data == (ts_ms ? 8'h60 : 8'h50) :
+                             tb_addr[10:0] < 11'd54  ? 1'b1 :
+                             !ts_ms ? 1'b0 :
+                             tb_addr[10:0] == 11'd54 ? tb_data == 8'd2 :
+                             tb_addr[10:0] == 11'd55 ? tb_data == 8'd4 :
+                             tb_addr[10:0] == 11'd56 ? tb_data == 8'(TCP_MSS >> 8) :
+                             tb_addr[10:0] == 11'd57 ? tb_data == 8'(TCP_MSS) : 1'b0));
     end
 
     // helpers for the induction (net_engine states: 0 IDLE 1 HDR 2 COPY 3 PAY 4 PATCH 5 SEND
@@ -260,11 +272,14 @@ module engine_formal (
         h_udp:   assert (!(dut.jk == 3'd3 && dut.st inside {4'd1, 4'd3, 4'd4, 4'd5}) ||
                          dut.j_len <= 11'(MAX_UDP_PAY));
         h_tcp:   assert (!(dut.jk == 3'd4 && dut.st inside {4'd1, 4'd3, 4'd4, 4'd5}) ||
-                         dut.j_len <= 11'(MAX_TCP_PAY));
+                         dut.j_len <= 11'(MAX_TCP_PAY) - dut.topt);
+        h_ms:    assert (!(dut.jk == 3'd4 && dut.st inside {4'd1, 4'd4, 4'd5}) || dut.j_mss == ts_ms);
+        h_ms2:   assert (!(dut.jk == 3'd4 && dut.st == 4'd3) || (ts_in ? dut.j_mss == ts_ms :
+                         (ts_wait && ts_u.mss == dut.j_mss)));
         h_hdr:   assert (!(dut.st == 4'd1) || dut.i <= dut.hdr_last);
         h_txlen: assert (!(dut.st inside {4'd2, 4'd4, 4'd5}) || dut.tx_len == (dut.jk inside {3'd0, 3'd1} ?
                          11'(ARP_END) : dut.jk == 3'd2 ? 11'(L4) + dut.j_len : dut.jk == 3'd3 ?
-                         11'(UDP_PAY) + dut.j_len : 11'(TCP_PAY) + dut.j_len));
+                         11'(UDP_PAY) + dut.j_len : 11'(TCP_PAY) + dut.topt + dut.j_len));
         h_patch: assert (!(dut.st == 4'd4) || dut.jk inside {3'd2, 3'd3, 3'd4});
         h_send:  assert (!(dut.st == 4'd5 && dut.jk inside {3'd0, 3'd1}) || dut.tx_len == 11'(ARP_END));
         h_sin:   assert (!udp_st || !s_wait || s_tvalid);
