@@ -1,0 +1,7 @@
+# rv32i_core out of context, IMEM_SYNC=1 DMEM_SYNC=1 (the SoC's), Yosys 0.60 + nextpnr-xilinx. Estimates only.
+commit,change,yosys_luts,ffs,dsp,depth_raw_ns,est_ns,levels,worst_path,nextpnr_mhz_6_seeds
+a657a54,September snapshot,2626,1504,0,12.00,10.38,12,data RAM load funct3 -> pc_en,63.98 65.16 68.51 69.28 71.00 72.76
+ac740f8,November timing fix,2366,1504,0,9.83,8.50,9,MEM/WB -> pc_en,68.45 68.52 68.73 71.52 77.27 82.01
+8770f72,traps CSRs interrupts timer,3396,1952,0,11.14,9.64,8,IMEM -> pc_en,63.33 65.94 67.97 70.21 72.33 73.02
+0659340,misaligned traps + wait states,3487,2016,0,10.58,9.15,11,pipeline register -> pc_en,63.56 64.51 64.53 66.83 69.17 70.55
+85dfa65,M extension,3860,2220,4,10.35,8.95,7,IMEM -> pc_en,63.87 65.72 66.24 66.44 69.12 69.36

@@ -1,0 +1,8 @@
+# Core a657a54 (September), out of context, XC7A100T-1. Vivado 2023.2 post-synth reg2reg path = 10 ns - WNS reg2reg
+# depth_raw: study/timing/depth.py on Yosys 0.60 synth_xilinx -abc9; est = raw * 0.865
+# nextpnr: nextpnr-xilinx post-route Fmax per seed (core_wrap.sv, registered ports)
+config,vivado_postsynth_ns,depth_raw_ns,est_ns,nextpnr_mhz_seeds,yosys_luts,vivado_luts
+i0d0,9.463,10.75,9.30,69.75 71.73 66.71,2448,2192
+i0d1,10.574,12.65,10.94,64.80 59.90 59.85,2604,2141
+i1d0,9.463,10.95,9.47,75.64 74.08 68.43,2418,2202
+i1d1,10.555,12.00,10.38,63.98 65.16 68.51 69.28 71.00 72.76,2626,2149
