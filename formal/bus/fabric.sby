@@ -1,4 +1,5 @@
-# soc_fabric, both builds: every bus request is acked the next cycle, by exactly one responder
+# soc_fabric, all three builds: every bus request is acked when the address map says (the next
+# cycle, or the second for a read of a big memory in the detector build), by exactly one responder
 # (BIG includes the sound tracker in slot 8, with the beamformer's tables; kws is the MNIST build
 # with the keyword spotter's kws_io in slot 8, 2 mic channels, its feature engine stubbed)
 [tasks]
@@ -6,6 +7,7 @@ prove small
 prove_big prove big
 prove_kws prove kws
 cover small
+cover_big cover big
 cover_kws cover kws
 
 [options]

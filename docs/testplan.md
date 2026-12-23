@@ -57,7 +57,7 @@ so in the coverage column.
 
 ## Summary
 
-164 scenarios: 17 closed, 141 covered, 6 gap. Coverage bins claimed: soc 1182, net 254, bf 159, core 1342.
+164 scenarios: 17 closed, 141 covered, 6 gap. Coverage bins claimed: soc 1182, net 255, bf 159, core 1342.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -154,7 +154,7 @@ the real core.
 | BASE-01 | feature | bus decode: every slave read and written, its first and last word | random addresses biased to window edges | bus_tb reference decoder; wb_checker SVAs (one ack per strobe, no ack without strobe) | `soc:bus:*:r`<br>`soc:bus:*:w`<br>`soc:bus:*:first`<br>`soc:bus:*:last` | `dv/bus::test_random`<br>`dv/fabric::FabricRandomTest` | covered |
 | BASE-02 | error | bus holes, empty slots and the default slave (0xDEADBEEF, writes dropped), STB without CYC | addresses above every window, slots 8-15, protocol corner | read data 0xDEADBEEF, ack in one cycle, no slave selected | `soc:bus:*:hole`<br>`soc:bus:empty_slot:*`<br>`soc:bus:stb_without_cyc` | `dv/bus::test_random` | covered |
 | BASE-03 | cross | back-to-back accesses between every pair of targets | random access pairs with no idle cycle | reference decoder per access, data per access | `soc:bus:b2b:*` | `dv/bus::test_random` | covered |
-| BASE-04 | proof | the bus can never hang the CPU: every strobe is acked, decode is one-hot | any bus master behaviour (solver), base, BIG and KWS maps (KWS: kws_io with its feature engine stubbed) | SVA proof (k-induction) and cover | _formal_ | `formal/bus/fabric.sby:prove`<br>`formal/bus/fabric.sby:prove_big`<br>`formal/bus/fabric.sby:prove_kws`<br>`formal/bus/fabric.sby:cover`<br>`formal/bus/fabric.sby:cover_kws` | covered |
+| BASE-04 | proof | the bus can never hang the CPU: every strobe is acked on time, decode is one-hot | any bus master behaviour, one request at a time (solver), base, BIG and KWS maps (KWS: kws_io with its feature engine stubbed) | SVA proof (k-induction) and cover: each request acked exactly when the address map says (next cycle, or the second for a BIG memory read); covers a slow read of every big memory; 5 latency mutants in formal/mutate.py | _formal_ | `formal/bus/fabric.sby:prove`<br>`formal/bus/fabric.sby:prove_big`<br>`formal/bus/fabric.sby:prove_kws`<br>`formal/bus/fabric.sby:cover`<br>`formal/bus/fabric.sby:cover_big`<br>`formal/bus/fabric.sby:cover_kws` | covered |
 | BASE-05 | feature | GPIO registers both ways, every byte-lane write select | register sweep with every sel value | read-back model | `soc:gpio:*:r`<br>`soc:gpio:*:w`<br>`soc:gpio:wsel:*` | `dv/gpio::test_registers` | covered |
 | BASE-06 | feature | buttons: press, release, bounce rejected by the debouncer, sticky press bits cleared per lane | bouncing button waveforms, sticky clears on right and wrong lanes | debounce model; sticky bits | `soc:gpio:btn*`<br>`soc:gpio:sticky_clear_wrong_lane` | `dv/gpio::test_buttons` | covered |
 | BASE-07 | feature | 7-segment display: every digit lit and blanked, every glyph, switches, cycle counter | values, blank masks, switch patterns | segment decoder model on the scanned pins; cycle counter monotonic | `soc:gpio:digit*`<br>`soc:gpio:glyph:*`<br>`soc:gpio:sw:*`<br>`soc:gpio:cycles:monotonic` | `dv/gpio::test_display`<br>`dv/gpio::test_registers` | covered |
