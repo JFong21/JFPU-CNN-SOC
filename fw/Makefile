@@ -61,7 +61,7 @@ hex/%.hex: $(BUILD)/%.hex
 hex/%.end: $(BUILD)/%.elf
 	$(RISCV)nm $< | awk '$$3 == "_end" { print $$1 }' > $@
 
-$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h det_boxes.h det_aerial_params.h det_aerial_boxes.h boxes.h smartcam.h counter.h people.h tracker.h soundcam.h ov7670.h geo.h mavlink.h sarcore.h zoom.h voice.h irq.h link.ld link32.ld $(CORE)/sw/crt0.S
+$(BUILD)/%.elf: %.c soc.h accel.h model_params.h golden_scores.h det_params.h det_boxes.h det_aerial_params.h det_aerial_boxes.h boxes.h smartcam.h counter.h people.h tracker.h soundcam.h ov7670.h geo.h mavlink.h sarcore.h zoom.h voice.h irq.h kws_params.h kws_golden.h link.ld link32.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1

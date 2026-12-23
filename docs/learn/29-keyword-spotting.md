@@ -20,7 +20,7 @@ was said.
    -> 64-row feature RAM, slot 8 of the bus                                     kws/rtl/kws_io
  CPU: newest 48 rows (1.0 s) - their mean -> int8 [48][24]                     fw/kws.c
    -> conv 3x3x8 -> pool -> conv 3x3x16 -> pool -> conv 3x3x24 -> pool -> fc 12   the accelerator
-   -> 12 scores -> sum 2 windows -> a word leads by a margin? -> LED, UART
+   -> 12 scores -> sum 3 windows -> a word leads by a margin? -> LED, UART
 ```
 
 Results in short (details in [kws/EVAL.md](../../kws/EVAL.md); everything was measured on
@@ -28,8 +28,8 @@ recordings, *not yet on the board*):
 
 | | |
 |---|---|
-| official Speech Commands 12-class test set | 88.4% (int8, exactly what the SoC computes) |
-| a continuous stream of words, other words and pauses | 67% of words found, 44 false alarms an hour |
+| official Speech Commands 12-class test set | 86.5% (int8, exactly what the SoC computes) |
+| a continuous stream of words, other words and pauses | 66% of words found; 14.5 false alarms and 11.5 wrong words an hour |
 | one inference | 119k cycles, 1.2 ms at 100 MHz, every 42 ms |
 | network | 5.8k weights, 347k multiply-accumulates |
 
@@ -162,12 +162,14 @@ Training (`kws_train.py`, 30 epochs, about 5 minutes on a laptop CPU) adds **bat
 each convolution because it trains much better. The accelerator has no batch norm, so
 `kws_quant.py` folds it into the convolution before quantizing: w' = w·γ/σ, b' = (b - μ)·γ/σ + β.
 Quantization is guide 2's recipe, unchanged: per-tensor int8 weights, int32 biases, M/2^S
-calibrated layer by layer on the integer pipeline. It cost 0.13 points (88.49% → 88.36%), so
+calibrated layer by layer on the integer pipeline. It cost 0.3 points (86.75% → 86.46%), so
 quantization-aware training wasn't needed.
 
 The data is **Google Speech Commands v0.02**: 105,000 one-second clips of 35 words from 2,618
 speakers. The usual task, used here, has 12 classes: the ten words, "unknown" (any of the other
-25 words) and "silence" (background noise). The official test set has its own 4,890 clips, and
+25 words) and "silence" (background noise). Other words make up 30% of the training examples,
+more than the usual 10%: that costs 2 points on the clip test below but cuts by about 40% how often
+another word sets the spotter off in a stream (EVAL.md). The official test set has its own 4,890 clips, and
 the training script never sees them. Its speakers are kept apart from the training speakers, so
 the network can't simply remember voices.
 
@@ -181,16 +183,20 @@ breath that looks a bit like "no" would print "no".
 
 `detect()` in `fw/kws.c` does three cheap things:
 
-1. **Average.** Sum the last 2 windows' scores, so one odd window can't fire.
+1. **Average.** Sum the last 3 windows' scores, so one odd window can't fire.
 2. **Margin.** Report a word only if it leads the runner-up (which might be "unknown" or
    "silence") by DET_MARGIN. This is the sensitivity knob.
 3. **Hold.** After a word, ignore new ones for 40 rows (0.84 s): one utterance, one report.
 
-The knob trades missed words for false alarms. `kws_stream.py` builds a 20-minute stream from the
-validation speakers (words, other words and pauses over changing background noise). It runs the
-*integer* model and *this exact detector* on it and sweeps the knob. The chosen setting finds
-72.5% of the words at 21 false alarms an hour there. On a separate 30-minute test stream it
-finds 67% at 44 an hour. That is much worse than 88% on clips, and that is normal. In a stream
+The knob trades missed words for errors: false alarms (a word reported when none of the ten was
+said) and wrong words (one of the ten heard as another). `kws_stream.py` builds a 2-hour stream
+from the validation speakers (words, other words and pauses over changing background noise). It
+runs the *integer* model and *this exact detector* on it and sweeps the knob. The chosen
+setting (3 windows, margin 11250) finds 68.8% of the words at 14.5 false alarms and 13 wrong
+words an hour there. On a separate 2-hour test stream it finds 66% at 14.5 and 11.5 an hour.
+Why 2 hours: a 20-minute stream has only about 7 false alarms, too few to tune on; the first
+version of this design was tuned that way and showed 21 an hour that turned out to be 41.
+66% is much worse than 86% on clips, and that is normal. In a stream
 the detector has to decide *when* as well as *what*, and every other word is a chance to be
 fooled. Commercial systems close this gap with a lot more data and a second, bigger stage. Here
 it is an honest starting point (see EVAL.md for what would help).

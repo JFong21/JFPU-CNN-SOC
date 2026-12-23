@@ -15,15 +15,15 @@ typedef struct {
 
 #define CONV1_DESC { \
     0x00011830u, 0x00000833u, \
-    0x2u, 0u, 0u, 51111u, 0x117u, \
+    0x2u, 0u, 0u, 42413u, 0x117u, \
     46, 22, 8, 8096 }
 #define CONV2_DESC { \
     0x00080b17u, 0x00001033u, \
-    0x2u, 9u, 8u, 44500u, 0x116u, \
+    0x2u, 9u, 8u, 38533u, 0x115u, \
     21, 9, 16, 3024 }
 #define CONV3_DESC { \
     0x0010040au, 0x00001833u, \
-    0x2u, 153u, 24u, 64391u, 0x117u, \
+    0x2u, 153u, 24u, 51099u, 0x117u, \
     8, 2, 24, 384 }
 #define FC_DESC { \
     0x00180104u, 0x00000c14u, \
@@ -36,16 +36,16 @@ typedef struct {
 
 // the detector (kws/ml/kws_stream.py --tune chose these on the validation stream)
 #define INF_HOP     2    // feature rows between windows
-#define N_AVG       2    // windows whose scores are summed
-#define DET_MARGIN  7000    // the word must lead that sum by this much
+#define N_AVG       3    // windows whose scores are summed
+#define DET_MARGIN  11250    // the word must lead that sum by this much
 #define HOLD_FRAMES 40    // rows before the next detection
 
 static const char *const class_names[N_CLASSES] = {
     "silence", "unknown", "yes", "no", "up", "down", "left", "right", "on", "off", "stop", "go"};
 
 #define N_ROM 64
-#define ROM_GOLDEN_CORRECT 58
+#define ROM_GOLDEN_CORRECT 56
 static const uint8_t rom_labels[N_ROM] = {
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3};
 static const uint8_t rom_golden_preds[N_ROM] = {
-    0, 1, 2, 3, 4, 11, 6, 7, 8, 9, 10, 11, 0, 8, 2, 2, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 10, 11, 0, 1, 1, 3};
+    0, 1, 2, 3, 1, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 1, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 1, 5, 6, 7, 8, 9, 10, 11, 0, 1, 1, 3, 4, 5, 6, 1, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 10, 1, 0, 1, 5, 3};

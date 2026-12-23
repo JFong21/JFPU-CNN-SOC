@@ -8,7 +8,7 @@
 #                   heard through the mic pin (~10 min)
 #   make lint       Verilator lint of the front end
 #   make data       Speech Commands -> feature bytes (DATA=, TEST= the extracted archives; ~15 min)
-#   make train      train, quantize, tune the detector, score the test stream, export (~20 min)
+#   make train      train, quantize, tune the detector, score the test stream, export (~40 min)
 PY   ?= python3
 DATA ?= $(HOME)/data/speech_commands_v0.02
 TEST ?= $(HOME)/data/speech_commands_test_set_v0.02
@@ -43,5 +43,5 @@ data:
 
 train:
 	cd ml && $(PY) kws_train.py && $(PY) kws_quant.py \
-	    && $(PY) kws_stream.py --data $(DATA) --tune && $(PY) kws_stream.py --data $(DATA) --minutes 30 \
+	    && $(PY) kws_stream.py --data $(DATA) --tune && $(PY) kws_stream.py --data $(DATA) \
 	    && $(PY) kws_export.py && cp build/kws_qparams.npz ../golden/
