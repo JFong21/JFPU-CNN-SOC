@@ -33,6 +33,7 @@ package net_pkg;
     localparam logic [15:0] ETH_ARP   = 16'h0806;
     localparam logic [7:0]  IP_ICMP   = 8'd1;
     localparam logic [7:0]  IP_UDP    = 8'd17;
+    localparam logic [7:0]  IP_TCP    = 8'd6;
     localparam logic [7:0]  TTL       = 8'd64;
 
     // byte offsets in a frame (no VLAN tag, IPv4 header without options)
@@ -42,6 +43,9 @@ package net_pkg;
     localparam int UDP_PAY = L4 + 8;              // 42: first UDP payload byte
     localparam int ARP_END = ETH_HDR + 28;        // 42: an ARP packet's last byte + 1
     localparam int MAX_UDP_PAY = 1472;            // 1500 MTU - 20 IP - 8 UDP
+    localparam int TCP_PAY = L4 + 20;             // 54: first TCP payload byte (no options sent)
+    localparam int MAX_TCP_PAY = 1460;            // 1500 MTU - 20 IP - 20 TCP
+    localparam int TCP_MSS = 1460;                // the MSS we offer in a SYN+ACK: what an RX slot takes
 
     // ---- what the receiver hands the engine, one per buffered frame -------------------------
     typedef enum logic [2:0] {
@@ -49,7 +53,8 @@ package net_pkg;
         K_ARP_REQ = 3'd1,     // ARP "who has my_ip?": answer it
         K_ARP_REP = 3'd2,     // ARP "x is at y" sent to us: learn it
         K_ICMP    = 3'd3,     // ICMP echo request (ping) to my_ip: answer it
-        K_UDP     = 3'd4      // UDP datagram to my_ip with a payload: give it to the app
+        K_UDP     = 3'd4,     // UDP datagram to my_ip with a payload: give it to the app
+        K_TCP     = 3'd5      // TCP segment to my_ip (any flags, payload or none): to the TCP app
     } kind_t;
 
     typedef struct packed {
@@ -58,7 +63,12 @@ package net_pkg;
         logic [31:0]  sip;    // sender's IP  (ARP: the sender protocol address field)
         logic [15:0]  sport;  // UDP source port
         logic [15:0]  dport;  // UDP destination port
-        logic [10:0]  len;    // ICMP: bytes of the ICMP message; UDP: payload bytes
+        logic [10:0]  len;    // ICMP: bytes of the ICMP message; UDP, TCP: payload bytes
+        // TCP only (the ports are sport/dport above)
+        logic [31:0]  seq;    // sequence number
+        logic [31:0]  ack;    // acknowledgment number
+        logic [5:0]   flags;  // URG ACK PSH RST SYN FIN (bit 0), as in the header
+        logic [3:0]   doff;   // header length in 32-bit words: the payload is at 34 + 4 doff
     } desc_t;
 
     // ---- the app's side: AXI-Stream bytes with the addresses as sideband (tuser) -----------
@@ -75,6 +85,34 @@ package net_pkg;
         logic [15:0]  dport;
         logic [15:0]  sport;
     } udp_tx_meta_t;
+
+    // TCP segments, to and from the TCP app (a second pair of streams, beside the UDP one).
+    // Received segment, valid with every beat; a segment without payload (len = 0: SYN, a bare
+    // ACK, FIN) is one beat with tlast whose tdata means nothing:
+    typedef struct packed {
+        logic [47:0]  smac;   // the sender's MAC: the reply goes straight back to it, no ARP
+        logic [31:0]  sip;
+        logic [15:0]  sport;
+        logic [15:0]  dport;
+        logic [31:0]  seq;
+        logic [31:0]  ack;
+        logic [5:0]   flags;
+        logic [10:0]  len;    // payload bytes
+    } tcp_rx_meta_t;
+    // Segment to send, held still from the first beat's tvalid to tlast. nodata: the segment
+    // has no payload, and the stream is one beat (with tlast) whose tdata is ignored:
+    typedef struct packed {
+        logic [47:0]  dmac;
+        logic [31:0]  dip;
+        logic [15:0]  dport;
+        logic [15:0]  sport;
+        logic [31:0]  seq;
+        logic [31:0]  ack;
+        logic [5:0]   flags;
+        logic [15:0]  win;    // receive window to advertise
+        logic         mss;    // add the MSS option (TCP_MSS) to the header: for a SYN+ACK
+        logic         nodata;
+    } tcp_tx_meta_t;
 
     // counters, all wrap at 16 bits
     typedef struct packed {

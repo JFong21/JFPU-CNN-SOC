@@ -1,6 +1,7 @@
 // Nexys A7-100T top for the hardware UDP/IP stack: plug the board into a PC's Ethernet port
 // and it answers ping, echoes UDP on port 7, and follows a PTP master's clock (ptp4l on the
-// PC: docs/learn/11-ptp.md), with no CPU and no firmware.
+// PC: docs/learn/11-ptp.md), and serves a live status page to a browser at http://192.168.7.10/
+// (docs/learn/12-tcp-http.md), with no CPU and no firmware.
 //
 //   address   192.168.7.10, or 192.168.7.<SW[7:0]> when SW[7:0] isn't 0 (read at any time)
 //   MAC       02:4a:46:50:00:<last octet of the IP> (02 = locally administered)
@@ -8,6 +9,7 @@
 //   LED15..8  the IP's last octet
 //   LED2      PTP: locked to a master     LED3  PPS: on for the first 100 ms of every second
 //   LED4      PTP: a master is being followed
+//   LED5      flashes for every web page served
 //   JA1       PPS out (Pmod JA pin 1): high for the first 100 ms of each second of PTP time,
 //             from an IOB flip-flop, for a scope against the PC's PPS
 //   7-segment SW13 = 0: eight hex digits, a pair of 16-bit counters picked by SW[15:14]:
@@ -16,6 +18,7 @@
 //             SW13 = 1: PTP, in decimal with a sign (saturating at 9,999,999):
 //             00 offset from the master, ns      01 mean path delay, ns
 //             10 frequency correction, ppb       11 (hex) Syncs | Delay_Resps
+//             SW12 = 1 (and SW13 = 0): the web server, hex: pages served | connections
 //
 // Clocking is the detector SoC's (board/nexys_a7_det_top.sv in the repo root): one MMCM makes
 // the 50 MHz RMII clock and the PHY's 50 MHz REF_CLK at 306 degrees (3 ns early), forwarded
@@ -103,7 +106,7 @@ module nexys_a7_net_top #(
 
     // ---- address from the switches ------------------------------------------------------
     /* verilator lint_off UNUSEDSIGNAL */
-    logic [15:0] sw_m, sw_s;             // two-flop synchronizer (SW13..8 aren't used)
+    logic [15:0] sw_m, sw_s;             // two-flop synchronizer (SW11..8 aren't used)
     /* verilator lint_on UNUSEDSIGNAL */
     always_ff @(posedge eth_clk) begin
         sw_m <= SW;
@@ -129,11 +132,17 @@ module nexys_a7_net_top #(
     logic [1:0]  servo;
     logic signed [31:0] offset, mpd, rate;
     logic [15:0] n_sync, n_dresp;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [15:0] tcp_rx, tcp_tx, n_404, n_rst;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [15:0] n_conn, n_page;
     net_ptp #(.ARP_TIMEOUT (ARP_TIMEOUT)) u_net (
         .clk (eth_clk), .rst_n, .my_mac, .my_ip,
         .rmii_crs_dv (ETH_CRSDV), .rmii_rxd (ETH_RXD), .rmii_tx_en (ETH_TXEN), .rmii_txd (ETH_TXD),
+        .sw (sw_s),
         .stats, .echoed, .other, .time_sec, .time_ns, .pps, .servo, .have_master, .offset, .mpd,
-        .rate, .n_sync, .n_dreq, .n_dresp, .n_step
+        .rate, .n_sync, .n_dreq, .n_dresp, .n_step,
+        .tcp_rx, .tcp_tx, .n_conn, .n_page, .n_404, .n_rst
     );
 
     // PPS: high while the PTP time is in the first 100 ms of a second. time_ns is the time
@@ -151,20 +160,22 @@ module nexys_a7_net_top #(
     // ---- LEDs ---------------------------------------------------------------------------------
     logic [15:0] rx_q, tx_q;
     localparam int FW = $clog2(FLASH_CYCLES + 1);
-    logic [FW-1:0] rx_fl, tx_fl;
-    logic [15:0] tx_frames;
-    assign tx_frames = stats.arp_tx + stats.icmp_tx + stats.udp_tx;
+    logic [FW-1:0] rx_fl, tx_fl, pg_fl;
+    logic [15:0] tx_frames, pg_q;
+    assign tx_frames = stats.arp_tx + stats.icmp_tx + stats.udp_tx + tcp_tx;
     always_ff @(posedge eth_clk or negedge rst_n) begin
         if (!rst_n) begin
-            rx_q <= '0; tx_q <= '0; rx_fl <= '0; tx_fl <= '0;
+            rx_q <= '0; tx_q <= '0; rx_fl <= '0; tx_fl <= '0; pg_q <= '0; pg_fl <= '0;
         end else begin
             rx_q <= stats.rx_ok;
             tx_q <= tx_frames;
+            pg_q <= n_page;
+            pg_fl <= (pg_q != n_page) ? FW'(FLASH_CYCLES) : (pg_fl != '0 ? pg_fl - 1'b1 : pg_fl);
             rx_fl <= (rx_q != stats.rx_ok) ? FW'(FLASH_CYCLES) : (rx_fl != '0 ? rx_fl - 1'b1 : rx_fl);
             tx_fl <= (tx_q != tx_frames)   ? FW'(FLASH_CYCLES) : (tx_fl != '0 ? tx_fl - 1'b1 : tx_fl);
         end
     end
-    assign LED = {octet, 3'd0, have_master, pps_o, servo == 2'd3, tx_fl != 0, rx_fl != 0};
+    assign LED = {octet, 2'd0, pg_fl != 0, have_master, pps_o, servo == 2'd3, tx_fl != 0, rx_fl != 0};
 
     // ---- 7-segment: two counters as eight hex digits, or a PTP number in decimal -------------
     // ppb from the rate: 1 ppb = 85.9 units, and 763 / 2^16 = 1 / 85.9
@@ -216,6 +227,8 @@ module nexys_a7_net_top #(
     always_ff @(posedge eth_clk) begin
         if (ptp_view)
             shown <= dec_view ? {neg_q ? 4'hA : 4'hB, bcd_q} : {n_sync, n_dresp};
+        else if (sw_s[12])
+            shown <= {n_page, n_conn};
         else case (sw_s[15:14])
             2'd0: shown <= {stats.icmp_tx, stats.udp_tx};
             2'd1: shown <= {stats.rx_ok, stats.rx_bad};

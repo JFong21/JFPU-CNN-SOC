@@ -85,8 +85,9 @@ Knowing the limits is part of understanding the protocols:
   negotiates 100 with any modern PC.
 * **No IP options, no fragments.** A header longer than 20 bytes, or a packet split into
   fragments, is dropped. Nothing on a LAN sends those to a ping or a small UDP datagram.
-* **No VLAN tags, no IPv6, no TCP, no DHCP.** The address is static (switches pick the last
-  octet). Frames it doesn't understand are counted and ignored.
+* **No VLAN tags, no IPv6, no DHCP.** The address is static (switches pick the last
+  octet). Frames it doesn't understand are counted and ignored. TCP came later, for one
+  thing only: a web server with one short page per connection (chapter 12).
 * **No routing.** The board can only talk to hosts on its own subnet: it ARPs for every
   destination directly, there's no gateway. (Lab 7 adds one.)
 * **Two receive buffers.** If two frames are waiting and a third arrives, the third is

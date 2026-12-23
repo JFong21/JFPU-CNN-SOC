@@ -1,0 +1,5 @@
+HTTP/1.1 200 OK
+Content-Type: application/json
+Connection: close
+
+{"uptime":{uptime:10},"sw":{sw:5},"rx_ok":{rx_ok:5},"rx_bad":{rx_bad:5},"rx_drop":{rx_drop:5},"arp_tx":{arp_tx:5},"icmp_tx":{icmp_tx:5},"udp_rx":{udp_rx:5},"udp_tx":{udp_tx:5},"tcp_rx":{tcp_rx:5},"tcp_tx":{tcp_tx:5},"http":{http:5},"ptp_state":{ptp_state:1},"ptp_offset_ns":{ptp_offset:11},"ptp_delay_ns":{ptp_delay:11},"ptp_ppb":{ptp_ppb:11}}

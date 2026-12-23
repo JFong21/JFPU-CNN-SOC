@@ -1249,6 +1249,47 @@ sections:
     tests: []
     status: gap
     open: "needs Joseph's PC (Vivado) and the board, plus a Linux PC with a hardware-stamping NIC for the real number"
+  - id: NET-12
+    kind: feature
+    title: "TCP through the stack (TCP_EN = 1): segments in with every header length (20..60), any flags, no / padded / full payload, to the TCP app with their fields and the payload alone; segments out with no payload (one ignored beat), padded, 1460 and cut at 1460, with gaps; the UDP app and the TCP app take turns; a busy TCP app (tm_tready low) holds its segment while a ping overtakes; TCP dropped when TCP_EN = 0"
+    stimulus: "stack tests driving tm_*/ts_* directly; net_echo's drop test with a valid TCP SYN"
+    check: "scapy-built frames byte for byte; tuser fields; AXI-Stream rules on tm_*; counters"
+    bins: ["net:eng:tcp:*", "net:x:send:tcp:*", "net:rx:kind:tcp"]
+    tests: [net/stack::test_tcp_receive, net/stack::test_tcp_send, net/stack::test_tcp_and_udp_apps, net/stack::test_tcp_app_busy, net/net::test_drops]
+    status: covered
+  - id: NET-13
+    kind: feature
+    title: "web server (tcp_server + http_status): handshake with a SYN cookie, GET / and /json and a 404, closing (and closing unused), a lost page (same bytes again), every RST case and every segment it must ignore, TCP options in the SYN and the request, the cookie epoch running out, bad checksum / other IP / bad header length / impossible source IPs, a request in two segments, eight clients at once with ping and UDP echo (frames dropped, clients retransmit); page bytes and number formatting at every length and sign; through the board's pins with LED5 and the SW12 display"
+    stimulus: "test_web (scapy TCP client through the RMII pins), test_http (http_status alone), test_board_web"
+    check: "every board segment byte for byte with scapy; pages against http/gen_rom.py render(); the page's numbers against the design's counters; JSON parses"
+    bins: ["net:srv:*"]
+    tests: [net/web::test_get_index, net/web::test_json_and_404, net/web::test_lost_response, net/web::test_close_unused, net/web::test_resets, net/web::test_options, net/web::test_cookie_epoch, net/web::test_bad_segments, net/web::test_split_request, net/web::test_many_clients, net/http::test_pages, net/http::test_extremes, net/http::test_matching, net/board::test_board_web]
+    status: covered
+  - id: NET-14
+    kind: system
+    title: "the web server against Linux's own TCP: ping, curl of /, /json and a 404, five curls at once, Python http.client twice, through a TAP device wired to the simulated RMII pins"
+    stimulus: "test_tap (sudo make -C netstack/dv tap: needs /dev/net/tun and CAP_NET_ADMIN)"
+    check: "exit codes, status lines, JSON parses with the design's numbers"
+    no_bins: "system run (not in make all: needs root)"
+    tests: [net/tap::test_linux]
+    status: covered
+  - id: NET-15
+    kind: proof
+    title: "tcp_server: AXI-Stream rules both ways, tm_tready steady through a segment, one answer per segment back to its sender, never answering a RST, the page only for a request on a good cookie, the cookie round trip (this epoch or the last accepted, others reset); engine proofs extended to the TCP streams; netrx with TCP on"
+    stimulus: "solver"
+    check: "SVA proofs, BMC and covers; mutate.py (6 srv_* and 4 eng_tcp_* mutants)"
+    no_bins: "formal"
+    tests: [netformal/tcpsrv/tcpsrv.sby:prove, netformal/tcpsrv/tcpsrv.sby:cover, netformal/engine/engine.sby:prove, py/netstack/formal/mutate.py]
+    status: covered
+  - id: NET-16
+    kind: system
+    title: "the web page on the board: Vivado timing and resources with TCP and HTTP in, a browser and curl on a PC through the real PHY"
+    stimulus: "Vivado (netstack/scripts/build.tcl), the board, a browser at http://192.168.7.10/"
+    check: "WNS/WHS >= 0; the page loads and refreshes; /json parses"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "needs Joseph's PC (Vivado) and the board"
 
 # ==================================================================================================
 - id: BF

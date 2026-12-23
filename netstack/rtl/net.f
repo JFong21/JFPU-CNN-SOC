@@ -10,4 +10,7 @@ rtl/net_echo.sv
 rtl/ptp_clock.sv
 rtl/ptp_slave.sv
 rtl/net_app_mux.sv
+rtl/http_rom_pkg.sv
+rtl/tcp_server.sv
+rtl/http_status.sv
 rtl/net_ptp.sv

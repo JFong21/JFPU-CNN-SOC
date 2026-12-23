@@ -238,3 +238,36 @@ async def test_board_ptp(dut):
     dut.SW.value = (1 << 13) | (3 << 14)
     await ClockCycles(dut.eth_clk, 200)
     assert await read_text(dut) == "00020001"   # Syncs | Delay_Resps
+
+
+@cocotb.test()
+async def test_board_web(dut):
+    """a web page through the board's pins: handshake, GET /, the page; LED5 flashes for it,
+    and SW12 shows pages served | connections on the display"""
+    from scapy.layers.inet import IP, TCP
+    from scapy.layers.l2 import Ether
+    from scapy.packet import Raw
+    phy, mon = await setup(dut, sw=0x1000)
+    for _ in range(400):
+        await RisingEdge(dut.eth_clk)
+        if int(dut.ETH_RSTN.value):
+            break
+
+    def seg(seq, ack, flags, data=b""):
+        return (Ether(dst=B.MY_MAC, src=B.PC_MAC) / IP(src=B.PC_IP, dst=B.MY_IP) /
+                TCP(sport=50123, dport=80, seq=seq, ack=ack, flags=flags) / Raw(data))
+    await phy.send(B.wire(seg(100, 0, "S")))
+    sa = Ether(await mon.get())
+    assert sa[TCP].flags == "SA" and sa[TCP].ack == 101, sa.summary()
+    c = sa[TCP].seq
+    req = b"GET / HTTP/1.1\r\n\r\n"
+    await phy.send(B.wire(seg(101, c + 1, "PA", req)))
+    got = await mon.get(timeout_us=1000)
+    r = Ether(got)
+    body = bytes(r[TCP].payload)
+    assert r[TCP].flags == "FPA" and body.startswith(b"HTTP/1.1 200 OK"), r.summary()
+    assert b"switches  4096" in body, body
+    assert (int(dut.LED.value) >> 5) & 1 == 1, "LED5 flashes for a page"
+    await ClockCycles(dut.eth_clk, 8)
+    assert int(dut.shown.value) == (1 << 16) | 1, hex(int(dut.shown.value))
+    mon.check()
