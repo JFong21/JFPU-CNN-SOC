@@ -19,6 +19,7 @@ module am_core import am_pkg::*; #(
     parameter COEF_INIT = "fir_coef.hex",
     parameter TW_INIT   = "sp_twiddle.hex",
     parameter COMB_INIT = "am_comb.hex",
+    parameter VDL_INIT  = "am_vdl.hex",
     parameter COS_INIT  = "am_cos.hex",
     parameter PRE_INIT  = "am_pre.hex",
     parameter REF_INIT  = "am_ref.hex",
@@ -72,10 +73,10 @@ module am_core import am_pkg::*; #(
     logic [7:0] hdr_len, msg_len, ob_q;
     logic [1:0] hdr_mode;
     logic [6:0] ob_addr;
-    am_rx #(.TW_INIT (TW_INIT), .COMB_INIT (COMB_INIT)) u_rx (
+    am_rx #(.TW_INIT (TW_INIT), .COMB_INIT (COMB_INIT), .VDL_INIT (VDL_INIT)) u_rx (
         .clk, .rst_n, .s_v, .s_x, .hdr_v, .hdr_ok, .hdr_len, .hdr_mode, .msg_v, .msg_ok,
         .msg_len, .ob_addr, .ob_q, .in_frame,
-        .det_v (), .det_n (), .det_s (), .sym_v (), .sym_j (), .sym_sh (), .sym_zs (),
+        .det_v (), .det_n (), .det_s (), .ver_v (), .ver_ok (), .ver_c (), .ver_a (), .sym_v (), .sym_j (), .sym_sh (), .sym_zs (),
         .soft_we (), .soft_wa (), .soft_wd ());
 
     // ---- UART -----------------------------------------------------------------------------------

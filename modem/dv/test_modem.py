@@ -212,10 +212,14 @@ def check_rx(log, samples):
     ev = M.rx(samples, trace=tr)
     D = [(int(l[1]), int(l[2])) for l in log if l[0] == "D"]
     assert D == [(e["det"] & 0xFFFF, e["s"] & 0xFFFF) for e in ev]
+    V = [tuple(int(v) for v in l[1:]) for l in log if l[0] == "C"]
+    assert V == [(int(e["ver"][0]), e["ver"][1], e["ver"][2]) for e in ev if "ver" in e]
+    syms = [t for t in tr if t["sym"] != "ver"]
     Y = [tuple(int(v) for v in l[1:]) for l in log if l[0] == "Y"]
-    assert Y == [(t["sym"], t["sh"], t["zs"] or 0) for t in tr]
+    assert Y == [(t["sym"], t["sh"], t["zs"] or 0) for t in syms
+                 if t["sym"] != 1 or ev[t["frame"]]["ver"][0]]
     want = []
-    for t in tr:
+    for t in syms:
         if t["soft"] is not None:
             rep = M.HDR_REP if t["sym"] <= 1 + M.HDR_SYMS else M.REPS[ev[t["frame"]]["mode"]]
             want += M.combine(t["soft"], rep)
@@ -336,3 +340,20 @@ def test_board_loopback():
     nsmp = len(pb) // 64
     out = _run(exe, "board_loop", ["+pdm=" + fn, "+out=@OUT", "+run=%d" % ((nsmp + 600) * 2048)])
     assert uart_text(out) == MSG + b"\r\n"
+
+
+def test_rx_note_then_frame():
+    """Short notes (14 ms on, 10 ms off) with a 256-sample period (harmonics of 190.7 Hz) fire
+    the detector over and over; the frame check throws each one out within a symbol, and a frame
+    sent right after them still gets through. (A note held steady never ends a stretch: the
+    detector gives up on it after LMAX + GAP samples.)"""
+    n = int(0.25 * M.FS)
+    t = np.arange(n)
+    note = sum(np.cos(2 * np.pi * h * t / 256 + h * 1.3) / h for h in range(2, 12)) * 3000
+    note *= (t % 1200) < 700
+    x = np.concatenate([note, np.zeros(300), M.tx(MSG, 0, 2) / 2])
+    y = C.air(x, "near", 30, 0, seed=9, lead=0.02, tail=0.05)
+    log = rx_rtl(y, "rx_note")
+    ev = check_rx(log, y)
+    assert sum(1 for e in ev if "ver" in e and not e["ver"][0]) >= 3
+    assert [e["data"] for e in ev if e["ok"]] == [MSG]
