@@ -1,0 +1,36 @@
+# Per-block resources, Yosys 0.60 (LUTs run ~20% above Vivado). BRAM in tiles. MIG not counted.
+block                                 LUT LUTRAM     FF  DSP  BRAM
+nexys_a7_det_top                    24304   1057  26985  170  84.5
+  soc_top                           24256   1056  26671  170  84.5
+    soc_fabric                      20100    856  24397  166  68.5
+      accel_top                      7388    580   9272  150  41.0
+        accel_engine                 5177    444   8046  150   0.0
+        act_buf                       602      0    172    0  16.0
+        act_buf                       602      0    172    0  16.0
+        wcache                        444    112    497    0   8.0
+        tdp_ram                         8      0      0    0   1.0
+      snd_track                      6135      0   9045   10   2.0
+        beamformer                   3155      0   5787    2   1.5
+        cic_decim                    1178      0   1889    0   0.0
+        stepper_ctl                   822      0    441    7   0.0
+        fir_dc                        453      0    462    1   0.5
+      sar_io                         3943    136   3800    6   7.5
+        vd_core                      2587     52   2519    5   7.5
+        thermal_stats                 649     60    775    1   0.0
+      video_sys                      2038    116   1825    0  18.0
+        vga_overlay                   943    108    896    0   0.0
+        video_eth                     886      8    726    0  18.0
+      gpio                            292      0    363    0   0.0
+    rv32i_core                       4094      0   2162    4  16.0
+      rv32i_datapath                 3301      0   1947    4   0.0
+        rv32i_regfile                1207      0    992    0   0.0
+        rv32i_csr                     530      0    263    0   0.0
+        rv32i_alu                     444      0      0    0   0.0
+        rv32i_mdu                     371      0    211    4   0.0
+      rv32i_timer                     340      0    169    0   0.0
+      rv32i_dbus                      284      0     41    0   0.0
+      rv32i_data_mem                  106      0      5    0   8.0
+        rv32i_base_mem                  0      0      0    0   8.0
+      rv32i_instr_mem                   0      0      0    0   8.0
+        rv32i_base_mem                  0      0      0    0   8.0
+    ddr_bridge                         62    200    112    0   0.0

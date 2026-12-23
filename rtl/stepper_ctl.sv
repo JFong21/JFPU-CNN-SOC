@@ -77,22 +77,37 @@ module stepper_ctl #(
     end
     assign home_lvl = h2;
 
+    // vmax, clamped to what the pulse timing allows. Registered, like tc below: it feeds the
+    // speed update's compares and muxes, and a new vmax a clock late changes nothing
     logic [19:0] vlim;
-    assign vlim = vmax > 20'(VCAP) ? 20'(VCAP) : vmax;
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) vlim <= '0;
+        else        vlim <= vmax > 20'(VCAP) ? 20'(VCAP) : vmax;
 
-    logic signed [31:0] tc;                   // the target, inside the limits
-    always_comb begin
-        tc = tgt < lim_lo ? lim_lo : tgt;
-        tc = tc > lim_hi ? lim_hi : tc;
+    // the target, inside the limits. Registered: the clamp (two 32-bit compares) used to sit in
+    // front of tc - pos, its absolute value and the braking multiply in one clock, the longest
+    // path in the detector build (docs/learn/31-open-source-timing.md). A new target or limit
+    // reaches tc a clock later; the step-limit check (ok, below) reads lim_lo/lim_hi directly,
+    // so the walls are never late
+    logic signed [31:0] tc;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)                tc <= '0;
+        else if (tgt < lim_lo)     tc <= lim_lo;
+        else if (tgt > lim_hi)     tc <= lim_hi;
+        else                       tc <= tgt;
     end
 
     logic [31:0] hcnt;                        // steps taken while homing
 
     // ---- update tick and the braking test (3 clocks after each tick) -------------------------
+    // tick: sample v + acc, |tc - pos| and acc; t1: (v + acc)^2 and acc * |tc - pos|;
+    // t2: times 2 * UPD_HZ; t3: compare (below). One multiply per clock, none behind the subtract
     logic [UW-1:0] ucnt;
     logic          tick, t1, t2, t3;
     logic [20:0]   vn;                        // v + acc
     logic [41:0]   vv;
+    logic [32:0]   arem_q;                    // |tc - pos| at the tick
+    logic [15:0]   acc_q;                     // acc at the tick
     logic [49:0]   ar;
     logic [63:0]   rhs;
     logic signed [32:0] rem;                  // tc - pos, one bit wider
@@ -103,16 +118,18 @@ module stepper_ctl #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ucnt <= '0; t1 <= 1'b0; t2 <= 1'b0; t3 <= 1'b0;
-            vn <= '0; vv <= '0; ar <= '0; rhs <= '0;
+            vn <= '0; vv <= '0; arem_q <= '0; acc_q <= '0; ar <= '0; rhs <= '0;
         end else begin
             ucnt <= tick ? '0 : ucnt + 1'b1;
             t1 <= tick; t2 <= t1; t3 <= t2;
             if (tick) begin
                 vn      <= 21'(vel) + 21'(acc);
-                ar      <= 50'(acc) * 50'(arem);
+                arem_q  <= arem;
+                acc_q   <= acc;
             end
             if (t1) vv  <= 42'(vn) * 42'(vn);
-            if (t1) rhs <= 64'(ar) * 64'(2 * UPD_HZ);
+            if (t1) ar  <= 50'(acc_q) * 50'(arem_q);
+            if (t2) rhs <= 64'(ar) * 64'(2 * UPD_HZ);
         end
     end
 
