@@ -3,21 +3,30 @@
 // KWS=1 (MNIST + the keyword spotter's kws_io in slot 8, its feature engine stubbed). The camera and Ethernet clocks
 // are held still here; their clock-domain crossings are not part of this proof.
 //
-// The core's data bus has no timeout and no stall support on its MMIO port: it issues a
-// request and expects the ack on the very next cycle (rv32i_dbus). If any address ever
-// went unanswered, or two slaves answered at once, the CPU would hang or read garbage.
-// The simulation checker rtl/wb_checker.sv watches for that in every test; here the
-// solver proves it for every address, every access, every cycle, after any history.
+// The core's data bus has no timeout (rv32i_dbus): it issues a request and stalls the pipeline
+// until the ack. Registers, writes and every access in the small builds are acked on the next
+// cycle; in the detector build a READ of one of the big memories (the two act buffers, the
+// weight and bias buffers, and video_eth's frame, RX and TX RAMs) is acked on the second
+// cycle, because their read data is registered (docs/learn/26). If any address ever went
+// unanswered, or two slaves answered at once, the CPU would hang or read garbage. The
+// simulation checker rtl/wb_checker.sv watches for that in every test; here the solver proves
+// it for every address, every access, every cycle, after any history.
 //
 // The solver drives the whole Wishbone master side (cyc, stb, we, adr, dat_w, sel) and
-// every board input freely, apart from Wishbone's own rule that a master holds one
-// request per cycle (cyc stays high with stb).
+// every board input freely, apart from Wishbone's own rules: cyc stays high with stb, and one
+// request at a time (a new request no earlier than the cycle the last one is acked, which is
+// what the core does).
+//
+// The latency each request should get is worked out here from the address map in soc_pkg and
+// video_sys/video_eth (slow_rd below), not read from the RTL, so a slave that answers a cycle
+// early or late, or a fast slave that started waiting, fails the proof.
 //
 // Proved:
-//   p_ack_next   every request is acked on the very next cycle
-//   p_ack_req    there is no ack without a request the cycle before
+//   p_ack_lat    every request is acked exactly when the map says: the next cycle, or the
+//                second for a big-memory read in the detector build (never later: no hang)
+//   p_ack_req    there is no ack without a request waiting for it
 //   p_onehot     at most one slave acks, so the read data is never two slaves OR-ed
-//   p_slave_*    each slave, individually, acks exactly the cycle after its strobe
+//   p_slaves     each slave, individually, acks exactly when its own request is due
 //   p_default    an unmapped address reads 0xDEAD_BEEF
 //   p_rdata      read data is exactly the acking slave's data
 module fabric_formal
@@ -61,23 +70,70 @@ module fabric_formal
         .scratch_we(), .console_we(), .scratch(), .console_data(), .accel_busy()
     );
 
-    logic req_q, rst_q;
-    logic [N_SLAVES-1:0] s_stb_q;
-    logic def_q;
-    always @(posedge clk) begin
-        req_q   <= cyc && stb && rst_n;
-        s_stb_q <= rst_n ? dut.s_stb : '0;
-        def_q   <= rst_n && cyc && stb && dut.s_stb == 0;
-        rst_q   <= rst_n;
+    // ---- the spec: which requests are slow ------------------------------------------------
+    // In the detector build, a read inside the window of act0/act1 (64 KB), wbuf (512 KB) or
+    // bias (2 KB), or of video_eth's RAMs inside the video slot (frame 0x00000-0x3FFFF, RX
+    // 0xA0000-0xBFFFF, TX 0xC0000-0xDFFFF), is acked on the second cycle. Everything else,
+    // including the default slave, on the first.
+    logic [3:0] slot;
+    logic       slow_rd;
+    assign slot = adr[27:24];
+    always @(*) begin
+        slow_rd = 1'b0;
+        if (BIG && !we) begin
+            case (slot)
+                4'(S_ACT0), 4'(S_ACT1): slow_rd = adr[23:16] == 8'd0;
+                4'(S_WBUF):             slow_rd = adr[23:19] == 5'd0;
+                4'(S_BIAS):             slow_rd = adr[23:11] == 13'd0;
+                4'(S_ROM):              slow_rd = adr[23:20] == 4'd0 &&
+                                                  (adr[19:18] == 2'b00 || adr[19:17] == 3'b101 ||
+                                                   adr[19:17] == 3'b110);
+                default:                slow_rd = 1'b0;
+            endcase
+        end
     end
+
+    // ---- the request in flight -----------------------------------------------------------
+    // pend: a request waits for its ack; due: the cycle count after the request at which the
+    // ack is due (1 or 2); age: cycles since the request; pend_s: which slave it went to
+    // (zero for the default slave); pend_def: it went to the default slave
+    logic                pend, pend_def, pend_slow;
+    logic [1:0]          age;
+    logic [N_SLAVES-1:0] pend_s;
+    logic                req;
+    assign req = cyc && stb && rst_n;
+
+    // one request at a time: the next one comes in the ack cycle at the earliest
+    always @(*) if (pend && !ack) assume(!(cyc && stb));
+
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            pend <= 1'b0; pend_def <= 1'b0; pend_slow <= 1'b0; age <= '0; pend_s <= '0;
+        end else if (req) begin
+            pend      <= 1'b1;
+            pend_slow <= slow_rd;
+            pend_s    <= dut.s_stb;
+            pend_def  <= dut.s_stb == 0;
+            age       <= 2'd1;
+        end else if (ack) begin
+            pend <= 1'b0; pend_def <= 1'b0; pend_slow <= 1'b0; age <= '0; pend_s <= '0;
+        end else if (pend && age != 2'd3) begin
+            age <= age + 2'd1;
+        end
+    end
+
+    logic due, rst_q;
+    assign due = pend && age == (pend_slow ? 2'd2 : 2'd1);
+    always @(posedge clk) rst_q <= rst_n;
 
     always @(*) begin
         if (rst_n && rst_q && !init) begin
-            p_ack_next: assert(!req_q || ack);
-            p_ack_req:  assert(!ack || req_q);
+            p_ack_lat:  assert(ack == due);
+            p_ack_req:  assert(!ack || pend);
             p_onehot:   assert($onehot0({dut.s_ack, dut.u_bus.def_ack}));
-            p_slaves:   assert(dut.s_ack == s_stb_q);
-            if (def_q) p_default: assert(dat_r == DEFAULT_RDATA);
+            p_slaves:   assert(dut.s_ack == (due ? pend_s : '0));
+            if (due && pend_def) p_default: assert(dat_r == DEFAULT_RDATA);
+            p_slow:     assert(!(pend_slow && pend_def));     // slow only ever means a real slave
         end
     end
 
@@ -93,5 +149,15 @@ module fabric_formal
             always @(*) c_rd: cover(rst_n && !init && dut.s_ack[i] && !we);
         end
     end
-    always @(*) c_def: cover(rst_n && !init && def_q);
+    always @(*) c_def: cover(rst_n && rst_q && !init && due && pend_def);
+    // a slow read of each big memory completes (detector build), and a fast request follows
+    // one in its ack cycle
+    if (BIG) begin : g_slow
+        for (genvar i = 0; i < N_SLAVES; i++) begin : g_s
+            if (i == S_ACT0 || i == S_ACT1 || i == S_WBUF || i == S_BIAS || i == S_ROM) begin : g_on
+                always @(*) c_slow: cover(rst_n && rst_q && !init && due && pend_slow && pend_s[i]);
+            end
+        end
+        always @(*) c_b2b: cover(rst_n && rst_q && !init && due && pend_slow && cyc && stb && !slow_rd);
+    end
 endmodule
