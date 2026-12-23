@@ -204,8 +204,19 @@ module am_rx import am_pkg::*; #(
         $readmemh(VDL_INIT, vdl_rom);
     end
 
-    logic signed [15:0] ypr [NC], ypi [NC];         // last symbol's carriers
-    logic signed [32:0] zr [NC], zi [NC];           // this symbol's z
+    // distributed RAMs (no reset), asynchronous read:
+    logic [31:0] yp [64];                           // last symbol's carriers {re, im}
+    logic [65:0] zm [64];                           // this symbol's z {re, im}
+    logic        yp_we, zm_we;
+    logic [5:0]  yp_wa, zm_wa, zm_ra;
+    logic [31:0] yp_wd, yp_q;
+    logic [65:0] zm_wd, zm_q;
+    always_ff @(posedge clk) begin
+        if (yp_we) yp[yp_wa] <= yp_wd;
+        if (zm_we) zm[zm_wa] <= zm_wd;
+    end
+    assign yp_q = yp[yp_wa];
+    assign zm_q = zm[zm_ra];
     logic [AM_NCB-1:0][AM_SOFT_W-1:0] acc;          // summed copies (two's complement)
     logic signed [AM_SOFT_W-1:0] sram [4096];
     logic [11:0] sra;
@@ -215,8 +226,8 @@ module am_rx import am_pkg::*; #(
         srq <= sram[sra];
     end
 
-    typedef enum logic [3:0] {F_IDLE, F_WAIT, F_LOAD, F_FFT, F_P1, F_P2, F_P3, F_P4, F_HDR,
-                              F_HDRW, F_NEXT, F_VER, F_VEND} fst_t;
+    typedef enum logic [4:0] {F_IDLE, F_WAIT, F_LOAD, F_FFT, F_P1, F_SH, F_P2, F_ZS, F_P3, F_P4,
+                              F_HDR, F_HDRW, F_NEXT, F_VER, F_VEND} fst_t;
     fst_t        fst;
     logic [15:0] fs;                    // preamble body start
     logic [15:0] wend;                  // last sample of the window we wait for
@@ -243,8 +254,20 @@ module am_rx import am_pkg::*; #(
     logic        pay_go;                // start the payload's CRC pass after the Viterbi
 
     // P2 pipeline
-    logic [2:0]  p2v;
-    logic [5:0]  p2c [3];
+    logic [3:0]  p2v;
+    logic [5:0]  p2c [4];
+    logic signed [32:0] z3r, z3i;
+    // frame check pipeline: [0] z and the step read, [1] rotated and |z|, then the sums
+    logic [1:0]  vv;
+    logic signed [32:0] v1r, v1i;
+    logic [2:0]  v1d;
+    logic signed [34:0] v2c;
+    logic [33:0] v2a;
+    // P3 pipeline: [0] z part and coded-bit index read, [1] soft value, [2] summed in
+    logic [2:0]  p3v;
+    logic signed [32:0] p3z;
+    logic [6:0]  p3ci [2];
+    logic signed [AM_SOFT_W-1:0] p3s;
     logic signed [15:0] ya, yb, pc, pd;
     logic signed [31:0] mac, mbd, mbc, mad;
 
@@ -274,6 +297,15 @@ module am_rx import am_pkg::*; #(
 
     assign in_frame = fst != F_IDLE;
 
+    // the carrier RAMs' ports: P2 writes Y (stage 1) and z (stage 3); the frame check and P3 read z
+    assign yp_we = fst == F_P2 && p2v[0];
+    assign yp_wa = p2c[0];
+    assign yp_wd = {16'(f_re >>> sh), 16'(f_im >>> sh)};
+    assign zm_we = fst == F_P2 && p2v[2];
+    assign zm_wa = p2c[2];
+    assign zm_wd = {33'(mac) + 33'(mbd), 33'(mbc) - 33'(mad)};
+    assign zm_ra = fst == F_P3 ? cnt[6:1] : cnt[5:0];
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             fst <= F_IDLE; fs <= '0; wend <= '0; j <= '0; cnt <= '0; lra <= '0; lv <= 1'b0;
@@ -284,10 +316,9 @@ module am_rx import am_pkg::*; #(
             sym_j <= '0; sym_sh <= '0; sym_zs <= '0; hdr_v <= 1'b0; hdr_ok <= 1'b0;
             hdr_len <= '0; hdr_mode <= '0; p2v <= '0; pay_go <= 1'b0; rra <= '0;
             ver_v <= 1'b0; ver_ok <= 1'b0; ver_c <= '0; ver_a <= '0; vc <= '0; va <= '0;
-            for (int i = 0; i < 3; i++) p2c[i] <= '0;
-            for (int c = 0; c < NC; c++) begin
-                ypr[c] <= '0; ypi[c] <= '0; zr[c] <= '0; zi[c] <= '0;
-            end
+            for (int i = 0; i < 4; i++) p2c[i] <= '0;
+            z3r <= '0; z3i <= '0; vv <= '0; v1r <= '0; v1i <= '0; v1d <= '0; v2c <= '0; v2a <= '0;
+            p3v <= '0; p3z <= '0; p3ci[0] <= '0; p3ci[1] <= '0; p3s <= '0;
             acc <= '0;
             ya <= '0; yb <= '0; pc <= '0; pd <= '0; mac <= '0; mbd <= '0; mbc <= '0; mad <= '0;
         end else begin
@@ -344,33 +375,32 @@ module am_rx import am_pkg::*; #(
                     if (cnt != 0) mag <= mag | ones_mag(f_re) | ones_mag(f_im);
                     f_ra <= f_ra + 1'b1;
                     cnt  <= cnt + 1'b1;
-                    if (cnt == 10'(NC)) begin
-                        logic [4:0] bl;
-                        bl = '0;
-                        for (int i = 0; i < 26; i++)
-                            if ((mag | ones_mag(f_re) | ones_mag(f_im)) >> i != 0) bl = 5'(i + 1);
-                        sh   <= bl > 5'd15 ? 4'(bl - 5'd15) : 4'd0;
-                        f_ra <= 9'(AM_K0);
-                        cnt  <= '0;
-                        S    <= '0;
-                        p2v  <= '0;
-                        fst  <= F_P2;
-                    end
+                    if (cnt == 10'(NC)) fst <= F_SH;
+                end
+                F_SH: begin                         // block shift from the OR of magnitudes
+                    logic [4:0] bl;
+                    bl = '0;
+                    for (int i = 0; i < 26; i++) if (mag[i]) bl = 5'(i + 1);
+                    sh   <= bl > 5'd15 ? 4'(bl - 5'd15) : 4'd0;
+                    f_ra <= 9'(AM_K0);
+                    cnt  <= '0;
+                    S    <= '0;
+                    p2v  <= '0;
+                    fst  <= F_P2;
                 end
                 F_P2: begin
                     // stage 0: issue bin read (cnt < NC); stage 1: Y in; stage 2: products;
-                    // stage 3: z
+                    // stage 3: z; stage 4: |z| into S
                     f_ra <= f_ra + 1'b1;
                     cnt  <= cnt + 1'b1;
-                    p2v  <= {p2v[1:0], cnt < 10'(NC)};
-                    p2c[0] <= 6'(cnt); p2c[1] <= p2c[0]; p2c[2] <= p2c[1];
+                    p2v  <= {p2v[2:0], cnt < 10'(NC)};
+                    p2c[0] <= 6'(cnt); p2c[1] <= p2c[0]; p2c[2] <= p2c[1]; p2c[3] <= p2c[2];
                     if (p2v[0]) begin
                         logic signed [15:0] a, b;
                         a = 16'(f_re >>> sh);
                         b = 16'(f_im >>> sh);
                         ya <= a; yb <= b;
-                        pc <= ypr[p2c[0]]; pd <= ypi[p2c[0]];
-                        ypr[p2c[0]] <= a; ypi[p2c[0]] <= b;
+                        pc <= yp_q[31:16]; pd <= yp_q[15:0];    // (the old value: written this clock)
                     end
                     if (p2v[1]) begin
                         mac <= ya * pc; mbd <= yb * pd; mbc <= yb * pc; mad <= ya * pd;
@@ -379,37 +409,47 @@ module am_rx import am_pkg::*; #(
                         logic signed [32:0] r_, i_;
                         r_ = 33'(mac) + 33'(mbd);
                         i_ = 33'(mbc) - 33'(mad);
-                        zr[p2c[2]] <= r_;
-                        zi[p2c[2]] <= i_;
-                        S <= S + 39'(abs33(r_)) + 39'(abs33(i_));
-                        if (p2c[2] == 6'(NC - 1)) begin
+                        z3r <= r_;
+                        z3i <= i_;
+                    end
+                    if (p2v[3]) begin
+                        S <= S + 39'(abs33(z3r)) + 39'(abs33(z3i));
+                        if (p2c[3] == 6'(NC - 1)) begin
                             if (j == 8'd0) begin
                                 sym_v <= 1'b1; sym_j <= j; sym_sh <= sh; sym_zs <= '0;
                                 fst <= F_NEXT;
                             end else if (j == 8'd1) begin
-                                vc  <= '0; va <= '0; cnt <= '0;
+                                vc  <= '0; va <= '0; cnt <= '0; vv <= '0;
                                 fst <= F_VER;
                             end else begin
-                                fst <= F_P3;
-                                cnt <= '0;
-                                acc <= '0;
+                                fst <= F_ZS;
                             end
                         end
                     end
                 end
-                F_VER: begin                        // even carrier cnt: rotate z back by vdl
-                    logic signed [34:0] r_, i_, t_;
-                    logic [2:0] dl;
-                    r_ = 35'(zr[cnt[5:0]]);
-                    i_ = 35'(zi[cnt[5:0]]);
-                    dl = vdl_rom[cnt[5:0]];
-                    va <= va + 39'(abs33(zr[cnt[5:0]])) + 39'(abs33(zi[cnt[5:0]]));
-                    if (dl[2]) begin r_ = -r_; i_ = -i_; end          // -180
-                    if (dl[1]) begin t_ = r_; r_ = i_; i_ = -t_; end    // -90: (r, i) -> (i, -r)
-                    if (dl[0]) r_ = r_ + i_;                            // -45 (x sqrt 2): Re of z (1 - j)
-                    vc  <= vc + 39'(r_);
+                F_VER: begin                        // even carriers: rotate z back by vdl
+                    vv  <= {vv[0], cnt < 10'(NC)};
                     cnt <= cnt + 10'd2;
-                    if (cnt == 10'(NC - 2)) fst <= F_VEND;
+                    if (cnt < 10'(NC)) begin
+                        v1r <= zm_q[65:33];
+                        v1i <= zm_q[32:0];
+                        v1d <= vdl_rom[cnt[5:0]];
+                    end
+                    if (vv[0]) begin
+                        logic signed [34:0] r_, i_, t_;
+                        r_ = 35'(v1r);
+                        i_ = 35'(v1i);
+                        if (v1d[2]) begin r_ = -r_; i_ = -i_; end         // -180
+                        if (v1d[1]) begin t_ = r_; r_ = i_; i_ = -t_; end   // -90: (r, i) -> (i, -r)
+                        if (v1d[0]) r_ = r_ + i_;                           // -45 (x sqrt 2): Re z (1 - j)
+                        v2c <= r_;
+                        v2a <= 34'(abs33(v1r)) + 34'(abs33(v1i));
+                    end
+                    if (vv[1]) begin
+                        vc <= vc + 39'(v2c);
+                        va <= va + 39'(v2a);
+                    end
+                    if (cnt == 10'(NC + 4)) fst <= F_VEND;
                 end
                 F_VEND: begin
                     logic ok;
@@ -424,18 +464,29 @@ module am_rx import am_pkg::*; #(
                         fst <= F_IDLE;
                     end
                 end
+                F_ZS: begin                         // soft scale from the symbol's sum of |z|
+                    zs  <= bitlen39(S) > 6'd9 ? bitlen39(S) - 6'd9 : 6'd0;
+                    cnt <= '0;
+                    acc <= '0;
+                    p3v <= '0;
+                    fst <= F_P3;
+                end
                 F_P3: begin                         // position cnt: carrier cnt/2, Im then Re
-                    logic [5:0] zsv;
-                    logic [6:0] ci;
-                    zsv = bitlen39(S) > 6'd9 ? bitlen39(S) - 6'd9 : 6'd0;
-                    zs  <= zsv;
-                    ci  = comb_rom[{msel, cnt[6:0]}];
-                    acc[ci] <= acc[ci] + AM_SOFT_W'(satsoft(cnt[0] ? zr[cnt[6:1]] : zi[cnt[6:1]], zsv));
+                    p3v <= {p3v[1:0], cnt < 10'(AM_NCB)};
                     cnt <= cnt + 1'b1;
-                    if (cnt == 10'(AM_NCB - 1)) begin
+                    if (cnt < 10'(AM_NCB)) begin
+                        p3z     <= cnt[0] ? zm_q[65:33] : zm_q[32:0];
+                        p3ci[0] <= comb_rom[{msel, cnt[6:0]}];
+                    end
+                    if (p3v[0]) begin
+                        p3s     <= satsoft(p3z, zs);
+                        p3ci[1] <= p3ci[0];
+                    end
+                    if (p3v[1]) acc[p3ci[1]] <= acc[p3ci[1]] + AM_SOFT_W'(p3s);
+                    if (cnt == 10'(AM_NCB + 2)) begin    // the last sum lands this clock
                         cnt <= '0;
                         fst <= F_P4;
-                        sym_v <= 1'b1; sym_j <= j; sym_sh <= sh; sym_zs <= zsv;
+                        sym_v <= 1'b1; sym_j <= j; sym_sh <= sh; sym_zs <= zs;
                     end
                 end
                 F_P4: begin

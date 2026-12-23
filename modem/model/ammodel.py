@@ -590,7 +590,8 @@ def _frame(r, s, n_det, vit, trace, fidx):
         w, last = window(j)
         if last >= L:
             return None
-        re, im = fft(r[w:w + N])
+        seg = r[max(w, 0):w + N]            # (before sample 0 the ring holds zeros)
+        re, im = fft(np.concatenate([np.zeros(N - len(seg), dtype=np.int64), seg]))
         Y, sh = block_scale(re, im)
         soft, zs = (None, None) if prev is None else demod(Y, prev)
         if trace is not None:

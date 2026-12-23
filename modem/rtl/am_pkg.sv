@@ -23,4 +23,8 @@ package am_pkg;
             c = (c[7] ^ b[i]) ? ((c << 1) ^ 8'h07) : (c << 1);
         return c;
     endfunction
+
+    function automatic logic [7:0] rev8(input logic [7:0] b);
+        for (int i = 0; i < 8; i++) rev8[i] = b[7 - i];
+    endfunction
 endpackage
