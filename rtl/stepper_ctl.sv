@@ -25,8 +25,8 @@
 // Guarantees (formal/stepper): pos moves by exactly one per step pulse, in the direction DIR
 // showed for at least DIR_SETUP clocks; a step pulse is STEP_W clocks high and at least STEP_W
 // low; outside homing no step ever takes pos outside [lim_lo, lim_hi]; the speed never
-// exceeds vmax (clamped to what the pulse timing allows) and never changes by more than acc
-// per update.
+// exceeds what the pulse timing allows, only rises to at most vmax (as it was two clocks
+// before), and never changes by more than acc per update.
 //
 // Homing (home_go): step towards home_dir at vhome, no ramp, until the home switch (2-FF
 // synchronised) reads active; then stop, pos = 0, homed. After home_max steps without it:
@@ -78,7 +78,9 @@ module stepper_ctl #(
     assign home_lvl = h2;
 
     // vmax, clamped to what the pulse timing allows. Registered, like tc below: it feeds the
-    // speed update's compares and muxes, and a new vmax a clock late changes nothing
+    // speed update's compares and muxes. A new vmax counts a clock later: an update in that one
+    // clock may still speed up to the old vmax, and the next update (1/UPD_HZ later) brakes, as
+    // it would for any lowered vmax (formal p_vmax checks the vmax of two clocks before)
     logic [19:0] vlim;
     always_ff @(posedge clk or negedge rst_n)
         if (!rst_n) vlim <= '0;
