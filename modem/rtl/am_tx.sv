@@ -111,7 +111,7 @@ module am_tx import am_pkg::*; #(
             if (!play && go && len != 0 && len <= 8'(AM_MAXLEN)) begin
                 play <= 1'b1; m <= '0; j <= '0; pre <= 1'b1; last_pl <= 1'b0;
                 f_len <= len; f_mode <= mode;
-                hdr <= {12'b0, {<<{crc8_10({mode, len})}}, mode, len};
+                hdr <= {12'b0, rev8(crc8_10({mode, len})), mode, len};   // CRC MSB first
                 for (int c = 0; c < NC; c++) begin
                     oct_cur[c] <= pre_rom[c];
                     oct_nxt[c] <= ref_rom[c];

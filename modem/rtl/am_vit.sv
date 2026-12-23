@@ -5,8 +5,9 @@
 // State = the last 6 input bits, newest in bit 5. A step with input u goes from state s to
 // (u << 5) | (s >> 1) and sends A = parity({u, s} & 133), B = parity({u, s} & 171).
 // So new state j (u = 0) and j + 32 (u = 1) both come from old states 2j and 2j + 1: a
-// "butterfly". This decoder does one butterfly a clock: 32 clocks a step, plus 3 to fetch the
-// step's two soft values. A 1080-bit block takes ~38k clocks (0.4 ms).
+// "butterfly". This decoder does one butterfly a clock in a 2-stage pipeline (read the two old
+// metrics and the branch metrics; add, compare, select, write): 32 clocks a step plus 5 to fetch
+// the step's soft values and drain. A 1080-bit block takes ~40k clocks (0.4 ms).
 //
 // Metrics: soft value s > 0 means "bit 0". Branch metric = (A ? -sa : sa) + (B ? -sb : sb);
 // the decoder keeps the larger sum. Path metrics are PM_W-bit and wrap around on purpose:
@@ -40,7 +41,7 @@ module am_vit import am_pkg::*; (
         drq <= dram[dra];
     end
 
-    typedef enum logic [3:0] {IDLE, FA, FB, FW, ACS, FIN, TB0, TBW, TB1} st_t;
+    typedef enum logic [3:0] {IDLE, FA, FB, FW, ACS, DRN, FIN, TB0, TBW, TB1} st_t;
     st_t         st;
     logic [10:0] t, nb;
     logic [4:0]  bj;
@@ -49,6 +50,10 @@ module am_vit import am_pkg::*; (
     logic [PW-1:0] npm [64];
     logic [63:0] dec;
     logic [5:0]  s;
+    logic        a2v;                      // stage 2 holds butterfly a2j
+    logic [4:0]  a2j;
+    logic [PW-1:0] a2p0, a2p1;              // pm[2j], pm[2j+1]
+    logic [PW-1:0] a2b00, a2b01, a2b10, a2b11;
 
     assign busy = st != IDLE;
 
@@ -69,6 +74,8 @@ module am_vit import am_pkg::*; (
             st <= IDLE; t <= '0; nb <= '0; bj <= '0; sa <= '0; sb <= '0; dec <= '0; s <= '0;
             soft_addr <= '0; done <= 1'b0; bit_we <= 1'b0; bit_addr <= '0; bit_d <= 1'b0;
             dwe <= 1'b0; dwa <= '0; dwd <= '0; dra <= '0;
+            a2v <= 1'b0; a2j <= '0; a2p0 <= '0; a2p1 <= '0;
+            a2b00 <= '0; a2b01 <= '0; a2b10 <= '0; a2b11 <= '0;
             for (int i = 0; i < 64; i++) begin
                 pm[i]  <= '0;
                 npm[i] <= '0;
@@ -77,6 +84,22 @@ module am_vit import am_pkg::*; (
             done   <= 1'b0;
             bit_we <= 1'b0;
             dwe    <= 1'b0;
+            a2v    <= 1'b0;
+            // ACS stage 2: add, compare (wrapped difference: its sign says which is larger;
+            // ties go to 2j), select, write
+            if (a2v) begin
+                logic [PW-1:0] m00, m01, m10, m11, d0, d1;
+                m00 = a2p0 + a2b00;              // to state j      from 2j
+                m01 = a2p1 + a2b01;              //                 from 2j+1
+                m10 = a2p0 + a2b10;              // to state j + 32 from 2j
+                m11 = a2p1 + a2b11;
+                d0  = m00 - m01;
+                d1  = m10 - m11;
+                npm[{1'b0, a2j}] <= d0[PW-1] ? m01 : m00;
+                npm[{1'b1, a2j}] <= d1[PW-1] ? m11 : m10;
+                dec[{1'b0, a2j}] <= d0[PW-1];
+                dec[{1'b1, a2j}] <= d1[PW-1];
+            end
             case (st)
                 IDLE: if (start) begin
                     nb <= nbits;
@@ -98,26 +121,19 @@ module am_vit import am_pkg::*; (
                     bj <= '0;
                     st <= ACS;
                 end
-                ACS: begin
-                    logic [PW-1:0] m00, m01, m10, m11, d0, d1;
-                    logic [5:0] s0, s1;
-                    s0  = {bj, 1'b0};
-                    s1  = {bj, 1'b1};
-                    m00 = pm[s0] + bm(1'b0, s0, sa, sb);    // to state bj      from 2bj
-                    m01 = pm[s1] + bm(1'b0, s1, sa, sb);    //                  from 2bj+1
-                    m10 = pm[s0] + bm(1'b1, s0, sa, sb);    // to state bj + 32 from 2bj
-                    m11 = pm[s1] + bm(1'b1, s1, sa, sb);
-                    d0  = m00 - m01;                        // wrapped difference: sign = which
-                    d1  = m10 - m11;                        // is larger (ties go to 2bj)
-                    npm[{1'b0, bj}] <= d0[PW-1] ? m01 : m00;
-                    npm[{1'b1, bj}] <= d1[PW-1] ? m11 : m10;
-                    dec[{1'b0, bj}] <= d0[PW-1];
-                    dec[{1'b1, bj}] <= d1[PW-1];
+                ACS: begin                       // stage 1: old metrics and branch metrics
+                    a2v   <= 1'b1;
+                    a2j   <= bj;
+                    a2p0  <= pm[{bj, 1'b0}];
+                    a2p1  <= pm[{bj, 1'b1}];
+                    a2b00 <= bm(1'b0, {bj, 1'b0}, sa, sb);
+                    a2b01 <= bm(1'b0, {bj, 1'b1}, sa, sb);
+                    a2b10 <= bm(1'b1, {bj, 1'b0}, sa, sb);
+                    a2b11 <= bm(1'b1, {bj, 1'b1}, sa, sb);
                     bj <= bj + 1'b1;
-                    if (&bj) begin
-                        st <= FIN;
-                    end
+                    if (&bj) st <= DRN;
                 end
+                DRN: st <= FIN;                  // the last butterfly's stage 2
                 FIN: begin                       // step done: store decisions, next step
                     for (int i = 0; i < 64; i++) pm[i] <= npm[i];
                     dwe <= 1'b1; dwa <= t; dwd <= dec;
