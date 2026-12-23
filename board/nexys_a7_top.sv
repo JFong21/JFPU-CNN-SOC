@@ -10,7 +10,8 @@ module nexys_a7_top #(
     parameter     WEIGHT_INIT = "",
     parameter     BIAS_INIT   = "",
     parameter     IMAGE_INIT  = "",
-    parameter int CLK_MHZ     = 100
+    parameter int CLK_MHZ     = 100,
+    parameter int MEM_WORDS   = 4096        // 8192 for fw/rtos.c (FreeRTOS, 32 KiB): scripts/build.tcl -prog rtos
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,
@@ -66,7 +67,8 @@ module nexys_a7_top #(
         .WEIGHT_INIT (WEIGHT_INIT),
         .BIAS_INIT   (BIAS_INIT),
         .IMAGE_INIT  (IMAGE_INIT),
-        .CLK_HZ      (CLK_MHZ * 1_000_000)
+        .CLK_HZ      (CLK_MHZ * 1_000_000),
+        .MEM_WORDS   (MEM_WORDS)
     ) u_soc (
         .clk          (clk),
         .rst_n        (rst_n),

@@ -32,7 +32,7 @@ for bit, image by image.
 | `rtl/` | `soc_top` (core + `soc_fabric`), `soc_fabric` (the bus and every slave), GPIO, image ROM, UART, `tdp_ram`, bus SVAs (`wb_checker`) |
 | `rtl/accel/` | `accel_top` (CSRs + memories), `accel_engine` (sequencer/AGU, drain, writeback), `pe_array`, `pe`, `requant`, `act_buf` |
 | `board/`, `constraints/` | Nexys A7 top (clock, reset sync, pins) and XDC |
-| `fw/` | `count` (M0), `memtest` (M2), `infer` (iteration 1), `swbase` (software baseline), `systest` (SoC system test), `irqdemo` (interrupts and the timer), `link.ld` for 16 KiB |
+| `fw/` | `count` (M0), `memtest` (M2), `infer` (iteration 1), `swbase` (software baseline), `systest` (SoC system test), `irqdemo` (interrupts and the timer), `rtos` (FreeRTOS: tasks sharing the CPU, kernel vendored in `fw/freertos/`, guide 33), `link.ld` for 16 KiB |
 | `ml/` | `train.py`, `quantize.py`, `intmodel.py` (the spec of truth), `export.py`, `netdef.py` |
 | `mem/` | generated: `weights.hex`, `bias.hex`, `images.hex`, `labels.hex` |
 | `golden/` | generated: per-image scores and predictions, per-layer dumps for the first 10 images |

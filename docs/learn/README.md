@@ -44,6 +44,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 30 | [Skipping zeros](30-zero-skipping.md) | measure first: weights have no useful zeros but 60-80% of the later activations are; which zeros an output-stationary array can skip (all 8 lanes of a feed cycle); one 16-byte read examines three cycles; a row reader, a FIFO and a feeder that keep FIRST, P_MIN and BIAS right; a cycle-exact model that found a bug the outputs never showed; 25% fewer accelerator cycles, bit-exact |
 | 31 | [Timing and size without Vivado](31-open-source-timing.md) | an open-source Xilinx flow in the cloud (Yosys, read_slang, nextpnr-xilinx), checking it against old Vivado reports, a post-synthesis path estimator, what each core change cost, the detector's size now (~24k LUTs, 170 DSPs, 83 BRAM), the paths to watch, why sv2v made the beamformer look 8x bigger, the stepper's braking test fixed |
 | 32 | [Sending data by sound](32-acoustic-modem.md) | an acoustic modem from the board's audio jack to its mic: modelling a room's echo first, OFDM with a cyclic prefix, differential QPSK, a transmitter with no IFFT, Schmidl-Cox frame detection, why a voice looks like a preamble and the frame check that stops it, CRC + K=7 soft Viterbi + repetition across carriers, echo (not noise) as the limit, simulated message error rates |
+| 33 | [FreeRTOS on the core](33-freertos.md) | what an RTOS adds to a main loop with interrupts: tasks, priorities, the tick and time slicing; what a context switch is and how the RISC-V port does it in its trap handler; what it needs from the core (nothing new); fitting the kernel in 32 KiB with no heap and no C library; seven tasks sharing the CPU in simulation, 7.4 us from a UART interrupt to its task; why the accelerator should have a done interrupt; breaking the port on purpose to prove the test |
 
 ## Runnable examples (numpy only)
 
@@ -66,6 +67,7 @@ is the detector build's real worst timing path, used in guide 11.
 | **BFM** | bus functional model: test code that drives a bus protocol | 12 |
 | **BRAM** | block RAM, a 36 Kbit dual-port memory tile in the FPGA | 4, 11 |
 | **bit-exact** | identical down to every bit, not just close | 2, 12 |
+| **context switch** | saving one task's registers and loading another's, so the CPU carries on with a different program | 33 |
 | **counterexample** | the input trace a formal tool returns when a property can fail | 15 |
 | **CSR** | control/status register, a memory-mapped register | 4 |
 | **DSP48** | the FPGA's hard multiply-accumulate block | 4, 11, 16 |
@@ -81,6 +83,7 @@ is the detector build's real worst timing path, used in guide 11.
 | **MAC** | multiply-accumulate, `acc += a * b` | 1 |
 | **MMCM** | the FPGA's clock synthesizer | 6, 11 |
 | **MMIO** | memory-mapped I/O: hardware registers accessed like memory | 5, 6 |
+| **mutex** | a lock that only one task can hold at a time, so shared things (a console) are used one at a time | 33 |
 | **NMS** | non-max suppression: removing duplicate boxes | 9 |
 | **output-stationary** | a dataflow where each PE keeps its output sum while inputs stream past | 3, 16 |
 | **weight-stationary** | a dataflow where each PE holds one weight and partial sums flow through the array | 16 |
@@ -88,11 +91,14 @@ is the detector build's real worst timing path, used in guide 11.
 | **pblock** | a placement region constraint in Vivado | 11 |
 | **requant** | rescaling an int32 sum to int8 with `(acc·M + round) >> S` and a clamp | 2, 4 |
 | **RMII** | the 2-bit, 50 MHz interface between the Ethernet MAC and PHY | 6 |
+| **RTOS** | real-time operating system: a small kernel that switches the CPU between tasks by priority | 33 |
 | **scale** | the float a quantized integer is multiplied by to give its real value | 2 |
 | **slack / WNS** | time to spare on a path / the worst one; negative = fails timing | 11 |
 | **slew limit** | a cap on how fast a setpoint may change per step | 18 |
 | **sparsity** | the share of zeros in a tensor; hardware can skip the work they would cost | 30 |
 | **systolic array** | a grid of PEs passing data neighbour to neighbour each cycle | 3 |
+| **task** | an RTOS program: a function that never returns, with its own stack and priority | 33 |
+| **tick / time slice** | the RTOS's periodic timer interrupt; tasks of equal priority take turns, one tick each | 33 |
 | **tile** | the 8 output pixels × 8 output channels the array computes at once | 3 |
 | **UART** | a simple serial line: start bit, 8 data bits, stop bit | 6, 8 |
 | **Wishbone** | the simple on-chip bus between the CPU and the peripherals | 5, 6 |
