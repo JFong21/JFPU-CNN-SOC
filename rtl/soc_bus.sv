@@ -9,7 +9,8 @@
 module soc_bus
     import soc_pkg::*;
 #(
-    parameter bit BIG = 0
+    parameter bit BIG = 0,
+    parameter bit KWS = 0       // keyword-spotting build (small): slot 8 is kws_io, a 4 KB window
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -30,10 +31,16 @@ module soc_bus
 
     assign req = m_cyc && m_stb;
 
+    function automatic int win_bits(input int i);
+        if (BIG)                return WIN_BITS_BIG[i];
+        if (KWS && i == S_SND)  return WIN_BITS_KWS;
+        return WIN_BITS[i];
+    endfunction
+
     always_comb begin
         for (int i = 0; i < N_SLAVES; i++)
-            hit[i] = (m_adr[27:24] == 4'(i)) && ((m_adr[23:0] >> (BIG ? WIN_BITS_BIG[i] : WIN_BITS[i])) == 24'd0)
-                     && (BIG || (i != S_SND && i != S_SAR));
+            hit[i] = (m_adr[27:24] == 4'(i)) && ((m_adr[23:0] >> win_bits(i)) == 24'd0)
+                     && (BIG || (i != S_SND && i != S_SAR) || (KWS && i == S_SND));
     end
 
     assign s_stb = {N_SLAVES{req}} & hit;

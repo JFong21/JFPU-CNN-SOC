@@ -1,5 +1,6 @@
-// Formal harness for soc_fabric: the bus never hangs the CPU. Both builds: BIG=0 (MNIST)
-// and BIG=1 (the detector, with video_sys in the ROM slot and the sound tracker in slot 8). The camera and Ethernet clocks
+// Formal harness for soc_fabric: the bus never hangs the CPU. Three builds: BIG=0 (MNIST),
+// BIG=1 (the detector, with video_sys in the ROM slot and the sound tracker in slot 8) and
+// KWS=1 (MNIST + the keyword spotter's kws_io in slot 8, its feature engine stubbed). The camera and Ethernet clocks
 // are held still here; their clock-domain crossings are not part of this proof.
 //
 // The core's data bus has no timeout and no stall support on its MMIO port: it issues a
@@ -22,7 +23,8 @@
 module fabric_formal
     import soc_pkg::*;
 #(
-    parameter bit BIG = 0
+    parameter bit BIG = 0,
+    parameter bit KWS = 0
 )(
     input logic        clk,
     input logic        rst_n,
@@ -45,7 +47,7 @@ module fabric_formal
     logic ack;
     logic [31:0] dat_r;
 
-    soc_fabric #(.BIG(BIG), .COLS(BIG ? 16 : 8), .SND_COEF("fir_coef.hex"), .SND_DELAY("delay_tab.hex"), .DEBOUNCE_CYCLES(4), .REFRESH_CYCLES(4), .UART_DIV(4)) dut (
+    soc_fabric #(.BIG(BIG), .KWS(KWS), .COLS(BIG ? 16 : 8), .SND_COEF("fir_coef.hex"), .SND_DELAY("delay_tab.hex"), .DEBOUNCE_CYCLES(4), .REFRESH_CYCLES(4), .UART_DIV(4)) dut (
         .clk(clk), .rst_n(rst_n), .cyc(cyc), .stb(stb), .we(we), .adr(adr), .dat_w(dat_w),
         .sel(sel), .ack(ack), .dat_r(dat_r),
         .leds(), .sw(sw), .btn(btn), .seg_n(), .an_n(), .uart_rxd(uart_rxd), .uart_txd(),
@@ -84,9 +86,10 @@ module fabric_formal
     end
 
     // one read and one write to each window, to show none of this is vacuous
-    // (slot 8, the sound tracker, and slot 9, the SAR payload I/O, exist only in the detector build)
+    // (slot 8, the sound tracker, and slot 9, the SAR payload I/O, exist only in the detector build;
+    // slot 8 is the keyword spotter in the KWS build)
     for (genvar i = 0; i < N_SLAVES; i++) begin : g_c
-        if (BIG || (i != S_SND && i != S_SAR)) begin : g_on
+        if (BIG || (i != S_SND && i != S_SAR) || (KWS && i == S_SND)) begin : g_on
             always @(*) c_rd: cover(rst_n && !init && dut.s_ack[i] && !we);
         end
     end

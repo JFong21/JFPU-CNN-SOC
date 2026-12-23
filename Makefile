@@ -13,6 +13,10 @@
 #   make run PROG=detect        the person detector's golden frame through every layer, weights in
 #                               DDR2 (the model preloaded); WMEM=0: the block RAM build
 #   make run PROG=systest       the SoC system test (fw/systest.c), UART looped back
+#   make run PROG=kws           the keyword spotter (KWS build, docs/learn/29): the 64 ROM test
+#                               windows through the CNN, scores against the integer model
+#   make kws-sim                the keyword spotter hearing a real test clip through the mic pin
+#                               (kws/dv/test_kws_soc.py)
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
 #                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
 ROOT    := $(abspath .)
@@ -27,7 +31,7 @@ ifneq ($(UART_DIV),16)
 SIM_DIR := $(SIM_DIR)_div$(UART_DIV)
 endif
 VFLAGS  := --cc --exe --build -j 0 --top-module soc_top --assert -Wno-fatal -Wno-lint -Wno-style \
-           -Wno-MULTIDRIVEN -O3 -CFLAGS -O1 -I$(ROOT)/beamformer/rtl
+           -Wno-MULTIDRIVEN -O3 -CFLAGS -O1 -I$(ROOT)/beamformer/rtl -I$(ROOT)/spectro/rtl -I$(ROOT)/kws/rtl
 ifeq ($(TRACE),1)
 VFLAGS  += --trace
 endif
@@ -37,7 +41,7 @@ endif
 RUN_ARGS_systest := +uart_loop
 RUN_ARGS_irqdemo := +uart_loop
 # the detector (fw/detect.c) has its own memory images and the BIG configuration
-MEMDIR = $(if $(filter detect,$(PROG)),mem/det,mem)
+MEMDIR = $(if $(filter detect,$(PROG)),mem/det,$(if $(filter kws,$(PROG)),mem/kws,mem))
 # the detector's weights live in DDR2 (WMEM=1, guide 22) unless WMEM=0 asks for the block RAM build
 WMEM ?= 1
 DET_WMEM = $(if $(filter detect,$(PROG)),$(WMEM),0)
@@ -49,7 +53,13 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16 $(SND_PARAMS)) \
              $(if $(filter 1,$(DET_WMEM)),-GWMEM=1 -CFLAGS -DDDR_CLK) \
              $(if $(filter detect,$(PROG)),-GMEM_WORDS=8192) \
+             $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
+
+# the keyword spotter (PROG=kws): kws_io in slot 8 with the 2-channel mic front end
+KWS_PARAMS = -GKWS=1 +define+BF_NMIC_OVERRIDE=2 -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' \
+             -GKWS_HANN='"$(ROOT)/spectro/mem/sp_hann.hex"' -GKWS_TW='"$(ROOT)/spectro/mem/sp_twiddle.hex"' \
+             -GKWS_MEL='"$(ROOT)/kws/mem/kws_mel.hex"'
 
 # the sound tracker's filter and delay tables (detector build only)
 SND_PARAMS = -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' -GSND_DELAY='"$(ROOT)/beamformer/mem/delay_tab.hex"'
@@ -79,6 +89,7 @@ test: fw
 	$(MAKE) run PROG=irqdemo
 	$(MAKE) run PROG=infer
 	$(MAKE) run PROG=detect
+	$(MAKE) run PROG=kws
 	$(MAKE) uart-sim
 	$(MAKE) dv
 
@@ -119,6 +130,10 @@ soc-cov-%: fw
 	@tail -1 sim/obj_cov/$*.out
 	python3 dv/scripts/fw_cov.py soc_$* sim/obj_cov/$*.out dv/build/fcov/soc_$*.json
 
+kws-sim: fw
+	$(MAKE) sim PROG=kws
+	python3 -m pytest -q kws/dv/test_kws_soc.py
+
 ml:
 	cd ml && python3 train.py && python3 quantize.py && python3 intmodel.py && python3 export.py
 
@@ -129,4 +144,4 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test uart-sim uart-proto dv soc-cov ml export clean
+.PHONY: fw sim run test kws-sim uart-sim uart-proto dv soc-cov ml export clean
