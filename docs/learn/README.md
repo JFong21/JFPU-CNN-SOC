@@ -41,6 +41,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 27 | [Fusing the thermal and colour cameras](27-thermal-colour-fusion.md) | why the two cameras don't line up in the picture (time, tiles, aim, zoom), matching them on the map instead, the inverse projection, evidence points, the day rule, measuring the boresight, a simulated comparison of each camera alone vs fused and what in it is a model |
 | 28 | [Hardware multiply and divide](28-hardware-multiply.md) | the RISC-V M extension in the core: what the eight instructions do, a 33x33 multiply out of four DSP-sized pieces, restoring division one bit a cycle, stalling IF/ID/EX while MEM and WB drain, interrupts during a divide, how it was checked (and why formal swaps the arithmetic out), the software baseline 3.6x faster |
 | 29 | [Recognizing spoken words](29-keyword-spotting.md) | keyword spotting on the board's mic: frames, window, FFT, mel bands in the ear's way, a log; 24 bands with two registers and shift-and-add; training data through the bit-exact model; forgetting the volume; a CNN sized for the MNIST accelerator, batch norm folded; deciding *when* a word was said; 88% on the official test set, 67% in a stream |
+| 30 | [Skipping zeros](30-zero-skipping.md) | measure first: weights have no useful zeros but 60-80% of the later activations are; which zeros an output-stationary array can skip (all 8 lanes of a feed cycle); one 16-byte read examines three cycles; a row reader, a FIFO and a feeder that keep FIRST, P_MIN and BIAS right; a cycle-exact model that found a bug the outputs never showed; 25% fewer accelerator cycles, bit-exact |
 
 ## Runnable examples (numpy only)
 
@@ -88,6 +89,7 @@ is the detector build's real worst timing path, used in guide 11.
 | **scale** | the float a quantized integer is multiplied by to give its real value | 2 |
 | **slack / WNS** | time to spare on a path / the worst one; negative = fails timing | 11 |
 | **slew limit** | a cap on how fast a setpoint may change per step | 18 |
+| **sparsity** | the share of zeros in a tensor; hardware can skip the work they would cost | 30 |
 | **systolic array** | a grid of PEs passing data neighbour to neighbour each cycle | 3 |
 | **tile** | the 8 output pixels × 8 output channels the array computes at once | 3 |
 | **UART** | a simple serial line: start bit, 8 data bits, stop bit | 6, 8 |
