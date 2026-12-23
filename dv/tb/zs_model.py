@@ -1,7 +1,7 @@
 """Cycle model of accel_engine's zero skipping (ZSKIP, MODE[5]), for the tests and the study.
 
 zs_run_cycles(x, L) gives the exact RUN_CYCLES of one BIG/PIPE run (weights in block RAM, or
-DDR2 with WSTALL added on top). It walks the same slots the RTL's row reader reads and plays
+DDR2, given each BIAS's weight stall). It walks the same slots the RTL's row reader reads and plays
 the reader, its 4-stage pipeline, the FIFO and the feeder cycle by cycle, as written in
 rtl/accel/accel_engine.sv (g_zs). With zs=False it must give the PIPE formula.
 
@@ -64,8 +64,12 @@ def slots(x, L, cols, zs=True):
     return out
 
 
-def feed_cycles(sl, cols, p_min, trace=None):
-    """Cycles from the first BIAS cycle to the PUSH cycle, playing the RTL cycle by cycle."""
+def feed_cycles(sl, cols, p_min, trace=None, stalls=None):
+    """Cycles from the first BIAS cycle to the PUSH cycle, playing the RTL cycle by cycle.
+    stalls (DDR2 weights): per BIAS, in order, the cycles it waits for its weight block at
+    bcnt == cols (the engine's wwait cycles between two wtake pulses)."""
+    stalls = list(stalls or [])
+    n_bias, wait = 0, (stalls[0] if stalls else 0)
     n = len(sl)
     bias_len = cols + 1
     pipe = {}                  # issue cycle -> slot index
@@ -87,9 +91,14 @@ def feed_cycles(sl, cols, p_min, trace=None):
         pop = first_issue = feed = False
         nxt = st
         if st == 'BIAS':
-            if bcnt == cols:
-                nxt = 'FEED'
-            bcnt += 1
+            if bcnt == cols and wait > 0:       # wwait: the weight block isn't there yet
+                wait -= 1
+            else:
+                if bcnt == cols:
+                    nxt = 'FEED'
+                    n_bias += 1
+                    wait = stalls[n_bias] if n_bias < len(stalls) else 0
+                bcnt += 1
         elif st == 'FEED' and fifo:
             first, hnt, end, nc = sl[fifo[0]]
             tile_start = first and done == 0
@@ -139,8 +148,8 @@ def pipe_cycles(L, cols):
     return 11 + n_nt * (cols + 2 + tiles * max(K, p_min)) + 1 + 4 + 8 + cols
 
 
-def zs_run_cycles(x, L, cols, zs=True):
-    """RUN_CYCLES of the run (without weight stalls)."""
+def zs_run_cycles(x, L, cols, zs=True, stalls=None):
+    """RUN_CYCLES of the run; stalls: see feed_cycles (None: no weight stalls)."""
     p_min = max(cols, 4 + 8 - 1)
     # START -> first BIAS: 11 cycles; PUSH -> DONE: the delay line, the last drain, FLUSH
-    return 11 + feed_cycles(slots(x, L, cols, zs), cols, p_min) + 1 + 4 + 8 + cols
+    return 11 + feed_cycles(slots(x, L, cols, zs), cols, p_min, stalls=stalls) + 1 + 4 + 8 + cols
