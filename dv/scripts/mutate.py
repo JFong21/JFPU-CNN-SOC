@@ -201,9 +201,10 @@ MUTANTS = [
      "(!cfg_zs || cut[j] != 64'd0)", "(cut[j] != 64'd0)", ['accel_big']),
     ('zs_fifo_overfill', 'rtl/accel/accel_engine.sv',
      "assign issue    = p_run && z_used < 5'(ZD);", "assign issue    = p_run && z_used <= 5'(ZD);", ['accel_big']),
-    ('zs_pick_last', 'rtl/accel/accel_engine.sv',
-     "assign j    = rem[0] ? 2'd0 : rem[1] ? 2'd1 : rem[2] ? 2'd2 : 2'd0;",
-     "assign j    = rem[2] ? 2'd2 : rem[1] ? 2'd1 : 2'd0;", ['accel_big']),
+    # (the order of a slot's cycles doesn't matter: integer sums commute, so picking the last
+    # non-zero k first is an equivalent mutant, not a bug)
+    ('zs_pop_early', 'rtl/accel/accel_engine.sv',
+     "assign rest = rem & ~pick;", "assign rest = 3'd0;", ['accel_big']),
     ('big_wr_latency', 'rtl/accel/accel_engine.sv',
      'localparam int RQ_LAT    = RQ_REQ + (BIG ? 1 : 0);', 'localparam int RQ_LAT    = RQ_REQ;', ['accel_big']),
     ('big_bank_offset_reg', 'rtl/accel/act_buf.sv',
