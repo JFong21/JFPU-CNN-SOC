@@ -54,6 +54,16 @@ MUTANTS = {
         "netrx/netrx.sby:bmc"),
     "rx_write_full": ("net_rx.sv", "wok   <= pend_n != 2'b11;", "wok   <= 1'b1;",
         "netrx/netrx.sby:bmc"),
+    "clk_carry_no_sec": ("ptp_clock.sv", "sec_new = sec_new + 48'd1;", "sec_new = sec_new;",
+        "ptpclk/ptpclk.sby:bmc"),
+    "clk_fold_late": ("ptp_clock.sv", "assign carry  = ns_new >= BILLION;",
+        "assign carry  = ns_new > BILLION;", "ptpclk/ptpclk.sby:bmc"),
+    "clk_pps_on_step": ("ptp_clock.sv", "pps       <= carry && !step;", "pps       <= carry;",
+        "ptpclk/ptpclk.sby:bmc"),
+    "mux_switch_midway": ("net_app_mux.sv", "assign sel_b = own ? own_b : !a_s_tvalid;",
+        "assign sel_b = !a_s_tvalid;", "appmux/appmux.sby:bmc"),
+    "mux_tsreq_from_b": ("net_app_mux.sv", "assign s_tsreq    = !sel_b && a_s_tsreq;",
+        "assign s_tsreq    = a_s_tsreq;", "appmux/appmux.sby:bmc"),
 }
 
 

@@ -1,0 +1,25 @@
+# net_app_mux: two apps share the stack's streams without breaking either one's datagrams
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 12
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 8
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL net_pkg.sv net_app_mux.sv appmux_formal.sv --top appmux_formal
+prep -top appmux_formal
+
+[files]
+../../rtl/net_pkg.sv
+../../rtl/net_app_mux.sv
+appmux_formal.sv

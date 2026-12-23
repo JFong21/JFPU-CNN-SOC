@@ -7,3 +7,7 @@ rtl/net_ram.sv
 rtl/net_stack.sv
 rtl/udp_echo.sv
 rtl/net_echo.sv
+rtl/ptp_clock.sv
+rtl/ptp_slave.sv
+rtl/net_app_mux.sv
+rtl/net_ptp.sv

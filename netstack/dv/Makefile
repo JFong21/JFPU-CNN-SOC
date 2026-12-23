@@ -19,14 +19,14 @@ export ARP_TIMEOUT SEED
 export PYTHONPATH := $(abspath .):$(PYTHONPATH)
 export FCOV_DIR := $(abspath build/fcov)
 
-.PHONY: all net stack board clean cov cov-report
-all: net stack board
+.PHONY: all net stack board ptp clean cov cov-report
+all: net stack board ptp
 
 # $(call run,name,toplevel,module[,extra sources[,extra parameters]])
 define run
 	@mkdir -p results build/cov
 	FCOV_RUN=$(1) $(MAKE) --no-print-directory -f $(abspath cocotb.mk) NAME=$(1) TOPLEVEL=$(2) MODULE=$(3) \
-		SRCS="$(SRCS) $(4)" PARAMS="-GARP_TIMEOUT=$(ARP_TIMEOUT) $(5)" VCOV=$(VCOV)
+		SRCS="$(SRCS) $(4)" PARAMS="-GARP_TIMEOUT=$(ARP_TIMEOUT) $(5)" VCOV=$(VCOV) FAST=$(FAST)
 	@if [ "$(VCOV)" = 1 ]; then mv -f coverage.dat build/cov/$(1).dat; fi
 	@! grep -q "<failure" results/$(1).xml
 endef
@@ -38,6 +38,22 @@ stack:
 board:
 	$(call run,board,nexys_a7_net_top,test_board,$(abspath xilinx_stubs.sv) $(NET)/board/nexys_a7_net_top.sv,\
 		-GPHY_RST_CYCLES=20 -GFLASH_CYCLES=5000 -GSCAN_LOG2=2)
+
+# PTP: a Sync every 1/32 s, so a few simulated seconds cover locking (a simulated second is
+# ~1 minute here), with the gains linuxptp would use for that interval (ptp/ptp_model.py
+# gains) and the frequency measured over 16 Syncs (FEST); 0.3 s master and 0.1 s Delay_Req
+# timeouts. The board's build uses 1 Sync/s and linuxptp's FEST = 1.
+PTP_INTERVAL ?= 0.03125
+PTP_FEST ?= 16
+PTP_MASTER_TIMEOUT ?= 15000000
+PTP_DREQ_TIMEOUT ?= 5000000
+export PTP_INTERVAL PTP_FEST PTP_MASTER_TIMEOUT PTP_DREQ_TIMEOUT
+PTP_GAINS = $(shell cd $(NET)/ptp && python3 -c "from ptp_model import gains; \
+	print(' '.join(f'-G{k}={v}' for k, v in gains($(PTP_INTERVAL), $(PTP_FEST)).items()))")
+ptp: FAST = 1
+ptp:
+	$(call run,ptp,ptp_tb,test_ptp,$(abspath ptp_tb.sv),$(PTP_GAINS) \
+		-GMASTER_TIMEOUT=$(PTP_MASTER_TIMEOUT) -GDREQ_TIMEOUT=$(PTP_DREQ_TIMEOUT) --timing)
 
 cov:
 	rm -rf build/cov build/fcov

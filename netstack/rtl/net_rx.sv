@@ -13,6 +13,8 @@
 //     MAC or broadcast. It goes to the ARP descriptor (arp_pend), not a slot, if that's free
 //   IPv4 to my_ip and our MAC, header without options (IHL 5), not a fragment, header
 //     checksum right, total length inside the frame, and then
+//     (or, UDP only, to the multicast group mc_ip and its MAC 01:00:5e + mc_ip's low 23 bits:
+//     PTP's 224.0.1.129. mc_ip = 0 turns that off)
 //     ICMP echo request (type 8, code 0) with a right ICMP checksum, or
 //     UDP with a payload of at least one byte and a right checksum (or none: 0)
 module net_rx (
@@ -20,6 +22,8 @@ module net_rx (
     input  logic                    rst_n,
     input  logic [47:0]             my_mac,
     input  logic [31:0]             my_ip,
+    input  logic [31:0]             mc_ip,       // a multicast group to take UDP for, or 0
+    input  logic [79:0]             rx_ts,       // this frame's timestamp, from its SFD on
     // from rmii_rx
     input  logic                    sof,
     input  logic                    bv,
@@ -36,6 +40,7 @@ module net_rx (
     output logic [1:0]              pend,        // slot holds an accepted frame
     output logic                    older,       // of two pending slots, the one that came first
     output net_pkg::desc_t [1:0]    desc,
+    output logic [1:0][79:0]        slot_ts,     // the frame in each slot's rx_ts
     input  logic                    rel,         // pulse: the engine is done with rel_slot
     input  logic                    rel_slot,
     // ARP needs nothing from the buffer, so it doesn't take a slot: one descriptor of its own.
@@ -57,6 +62,9 @@ module net_rx (
 
     // ---- fields, caught as they go by ---------------------------------------------------
     logic        dst_us, dst_bc;         // destination MAC is ours / broadcast
+    logic        dst_mc;                 // destination MAC is mc_ip's group MAC
+    logic [47:0] mc_mac;
+    assign mc_mac = {24'h01_00_5E, 1'b0, mc_ip[22:0]};
     logic [47:0] smac;
     logic [15:0] etype;
     // ARP (offsets 14..41)
@@ -95,6 +103,7 @@ module net_rx (
         if (sof) begin
             dst_us <= 1'b1;
             dst_bc <= 1'b1;
+            dst_mc <= mc_ip != 32'd0;
             ip_acc <= '0;
             l4_acc <= '0;
             proto  <= '0;
@@ -104,6 +113,7 @@ module net_rx (
             if (bn < 11'd6) begin
                 dst_us <= dst_us && bd == my_mac[8 * (3'd5 - bn[2:0]) +: 8];
                 dst_bc <= dst_bc && bd == 8'hFF;
+                dst_mc <= dst_mc && bd == mc_mac[8 * (3'd5 - bn[2:0]) +: 8];
             end
             `NET_CAP(smac,    6, 6)
             `NET_CAP(etype,  12, 2)
@@ -144,19 +154,23 @@ module net_rx (
 
     // ---- the verdict, at eof --------------------------------------------------------------
     logic [10:0] flen;                   // frame bytes without the FCS
-    logic        is_arp, is_ip, is_icmp, is_udp;
+    logic        is_arp, is_ip, is_icmp, is_udp, ip_ok, to_us, to_mc;
     kind_t       kind;
     desc_t       d_new;
     assign flen    = len - 11'd4;
     assign is_arp  = etype == ETH_ARP && a_htype == 16'd1 && a_ptype == ETH_IPV4 &&
                      a_hlen == 8'd6 && a_plen == 8'd4 && a_tpa == my_ip &&
                      (dst_us || dst_bc) && flen >= 11'(ARP_END) && !smac[40] && !a_sha[40];
-    assign is_ip   = etype == ETH_IPV4 && vihl == 8'h45 && (frag & 16'hBFFF) == 16'd0 &&
-                     ip_acc == 16'hFFFF && dip == my_ip && dst_us && !smac[40] &&
+    assign ip_ok   = etype == ETH_IPV4 && vihl == 8'h45 && (frag & 16'hBFFF) == 16'd0 &&
+                     ip_acc == 16'hFFFF && !smac[40] &&
                      tot_len >= 16'(IP_HDR) && {1'b0, ip_end} <= {7'd0, flen};
+    assign to_us   = dip == my_ip && dst_us;
+    assign to_mc   = mc_ip != 32'd0 && dip == mc_ip && dst_mc;
+    assign is_ip   = ip_ok && to_us;
     assign is_icmp = is_ip && proto == IP_ICMP && tot_len >= 16'(IP_HDR + 8) &&
                      w34 == 16'h0800 && l4_acc == 16'hFFFF;
-    assign is_udp  = is_ip && proto == IP_UDP && w38 >= 16'd9 && w38 <= tot_len - 16'(IP_HDR) &&
+    assign is_udp  = ip_ok && (to_us || to_mc) && proto == IP_UDP && w38 >= 16'd9 &&
+                     w38 <= tot_len - 16'(IP_HDR) &&
                      (w40 == 16'd0 || l4_acc == 16'hFFFF);
     always_comb begin
         kind = K_NONE;
@@ -209,6 +223,7 @@ module net_rx (
     end
     always_ff @(posedge clk) begin
         if (acc)     desc[wslot] <= d_new;
+        if (acc)     slot_ts[wslot] <= rx_ts;
         if (acc_arp) arp_desc    <= d_new;
     end
 endmodule

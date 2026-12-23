@@ -155,3 +155,86 @@ async def test_board_display(dut):
         await ClockCycles(dut.eth_clk, 6)
         assert (int(dut.LED.value) >> 8) == (sw or 10), (hex(sw), hex(int(dut.LED.value)))
     mon.check()
+
+
+async def read_text(dut):
+    """the display as text, digit 7 first: hex glyphs, '-' (segment g alone) or ' '"""
+    glyph = {k: "%X" % v for k, v in SEG_HEX.items()}
+    glyph.update({0x40: "-", 0x00: " "})
+    digits = {}
+    for _ in range(8 * 4 + 8):
+        await RisingEdge(dut.eth_clk)
+        an = int(dut.AN.value)
+        seg = sum(int(getattr(dut, "C" + s).value) << k for k, s in enumerate("ABCDEFG"))
+        lit = [d for d in range(8) if not (an >> d) & 1]
+        digits[lit[0]] = glyph[~seg & 0x7F]
+    return "".join(digits[d] for d in range(7, -1, -1))
+
+
+@cocotb.test()
+async def test_board_ptp(dut):
+    """PTP through the board's pins: a Sync + Follow_Up jumps the clock to just before a second
+    boundary, so PPS_OUT and LED3 rise 50 us later; LED4 shows the master. A second exchange
+    with a Delay_Resp whose t4 is picked to make the mean path delay -1,234,567 ns, shown in
+    decimal with its sign (SW13 = 1, SW15..14 = 01); the offset view shows 0 (no servo sample
+    yet), the counter view Syncs | Delay_Resps in hex."""
+    import struct
+    from scapy.layers.inet import IP, UDP
+    from scapy.packet import Raw
+    phy, mon = await setup(dut)
+    for _ in range(400):
+        await RisingEdge(dut.eth_clk)
+        if int(dut.ETH_RSTN.value):
+            break
+    src = bytes.fromhex("a4bb6dfffe1234560001")
+
+    def msg(t, seq, body, two=False):
+        hdr = struct.pack(">BBHBBHqI10sHBb", t, 2, 34 + len(body), 0, 0, 0x200 if two else 0, 0, 0,
+                          src, seq, {0: 0, 8: 2, 9: 3}[t], 0)
+        port = 319 if t == 0 else 320
+        return B.wire(Ether(dst="01:00:5e:00:01:81", src=B.PC_MAC) /
+                      IP(src=B.PC_IP, dst="224.0.1.129", ttl=1) / UDP(sport=port, dport=port) /
+                      Raw(hdr + body))
+
+    def ts(sec, ns):
+        return sec.to_bytes(6, "big") + ns.to_bytes(4, "big")
+
+    p = dut.u_net.u_ptp
+    assert int(dut.PPS_OUT.value) == 1          # time 0 is inside the first 100 ms
+    await ClockCycles(dut.eth_clk, 10)
+    await phy.send(msg(0, 1, bytes(10), two=True))
+    await phy.send(msg(8, 1, ts(1_766_000_000, 999_950_000)))
+    await ClockCycles(dut.eth_clk, 200)
+    assert int(dut.u_net.n_step.value) == 1 and int(dut.u_net.time_sec.value) == 1_766_000_000
+    assert int(dut.PPS_OUT.value) == 0 and (int(dut.LED.value) >> 2) & 7 == 0b100   # master, no PPS, not locked
+    for _ in range(5000):                       # 100 us at 50 MHz
+        await RisingEdge(dut.eth_clk)
+        if int(dut.PPS_OUT.value):
+            break
+    assert int(dut.PPS_OUT.value) == 1 and int(dut.u_net.time_sec.value) == 1_766_000_001
+    # it rose at the first edge past the second (the time now is that edge's), not 20-40 ns late
+    assert int(dut.u_net.time_ns.value) < 20, int(dut.u_net.time_ns.value)
+    assert (int(dut.LED.value) >> 3) & 1 == 1
+    # second exchange: Sync, Follow_Up, then the board's Delay_Req
+    await phy.send(msg(0, 2, bytes(10), two=True))
+    await phy.send(msg(8, 2, ts(1_766_000_001, 100_000)))
+    dreq = await mon.get()
+    assert dreq is not None and Ether(dreq)[UDP].dport == 319
+    seq = struct.unpack(">H", bytes(Ether(dreq)[UDP].payload)[30:32])[0]
+    await ClockCycles(dut.eth_clk, 20)
+    t3 = int(p.dq_t3.value)
+    ms = p.ms.value.signed_integer
+    target = -1_234_567
+    t4 = (t3 >> 32) * 1_000_000_000 + (t3 & 0xFFFFFFFF) + 2 * target - ms
+    await phy.send(msg(9, seq, ts(*divmod(t4, 1_000_000_000)) + bytes.fromhex("024a46fffe50000a0001")))
+    await ClockCycles(dut.eth_clk, 200)
+    assert p.mpd.value.signed_integer == target
+    dut.SW.value = (1 << 13) | (1 << 14)
+    await ClockCycles(dut.eth_clk, 200)
+    assert await read_text(dut) == "-1234567"
+    dut.SW.value = 1 << 13
+    await ClockCycles(dut.eth_clk, 200)
+    assert await read_text(dut) == " 0000000"
+    dut.SW.value = (1 << 13) | (3 << 14)
+    await ClockCycles(dut.eth_clk, 200)
+    assert await read_text(dut) == "00020001"   # Syncs | Delay_Resps

@@ -5,6 +5,11 @@ VERILOG_SOURCES := $(SRCS)
 COCOTB_RESULTS_FILE := results/$(NAME).xml
 SIM_BUILD       := sim_build/$(NAME)$(if $(filter 1,$(VCOV)),_cov)
 EXTRA_ARGS      += --assert -Wno-fatal -Wno-lint -Wno-style $(PARAMS)
+ifeq ($(FAST),1)
+# long runs (the PTP tests): optimise the model; the default -Os is for quick builds
+EXTRA_ARGS      += -O3 --x-assign fast --x-initial fast
+BUILD_ARGS      += OPT_FAST=-O2 OPT_SLOW=-O1 OPT_GLOBAL=-O2
+endif
 ifeq ($(VCOV),1)
 EXTRA_ARGS      += --coverage-line --coverage-toggle --coverage-underscore
 endif
