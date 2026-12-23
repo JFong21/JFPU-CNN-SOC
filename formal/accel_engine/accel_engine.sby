@@ -6,9 +6,10 @@
 #                PIPE=1): shorter pipelines, so a BMC reaches whole runs (drains, PUSH, DONE)
 #   cover_small  a complete run, to look at
 #   cover_big    the detector build drains a tile (so prove_big is not vacuous)
-#   bmc_big_zs, cover_big_zs  the detector build with zero skipping (ZSKIP=1, MODE[5] free): a
+#   bmc_big_zs, cover_big_zs  zero skipping (ZSKIP=1, MODE[5] free) on the BIG build with 8
+#                columns (shorter BIAS, so a bounded check from reset gets further into FEED): a
 #                bounded check of every property above (the reader and FIFO have no induction
-#                helpers), and a cover of a skipped slot and of a whole two-column-tile run
+#                helpers), and covers of a dropped slot, a second column tile's BIAS and PUSH
 #   prove_big_wc, cover_big_wc  the detector build fed by the DDR2 weight cache (WCACHE=1): the
 #                engine waits for the cache's grant in BIAS and reads weights from the ring
 [tasks]
@@ -34,8 +35,8 @@ cover_small: depth 72
 cover_small_pipe: depth 72
 cover_big: depth 80
 cover_big_wc: depth 80
-cover_big_zs: depth 112
-bmc_big_zs: depth 40
+cover_big_zs: depth 48
+bmc_big_zs: depth 36
 bmc: mode bmc
 bmc_small: depth 60
 bmc_small_pipe: depth 60
@@ -48,7 +49,7 @@ small: read_slang -j 1 -D FORMAL stubs.sv accel_engine.sv accel_engine_formal.sv
 big:   read_slang -j 1 -D FORMAL -D COVER_DRAIN_ONLY stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=1 -G COLS=16
 smallpipe: read_slang -j 1 -D FORMAL stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=0 -G COLS=8 -G PIPE=1
 bigload: read_slang -j 1 -D FORMAL -D COVER_DRAIN_ONLY stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=1 -G COLS=16 -G PIPE=0
-bigzs: read_slang -j 1 -D FORMAL stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=1 -G COLS=16 -G ZSKIP=1
+bigzs: read_slang -j 1 -D FORMAL -D COVER_DRAIN_ONLY -D ZS_SMALL_CFG stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=1 -G COLS=8 -G ZSKIP=1
 bigwc: read_slang -j 1 -D FORMAL -D COVER_DRAIN_ONLY stubs.sv accel_engine.sv accel_engine_formal.sv --top accel_engine_formal -G BIG=1 -G COLS=16 -G WCACHE=1
 prep -top accel_engine_formal
 

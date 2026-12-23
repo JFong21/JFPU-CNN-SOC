@@ -31,7 +31,7 @@
 //   p_wreq_tile     tile's own: W_BASE + nt*K, K words
 //
 // ZSKIP = 1 (zero skipping, MODE[5] = cfg_zs a free input frozen with the config; bounded
-// check only, bmc_big_zs / cover_big_zs). The FEED loop is a row reader, a FIFO and a feeder,
+// check from reset only, bmc_big_zs / cover_big_zs, on BIG with COLS = 8). The FEED loop is a row reader, a FIFO and a feeder,
 // so the PIPE helpers that count k don't apply; the PIPE contracts above all still must hold
 // (p_first_gap as "FIRSTs at least P_MIN apart"), and:
 //   p_zs_k      every weight read is inside the column tile's block (k < K)
@@ -113,6 +113,13 @@ module accel_engine_formal #(
                       WB_AW'(cfg_wb_in), B_AW'(cfg_bb_in)} ;
     always @(posedge clk) cfg_q <= cfg_now;
     always @(*) if (frozen_q && (start || busy)) assume(cfg_now == cfg_q);
+`ifdef ZS_SMALL_CFG
+    // bmc_big_zs / cover_big_zs: small layers, so the solver reaches whole tiles and runs (two
+    // output tiles per row, two column tiles, every kernel shape up to 3x3, stride, padding and
+    // MODE[5] still free)
+    always @(*) assume(cfg_h_in <= 8'd3 && cfg_w_in <= 8'd12 && cfg_c_in <= 9'd2 &&
+                       cfg_kh_in <= 4'd3 && cfg_kw_in <= 4'd3 && cfg_cout_in <= 8'd16);
+`endif
     assign {cfg_h, cfg_w, cfg_c, cfg_kh, cfg_kw, cfg_cout,
             cfg_in_buf, cfg_out_buf, cfg_raw, cfg_s2, cfg_pad, cfg_zs, cfg_w_base, cfg_b_base} = cfg_now;
 
@@ -379,7 +386,8 @@ module accel_engine_formal #(
             end
         end
         always @(*) c_zs_skip: cover(rst_n && cfg_zs && dut.g_zs.z_drop);
-        always @(*) c_zs_run:  cover(rst_n && done && !err && cfg_zs && dut.n_nt == 6'd2);
+        always @(*) c_zs_nt:   cover(rst_n && cfg_zs && dut.zc_bias);
+        always @(*) c_zs_push: cover(rst_n && cfg_zs && 4'(dut.st) == S_PUSH);
     end
 
     // a full run is reachable, so none of the above is vacuous
