@@ -46,6 +46,7 @@ def _build(name, top, srcs, params):
     exe = os.path.join(obj, "V" + top)
     if os.path.exists(exe) and all(os.path.getmtime(exe) > os.path.getmtime(s) for s in srcs):
         return exe
+    os.makedirs(obj, exist_ok=True)       # Verilator makes --Mdir but not its parents
     if VCOV:
         head = ["--cc", "--exe", "--build", COV_MAIN, "-CFLAGS", "-DVTOP=V%s -DVTOP_H=V%s.h" % (top, top),
                 "--coverage-line", "--coverage-toggle", "--coverage-underscore"]
