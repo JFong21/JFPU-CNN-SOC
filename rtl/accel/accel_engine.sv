@@ -43,12 +43,35 @@
 // +K-1) and waits there for the grant, which says where in the ring the block starts. The
 // tile's reads then go to that ring address + k (wrapping). Everything else is unchanged.
 // K > WDEPTH is rejected (ERR), since a block must fit the ring.
+//
+// ZSKIP = 1 (BIG, PIPE only; on in the detector build, guide 30) adds zero skipping, turned
+// on per run by MODE[5] (cfg_zs). A feed cycle whose 8 activation bytes are all zero adds
+// nothing to any sum, and after ReLU most of the detector's later layers are zeros, so such
+// cycles are dropped. The FEED loop is split in two, joined by a small FIFO:
+//   row reader  walks tile, c, r and reads one slot per cycle: the 16 bytes at
+//               in_tile + c*H*W + r*W + s0. They hold the 8 lanes of up to 3 feed cycles
+//               s0..s0+2 at stride 1 (lane i of s is byte s-s0+i), 2 at stride 2 (byte
+//               s-s0+2i). The lanes of each are cut out and tested for zero, and the slot
+//               goes into the FIFO with a bit per non-zero cycle, or not at all if all are
+//               zero. The first slot of a tile always goes in: it carries the tile's output
+//               address, valid rows/columns and nt, and starts the tile. An END closes a run.
+//   feeder      the old FEED state: takes one non-zero cycle a cycle from the FIFO head and
+//               issues its weight read (wt_tile + k) with its lanes, which wait in a delay
+//               line for the weights. A tile's first cycle issues FIRST, and only once P_MIN
+//               cycles have passed since the last FIRST; a slot of a new nt sends it to BIAS
+//               first, and END to PUSH. BIAS goes straight on to FEED (no LOAD).
+// With cfg_zs = 0 every cycle is non-zero and RUN_CYCLES is exactly the PIPE count (the
+// missing LOAD pays for the cycle the feeder needs to see END or a new nt at the FIFO head).
+// With cfg_zs = 1 the sums and outputs are the same, bit for bit, in fewer cycles. The
+// reader needs a free FIFO entry for every slot it has in flight, so a run of slots with
+// one cycle each (stride 2, s = 2) is limited to one a cycle, like before.
 module accel_engine #(
     parameter bit BIG    = 0,
     parameter int COLS   = 8,
     parameter bit PIPE   = BIG,
     parameter bit WCACHE = 0,
     parameter int WDEPTH = 2048,
+    parameter bit ZSKIP  = 0,
     localparam int WB_DEPTH = (BIG ? 32768 : 1024) * 8 / COLS,
     localparam int ACT_AW = BIG ? 16 : 13,
     localparam int WB_AW  = $clog2(WB_DEPTH),
@@ -71,6 +94,7 @@ module accel_engine #(
     input  logic [7:0]  cfg_cout,
     input  logic        cfg_in_buf, cfg_out_buf, cfg_raw,
     input  logic        cfg_s2, cfg_pad,   // BIG only
+    input  logic        cfg_zs,            // ZSKIP only: skip all-zero feed cycles
     input  logic [WB_AW-1:0] cfg_w_base,
     input  logic [B_AW-1:0]  cfg_b_base,
     input  logic [15:0] cfg_m,
@@ -170,11 +194,23 @@ module accel_engine #(
     logic [63:0] edge_act, lane_act;       // read data in array lane order
     logic [8*COLS-1:0] edge_wt, lane_wt;
 
-    assign feed = (st == FEED);
+    // ZSKIP: the feeder's cycle (from the FIFO head) and the reader's act read
+    logic        zc_feed, zc_first, zc_bias, zc_push;
+    logic [16:0] zc_k;
+    logic [63:0] zc_lanes;
+    logic [ACT_AW-1:0] zc_addr;
+    logic [3:0]  zc_vrows;
+    logic [FB:0] zc_vcols;
+    logic        zp_rd;
+    logic [ACT_AW-1:0] zp_addr;
+    logic        zs_go;                    // CHECK passed: the reader starts
+    logic [63:0] zs_lane_act;              // the feeder's lanes, delayed to meet the weights
+
+    assign feed = ZSKIP ? zc_feed : (st == FEED);
     logic [ACT_AW-1:0] act_addr_d;
     logic [RD_AW-1:0]  wt_addr_d;
     assign act_addr_d = ACT_AW'(in_tile + c_off + 16'(r_off) + 16'(s));
-    assign wt_addr_d  = RD_AW'(wt_tile + RD_AW'(k));
+    assign wt_addr_d  = RD_AW'(wt_tile + RD_AW'(ZSKIP ? zc_k : k));
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) feed_sr <= '0;
@@ -242,8 +278,8 @@ module accel_engine #(
             assign ok_d[i] = row_ok && xx >= 0 && xx < $signed({4'b0000, cfg_w});
         end
         always_ff @(posedge clk) begin
-            act_rd_en   <= feed;
-            act_rd_addr <= act_addr_d;
+            act_rd_en   <= ZSKIP ? zp_rd   : feed;
+            act_rd_addr <= ZSKIP ? zp_addr : act_addr_d;
             wt_rd_en    <= feed;
             wt_rd_addr  <= wt_addr_d;
             ok_q[0]     <= ok_d;
@@ -255,7 +291,7 @@ module accel_engine #(
             for (int i = 0; i < 8; i++)
                 act_lanes[8*i +: 8] = (ok_q[2][i]) ? act_rd_data[8*(cfg_s2 ? 2*i : i) +: 8] : 8'd0;
         end
-        assign lane_act = act_lanes;
+        assign lane_act = ZSKIP ? zs_lane_act : act_lanes;
         assign lane_wt  = wt_q;
     end else begin : g_small_rd
         assign act_rd_en   = feed;
@@ -356,9 +392,9 @@ module accel_engine #(
         end
         always_ff @(posedge clk) begin
             if (first_issue && st == FEED) begin
-                prev_addr  <= cur_addr;
-                prev_vrows <= vrows;
-                prev_vcols <= vcols;
+                prev_addr  <= ZSKIP ? zc_addr  : cur_addr;
+                prev_vrows <= ZSKIP ? zc_vrows : vrows;
+                prev_vcols <= ZSKIP ? zc_vcols : vcols;
                 prev_nt    <= nt;
             end
         end
@@ -517,9 +553,293 @@ module accel_engine #(
     assign wwait     = WCACHE && st == BIAS && bcnt == (FB+1)'(COLS) && !wgnt;
     assign wtake     = WCACHE && st == BIAS && bcnt == (FB+1)'(COLS) && wgnt;
 
+    // ---- ZSKIP: row reader -> FIFO -> feeder (see the top of the file) ---------------
+    localparam int ZD = 8;                 // FIFO entries; the reader's loop is 6 cycles
+    if (ZSKIP && !(BIG && PIPE)) begin : g_zs_bad
+        $error("accel_engine: ZSKIP needs BIG and PIPE");
+    end
+    if (ZSKIP) begin : g_zs
+        // -- the reader's loop: tile (x0, y, nt as before), then c, r, s0 ----------------
+        logic        p_run, p_endp;        // reading slots; the next issue is END
+        logic [4:0]  p_nt;
+        logic [7:0]  p_y, p_x0;
+        logic [8:0]  p_c;
+        logic [3:0]  p_r, p_s0;
+        logic [15:0] p_in_tile, p_in_row, p_c_off;
+        logic [11:0] p_r_off;
+        logic [15:0] p_out_tile, p_out_row;
+        logic [23:0] p_nt_out;
+        logic [16:0] p_kb;                 // k of the slot's first cycle
+        logic        p_first;
+        logic [3:0]  p_vrows;
+        logic [FB:0] p_vcols;
+        logic [3:0]  step, p_n;            // cycles per slot: 3 (stride 1) or 2, fewer at the row end
+        logic        p_last_s, p_last_r, p_last_c;
+        logic [4:0]  z_used;               // FIFO entries plus slots in flight
+        logic        z_pop, z_drop, z_push;
+        logic        issue;
+        assign step     = cfg_s2 ? 4'd2 : 4'd3;
+        assign p_last_s = 5'(p_s0) + 5'(step) >= 5'(cfg_kw);
+        assign p_n      = p_last_s ? cfg_kw - p_s0 : step;
+        assign p_last_r = p_r == cfg_kh - 4'd1;
+        assign p_last_c = p_c == cfg_c - 9'd1;
+        assign issue    = p_run && z_used < 5'(ZD);
+        assign zp_rd    = issue && !p_endp;
+        assign zp_addr  = ACT_AW'(p_in_tile + p_c_off + 16'(p_r_off) + 16'(p_s0));
+
+        // the lanes each of the slot's cycles may read: stride, padding, as g_big_rd
+        logic signed [10:0] p_yy, p_xb;
+        logic        p_row_ok;
+        logic [7:0]  p_ok [3];
+        assign p_yy = 11'($signed({1'b0, p_y, 2'b00}) >> (cfg_s2 ? 1 : 2)) + 11'(p_r) - (cfg_pad ? 11'sd1 : 11'sd0);
+        assign p_xb = 11'($signed({1'b0, p_x0, 2'b00}) >> (cfg_s2 ? 1 : 2)) + 11'(p_s0) - (cfg_pad ? 11'sd1 : 11'sd0);
+        assign p_row_ok = p_yy >= 0 && p_yy < $signed({3'b000, cfg_h});
+        for (genvar j = 0; j < 3; j++) begin : g_okj
+            for (genvar i = 0; i < 8; i++) begin : g_oki
+                logic signed [11:0] xx;
+                assign xx = 12'(p_xb) + 12'(j) + (cfg_s2 ? 12'(2 * i) : 12'(i));
+                // and only the tile's valid rows: a lane past the end of the output row may
+                // read real input bytes, which must not keep a cycle from being skipped
+                assign p_ok[j][i] = p_row_ok && xx >= 0 && xx < $signed({4'b0000, cfg_w}) && 4'(i) < p_vrows;
+            end
+        end
+
+        always_ff @(posedge clk or negedge rst_n) begin
+            if (!rst_n) begin
+                p_run  <= 1'b0;
+                p_endp <= 1'b0;
+            end else if (abort) begin
+                p_run  <= 1'b0;
+                p_endp <= 1'b0;
+            end else if (zs_go) begin
+                p_run  <= 1'b1;
+                p_endp <= 1'b0;
+            end else if (issue) begin
+                if (p_endp) p_run <= 1'b0;
+                else if (p_last_s && p_last_r && p_last_c && !(9'(p_x0) + 9'd8 < 9'(wo))
+                         && p_y == ho - 8'd1 && 6'(p_nt) == n_nt - 6'd1)
+                    p_endp <= 1'b1;
+            end
+        end
+        always_ff @(posedge clk) begin
+            if (zs_go) begin
+                p_nt <= '0; p_y <= '0; p_x0 <= '0;
+                p_c <= '0; p_r <= '0; p_s0 <= '0;
+                p_c_off <= '0; p_r_off <= '0;
+                p_in_row   <= cfg_pad ? -16'(cfg_w)        : '0;
+                p_in_tile  <= cfg_pad ? -16'(cfg_w) - 16'd1 : '0;
+                p_out_row  <= '0;
+                p_out_tile <= '0;
+                p_nt_out   <= '0;
+                p_kb       <= '0;
+                p_first    <= 1'b1;
+                p_vrows    <= min8({1'b0, wo});
+                p_vcols    <= minc(9'(cfg_cout));
+            end else if (issue && !p_endp) begin
+                p_first <= 1'b0;
+                p_kb    <= p_kb + 17'(p_n);
+                p_s0    <= p_s0 + step;
+                if (p_last_s) begin
+                    p_s0 <= '0;
+                    if (p_last_r) begin
+                        p_r     <= '0;
+                        p_r_off <= '0;
+                        p_c     <= p_c + 9'd1;
+                        p_c_off <= p_c_off + hw;
+                    end else begin
+                        p_r     <= p_r + 4'd1;
+                        p_r_off <= p_r_off + 12'(cfg_w);
+                    end
+                end
+                if (p_last_s && p_last_r && p_last_c) begin      // the next tile
+                    p_c <= '0; p_c_off <= '0; p_kb <= '0;
+                    p_first <= 1'b1;
+                    if (9'(p_x0) + 9'd8 < 9'(wo)) begin
+                        p_x0       <= p_x0 + 8'd8;
+                        p_in_tile  <= p_in_tile + (cfg_s2 ? 16'd16 : 16'd8);
+                        p_out_tile <= p_out_tile + 16'd8;
+                        p_vrows    <= min8(9'(wo) - 9'(p_x0) - 9'd8);
+                    end else begin
+                        p_x0    <= '0;
+                        p_vrows <= min8({1'b0, wo});
+                        if (p_y != ho - 8'd1) begin
+                            p_y        <= p_y + 8'd1;
+                            p_in_row   <= p_in_row + 16'(w_step);
+                            p_in_tile  <= p_in_row + 16'(w_step) - (cfg_pad ? 16'd1 : 16'd0);
+                            p_out_row  <= p_out_row + 16'(wo);
+                            p_out_tile <= p_out_row + 16'(wo);
+                        end else begin
+                            p_nt       <= p_nt + 5'd1;
+                            p_y        <= '0;
+                            p_in_row   <= cfg_pad ? -16'(cfg_w)        : '0;
+                            p_in_tile  <= cfg_pad ? -16'(cfg_w) - 16'd1 : '0;
+                            p_out_row  <= '0;
+                            p_out_tile <= '0;
+                            p_nt_out   <= p_nt_out + 24'(howo) * 24'(COLS);
+                            p_vcols    <= minc(9'(cfg_cout) - 9'((10'(p_nt) + 10'd1) * 10'(COLS)));
+                        end
+                    end
+                end
+            end
+        end
+
+        // -- the slot's way to the FIFO: 3 stages to the read data, 1 to cut and test -----
+        typedef struct packed {
+            logic              last_end;   // END
+            logic              first;
+            logic [16:0]       kb;
+            logic [1:0]        n;
+            logic [2:0][7:0]   ok;
+            logic [ACT_AW-1:0] addr;
+            logic [3:0]        vrows;
+            logic [FB:0]       vcols;
+            logic [4:0]        nt;
+        } slot_t;
+        logic  sv [3];
+        slot_t sm [3];
+        slot_t sm_d;
+        always_comb begin
+            sm_d.last_end = p_endp;
+            sm_d.first    = p_first;
+            sm_d.kb       = p_kb;
+            sm_d.n        = 2'(p_n);
+            for (int j = 0; j < 3; j++) sm_d.ok[j] = p_ok[j];
+            sm_d.addr     = ACT_AW'(p_nt_out + 24'(p_out_tile));
+            sm_d.vrows    = p_vrows;
+            sm_d.vcols    = p_vcols;
+            sm_d.nt       = p_nt;
+        end
+        always_ff @(posedge clk or negedge rst_n) begin
+            if (!rst_n) begin
+                for (int t = 0; t < 3; t++) sv[t] <= 1'b0;
+            end else if (abort) begin
+                for (int t = 0; t < 3; t++) sv[t] <= 1'b0;
+            end else begin
+                sv[0] <= issue;
+                sv[1] <= sv[0];
+                sv[2] <= sv[1];
+            end
+        end
+        always_ff @(posedge clk) begin
+            sm[0] <= sm_d;
+            sm[1] <= sm[0];
+            sm[2] <= sm[1];
+        end
+        // sm[2] meets its 16 bytes: cut out each cycle's 8 lanes and test them
+        logic [2:0][63:0] cut;
+        logic [2:0]       cut_nz;
+        always_comb begin
+            for (int j = 0; j < 3; j++) begin
+                for (int i = 0; i < 8; i++)
+                    cut[j][8*i +: 8] = sm[2].ok[j][i] ? act_rd_data[8*(cfg_s2 ? j + 2*i : j + i) +: 8] : 8'd0;
+                cut_nz[j] = 2'(j) < sm[2].n && (!cfg_zs || cut[j] != 64'd0);
+            end
+        end
+        logic             s4v;
+        slot_t            s4m;
+        logic [2:0][63:0] s4l;
+        logic [2:0]       s4nz;
+        always_ff @(posedge clk or negedge rst_n) begin
+            if (!rst_n)     s4v <= 1'b0;
+            else if (abort) s4v <= 1'b0;
+            else            s4v <= sv[2];
+        end
+        always_ff @(posedge clk) begin
+            s4m  <= sm[2];
+            s4l  <= cut;
+            s4nz <= sm[2].last_end ? 3'd0 : cut_nz;
+        end
+        // kept: END, a tile's first slot, or any non-zero cycle
+        assign z_push = s4v && (s4m.last_end || s4m.first || s4nz != 3'd0);
+        assign z_drop = s4v && !z_push;
+
+        // -- the FIFO ----------------------------------------------------------------------
+        slot_t            f_m  [ZD];
+        logic [2:0][63:0] f_l  [ZD];
+        logic [2:0]       f_nz [ZD];
+        logic [$clog2(ZD)-1:0] f_wr, f_rd;
+        logic [$clog2(ZD):0]   f_cnt;
+        always_ff @(posedge clk) begin
+            if (z_push) begin
+                f_m[f_wr]  <= s4m;
+                f_l[f_wr]  <= s4l;
+                f_nz[f_wr] <= s4nz;
+            end
+        end
+        always_ff @(posedge clk or negedge rst_n) begin
+            if (!rst_n) begin
+                f_wr <= '0; f_rd <= '0; f_cnt <= '0; z_used <= '0;
+            end else if (abort || zs_go) begin
+                f_wr <= '0; f_rd <= '0; f_cnt <= '0; z_used <= '0;
+            end else begin
+                if (z_push) f_wr <= f_wr + 1'b1;
+                if (z_pop)  f_rd <= f_rd + 1'b1;
+                f_cnt  <= f_cnt + ($clog2(ZD)+1)'(z_push) - ($clog2(ZD)+1)'(z_pop);
+                z_used <= z_used + 5'(issue) - 5'(z_pop) - 5'(z_drop);
+            end
+        end
+
+        // -- the feeder: one non-zero cycle of the head slot per cycle ------------------
+        logic        hv;
+        slot_t       h;
+        logic [2:0]  done_m, rem, pick, rest;
+        logic [1:0]  j;
+        logic        tile_start, may;
+        logic [6:0]  pcnt;                  // cycles since the last FIRST, saturating
+        assign hv   = f_cnt != '0;
+        assign h    = f_m[f_rd];
+        assign rem  = f_nz[f_rd] & ~done_m;
+        assign j    = rem[0] ? 2'd0 : rem[1] ? 2'd1 : rem[2] ? 2'd2 : 2'd0;
+        assign pick = rem == 3'd0 ? 3'd0 : 3'(1) << j;
+        assign rest = rem & ~pick;
+        assign tile_start = h.first && done_m == 3'd0;
+        assign may  = !have_prev || pcnt >= 7'(P_MIN);
+        assign zc_push  = st == FEED && hv && h.last_end && may;
+        assign zc_bias  = st == FEED && hv && !h.last_end && tile_start && h.nt != nt && may;
+        assign zc_feed  = st == FEED && hv && !h.last_end && (!tile_start || (h.nt == nt && may));
+        assign zc_first = zc_feed && tile_start;
+        assign zc_k     = h.kb + 17'(j);
+        assign zc_lanes = rem == 3'd0 ? 64'd0 : f_l[f_rd][j];   // an all-zero first slot: one zero cycle
+        assign zc_addr  = h.addr;
+        assign zc_vrows = h.vrows;
+        assign zc_vcols = h.vcols;
+        assign z_pop    = zc_push || (zc_feed && rest == 3'd0);
+        always_ff @(posedge clk or negedge rst_n) begin
+            if (!rst_n) begin
+                done_m <= '0;
+                pcnt   <= '0;
+            end else if (abort || zs_go) begin
+                done_m <= '0;
+                pcnt   <= '0;
+            end else begin
+                if (z_pop)        done_m <= '0;
+                else if (zc_feed) done_m <= done_m | pick;
+                if (first_issue)  pcnt <= 7'd1;
+                else if (pcnt != 7'h7F) pcnt <= pcnt + 7'd1;
+            end
+        end
+
+        // the lanes wait for their weights: issue -> weight address register -> RAM -> wt_q
+        logic [63:0] ld [3];
+        always_ff @(posedge clk) begin
+            ld[0] <= zc_feed ? zc_lanes : 64'd0;
+            ld[1] <= ld[0];
+            ld[2] <= ld[1];
+        end
+        assign zs_lane_act = ld[2];
+    end else begin : g_no_zs
+        assign zc_feed = 1'b0;  assign zc_first = 1'b0;
+        assign zc_bias = 1'b0;  assign zc_push  = 1'b0;
+        assign zc_k = '0;       assign zc_lanes = '0;
+        assign zc_addr = '0;    assign zc_vrows = '0;   assign zc_vcols = '0;
+        assign zp_rd = 1'b0;    assign zp_addr = '0;
+        assign zs_lane_act = '0;
+    end
+
     assign load = (st == LOAD);
     assign busy = (st != IDLE);
-    assign first_issue = PIPE && ((st == FEED && k == '0) || st == PUSH);
+    assign first_issue = PIPE && ((ZSKIP ? zc_first : (st == FEED && k == '0)) || st == PUSH);
+    assign zs_go = st == CHECK && !bad && array_quiet;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -594,7 +914,7 @@ module accel_engine #(
                     out_tile <= '0;
                     vcols    <= minc(9'(cfg_cout) - 9'(10'(nt) * 10'(COLS)));
                     vrows    <= min8({1'b0, wo});
-                    st       <= LOAD;
+                    st       <= ZSKIP ? FEED : LOAD;
                 end
             end
             LOAD: begin
@@ -602,7 +922,20 @@ module accel_engine #(
                 c_off <= '0; r_off <= '0;
                 st <= FEED;
             end
-            FEED: begin
+            FEED: if (ZSKIP) begin
+                // the feeder: zc_* come from the FIFO head (g_zs)
+                if (zc_first) have_prev <= 1'b1;
+                if (zc_push) begin
+                    wcnt <= '0;
+                    st   <= PUSH;
+                end else if (zc_bias) begin
+                    nt      <= nt + 5'd1;
+                    wt_tile <= wt_tile + RD_AW'(k_len);
+                    wt_glob <= wt_glob + WB_AW'(k_len);
+                    bcnt    <= '0;
+                    st      <= BIAS;
+                end
+            end else begin
                 if (PIPE && k == '0) have_prev <= 1'b1;
                 k <= k + 17'd1;
                 if (s == cfg_kw - 4'd1) begin

@@ -53,6 +53,7 @@
 #define DDR_PRESENT   0x80000000u
 
 #define CTRL_START    0x1u
+#define MODE_ZSKIP    0x20u      // MODE[5]: skip all-zero feed cycles (the detector build, guide 30)
 #define CTRL_SOFT_RST 0x2u
 #define STATUS_BUSY   0x1u
 #define STATUS_DONE   0x2u

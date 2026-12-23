@@ -8,6 +8,8 @@
 //   'Z'                                    'z', ends a simulation run
 //   'W' + word (u16) + n (u16) + n*16 bytes + sum8     'w': weights into DDR2 (the WMEM=1 build)
 //   'T'                                    't' + ok (1 byte) + cycles (u32 LE): golden self-test again
+//   'S' + on                               's' + on: zero skipping (MODE_ZSKIP, guide 30) on (1,
+//                                          the default) or off (0); the grid is the same either way
 // Pixels are int8 (pixel >> 1), planar: all R, all G, all B. sum8 is their sum mod 256. Errors:
 // 1 bad checksum, 2 timeout (100 ms without a byte), 3 receive overrun (bytes lost because the
 // frame arrived while an Ethernet frame was being inferred), 4 unknown command, 5 no DDR2 (the
@@ -211,6 +213,10 @@ static void uart_poll(void) {
         uart_putc('z');
         while (!(UART_STATUS & UART_TX_IDLE)) ;
         SCRATCH = SIM_PASS;
+    } else if (cmd == 'S') {
+        if (getc_to(&c)) { uart_timeout(); return; }
+        accel_mode_or = (c & 1) ? MODE_ZSKIP : 0;
+        uart_putc('s'); uart_putc((uint8_t)(c & 1));
     } else if (cmd == 'M') {
         if (getc_to(&c)) { uart_timeout(); return; }
         uint32_t v = phy_read(c & 31);

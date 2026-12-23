@@ -5,6 +5,7 @@
 module accel_ddr_tb #(
     parameter int COLS      = 16,
     parameter bit PIPE      = 1,
+    parameter bit ZSKIP     = 1,     // the detector build's zero skipping (guide 30)
     parameter int STALL_PCT = 10,
     parameter int RD_LAT    = 20
 )(
@@ -26,7 +27,7 @@ module accel_ddr_tb #(
     logic [22:0]  c_addr;
     logic [127:0] c_wdata, r_data;
     logic [15:0]  c_wbe;
-    accel_top #(.BIG(1), .COLS(COLS), .PIPE(PIPE), .WMEM(1)) u_accel (
+    accel_top #(.BIG(1), .COLS(COLS), .PIPE(PIPE), .WMEM(1), .ZSKIP(ZSKIP)) u_accel (
         .clk, .rst_n, .we, .adr, .dat_w, .sel,
         .csr_stb, .csr_ack, .csr_dat, .act0_stb, .act0_ack, .act0_dat,
         .act1_stb, .act1_ack, .act1_dat, .wbuf_stb, .wbuf_ack, .wbuf_dat,

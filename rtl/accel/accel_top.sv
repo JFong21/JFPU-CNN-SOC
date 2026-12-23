@@ -10,7 +10,8 @@
 //   0x08 RUN_CYCLES R   cycles from START to DONE of the last run
 //   0x10 SHAPE_IN   RW  [7:0] H_in, [15:8] W_in, [24:16] C_in
 //   0x14 SHAPE_K    RW  [3:0] KH, [7:4] KW, [15:8] C_out
-//   0x18 MODE       RW  [0] IN_BUF, [1] OUT_BUF, [2] OUT_RAW, BIG only: [3] stride 2, [4] pad 1
+//   0x18 MODE       RW  [0] IN_BUF, [1] OUT_BUF, [2] OUT_RAW, BIG only: [3] stride 2, [4] pad 1,
+//                       ZSKIP only: [5] skip feed cycles whose 8 activations are all zero
 //   0x1C W_BASE     RW  [9:0], BIG [14:0]
 //   0x20 B_BASE     RW  [5:0], BIG [8:0]
 //   0x24 REQ_M      RW  [15:0]
@@ -41,6 +42,7 @@ module accel_top #(
     parameter bit    PIPE        = BIG,     // pipelined array, tiles back to back (accel_engine)
     parameter bit    WMEM        = 0,       // 0: weights in block RAM; 1: in DDR2 (BIG only)
     parameter int    WDEPTH      = 2048,    // WMEM: weight cache ring, words (every K must fit)
+    parameter bit    ZSKIP       = 0,       // zero skipping, MODE[5] (BIG and PIPE only, guide 30)
     localparam int   DAW         = 23,      // WMEM: DDR word address bits (128 MB)
     localparam int   WB_DEPTH    = (BIG ? 32768 : 1024) * 8 / COLS,
     localparam int   ACT_AW      = BIG ? 16 : 13,
@@ -207,7 +209,7 @@ module accel_top #(
     logic [B_AW-1:0]  bias_rd_addr;
     logic [31:0] bias_rd_data;
 
-    accel_engine #(.BIG(BIG), .COLS(COLS), .PIPE(PIPE), .WCACHE(WMEM), .WDEPTH(WDEPTH)) u_engine (
+    accel_engine #(.BIG(BIG), .COLS(COLS), .PIPE(PIPE), .WCACHE(WMEM), .WDEPTH(WDEPTH), .ZSKIP(ZSKIP)) u_engine (
         .clk          (clk),
         .rst_n        (rst_n),
         .start        (start),
@@ -226,6 +228,7 @@ module accel_top #(
         .cfg_raw      (mode[2]),
         .cfg_s2       (BIG && mode[3]),
         .cfg_pad      (BIG && mode[4]),
+        .cfg_zs       (ZSKIP && mode[5]),
         .cfg_w_base   (w_base[WB_AW-1:0]),
         .cfg_b_base   (b_base[B_AW-1:0]),
         .cfg_m        (req_m[15:0]),

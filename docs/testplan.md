@@ -57,13 +57,13 @@ so in the coverage column.
 
 ## Summary
 
-164 scenarios: 17 closed, 141 covered, 6 gap. Coverage bins claimed: soc 1182, net 254, bf 159, core 1342.
+167 scenarios: 20 closed, 141 covered, 6 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1342.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
 | [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 21 | 21 | 0 | 0 | 0 |
 | [BASE](#base) Base SoC: MNIST build (BIG=0) | 34 | 34 | 0 | 0 | 0 |
-| [DET](#det) Person detector build (BIG=1) | 16 | 15 | 1 | 0 | 0 |
+| [DET](#det) Person detector build (BIG=1) | 19 | 15 | 4 | 0 | 0 |
 | [CAM](#cam) Smart camera (OV7670 in, VGA overlay out, zone alarm) | 8 | 4 | 4 | 0 | 0 |
 | [CNT](#cnt) People counter (line crossing, JSON over UDP) | 6 | 2 | 4 | 0 | 0 |
 | [SND](#snd) Sound tracker: line array + servo, ring array + stepper | 10 | 9 | 1 | 0 | 0 |
@@ -82,6 +82,9 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | id | scenario | status | why / what closed it |
 |---|---|---|---|
 | DET-16 | CPU reset while the accelerator runs a frame: warm boot keeps the power-up self-test result, state back to defaults, next frame exact | closed | new test dv/cam_soc::test_warm_reset (this plan) |
+| DET-17 | zero skipping (ZSKIP, MODE[5]): all-zero feed cycles dropped, outputs unchanged, on and off per run | closed | zero skipping (guide 30) |
+| DET-18 | SOFT_RST during a zero-skipping run (reader, FIFO and feeder emptied) | closed | zero skipping (guide 30) |
+| DET-19 | zero-skipping engine keeps the pipelined array's contracts; weight reads inside the block; FIFO never overflows; empty when idle | closed | zero skipping (guide 30) |
 | CAM-05 | camera mode on the SoC: SW1 finds the camera over SCCB (LED10), frames flow with no PC, the overlay draws the model's boxes | closed | new test dv/cam_soc::test_camera_zone (this plan) |
 | CAM-06 | zone alarm x where the people are: every zone (none, thirds, whole frame), alarm on and off, LED11 and the zone colour | closed | new test dv/cam_soc::test_camera_zone (this plan) |
 | CAM-07 | SW1 down: the camera stops, LED10 and the alarm clear, Ethernet is the frame source again | closed | new test dv/cam_soc::test_camera_zone (this plan) |
@@ -195,7 +198,7 @@ registered reads take a wait state, Ethernet video, and fw/detect.c on the whole
 
 | id | kind | scenario | stimulus | check | coverage | tests | status |
 |---|---|---|---|---|---|---|---|
-| DET-01 | feature | BIG accelerator: every detector layer, stride/pad modes, widths, limits (255x255 out, cout 255, K max) | the detector's layers on random frames, random legal descriptors, limit descriptors | ml/det_netdef.py integer model, bit exact | `soc:big:layer:*`<br>`soc:big:mode:*`<br>`soc:big:width:*`<br>`soc:big:in:max`<br>`soc:big:out:*`<br>`soc:big:w_end:max`<br>`soc:big:b_end:max`<br>`soc:big:pad:*`<br>`soc:big:pad`<br>`soc:big:no_pad`<br>`soc:big:h:255`<br>`soc:big:w:255`<br>`soc:big:nt:3plus`<br>`soc:big:k:max`<br>`soc:big:cout:255`<br>`soc:big:back_to_back` | `dv/accel_big::test_det_layers`<br>`dv/accel_big::test_random`<br>`dv/accel_big::test_limits`<br>`dv/accel_big::test_big_extremes`<br>`dv/accel_big_load::test_det_layers` | covered |
+| DET-01 | feature | BIG accelerator: every detector layer, stride/pad modes, widths, limits (255x255 out, cout 255, K max) | the detector's layers on random frames, random legal descriptors, limit descriptors | ml/det_netdef.py integer model, bit exact | `soc:big:layer:*`<br>`soc:big:mode:*`<br>`soc:big:width:*`<br>`soc:big:in:max`<br>`soc:big:out:*`<br>`soc:big:w_end:max`<br>`soc:big:b_end:max`<br>`soc:big:pad:*`<br>`soc:big:pad`<br>`soc:big:no_pad`<br>`soc:big:h:255`<br>`soc:big:w:255`<br>`soc:big:nt:3plus`<br>`soc:big:k:max`<br>`soc:big:cout:255`<br>`soc:big:back_to_back` | `dv/accel_big::test_det_layers`<br>`dv/accel_big::test_random`<br>`dv/accel_big::test_limits`<br>`dv/accel_big::test_big_extremes`<br>`dv/accel_big_pipe::test_det_layers`<br>`dv/accel_big_pipe::test_random`<br>`dv/accel_big_load::test_det_layers` | covered |
 | DET-02 | error | BIG descriptor errors (pad not 3x3, kernel > input, too big, weight/bias end) | descriptors with each illegal field | DONE+ERR, nothing written | `soc:big:err:*` | `dv/accel_big::test_errors` | covered |
 | DET-03 | reset | SOFT_RST in every state of the pipelined schedule and while a drain runs on its own | SOFT_RST at random cycles of BIAS, LOAD, FEED, PAD, PUSH, FLUSH and during the drain | no stray PE product, next run exact | `soc:big:soft_rst_in:*`<br>`soc:big:soft_rst:draining`<br>`soc:big:soft_rst_mid_run` | `dv/accel_big::test_soft_reset_big` | covered |
 | DET-04 | proof | pipelined array computes a matmul; BIG and pipelined engine contracts | solver | SVA proofs, BMC and covers | _formal_ | `formal/pe_array/pe_array.sby:pipe_prove_2x3`<br>`formal/pe_array/pe_array.sby:pipe_prove_3x2`<br>`formal/pe_array/pe_array.sby:pipe_prove_4x4`<br>`formal/pe_array/pe_array.sby:pipe_bmc_matmul`<br>`formal/pe_array/pe_array.sby:pipe_cover`<br>`formal/accel_engine/accel_engine.sby:prove_big`<br>`formal/accel_engine/accel_engine.sby:prove_big_load`<br>`formal/accel_engine/accel_engine.sby:prove_small_pipe`<br>`formal/accel_engine/accel_engine.sby:bmc_small_pipe`<br>`formal/accel_engine/accel_engine.sby:cover_small_pipe`<br>`formal/accel_engine/accel_engine.sby:cover_big` | covered |
@@ -211,6 +214,9 @@ registered reads take a wait state, Ethernet video, and fw/detect.c on the whole
 | DET-14 | flow | host UDP link: retries and timeouts of the PC side | host/test_udp_link.py (a fake board with delays) | every frame answered once, in order | _host script_ | `py/host/test_udp_link.py` | covered |
 | DET-15 | perf | cycles per frame (golden frame 1,428,975) and the systolic dataflow study | det_soc golden self-test; study/systolic sweep | RUN_CYCLES printed by the self-test; gemm engines equal a matmul (formal) | _cycle counts_ | `dv/det_soc::test_system`<br>`make/study/systolic:smoke`<br>`formal/systolic/gemm.sby:os_333`<br>`formal/systolic/gemm.sby:pipe_333`<br>`formal/systolic/gemm.sby:ws_333`<br>`formal/systolic/gemm.sby:cover_os_333` | covered |
 | DET-16 | reset | CPU reset while the accelerator runs a frame: warm boot keeps the power-up self-test result, state back to defaults, next frame exact | rst_n pulsed while accel_busy, mid layer | boot without the golden test (< 8 ms), no reply to the cut frame, status at defaults, next reply bit exact | `soc:cam_soc:reset:*` | `dv/cam_soc::test_warm_reset` | closed (new test dv/cam_soc::test_warm_reset (this plan)) |
+| DET-17 | feature | zero skipping (ZSKIP, MODE[5]): all-zero feed cycles dropped, outputs unchanged, on and off per run | random layers with dense, sparse, all-zero and zero-block inputs, MODE[5] random; every detector layer on the golden frame's own activations with skipping on | ml/intmodel.py, bit exact; RUN_CYCLES equal to dv/tb/zs_model.py's cycle-exact count (with MODE[5] off: the PIPE formula; DDR2 weights with skipping on: between that and that plus WSTALL) | `soc:zs:mode:*`<br>`soc:zs:input:*`<br>`soc:zs:tile:*`<br>`soc:zs:slot:part`<br>`soc:zs:stride2:two_reads`<br>`soc:zs:kw:gt3`<br>`soc:zs:nt:change`<br>`soc:zs:fewer_cycles`<br>`soc:zs:det_layers`<br>`soc:zs:ddr:stall_overlap` | `dv/accel_big::test_random`<br>`dv/accel_big::test_det_layers`<br>`dv/accel_big::test_limits`<br>`dv/accel_big::test_big_extremes`<br>`dv/accel_ddr::test_random`<br>`dv/accel_ddr::test_det_layers` | closed (zero skipping (guide 30)) |
+| DET-18 | reset | SOFT_RST during a zero-skipping run (reader, FIFO and feeder emptied) | SOFT_RST at random cycles of BIAS, FEED, PUSH, FLUSH of runs with MODE[5] on | nothing written after it, next run exact and cycle-exact | `soc:zs:soft_rst_in:*` | `dv/accel_big::test_soft_reset_big` | closed (zero skipping (guide 30)) |
+| DET-19 | proof | zero-skipping engine keeps the pipelined array's contracts; weight reads inside the block; FIFO never overflows; empty when idle | solver | bounded check (depth 40) of every engine property, covers of a dropped slot and a whole two-tile run | _formal_ | `formal/accel_engine/accel_engine.sby:bmc_big_zs`<br>`formal/accel_engine/accel_engine.sby:cover_big_zs` | closed (zero skipping (guide 30)) |
 
 ## CAM
 

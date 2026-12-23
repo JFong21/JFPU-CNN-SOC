@@ -30,13 +30,23 @@
 //   p_wreq_stable   while it asks, the block it asks for doesn't change, and it is the column
 //   p_wreq_tile     tile's own: W_BASE + nt*K, K words
 //
+// ZSKIP = 1 (zero skipping, MODE[5] = cfg_zs a free input frozen with the config; bounded
+// check only, bmc_big_zs / cover_big_zs). The FEED loop is a row reader, a FIFO and a feeder,
+// so the PIPE helpers that count k don't apply; the PIPE contracts above all still must hold
+// (p_first_gap as "FIRSTs at least P_MIN apart"), and:
+//   p_zs_k      every weight read is inside the column tile's block (k < K)
+//   p_zs_fifo   the FIFO never overflows: its entries plus the slots in flight stay <= ZD
+//   p_zs_nt     the feeder only feeds a slot of the column tile whose bias is loaded
+//   p_zs_idle   once a run ends, the reader is stopped and the FIFO and its pipeline empty
+//
 // The h_* asserts are helpers: true facts that k-induction needs spelled out, because it
 // starts from any state that satisfied the properties for a few cycles, reachable or not.
 module accel_engine_formal #(
     parameter bit BIG  = 0,
     parameter int COLS = 8,
     parameter bit PIPE = BIG,
-    parameter bit WCACHE = 0
+    parameter bit WCACHE = 0,
+    parameter bit ZSKIP = 0
 )(
     input logic clk,
     input logic rst_n,
@@ -46,7 +56,7 @@ module accel_engine_formal #(
     input logic [8:0] cfg_c_in,
     input logic [3:0] cfg_kh_in, cfg_kw_in,
     input logic [7:0] cfg_cout_in,
-    input logic cfg_in_buf_in, cfg_out_buf_in, cfg_raw_in, cfg_s2_in, cfg_pad_in,
+    input logic cfg_in_buf_in, cfg_out_buf_in, cfg_raw_in, cfg_s2_in, cfg_pad_in, cfg_zs_in,
     input logic [15:0] cfg_wb_in,
     input logic [9:0]  cfg_bb_in,
     input logic [255:0] act_rd_data_in,
@@ -91,20 +101,20 @@ module accel_engine_formal #(
     logic [7:0] cfg_h, cfg_w, cfg_cout;
     logic [8:0] cfg_c;
     logic [3:0] cfg_kh, cfg_kw;
-    logic cfg_in_buf, cfg_out_buf, cfg_raw, cfg_s2, cfg_pad;
+    logic cfg_in_buf, cfg_out_buf, cfg_raw, cfg_s2, cfg_pad, cfg_zs;
     logic [WB_AW-1:0] cfg_w_base;
     logic [B_AW-1:0]  cfg_b_base;
     logic frozen_q;
     always @(posedge clk) frozen_q <= start || busy;
-    localparam int CFG_W = 46 + WB_AW + B_AW;   // every field below, packed
+    localparam int CFG_W = 47 + WB_AW + B_AW;   // every field below, packed
     logic [CFG_W-1:0] cfg_now, cfg_q;
     assign cfg_now = {cfg_h_in, cfg_w_in, cfg_c_in, cfg_kh_in, cfg_kw_in, cfg_cout_in,
-                      cfg_in_buf_in, cfg_out_buf_in, cfg_raw_in, cfg_s2_in && BIG, cfg_pad_in && BIG,
+                      cfg_in_buf_in, cfg_out_buf_in, cfg_raw_in, cfg_s2_in && BIG, cfg_pad_in && BIG, cfg_zs_in && ZSKIP,
                       WB_AW'(cfg_wb_in), B_AW'(cfg_bb_in)} ;
     always @(posedge clk) cfg_q <= cfg_now;
     always @(*) if (frozen_q && (start || busy)) assume(cfg_now == cfg_q);
     assign {cfg_h, cfg_w, cfg_c, cfg_kh, cfg_kw, cfg_cout,
-            cfg_in_buf, cfg_out_buf, cfg_raw, cfg_s2, cfg_pad, cfg_w_base, cfg_b_base} = cfg_now;
+            cfg_in_buf, cfg_out_buf, cfg_raw, cfg_s2, cfg_pad, cfg_zs, cfg_w_base, cfg_b_base} = cfg_now;
 
     logic act_rd_en, act_wr_en, wt_rd_en, bias_rd_en, score_we;
     logic [ACT_AW-1:0] act_rd_addr, act_wr_addr;
@@ -118,12 +128,12 @@ module accel_engine_formal #(
     logic [3:0] score_idx;
     logic [31:0] score_data;
 
-    accel_engine #(.BIG(BIG), .COLS(COLS), .PIPE(PIPE), .WCACHE(WCACHE), .WDEPTH(WDEPTH)) dut (
+    accel_engine #(.BIG(BIG), .COLS(COLS), .PIPE(PIPE), .WCACHE(WCACHE), .WDEPTH(WDEPTH), .ZSKIP(ZSKIP)) dut (
         .clk(clk), .rst_n(rst_n), .start(start), .abort(abort),
         .busy(busy), .done(done), .err(err),
         .cfg_h(cfg_h), .cfg_w(cfg_w), .cfg_c(cfg_c), .cfg_kh(cfg_kh), .cfg_kw(cfg_kw),
         .cfg_cout(cfg_cout), .cfg_in_buf(cfg_in_buf), .cfg_out_buf(cfg_out_buf),
-        .cfg_raw(cfg_raw), .cfg_s2(cfg_s2), .cfg_pad(cfg_pad),
+        .cfg_raw(cfg_raw), .cfg_s2(cfg_s2), .cfg_pad(cfg_pad), .cfg_zs(cfg_zs),
         .cfg_w_base(cfg_w_base), .cfg_b_base(cfg_b_base),
         .cfg_m(16'd0), .cfg_s(5'd0), .cfg_relu(1'b0),
         .act_rd_en(act_rd_en), .act_rd_addr(act_rd_addr), .act_rd_data(act_rd_data_in[8*BANKS-1:0]),
@@ -286,8 +296,10 @@ module accel_engine_formal #(
                 if (done && !err) p_all_pushed: assert(last_push && hp);
                 // tiles are at least one period apart, so a tile's K reads all go in before
                 // the FIRST that closes it, and P >= P_MIN keeps drains and BIAS apart
-                if (dut.first_issue && dut.have_prev)
+                if (dut.first_issue && dut.have_prev && !ZSKIP)
                     p_first_gap: assert(si >= dut.p_len && dut.p_len >= 17'(P_MIN));
+                if (dut.first_issue && dut.have_prev && ZSKIP)
+                    p_first_gap_zs: assert(si >= 17'(P_MIN));
                 // pe_array_pipe: column f's shadows hold tile t from E+N+1+f (E = the FIRST
                 // that closed it) until E'+f+1 (E' = the next FIRST). The drain reads column f
                 // exactly N+1+f cycles after E, and the next FIRST, if any, is late enough
@@ -310,18 +322,18 @@ module accel_engine_formal #(
                 if (running) h_plen: assert(dut.p_len >= 17'(P_MIN) && dut.p_len >= dut.k_len &&
                                             (dut.p_len == dut.k_len || dut.p_len == 17'(P_MIN)) &&
                                             dut.k_len != 0 && dut.k_len <= 17'(WB_DEPTH));
-                if (4'(dut.st) == S_FEED && dut.k != 0)
+                if (!ZSKIP && 4'(dut.st) == S_FEED && dut.k != 0)
                     h_feed: assert(si == dut.k && dut.have_prev && dut.k < dut.k_len);
-                if (4'(dut.st) == S_FEED) h_feed_k: assert(dut.k < dut.k_len);
+                if (!ZSKIP && 4'(dut.st) == S_FEED) h_feed_k: assert(dut.k < dut.k_len);
                 h_no_load_st: assert(4'(dut.st) != S_WAIT && 4'(dut.st) != S_DRAIN && 4'(dut.st) <= S_PUSH);
-                if (4'(dut.st) == S_PAD)
+                if (!ZSKIP && 4'(dut.st) == S_PAD)
                     h_pad: assert(si == dut.k && dut.have_prev && dut.k >= dut.k_len && dut.k < dut.p_len);
                 // (WCACHE: BIAS may also wait for the grant, so at least that long)
-                if (4'(dut.st) == S_BIAS && dut.have_prev && !WCACHE) h_bias_si: assert(si == dut.p_len + 17'(dut.bcnt));
-                if (4'(dut.st) == S_BIAS && dut.have_prev && WCACHE)  h_bias_si_w: assert(si >= dut.p_len + 17'(dut.bcnt));
-                if (4'(dut.st) == S_LOAD && dut.have_prev && !WCACHE) h_load_si: assert(si == dut.p_len + 17'(COLS + 1));
-                if (4'(dut.st) == S_LOAD && dut.have_prev && WCACHE)  h_load_si_w: assert(si >= dut.p_len + 17'(COLS + 1));
-                if (4'(dut.st) == S_PUSH) h_push: assert(si == dut.p_len && dut.have_prev);
+                if (!ZSKIP && 4'(dut.st) == S_BIAS && dut.have_prev && !WCACHE) h_bias_si: assert(si == dut.p_len + 17'(dut.bcnt));
+                if (!ZSKIP && 4'(dut.st) == S_BIAS && dut.have_prev && WCACHE)  h_bias_si_w: assert(si >= dut.p_len + 17'(dut.bcnt));
+                if (!ZSKIP && 4'(dut.st) == S_LOAD && dut.have_prev && !WCACHE) h_load_si: assert(si == dut.p_len + 17'(COLS + 1));
+                if (!ZSKIP && 4'(dut.st) == S_LOAD && dut.have_prev && WCACHE)  h_load_si_w: assert(si >= dut.p_len + 17'(COLS + 1));
+                if (!ZSKIP && 4'(dut.st) == S_PUSH) h_push: assert(si == dut.p_len && dut.have_prev);
                 if (!busy) h_idle: assert(!dut.dr_active && !dut.dl_any);
                 if (si2 != SI_MAX) h_si2: assert(si2 >= si + 17'(P_MIN));
                 // FIRST in the read pipeline and at the edge belongs to the latest issue
@@ -352,6 +364,22 @@ module accel_engine_formal #(
             always @(*) if (rst_n && !init) h_dl: assert(dut.dl_v[t] == ((hp && si == 17'(t + 1)) ||
                                                                         (hp2 && si2 == 17'(t + 1))));
         end
+    end
+
+    // ---- ZSKIP: the reader, the FIFO and the feeder ----------------------------------------
+    if (ZSKIP) begin : g_zs_props
+        always @(*) begin
+            if (rst_n && !init) begin
+                if (dut.zc_feed) p_zs_k: assert(dut.zc_k < dut.k_len);
+                p_zs_fifo: assert(dut.g_zs.z_used <= 5'(dut.ZD) && 5'(dut.g_zs.f_cnt) <= dut.g_zs.z_used);
+                if (dut.zc_feed) p_zs_nt: assert(dut.g_zs.h.nt == dut.nt);
+                if (!busy) p_zs_idle: assert(!dut.g_zs.p_run && dut.g_zs.f_cnt == 0 && !dut.g_zs.sv[0]
+                                             && !dut.g_zs.sv[1] && !dut.g_zs.sv[2] && !dut.g_zs.s4v);
+                if (4'(dut.st) == S_PUSH || 4'(dut.st) == S_FLUSH) h_zs_end: assert(!dut.g_zs.p_run);
+            end
+        end
+        always @(*) c_zs_skip: cover(rst_n && cfg_zs && dut.g_zs.z_drop);
+        always @(*) c_zs_run:  cover(rst_n && done && !err && cfg_zs && dut.n_nt == 6'd2);
     end
 
     // a full run is reachable, so none of the above is vacuous
