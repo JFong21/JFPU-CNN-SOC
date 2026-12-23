@@ -1,0 +1,12 @@
+../beamformer/rtl/bf_pkg.sv
+../beamformer/rtl/pdm_rx.sv
+../beamformer/rtl/cic_decim.sv
+../beamformer/rtl/fir_dc.sv
+../spectro/rtl/sp_pkg.sv
+../spectro/rtl/sp_fft.sv
+rtl/am_pkg.sv
+rtl/am_uart.sv
+rtl/am_vit.sv
+rtl/am_rx.sv
+rtl/am_tx.sv
+rtl/am_core.sv
