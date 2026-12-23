@@ -1,0 +1,28 @@
+# Runs every formal proof on each push and pull request, so a change to the RTL that breaks a
+# proof is seen at once (the bus proof once failed on main for a day because nothing ran it).
+# The tools are the same as formal/setup.sh: Yosys + sby as a Python package, the Yices solver.
+name: formal
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  formal:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [formal, netstack/formal]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the formal tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q yosys-abc
+          bash formal/setup.sh
+      - name: Run ${{ matrix.suite }}
+        run: make -C ${{ matrix.suite }}

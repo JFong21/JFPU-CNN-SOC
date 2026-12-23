@@ -4,7 +4,7 @@
 #   make -C formal             every proof and cover below, then a summary
 #   make -C formal pe_array    one directory's tasks
 #   make -C formal clean
-#   python3 formal/mutate.py   inject 17 known bugs into a copy of the RTL, check each proof catches its own
+#   python3 formal/mutate.py   inject 38 known bugs into a copy of the RTL, check each proof catches its own
 #
 # Each directory has <name>.sby (the tasks) and <name>_formal.sv (the harness).
 # A task passes when sby prints DONE (PASS). The slow ones are marked; the rest take seconds.
@@ -40,6 +40,7 @@ TASKS := \
 	bus/fabric.sby:prove_big \
 	bus/fabric.sby:prove_kws \
 	bus/fabric.sby:cover \
+	bus/fabric.sby:cover_big \
 	bus/fabric.sby:cover_kws \
 	servo/servo.sby:prove \
 	drop/drop.sby:prove \

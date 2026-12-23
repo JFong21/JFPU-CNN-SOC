@@ -69,6 +69,17 @@ MUTANTS = {
     "bus_default_always": ("soc_bus.sv",
         "else        def_ack <= req && (hit == '0);", "else        def_ack <= req;",
         "bus/fabric.sby:prove"),
+    # wait states (PR 34): only a read of a big memory in the detector build waits a cycle
+    "bus_bias_read_fast": ("accel/accel_top.sv",
+        "bias_ack  <= (bias_stb && (we || !BIG)) || bias_rd_q;", "bias_ack  <= bias_stb || bias_rd_q;",
+        "bus/fabric.sby:prove_big"),
+    "bus_tx_ram_read_fast": ("video_eth.sv",
+        "assign ram_rd = (sel_frame || sel_rx || sel_tx) && !we;", "assign ram_rd = (sel_frame || sel_rx) && !we;",
+        "bus/fabric.sby:prove_big"),
+    "bus_act_write_slow": ("accel/act_buf.sv",
+        "ack     <= (stb && (we || !RD_REG)) || rd_q;\n            rd_q    <= stb && !we && RD_REG;",
+        "ack     <= (stb && !RD_REG) || rd_q;\n            rd_q    <= stb && RD_REG;",
+        "bus/fabric.sby:prove_big"),
     "uart_short_bit": ("uart.sv",
         "                tx_cnt <= CW'(DIV - 1);", "                tx_cnt <= CW'(DIV - 2);",
         "uart/uart.sby:prove"),
@@ -146,6 +157,9 @@ def run(name):
     # the fabric reads the sound tracker's beamformer sources and tables too
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
+    # and the keyword spotter's and spectrogram's packages and configs (kws build)
+    for blk in ("kws", "spectro"):
+        shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*"))
     p = os.path.join(tmp, "rtl", f)

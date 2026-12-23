@@ -309,17 +309,32 @@ spec as in your design, and deciding which one is wrong is your job.
 
 ## 15.9 The bus: the CPU can never hang
 
-The core's MMIO port has no timeout: it issues a request and needs the ack on the very next
-cycle (`rv32i_dbus`). If any address ever went unanswered, the CPU would hang; if two slaves
-answered, it would read two values OR-ed together. `rtl/wb_checker.sv` watches for both in
-every simulation. `formal/bus/fabric_formal.sv` proves them for **every address, every
-access, after any history**, on the whole `soc_fabric` (every slave, the accelerator, the
-memories) in both builds:
+The core's MMIO port has no timeout: it issues a request and stalls until the ack
+(`rv32i_dbus`). Registers and writes are acked on the next cycle; in the detector build a
+read of one of the big memories (act buffers, weights, bias, video_eth's RAMs) is acked on
+the second, because their read data is registered (guide 26). If any address ever went
+unanswered, the CPU would hang; if two slaves answered, it would read two values OR-ed
+together. `rtl/wb_checker.sv` watches for both in every simulation.
+`formal/bus/fabric_formal.sv` proves them for **every address, every access, after any
+history**, on the whole `soc_fabric` (every slave, the accelerator, the memories) in all
+three builds. The solver may issue any request, one at a time (the next no earlier than the
+cycle the last is acked), and the harness works out from the address map alone when each
+request must be acked:
 
-`p_ack_next` (every request acked next cycle), `p_ack_req` (no ack without a request),
-`p_onehot` (at most one responder), `p_slaves` (each slave acks exactly after its own
-strobe), `p_default` (unmapped addresses read 0xDEAD_BEEF), `p_rdata` (the data is the acking
-slave's).
+`p_ack_lat` (every request acked exactly on time: never early, never late, never missing),
+`p_ack_req` (no ack without a request), `p_onehot` (at most one responder), `p_slaves`
+(each slave acks exactly when its own request is due), `p_default` (unmapped addresses
+read 0xDEAD_BEEF), `p_rdata` (the data is the acking slave's).
+
+The latency is taken from the spec, not from the RTL's own `rd_q` flops, on purpose: a
+harness that copies the design's answer proves nothing. The mutants `bus_bias_read_fast`,
+`bus_tx_ram_read_fast` and `bus_act_write_slow` in `formal/mutate.py` check that it catches
+an ack a cycle early or late.
+
+A lesson in keeping proofs alive: when the wait states went in, the simulation checker was
+updated but this harness was not, and `prove_big` failed on main for a day without anyone
+seeing. Nothing ran it: the testplan checker only confirms each proof is listed, and there
+is no CI. Run `make -C formal` before merging anything that touches `rtl/`.
 
 It takes 3 seconds (5 for the detector build). Memories become SMT arrays, which the solver
 handles symbolically, and ack logic is shallow, so the whole SoC is easy here. Not every

@@ -352,11 +352,11 @@ sections:
     status: covered
   - id: BASE-04
     kind: proof
-    title: "the bus can never hang the CPU: every strobe is acked, decode is one-hot"
-    stimulus: "any bus master behaviour (solver), base, BIG and KWS maps (KWS: kws_io with its feature engine stubbed)"
-    check: "SVA proof (k-induction) and cover"
+    title: "the bus can never hang the CPU: every strobe is acked on time, decode is one-hot"
+    stimulus: "any bus master behaviour, one request at a time (solver), base, BIG and KWS maps (KWS: kws_io with its feature engine stubbed)"
+    check: "SVA proof (k-induction) and cover: each request acked exactly when the address map says (next cycle, or the second for a BIG memory read); covers a slow read of every big memory; 3 latency mutants in formal/mutate.py"
     no_bins: "formal"
-    tests: [formal/bus/fabric.sby:prove, formal/bus/fabric.sby:prove_big, formal/bus/fabric.sby:prove_kws, formal/bus/fabric.sby:cover, formal/bus/fabric.sby:cover_kws]
+    tests: [formal/bus/fabric.sby:prove, formal/bus/fabric.sby:prove_big, formal/bus/fabric.sby:prove_kws, formal/bus/fabric.sby:cover, formal/bus/fabric.sby:cover_big, formal/bus/fabric.sby:cover_kws]
     status: covered
   - id: BASE-05
     kind: feature
