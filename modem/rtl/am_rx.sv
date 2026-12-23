@@ -81,10 +81,11 @@ module am_rx import am_pkg::*; #(
 
     // ---- Schmidl-Cox sums and the detector ------------------------------------------------
     // sc: 0 idle, 1 write x / read n-256, 2 read n-512, 3 x[n-256] here, 4 x[n-512] here,
-    //     5 products, 6 sums, 7 detector step
-    logic [2:0]          sc;
+    //     5 operands, 6 products, 7 sums, 8 detector step
+    logic [3:0]          sc;
     logic [15:0]         n;                // index of the sample being processed
     logic signed [15:0]  x0, x256, x512;
+    logic signed [16:0]  xa, xb, xc;      // x[n] - x[n-512], x[n] -+ x[n-256]
     logic signed [33:0]  dP, dR;
     logic signed [39:0]  P, R;
     logic                hit;
@@ -100,39 +101,51 @@ module am_rx import am_pkg::*; #(
     logic                resume_set;       // from the frame FSM: detector back on at resume_val
     logic [15:0]         resume_val;
 
-    assign hit = R >= 40'(AM_EMIN) && (44'(P) <<< 4) >= 44'(R) * 44'(AM_THR);
+    // hit is registered with sc_step (sc 8), as shifts and adds: a constant multiply here was
+    // mapped to two cascaded DSPs in front of the detector's flops (~17 ns by nextpnr)
+    initial begin
+        if (AM_THR != 6) $error("am_rx: hit hard-codes 16 P >= 6 R; update it with THR");
+    end
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            sc <= '0; n <= '0; x0 <= '0; x256 <= '0; x512 <= '0; dP <= '0; dR <= '0;
-            P <= '0; R <= '0; sc_step <= 1'b0; rwe <= 1'b0; rwa <= '0; rwd <= '0;
+            sc <= '0; n <= '0; x0 <= '0; x256 <= '0; x512 <= '0; xa <= '0; xb <= '0; xc <= '0; dP <= '0; dR <= '0;
+            P <= '0; R <= '0; sc_step <= 1'b0; hit <= 1'b0; rwe <= 1'b0; rwa <= '0; rwd <= '0;
         end else begin
             sc_step <= 1'b0;
             rwe     <= 1'b0;
             case (sc)
-                3'd0: if (s_v) begin
+                4'd0: if (s_v) begin
                     x0 <= s_x;
                     rwe <= 1'b1; rwa <= n[RL-1:0]; rwd <= s_x;
-                    sc <= 3'd1;
+                    sc <= 4'd1;
                 end
-                3'd1: sc <= 3'd2;
-                3'd2: sc <= 3'd3;
-                3'd3: begin x256 <= rrq; sc <= 3'd4; end
-                3'd4: begin x512 <= rrq; sc <= 3'd5; end
-                3'd5: begin
-                    dP <= 34'(x256) * (34'(x0) - 34'(x512));
-                    dR <= (34'(x0) - 34'(x256)) * (34'(x0) + 34'(x256));
-                    sc <= 3'd6;
+                4'd1: sc <= 4'd2;
+                4'd2: sc <= 4'd3;
+                4'd3: begin x256 <= rrq; sc <= 4'd4; end
+                4'd4: begin x512 <= rrq; sc <= 4'd5; end
+                4'd5: begin                     // the multipliers' operands, registered
+                    xa <= 17'(x0) - 17'(x512);
+                    xb <= 17'(x0) - 17'(x256);
+                    xc <= 17'(x0) + 17'(x256);
+                    sc <= 4'd6;
                 end
-                3'd6: begin
+                4'd6: begin
+                    dP <= 34'(x256) * 34'(xa);
+                    dR <= 34'(xb) * 34'(xc);
+                    sc <= 4'd7;
+                end
+                4'd7: begin
                     P <= P + 40'(dP);
                     R <= R + 40'(dR);
-                    sc <= 3'd7;
+                    sc <= 4'd8;
                 end
-                3'd7: begin
+                4'd8: begin
                     sc_step <= 1'b1;            // P, R are the sums after sample n
-                    sc <= 3'd0;
+                    hit <= R >= 40'(AM_EMIN) && (44'(P) <<< 4) >= (44'(R) <<< 2) + (44'(R) <<< 1);
+                    sc <= 4'd0;
                 end
+                default: sc <= 4'd0;
             endcase
             if (sc_step) n <= n + 1'b1;
         end
@@ -227,7 +240,7 @@ module am_rx import am_pkg::*; #(
     end
 
     typedef enum logic [4:0] {F_IDLE, F_WAIT, F_LOAD, F_FFT, F_P1, F_SH, F_P2, F_ZS, F_P3, F_P4,
-                              F_HDR, F_HDRW, F_NEXT, F_VER, F_VEND} fst_t;
+                              F_HDR, F_HDRW, F_NEXT, F_VER, F_VCMP, F_VEND} fst_t;
     fst_t        fst;
     logic [15:0] fs;                    // preamble body start
     logic [15:0] wend;                  // last sample of the window we wait for
@@ -241,6 +254,11 @@ module am_rx import am_pkg::*; #(
     logic [5:0]  zs;
     logic signed [38:0] vc;             // frame check sums
     logic [38:0] va;
+    logic        vok;                   // their comparison, registered (F_VCMP)
+    initial begin
+        if (AM_VER_DEN != 5 || AM_VER_NUM != 2)
+            $error("am_rx: F_VCMP hard-codes the frame check 5 C >= 2 A; update it with VER_NUM/VER_DEN");
+    end
     logic [1:0]  msel;                  // comb ROM table: repetition mode of this symbol
     logic [6:0]  ncb;                   // coded bits per symbol (80/rep)
     logic [11:0] sbase;
@@ -262,12 +280,15 @@ module am_rx import am_pkg::*; #(
     logic signed [32:0] v1r, v1i;
     logic [2:0]  v1d;
     logic signed [34:0] v2c;
+    logic        v2neg;
     logic [33:0] v2a;
-    // P3 pipeline: [0] z part and coded-bit index read, [1] soft value, [2] summed in
-    logic [2:0]  p3v;
+    // P3 pipeline: [0] z part and coded-bit index read, [1] soft value, [2] its copy sum so far
+    // read, [3] summed in. (Copies of a coded bit are >= 10 positions apart, so a sum is never
+    // read before its last update landed.)
+    logic [3:0]  p3v;
     logic signed [32:0] p3z;
-    logic [6:0]  p3ci [2];
-    logic signed [AM_SOFT_W-1:0] p3s;
+    logic [6:0]  p3ci [3];
+    logic signed [AM_SOFT_W-1:0] p3s, p3s2, p3a;
     logic signed [15:0] ya, yb, pc, pd;
     logic signed [31:0] mac, mbd, mbc, mad;
 
@@ -315,10 +336,11 @@ module am_rx import am_pkg::*; #(
             f_ra <= '0; soft_we <= 1'b0; soft_wa <= '0; soft_wd <= '0; sym_v <= 1'b0;
             sym_j <= '0; sym_sh <= '0; sym_zs <= '0; hdr_v <= 1'b0; hdr_ok <= 1'b0;
             hdr_len <= '0; hdr_mode <= '0; p2v <= '0; pay_go <= 1'b0; rra <= '0;
-            ver_v <= 1'b0; ver_ok <= 1'b0; ver_c <= '0; ver_a <= '0; vc <= '0; va <= '0;
+            ver_v <= 1'b0; ver_ok <= 1'b0; ver_c <= '0; ver_a <= '0; vc <= '0; va <= '0; vok <= 1'b0;
             for (int i = 0; i < 4; i++) p2c[i] <= '0;
-            z3r <= '0; z3i <= '0; vv <= '0; v1r <= '0; v1i <= '0; v1d <= '0; v2c <= '0; v2a <= '0;
-            p3v <= '0; p3z <= '0; p3ci[0] <= '0; p3ci[1] <= '0; p3s <= '0;
+            z3r <= '0; z3i <= '0; vv <= '0; v1r <= '0; v1i <= '0; v1d <= '0; v2c <= '0; v2neg <= 1'b0; v2a <= '0;
+            p3v <= '0; p3z <= '0; p3ci[0] <= '0; p3ci[1] <= '0; p3ci[2] <= '0; p3s <= '0;
+            p3s2 <= '0; p3a <= '0;
             acc <= '0;
             ya <= '0; yb <= '0; pc <= '0; pd <= '0; mac <= '0; mbd <= '0; mbc <= '0; mad <= '0;
         end else begin
@@ -332,8 +354,8 @@ module am_rx import am_pkg::*; #(
             pay_go     <= 1'b0;
             // the ring's read port: the Schmidl-Cox reads right after each sample, the FFT load
             // otherwise (a load starts after the sample's reads and takes 512 of its 2048 clocks)
-            if (sc == 3'd1)      rra <= n[RL-1:0] - RL'(256);
-            else if (sc == 3'd2) rra <= n[RL-1:0] - RL'(512);
+            if (sc == 4'd1)      rra <= n[RL-1:0] - RL'(256);
+            else if (sc == 4'd2) rra <= n[RL-1:0] - RL'(512);
             else                 rra <= lra;
             case (fst)
                 F_IDLE: if (det_go) begin
@@ -436,24 +458,33 @@ module am_rx import am_pkg::*; #(
                         v1d <= vdl_rom[cnt[5:0]];
                     end
                     if (vv[0]) begin
-                        logic signed [34:0] r_, i_, t_;
-                        r_ = 35'(v1r);
-                        i_ = 35'(v1i);
-                        if (v1d[2]) begin r_ = -r_; i_ = -i_; end         // -180
-                        if (v1d[1]) begin t_ = r_; r_ = i_; i_ = -t_; end   // -90: (r, i) -> (i, -r)
-                        if (v1d[0]) r_ = r_ + i_;                           // -45 (x sqrt 2): Re z (1 - j)
-                        v2c <= r_;
+                        // Re of z rotated back by v1d x 45 degrees (x sqrt 2 when odd):
+                        //   0: r  1: r + i  2: i  3: i - r, and steps 4..7 the same negated,
+                        // which the sum below does by subtracting (no negation in series)
+                        case (v1d[1:0])
+                            2'd0:    v2c <= 35'(v1r);
+                            2'd1:    v2c <= 35'(v1r) + 35'(v1i);
+                            2'd2:    v2c <= 35'(v1i);
+                            default: v2c <= 35'(v1i) - 35'(v1r);
+                        endcase
+                        v2neg <= v1d[2];
                         v2a <= 34'(abs33(v1r)) + 34'(abs33(v1i));
                     end
                     if (vv[1]) begin
-                        vc <= vc + 39'(v2c);
+                        vc <= v2neg ? vc - 39'(v2c) : vc + 39'(v2c);
                         va <= va + 39'(v2a);
                     end
-                    if (cnt == 10'(NC + 4)) fst <= F_VEND;
+                    if (cnt == 10'(NC + 4)) fst <= F_VCMP;
+                end
+                F_VCMP: begin                       // 5 C >= 2 A, as shifts and adds into a
+                    // flop: a constant multiply here was mapped to two cascaded DSPs feeding the
+                    // frame FSM's clock enables (~20 ns by nextpnr)
+                    vok <= (43'(vc) <<< 2) + 43'(vc) >= $signed({3'b0, va, 1'b0});
+                    fst <= F_VEND;
                 end
                 F_VEND: begin
                     logic ok;
-                    ok = 42'(vc) * 42'(AM_VER_DEN) >= 42'($signed({1'b0, va})) * 42'(AM_VER_NUM);
+                    ok = vok;
                     ver_v <= 1'b1; ver_ok <= ok; ver_c <= vc; ver_a <= va;
                     if (ok) begin
                         sym_v <= 1'b1; sym_j <= j; sym_sh <= sh; sym_zs <= '0;
@@ -472,7 +503,7 @@ module am_rx import am_pkg::*; #(
                     fst <= F_P3;
                 end
                 F_P3: begin                         // position cnt: carrier cnt/2, Im then Re
-                    p3v <= {p3v[1:0], cnt < 10'(AM_NCB)};
+                    p3v <= {p3v[2:0], cnt < 10'(AM_NCB)};
                     cnt <= cnt + 1'b1;
                     if (cnt < 10'(AM_NCB)) begin
                         p3z     <= cnt[0] ? zm_q[65:33] : zm_q[32:0];
@@ -482,8 +513,13 @@ module am_rx import am_pkg::*; #(
                         p3s     <= satsoft(p3z, zs);
                         p3ci[1] <= p3ci[0];
                     end
-                    if (p3v[1]) acc[p3ci[1]] <= acc[p3ci[1]] + AM_SOFT_W'(p3s);
-                    if (cnt == 10'(AM_NCB + 2)) begin    // the last sum lands this clock
+                    if (p3v[1]) begin
+                        p3a     <= acc[p3ci[1]];
+                        p3s2    <= p3s;
+                        p3ci[2] <= p3ci[1];
+                    end
+                    if (p3v[2]) acc[p3ci[2]] <= p3a + p3s2;
+                    if (cnt == 10'(AM_NCB + 3)) begin    // the last sum lands this clock
                         cnt <= '0;
                         fst <= F_P4;
                         sym_v <= 1'b1; sym_j <= j; sym_sh <= sh; sym_zs <= zs;

@@ -37,7 +37,7 @@ The full story, from "what is a carrier" to the Viterbi decoder in RTL, is in th
 | RTL | done: `rtl/am_tx.sv`, `am_rx.sv`, `am_vit.sv`, `am_uart.sv`, `am_core.sv`, board top `board/nexys_a7_modem_top.sv` |
 | Simulation | 22 tests pass (`make test`, ~7 min): TX samples and delta-sigma bits bit exact in all 4 modes; RX detector, frame check, every FFT, soft bit and decoded message bit exact; board top from the pins (PDM in, UART in/out, the button, a TX-to-RX loop through a simulated room) |
 | Message error rate | **simulation only**: [docs/mer.md](docs/mer.md) |
-| Size / timing | open-source estimate only (`make est`, guide 31's flow): ~6.5k LUTs, 5.4k FFs, 19 DSPs, 8 RAMB36 + 2 RAMB18; worst path estimated 8.8 ns at 100 MHz |
+| Size / timing | open-source estimate only (`make est`, guide 31's flow): ~6.5k LUTs, 6.1k FFs, 15 DSPs, 8 RAMB36 + 2 RAMB18; worst modem path estimated 7.0 ns (depth.py), nextpnr 81-82 MHz over 3 seeds, no one dominant path (it reads 30-45% slow on this design style, guide 31). The worst estimated path overall, 8.6 ns, is the beamformer's FIR (`fir_dc`, shared code) |
 | Vivado 100 MHz | **not run yet** |
 | Hardware | **not tried yet**; speaker, mic channel and loudness are guesses |
 | Coverage | not measured |
@@ -77,7 +77,10 @@ The receiver decodes any mode: the mode is in the frame's header, which always g
 - **False frames**: a voice whose pitch period is close to 256 samples (190 Hz) looks like the
   preamble to the detector. The frame check (the preamble must match its known phases) rejects
   96% of those (16 288 detections in 20 minutes of four talkers, 579 passed); the header's CRC-8
-  caught every one left. No wrong message was delivered in 4800 trials.
+  caught every one left. Expect that to slip sometimes: a random header passes the CRC-8 and the
+  length check 1 time in 512, so this babble should make about one false header (a "?" line, and
+  the receiver busy for that header's payload length) every ~20 minutes. No wrong message was
+  delivered in 4800 trials.
 - The rooms, the speaker and the mic are models. Real rooms, a real speaker's distortion and the
   real mic's gain will move the numbers.
 

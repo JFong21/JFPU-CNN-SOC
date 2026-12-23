@@ -55,7 +55,7 @@ that is most of it. Section 32.7 shows what that costs.
 symbol: 45, 135, 225 or 315 degrees (Gray coded). The receiver compares each carrier with the same
 carrier one symbol earlier: z = Y·conj(Y_prev). The room's unknown phase on that carrier cancels,
 so no channel estimate is needed, and a small clock offset (a slowly turning phase) mostly cancels
-too. The cost is ~3 dB versus coherent QPSK.
+too. The cost is ~2-3 dB versus coherent QPSK (the previous symbol is as noisy as this one).
 
 **No IFFT on the TX side.** The transmitter just adds 40 cosines read from a 512-entry table at
 indices k·n + phase (`am_tx.sv`). That is 40 table reads and adds per sample, with 2048 clocks per
@@ -109,7 +109,8 @@ right after them.
    bits (K=7, generators 133/171 octal, the code of 802.11 and space links). The receiver doesn't
    decide bits first: each coded bit arrives as a *soft* number -7..+7 (how sure it is), and the
    Viterbi decoder finds the one sequence of 64-state encoder moves that best explains all of
-   them. That is worth ~5 dB over deciding each bit.
+   them. Soft decisions are worth ~2 dB over deciding each bit first; the code itself gains several dB
+more over sending the bits uncoded.
 3. **Repetition across carriers (modes).** Mode m sends every coded bit on 1, 2, 4 or 8 carriers
    spread across the band (an interleaver: coded bit q lands on carrier position 33q mod 80, so
    neighbours in the code are far apart in frequency). The receiver adds the copies' soft values
@@ -142,7 +143,16 @@ About 6000 clocks for a symbol that lasts 1.3 million clocks: the hardware is id
 time. That made it easy to keep everything single-ported and narrow. Timing was the real work:
 the open-source estimate first showed a 14 ns path (the demod's multiply-add into a 9-bit address
 decode); pipelining the passes and moving the per-carrier stores into distributed RAM got the
-estimate to 8.8 ns. Vivado will have the last word.
+estimate to 8.8 ns. But nextpnr still said 49 MHz, and the two disagreed for a reason: two
+comparisons against a constant multiple (the detector's 16 P >= 6 R and the frame check's
+5 C >= 2 A) were written as multiplies, and Yosys built each from two cascaded DSP slices with
+no registers, feeding the state machines' clock enables. depth.py doesn't time a DSP's
+internals properly, so it missed them. Rewritten as shifts and adds into a flop (hit is
+registered with the detector's step, the frame check got one more state), with the soft-bit
+sum's read and add split over two clocks, the frame check's rotation flattened to one adder,
+and the detector's multiplier inputs registered, nextpnr says 81-82 MHz (it reads 30-45% slow
+here, guide 31) and depth.py 7.0 ns for the modem's worst path. The lesson: when two estimators disagree by 2x, read the path, not the
+number. Vivado will have the last word.
 
 ## 32.7 Results (simulation only)
 
@@ -151,7 +161,9 @@ bit-exact model through the simulated air (full tables: [modem/docs/mer.md](../.
 
 ![Message error rate against SNR in the three simulated rooms, one line per mode](../../modem/docs/img/mer.png)
 
-Lowest in-band SNR at which at most 2% of messages failed (of 0, 5, 10, 15, 20, 30 dB):
+Lowest in-band SNR at which at most 2% of messages failed (of 0, 5, 10, 15, 20, 30 dB). With 50
+trials a point, "0 of 50 failed" only says the true rate is likely below ~6%, and neighbouring
+modes that differ by a few trials (desk at 5 dB: 12% vs 18%) are within the noise:
 
 | room | mode 0 (3052 bit/s) | mode 1 (1526) | mode 2 (763) | mode 3 (381) |
 |---|---|---|---|---|
@@ -165,8 +177,11 @@ desk failed 0% at 0 ppm and 1-5% from ±100 to ±1000 ppm. A PC sound card is ty
 
 False frames in 20 minutes of each noise with no modem signal at all: pink 2 detections, white 0;
 four overlapping voiced talkers 16 288 detections, of which 579 passed the frame check and **none**
-passed the header's CRC-8. Across all 4800 trials no wrong message was ever delivered with a good
-CRC.
+passed the header's CRC-8. A random header passes the CRC-8 and the length check 1 time in 512, so about one
+false header every ~20 minutes of that babble is expected; seeing none in 20 minutes is luck, not
+a guarantee. Across all 4800 trials no wrong message was ever delivered with a good
+CRC. (That is consistent with the CRC-16, whose miss rate on a garbled frame is
+about 1 in 65 536; 4800 trials could not show a rate that low.)
 
 What it shows:
 
@@ -174,8 +189,12 @@ What it shows:
   grows with the signal. Measured signal-to-interference ratio is about DRR + 1 dB: ~13 dB near,
   ~5 dB on a desk, ~-1 dB across a room, whatever the volume. A longer prefix barely helps,
   because a 0.4 s reverb tail is 100x longer than any sensible prefix.
-- **Repetition buys it back**, at the cost of speed: each doubling adds ~3 dB of combining gain
-  and more frequency diversity.
+- **Repetition buys it back**, at the cost of speed: each doubling adds up to ~3 dB of combining
+  gain and more frequency diversity. But only where decoding is the limit. At 0-5 dB SNR nearly
+  every mode 2 and mode 3 failure is a frame that was never detected (the preamble is the same in
+  every mode; `mer.json` keeps detected/header/ok per trial), so mode 3 is no better than mode 2
+  there. Mode 3 pays off in the echoey room, where reverb rather than noise breaks the data
+  symbols. Its header is still sent with 4 copies, but the header's 30 bits rarely fail.
 - Clock offset costs little at these lengths, because the differential phase only compares
   neighbouring symbols; the few-percent loss on long messages at high offset comes from the
   timing drifting toward the edge of the cyclic prefix (the receiver doesn't track it).
