@@ -15,7 +15,7 @@ a noise source sounds from +40 degrees the whole time.
        and turns the camera until that person is within TRK_DEAD (6) pixels of the centre.
        The overlay's rectangles are exactly the integer model's boxes for the picture the camera
        took at that pan, the locked one magenta and the other green; the 7-seg says TRACK.
-    3. The people walk right (the scene moves 16 frame pixels): the camera follows, and the
+    3. The people walk right (the scene moves 25 frame pixels): the camera follows, and the
        same person is centred again, still magenta.
     4. SW3 down: the first boxes the overlay shows after it (a frame taken before the camera had
        swung far) are lit and all green, and no later frame brings the magenta back; the servo
@@ -213,7 +213,6 @@ async def test_sound_then_track(dut):
     boxes2, t2 = check_tracked(dut, pan2)
     dut._log.info(f'followed to {int(dut.last_us.value)} us (pan_px {pan2}): box {boxes2[t2]}')
     assert int(dut.last_us.value) > us0, 'the camera did not follow'
-    # the same person: where they were in the scene, give or take the dead band
     # the same person: the model reads world column cam_pan + 4 j for frame pixel j and the walk
     # is already in cam_pan (the world array itself doesn't move), so their column is the same
     assert pan2 != pan, 'the picture did not change: the walk tested nothing'
@@ -233,12 +232,12 @@ async def test_sound_then_track(dut):
     n0 = int(dut.cam_captured.value)
     for _ in range(1000):
         await Timer(200, 'us')
-        r = CS.rects(dut)[:6]
-        await Timer(20, 'us')                 # not halfway through overlay()'s register writes
-        if r == CS.rects(dut)[:6] and r != (shown[-1] if shown else before):
+        r = CS.rects(dut)[:6]                 # the committed copies: they change all at once
+        if r != (shown[-1] if shown else before):
             shown.append(r)
         if int(dut.cam_captured.value) >= n0 + 4:
             break
+    assert int(dut.cam_captured.value) >= n0 + 4, 'the camera stopped after tracking went off'
     dut._log.info(f'overlay after SW3 down: {[[(p, hex(c)) for p, c in r if c & RECT_EN] for r in shown]}')
     assert shown, 'the overlay never changed after tracking went off'
     on = [(p, col) for p, col in shown[0] if col & RECT_EN]
