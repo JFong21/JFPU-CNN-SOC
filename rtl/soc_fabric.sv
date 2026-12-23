@@ -19,6 +19,10 @@ module soc_fabric
     parameter int    LEP_RESYNC      = 0,        // Lepton resync hold, clocks; 0 = 185 ms (tests: shorter)
     parameter int    SAR_TIME_DIV    = 1,        // tests: payload/beacon timers this many times faster
     parameter bit    BIG         = 0,       // the detector build: see accel_top, video_eth
+    parameter bit    KWS         = 0,       // the keyword-spotting build (BIG = 0): kws_io in slot 8
+    parameter        KWS_HANN    = "",      // KWS: spectro/mem/sp_hann.hex
+    parameter        KWS_TW      = "",      // KWS: spectro/mem/sp_twiddle.hex
+    parameter        KWS_MEL     = "",      // KWS: kws/mem/kws_mel.hex (SND_COEF: the front end's FIR)
     parameter int    COLS        = 8,       // accelerator array columns
     parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 22)
     parameter int    CLK_HZ      = 100_000_000,
@@ -76,7 +80,8 @@ module soc_fabric
     output logic        vga_hs,
     output logic        vga_vs,
     output logic        vga_sof,
-    // microphone array and pan servo, BIG only (snd_track.sv)
+    // microphone array and pan servo, BIG only (snd_track.sv); the keyword spotter's one
+    // mic (pdm_clk, pdm_dat[0]), KWS only
     output logic        pdm_clk,
     input  logic [3:0]  pdm_dat,
     output logic        servo,
@@ -116,7 +121,7 @@ module soc_fabric
     logic [N_SLAVES-1:0] s_stb, s_ack;
     logic [31:0]         s_dat [N_SLAVES];
 
-    soc_bus #(.BIG(BIG)) u_bus (
+    soc_bus #(.BIG(BIG), .KWS(KWS && !BIG)) u_bus (
         .clk     (clk),
         .rst_n   (rst_n),
         .m_cyc   (cyc),
@@ -230,6 +235,18 @@ module soc_fabric
             .pdm_clk, .pdm_dat, .servo, .stp_step, .stp_dir, .stp_en_n, .stp_home,
             .mic_v, .mic_ch, .mic_y
         );
+    end else if (KWS) begin : g_kws
+        // the keyword spotter's microphone and features (kws/rtl/kws_io.sv, docs/learn/29)
+        kws_io #(.COEF_INIT (SND_COEF), .HANN_INIT (KWS_HANN), .TW_INIT (KWS_TW),
+                 .MEL_INIT (KWS_MEL)) u_kws (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]),
+            .pdm_clk, .pdm_dat (pdm_dat[0])
+        );
+        assign servo        = 1'b0;
+        assign {stp_step, stp_dir, stp_en_n} = 3'b001;
+        assign {mic_v, mic_ch, mic_y} = '0;
     end else begin : g_no_snd
         // slot 8 is the default slave here (soc_bus), so nothing in it is ever selected
         assign s_ack[S_SND] = 1'b0;

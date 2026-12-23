@@ -1,0 +1,39 @@
+# Coverage waivers for the keyword spotter (make -C kws cov). Format, as in dv/coverage_waivers.txt:
+#   <file>:<line|first-last|*> <page> <comment-regex>  # why
+# A waived point leaves the denominator and is listed in the report, never counted as hit.
+
+# ---- the beamformer's front end: closed by make -C beamformer cov (8 channels) ----
+cic_decim.sv:* v_ .*  # beamformer/ closes this file's coverage; here it runs with 2 channels, bit exact in test_io_from_mic_pin
+fir_dc.sv:* v_ .*  # (same)
+
+# ---- spectro's FFT: closed by make -C spectro cov ----
+sp_fft.sv:105-125 v_line ^case$  # default of a 3-state enum in 2 bits: the fourth code is never assigned (spectro waives the same)
+sp_fft.sv:* v_toggle ^rd_addr\[8\]$  # the power pass reads bins 0..255 only (the upper half mirrors them for a real input)
+
+# ---- kws_engine: unreachable by construction ----
+kws_engine.sv:250-260 v_line ^case$  # FSM default: 15 states in 4 bits, the sixteenth code is never assigned
+kws_engine.sv:246-248 v_line ^case$  # after = 1 (slot steps exactly at the last bin K1) does not happen with the generated mel table: bin 79 stays in its slot, so the pass ends through st <= F_LO directly. Kept so a regenerated table that does step there still works
+kws_engine.sv:* v_toggle ^hann_q\[15\]$  # the Hann ROM peaks at 32767: bit 15 is always 0
+kws_engine.sv:* v_toggle ^fft_ra\[8\]$  # the power pass reads bins 0..255 only
+kws_engine.sv:* v_toggle ^bk\[7\]$  # band pass walks bins K0..K1 = 2..79 (< 128)
+kws_engine.sv:* v_toggle ^(w_r|mel_q)\[8\]$  # weight bit 8 means w = 256, i.e. a bin exactly on a band centre; the warped-mel centres are not integers, so the generated table's weights are 0..255
+kws_engine.sv:* v_toggle ^sq_[ri]3?\[1\]$  # a square is 0 or 1 mod 4: bit 1 is always 0
+kws_engine.sv:* v_toggle ^sq_[ri]3?\[(4[5-9]|5[01])\]$  # a windowed 16-bit frame has |X| < 2^23, so a square is < 2^46; bit 45 needs |X| >= 2^22.5, i.e. near full-scale DC or a full-scale square wave, which speech and the tests never reach (spectro's test_engine_fullscale covers the same arithmetic)
+kws_engine.sv:* v_toggle ^(s4|s_r|bin_q|bin_wd)\[(4[7-9]|50)\]$  # bin sums of 4 squares: BIN_W = 51 is the Parseval bound (4 x 2^47 rounded up); a real bin k > 0 stays below 2^47
+kws_engine.sv:* v_toggle ^(lo_s|hi_s|ev|plo)\[5[4-7]\]$  # band sums: MEL_W = 58 is the Parseval bound over all bins x weight 256; one band of real input stays below 2^54
+kws_engine.sv:* v_toggle ^peak\[15\]$  # peak = |sample|: 2^15 needs a -32768 sample out of the DC blocker (spectro covers its level meter with test_engine_fullscale)
+kws_engine.sv:* v_toggle ^(frames|out_frame)\[([7-9]|[12]\d|3[01])\]$  # 32-bit frame counter: the engine tests run ~100 frames (2 s of audio); bits 7+ need minutes of simulation. The low 6 bits address the ring
+kws_engine.sv:* v_toggle ^overruns\[7\]$  # 8-bit overrun counter: test_engine_overrun forces skips (checked > 0 and frames consistent) but runs too few hops to reach 128
+kws_engine.sv:* v_toggle ^level\[4\]$  # level 16+ needs |sample| >= 2^15 (see peak[15])
+
+# ---- kws_io: bus bits the slave does not decode, counters the pin test cannot run up ----
+kws_io.sv:* v_toggle ^adr\[(0|1|1[2-9]|2\d|3[01])\]$  # word accesses in a 4 KB window: adr[1:0] and adr[31:12] are not decoded (the bus decodes the slot)
+kws_io.sv:* v_toggle ^dat_w\[([2-9]|[12]\d|3[01])\]$  # only CTRL[1:0] is writable; the RAM is read-only from the bus
+kws_io.sv:* v_toggle ^cic_out\[\d\]\[0\]$  # the CIC output is always even (beamformer waives the same)
+kws_io.sv:* v_toggle ^samples\[(1[4-9]|2\d|3[01])\]$  # 32-bit sample counter: the pin-level test simulates ~12k audio samples of PDM (slow); test_kws_soc runs it far higher
+kws_io.sv:* v_toggle ^(frames|o_frame)\[([4-9]|[12]\d|3[01])\]$  # frame counter: the pin-level test runs ~10 frames; the engine tests count to bit 6 and test_kws_soc reads FRAMES through hundreds of rows
+kws_io.sv:* v_toggle ^f_wa\[[78]\]$  # f_wa[8:7] = frame[5:4]: the feature RAM's ring wrap past frame 16, exercised by test_kws_soc (each clip is > 64 rows, every inference window bit exact)
+kws_io.sv:* v_toggle ^overruns\[[0-7]\]$  # at the real sample rate a feature frame takes ~0.3% of its hop, so nothing is skipped; test_engine_overrun covers the counter at the engine
+kws_io.sv:* v_toggle ^level\[4\]$  # (see kws_engine level[4])
+kws_io.sv:* v_toggle ^reg_q\[(6|15|19|21|23|26|28|29|31)\]$  # read mux: bits that are 0 in ID (0x4B575331) and above what FRAMES/STATUS/SAMPLES reach in the pin test
+kws_io.sv:130-150 v_branch ^else$  # sim-only: the +kws_samples plusarg tap (ifndef SYNTHESIS), not given in the coverage run
