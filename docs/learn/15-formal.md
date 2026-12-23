@@ -328,13 +328,14 @@ read 0xDEAD_BEEF), `p_rdata` (the data is the acking slave's).
 
 The latency is taken from the spec, not from the RTL's own `rd_q` flops, on purpose: a
 harness that copies the design's answer proves nothing. The mutants `bus_bias_read_fast`,
-`bus_tx_ram_read_fast` and `bus_act_write_slow` in `formal/mutate.py` check that it catches
-an ack a cycle early or late.
+`bus_tx_ram_read_fast`, `bus_act_write_slow`, `bus_eth_regs_slow` and `bus_wbuf_double_ack`
+in `formal/mutate.py` check that it catches an ack a cycle early, late or twice.
 
 A lesson in keeping proofs alive: when the wait states went in, the simulation checker was
 updated but this harness was not, and `prove_big` failed on main for a day without anyone
 seeing. Nothing ran it: the testplan checker only confirms each proof is listed, and there
-is no CI. Run `make -C formal` before merging anything that touches `rtl/`.
+was no CI. Now `.github/workflows/formal.yml` runs `make -C formal` and `make -C
+netstack/formal` on every pull request; still run the proofs you touched before pushing.
 
 It takes 3 seconds (5 for the detector build). Memories become SMT arrays, which the solver
 handles symbolically, and ack logic is shallow, so the whole SoC is easy here. Not every
