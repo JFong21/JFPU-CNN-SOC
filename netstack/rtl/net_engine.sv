@@ -11,8 +11,8 @@
 //   UDP out        the app's stream         payload at 42.., then the headers     patch checksums,
 //                                                                                 send
 //   TCP in         the RX buffer (payload)  nothing: streams it to the TCP app    -
-//   TCP out        the TCP app's stream     payload at 54.., then the headers     patch checksums,
-//                                                                                 send
+//   TCP out        the TCP app's stream     payload at 54.. (58.. after an MSS    patch checksums,
+//                                           option), then the headers             send
 // TCP itself (connections, sequence numbers, what to answer) is the TCP app's business
 // (tcp_server.sv): the engine only carries segments, like UDP datagrams, on a second pair of
 // streams (tm_*, ts_*). A segment goes back to the MAC in its tuser, so it needs no ARP.
@@ -127,6 +127,7 @@ module net_engine #(
     logic [5:0]  j_flags;
     logic [15:0] j_win;
     logic        j_nodata;               // TX_TCP: no payload (the one beat is not written)
+    logic        j_mss;                  // TX_TCP: the header carries an MSS option (24 bytes)
     logic        tcp_turn;               // UDP app and TCP app both waiting: TCP goes
     logic [10:0] i;                      // byte index in the frame
     logic        cv;                     // COPY: rb_data is the byte at ca
@@ -219,13 +220,15 @@ module net_engine #(
 
     // ---- the header of the frame being built: up to 54 bytes, byte 0 first ----------------
     logic [15:0]   ip_tot, ulen;
-    logic [8*54-1:0] hv;
+    logic [10:0]   topt;                 // TX_TCP: bytes of TCP options (the MSS option: 4)
+    logic [8*58-1:0] hv;
     logic [7:0]    hb;
     logic          is_arp_tx;
     assign is_arp_tx = jk == TX_ARP_REP || jk == TX_ARP_REQ;
-    assign ip_tot = 16'(j_len) + (jk == TX_UDP ? 16'd28 : jk == TX_TCP ? 16'd40 : 16'd20);
+    assign topt   = (jk == TX_TCP && j_mss) ? 11'd4 : 11'd0;
+    assign ip_tot = 16'(j_len) + 16'(topt) + (jk == TX_UDP ? 16'd28 : jk == TX_TCP ? 16'd40 : 16'd20);
     // UDP: the UDP length; TCP: the TCP length of the pseudo header (header + payload)
-    assign ulen   = 16'(j_len) + (jk == TX_TCP ? 16'd20 : 16'd8);
+    assign ulen   = 16'(j_len) + 16'(topt) + (jk == TX_TCP ? 16'd20 : 16'd8);
     always_comb begin
         if (is_arp_tx)
             hv = {j_mac, my_mac, ETH_ARP,
@@ -233,27 +236,28 @@ module net_engine #(
                   jk == TX_ARP_REQ ? 16'd1 : 16'd2,            // operation
                   my_mac, my_ip,                               // sender: us
                   jk == TX_ARP_REQ ? 48'd0 : j_mac, j_ip,      // target
-                  96'd0};
+                  128'd0};
         else if (jk == TX_TCP)
             hv = {j_mac, my_mac, ETH_IPV4,
                   8'h45, 8'h00, ip_tot, ip_id, 16'h4000,
                   TTL, IP_TCP, 16'h0000, my_ip, j_ip,
                   j_sport, j_dport, j_seq, j_ack,
-                  8'h50, {2'b00, j_flags}, j_win,              // 20-byte header, no options
-                  16'h0000, 16'h0000};                         // checksum (patched), urgent
+                  j_mss ? 8'h60 : 8'h50, {2'b00, j_flags}, j_win,  // 24 / 20-byte header
+                  16'h0000, 16'h0000,                          // checksum (patched), urgent
+                  8'd2, 8'd4, 16'(TCP_MSS)};                   // MSS option (j_mss only)
         else
             hv = {j_mac, my_mac, ETH_IPV4,
                   8'h45, 8'h00, ip_tot, ip_id, 16'h4000,       // DF, not a fragment
                   TTL, jk == TX_UDP ? IP_UDP : IP_ICMP, 16'h0000, my_ip, j_ip,
                   j_sport, j_dport, ulen, 16'h0000,            // UDP (ICMP doesn't use it)
-                  96'd0};
-        hb = hv[8 * (11'd53 - i) +: 8];
+                  128'd0};
+        hb = hv[8 * (11'd57 - i) +: 8];
     end
     logic [10:0] hdr_last;
-    assign hdr_last = (jk == TX_ICMP) ? 11'(L4 - 1) : (jk == TX_TCP) ? 11'(TCP_PAY - 1) :
+    assign hdr_last = (jk == TX_ICMP) ? 11'(L4 - 1) : (jk == TX_TCP) ? 11'(TCP_PAY - 1) + topt :
                       11'(UDP_PAY - 1);
     logic [10:0] pay_at;                 // where the app's payload goes
-    assign pay_at = (jk == TX_TCP) ? 11'(TCP_PAY) : 11'(UDP_PAY);
+    assign pay_at = (jk == TX_TCP) ? 11'(TCP_PAY) + topt : 11'(UDP_PAY);
 
     // ---- COPY's byte, ICMP type and checksum zeroed: echo request (8) -> echo reply (0) ----
     logic [7:0] cb;
@@ -274,7 +278,7 @@ module net_engine #(
     assign pay_beat = st == PAY && (jk == TX_TCP ? ts_tvalid : s_tvalid);
     assign pay_last = jk == TX_TCP ? ts_tlast : s_tlast;
     assign pay_d    = jk == TX_TCP ? ts_tdata : s_tdata;
-    assign pay_max  = jk == TX_TCP ? 11'(MAX_TCP_PAY) : 11'(MAX_UDP_PAY);
+    assign pay_max  = jk == TX_TCP ? 11'(MAX_TCP_PAY) - topt : 11'(MAX_UDP_PAY);   // 1500 MTU
     assign pay_keep = j_len < pay_max && !(jk == TX_TCP && j_nodata);
     assign s_tready  = (st == PAY && jk != TX_TCP) || st == SINK;
     assign ts_tready = st == PAY && jk == TX_TCP;
@@ -349,7 +353,7 @@ module net_engine #(
             arp_wait <= 1'b0; arp_tmr <= '0; arp_try <= '0; prio_rx <= 1'b0;
             arp_tx <= '0; icmp_tx <= '0; udp_rx <= '0; udp_tx <= '0; udp_drop <= '0;
             j_tcp <= 1'b0; j_last <= '0; j_seq <= '0; j_ack <= '0; j_flags <= '0; j_win <= '0;
-            j_nodata <= 1'b0; tcp_turn <= 1'b0; tm_tuser <= '0; tcp_rx <= '0; tcp_tx <= '0;
+            j_nodata <= 1'b0; j_mss <= 1'b0; tcp_turn <= 1'b0; tm_tuser <= '0; tcp_rx <= '0; tcp_tx <= '0;
         end else begin
             if (arp_wait && arp_tmr != '0) arp_tmr <= arp_tmr - 1'b1;
             case (st)
@@ -365,6 +369,7 @@ module net_engine #(
                         j_sport <= ts_tuser.sport; j_dport <= ts_tuser.dport; j_len <= '0;
                         j_seq <= ts_tuser.seq; j_ack <= ts_tuser.ack; j_flags <= ts_tuser.flags;
                         j_win <= ts_tuser.win; j_nodata <= ts_tuser.nodata; j_tsreq <= 1'b0;
+                        j_mss <= ts_tuser.mss;
                         st <= PAY;
                     end else if (app_send) begin
                         jk <= TX_UDP; j_mac <= hit_mac; j_ip <= s_tuser.dip;
@@ -432,7 +437,7 @@ module net_engine #(
                         endcase
                         tx_len <= (jk == TX_ICMP) ? 11'(L4) + j_len :
                                   (jk == TX_UDP)  ? 11'(UDP_PAY) + j_len :
-                                  (jk == TX_TCP)  ? 11'(TCP_PAY) + j_len : 11'(ARP_END);
+                                  (jk == TX_TCP)  ? 11'(TCP_PAY) + topt + j_len : 11'(ARP_END);
                     end else begin
                         i <= i + 11'd1;
                     end

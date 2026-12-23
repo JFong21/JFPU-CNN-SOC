@@ -45,6 +45,7 @@ package net_pkg;
     localparam int MAX_UDP_PAY = 1472;            // 1500 MTU - 20 IP - 8 UDP
     localparam int TCP_PAY = L4 + 20;             // 54: first TCP payload byte (no options sent)
     localparam int MAX_TCP_PAY = 1460;            // 1500 MTU - 20 IP - 20 TCP
+    localparam int TCP_MSS = 1460;                // the MSS we offer in a SYN+ACK: what an RX slot takes
 
     // ---- what the receiver hands the engine, one per buffered frame -------------------------
     typedef enum logic [2:0] {
@@ -109,6 +110,7 @@ package net_pkg;
         logic [31:0]  ack;
         logic [5:0]   flags;
         logic [15:0]  win;    // receive window to advertise
+        logic         mss;    // add the MSS option (TCP_MSS) to the header: for a SYN+ACK
         logic         nodata;
     } tcp_tx_meta_t;
 

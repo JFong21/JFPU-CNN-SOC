@@ -33,8 +33,8 @@ SIGNED = {"ptp_offset", "ptp_delay", "ptp_ppb"}
 # pages in http_status's page numbers: 0 = "GET / ", 1 = "GET /json ", 2 = anything else
 PAGES = ["index.http", "json.http", "404.http"]
 # a page has to fit in one TCP segment of the smallest MSS a host may assume (RFC 9293:
-# 536 when the SYN carried no MSS option; tcp_server sends no options, so that is what the
-# PC assumes for us... and what we assume for it: the server never splits a response)
+# 536 when the SYN carried no MSS option). tcp_server doesn't keep the client's MSS option,
+# so 536 is all it may assume for the PC: the server never splits a response
 MAX_LEN = 536
 
 FIELD_RE = re.compile(r"\{(\w+):(\d+)\}")

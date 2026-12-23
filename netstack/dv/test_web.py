@@ -32,7 +32,7 @@ import gen_rom  # noqa: E402
 
 SEED = int(os.environ.get("SEED", "1"))
 EPOCH_LOG2 = 18                           # dv/Makefile builds web_tb with this
-WIN = 1460
+WIN = 2920
 SW = 0x00A5
 
 
@@ -109,7 +109,7 @@ def want(got, cip, cport, seq, ack, flags, payload=b"", sport=80, cmac=B.PC_MAC,
         Ether(dst=cmac, src=B.MY_MAC) /
         IP(src=B.MY_IP, dst=cip, ttl=64, flags="DF", id=B.ip_id_of(got), tos=0) /
         TCP(sport=sport, dport=cport, seq=seq & 0xFFFFFFFF, ack=ack & 0xFFFFFFFF, flags=flags,
-            window=win, options=[]) / Raw(payload)))
+            window=win, options=[("MSS", 1460)] if flags == "SA" else []) / Raw(payload)))
 
 
 def check(got, *a, **k):
@@ -354,8 +354,8 @@ async def test_resets(dut):
 
 @cocotb.test()
 async def test_options(dut):
-    """a Linux-style SYN with MSS, SACK, timestamps and window scale: the SYN+ACK carries no
-    options (so none are in use); a request with a timestamp option: the payload after it"""
+    """a Linux-style SYN with MSS, SACK, timestamps and window scale: the SYN+ACK carries only
+    its own MSS (so none of the others are in use); a request with a timestamp option: the payload after it"""
     net = await setup(dut)
     rng = random.Random(SEED + 4)
     c = Client(net, rng)
