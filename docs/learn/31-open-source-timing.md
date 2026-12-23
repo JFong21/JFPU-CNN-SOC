@@ -47,6 +47,12 @@ three estimates:
   (the data RAM's read into the pipeline enables when DMEM is block RAM). From here on "est"
   means depth.py x 0.865: a stand-in for **Vivado's post-synth estimate**, which itself is
   usually a little optimistic next to the routed result.
+- **How much that calibration is worth.** It is one factor fitted to the very points it is
+  scored on, from one commit of one design, and the four configs are really two: the IMEM
+  setting didn't change Vivado's worst path (i0d0 and i1d0 report the same 0.537 ns path, i0d1
+  and i1d1 nearly the same BRAM path). So "±4%" means "agrees on two CPU paths after fitting".
+  The SoC has paths of other kinds (DSPs, block RAM outputs, big muxes, wide fanout) that no
+  Vivado run has checked this factor on; expect more than ±4% there.
 - **nextpnr** is ~30-45% pessimistic in absolute terms (its routing delay model is coarse: 12 ns
   of the 14.6 ns worst path is wire) and moves ±10% between placement seeds. It still gets the
   direction right (DMEM in BRAM is slower). Use medians of several seeds, and only for
@@ -98,9 +104,12 @@ async FIFOs and wcache are kept and timed in the right clock. **The MIG's own lo
 | DSP48E1 | 170 | 71% (240) | 171 |
 | block RAM tiles | 83 (61 RAMB36 + 44 RAMB18) | 61% (135) | 123 |
 
-With the ~20% LUT inflation, Vivado would land nearer 20k LUTs. The DSP count matches
-Vivado's old build almost exactly (the 128 PEs, 16 in requant, 4 in the MDU and the rest in
-the sound and SAR blocks). Block RAM is 83 tiles, down from 123 now that the weights are in
+With the ~20% LUT inflation, Vivado would land nearer 20k LUTs. The DSP total (170) is close
+to the old build's 171, but that is not a check: the old build had no sound tracker, SAR
+payload or M extension (20 DSPs today: 10 + 6 + 4), so the accelerator is mapped to ~20 fewer
+DSPs here than Vivado used (150: the 128 PEs, 16 in requant and the rest in its engine).
+Whether that is a real change or Yosys putting some small multiplies in LUTs is for the next
+Vivado build to say. Block RAM is 83 tiles, down from 123 now that the weights are in
 DDR2 (guide 22 guessed ~75; the CPU's 32 KiB memories, 16 tiles, are the difference).
 
 Where it goes (`run_soc.sh 1 hier`, Yosys LUTs, so ~20% high; BRAM in tiles):
@@ -185,7 +194,9 @@ in; it just didn't use them. Now:
 - `tc` (the clamped target) is a register. A new target or limit reaches it one clock later.
   The step itself checks `lim_lo`/`lim_hi` directly, so a limit is never late.
 - `vlim` (vmax clamped to what the pulse timing allows) is a register too: it fed the speed
-  update's compares.
+  update's compares. So a lowered vmax counts one clock late: an update in exactly that clock
+  can still speed up to the old vmax, and the next update brakes. Formal `p_vmax` now states
+  this against the vmax input of two clocks before (and fails against one clock before).
 - The braking test is staged: at the tick, sample `|tc - pos|` and `acc`; at t1 multiply them
   (and square `v + acc`); at t2 scale by `2 * UPD_HZ`; at t3 compare, as before. Same numbers,
   same clock as before for the decision.
