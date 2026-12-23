@@ -34,6 +34,8 @@ TASKS := \
 	accel_engine/accel_engine.sby:cover_big \
 	accel_engine/accel_engine.sby:prove_big_wc \
 	accel_engine/accel_engine.sby:cover_big_wc \
+	accel_engine/accel_engine.sby:bmc_big_zs \
+	accel_engine/accel_engine.sby:cover_big_zs \
 	accel_top/accel_top.sby:prove \
 	accel_top/accel_top.sby:cover \
 	bus/fabric.sby:prove \

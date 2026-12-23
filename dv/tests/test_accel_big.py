@@ -13,12 +13,19 @@ ACCEL_DDR=1 runs all of it on dv/tb/accel_ddr_tb.sv: the weights in DDR2 (WMEM=1
 weight ring, the bridge and the MIG model. Then RUN_CYCLES must be the block RAM build's count
 plus exactly the cycles WSTALL says the engine waited for weights, the weight window can't be
 read back (DDR_RDATA can, see test_wcache), and K is limited by the ring (2048 words).
+
+ACCEL_ZSKIP=1 (a ZSKIP=1 model, the detector build's default): every run picks MODE[5] (zero
+skipping) at random and the input's sparsity (dense, sparse, all zero, zero blocks). Outputs
+must still be exact, and RUN_CYCLES must be dv/tb/zs_model.py's count: with MODE[5] off that
+is the PIPE formula, with it on the count of the cycles the RTL can skip. With DDR2 weights,
+weight stalls partly overlap the reader's work, so a monitor records each BIAS's stall (wwait
+cycles up to its wtake) and the model replays them: RUN_CYCLES must still match exactly.
 """
 import os
 
 import numpy as np
 import cocotb
-from cocotb.triggers import RisingEdge, FallingEdge
+from cocotb.triggers import RisingEdge, FallingEdge, ReadOnly
 
 from common import start_clock, seed
 from wb_bfm import WbMaster
@@ -26,12 +33,14 @@ import intmodel as im
 from netdef import pack_weights
 from test_accel import desc_regs, run, load_bias, as_bytes, ACT, WBUF, BIAS, CSR
 from fcov import cov
+import zs_model
 
 COLS = int(os.environ.get('COLS') or 8)          # must match the -GCOLS the model was built with
 WB_DEPTH = 32768 * 8 // COLS
 DDR = int(os.environ.get('ACCEL_DDR') or 0)      # dv/tb/accel_ddr_tb.sv: the weights in DDR2
 RING = 2048                                       # accel_top WDEPTH
 STRIDE = 1 << (COLS - 1).bit_length()             # bytes between weight words on the bus
+ZSKIP = int(os.environ.get('ACCEL_ZSKIP') or 0)  # must match the model's -GZSKIP
 
 
 async def ddr_ready(bus):
@@ -68,11 +77,54 @@ class Bus(WbMaster):
         return bytes(out[:n])
 
 
-def regs_for(L, in_buf, out_buf, M, S, relu):
+def regs_for(L, in_buf, out_buf, M, S, relu, zs=0):
     r = desc_regs(L['H'], L['W'], L['C'], L['KH'], L['KW'], L['Cout'], in_buf, out_buf, 0,
                   L['w_base'], L['b_base'], M, S, relu)
-    r[0x18] |= L['st2'] << 3 | L['pad'] << 4
+    r[0x18] |= L['st2'] << 3 | L['pad'] << 4 | zs << 5
     return r
+
+
+class StallMon:
+    """DDR2 + ZSKIP: each BIAS's weight stall, in order: the engine's wwait cycles up to each
+    wtake (the one cycle a BIAS takes its block). zs_model replays them for an exact count."""
+    def __init__(self, dut):
+        self.e = dut.u_accel.u_engine
+        self.clk = dut.clk
+        self.stalls, self.n = [], 0
+        self.task = cocotb.start_soon(self._run())
+
+    async def _run(self):
+        while True:
+            await RisingEdge(self.clk)
+            await ReadOnly()
+            if self.e.wwait.value == 1:
+                self.n += 1
+            if self.e.wtake.value == 1:
+                self.stalls.append(self.n)
+                self.n = 0
+
+    def stop(self):
+        self.task.kill()
+        return self.stalls
+
+
+def sparse_input(rng, nrng, C, H, W):
+    """ZSKIP: random activations with zeros the way a ReLU layer leaves them -> (x, kind)"""
+    x = nrng.integers(-128, 128, (C, H, W)).astype(np.int8)
+    kind = rng.choice(['dense', 'sparse', 'sparse', 'zero', 'blocks'])
+    if kind == 'sparse':
+        x[nrng.random(x.shape) < rng.choice([0.5, 0.9, 0.98])] = 0
+    elif kind == 'zero':
+        x[:] = 0
+    elif kind == 'blocks':                       # whole channels, rows and column runs of zeros
+        for c in range(C):
+            if rng.random() < 0.4:
+                x[c] = 0
+        for _ in range(rng.randrange(1, 6)):
+            x[:, rng.randrange(H)] = 0
+            a = rng.randrange(W)
+            x[:, :, a:a + rng.randrange(1, 12)] = 0
+    return x, kind
 
 
 def out_shape(L):
@@ -97,23 +149,79 @@ def cycles(L):
     return 11 + n_nt * (COLS + 1 + tiles * (K + 1 + 4 + 7 + COLS - 1 + 2 - 1 + COLS))
 
 
-async def run_one(bus, dut, rng, nrng, L, tag=''):
+def expect_cycles(L, x, zs):
+    """RUN_CYCLES without weight stalls: the PIPE / PIPE=0 formula, or with a ZSKIP model
+    the zero-skip cycle model (which is the formula when zs is 0)"""
+    if not ZSKIP:
+        return cycles(L)
+    return zs_model.zs_run_cycles(x, L, COLS, bool(zs))
+
+
+def zs_bins(L, x, zs, kind):
+    """the fcov bins of one exact ZSKIP run"""
+    b = [f'zs:mode:{"on" if zs else "off"}', f'zs:input:{kind}']
+    if zs:
+        sl = zs_model.slots(x, L, COLS, True)
+        tiles, cur = [], None
+        for first, _, end, n in sl:
+            if end:
+                break
+            if first:
+                cur = [n]
+                tiles.append(cur)
+            else:
+                cur.append(n)
+        if any(sum(t) == 0 for t in tiles): b.append('zs:tile:all_zero')
+        if any(t[0] == 0 and sum(t) > 0 for t in tiles): b.append('zs:tile:first_slot_zero')
+        if any(n in (1, 2) for t in tiles for n in t) and L['KW'] > 1: b.append('zs:slot:part')
+        if L['st2'] and L['KW'] == 3: b.append('zs:stride2:two_reads')
+        if L['KW'] > 3: b.append('zs:kw:gt3')
+        if (L['Cout'] + COLS - 1) // COLS > 1: b.append('zs:nt:change')
+        if expect_cycles(L, x, 1) < cycles(L): b.append('zs:fewer_cycles')
+    return b
+
+
+async def run_one(bus, dut, rng, nrng, L, tag='', zs=None, x=None):
     H, W, C, KH, KW, Cout = L['H'], L['W'], L['C'], L['KH'], L['KW'], L['Cout']
     in_buf = rng.randrange(2)
     M, S, relu = rng.randrange(1, 1 << 16), rng.randrange(10, 24), rng.randrange(2)
     w = nrng.integers(-128, 128, (Cout, C, KH, KW)).astype(np.int8)
     b = nrng.integers(-5000, 5000, Cout)
-    x = nrng.integers(-128, 128, (C, H, W)).astype(np.int8)
+    if ZSKIP:
+        if x is None:
+            x, kind = sparse_input(rng, nrng, C, H, W)
+        else:
+            kind = 'golden'
+        zs = rng.randrange(2) if zs is None else zs
+    else:
+        x, kind, zs = nrng.integers(-128, 128, (C, H, W)).astype(np.int8), 'dense', 0
     n_pad = (Cout + COLS - 1) // COLS * COLS
     await load_weights(bus, pack_weights(w, n_pad, COLS), L['w_base'])
     await load_bias(bus, list(b) + [0] * (n_pad - Cout), L['b_base'])
     await bus.write_bytes(ACT[in_buf], as_bytes(x))
-    st, cyc = await run(bus, dut, regs_for(L, in_buf, 1 - in_buf, M, S, relu), max_cycles=2000000)
+    smon = StallMon(dut) if DDR and ZSKIP else None
+    st, cyc = await run(bus, dut, regs_for(L, in_buf, 1 - in_buf, M, S, relu, zs), max_cycles=2000000)
+    stalls = smon.stop() if smon else None
     assert not st & 4, f'{tag}{L}: unexpected ERR'
     ws = await bus.read(CSR + 0x88) if DDR else 0
     if DDR:     # no weight write was dropped on its way to DDR2
         assert not (await bus.read(CSR + 0x80)) & 8, f'{tag}{L}: DDR_STAT.OVF'
-    assert cyc == cycles(L) + ws, f'{tag}{L}: RUN_CYCLES {cyc}, want {cycles(L)} + {ws} stalled'
+    want_cyc = expect_cycles(L, x, zs)
+    if smon:
+        # zero skipping and weight stalls overlap: while BIAS waits for its block the row reader
+        # keeps going, and slots it drops take no FIFO room, so it can get further ahead than the
+        # FIFO's 8 entries. The model replays each BIAS's stall (as the monitor saw it) and must
+        # match exactly, with or without skipping
+        assert sum(stalls) == ws, f'{tag}{L}: monitor saw {sum(stalls)} stall cycles, WSTALL {ws}'
+        n_nt = (L['Cout'] + COLS - 1) // COLS
+        assert len(stalls) == n_nt, f'{tag}{L}: {len(stalls)} weight blocks taken, want {n_nt}'
+        exact = zs_model.zs_run_cycles(x, L, COLS, bool(zs), stalls)
+        assert cyc == exact, \
+            f'{tag}{L} zs={zs} {kind}: RUN_CYCLES {cyc}, want {exact} (stalls {stalls}, no-stall {want_cyc})'
+        if zs and cyc < want_cyc + ws:
+            cov().hit('zs:ddr:stall_overlap')
+    else:
+        assert cyc == want_cyc + ws, f'{tag}{L} zs={zs} {kind}: RUN_CYCLES {cyc}, want {want_cyc} + {ws} stalled'
     if DDR:
         # each column tile at most waits for its own block: the DDR latency plus K words
         n_nt = (L['Cout'] + COLS - 1) // COLS
@@ -124,8 +232,11 @@ async def run_one(bus, dut, rng, nrng, L, tag=''):
     want = as_bytes(im.requant(acc, M, S, bool(relu)))
     got = await bus.read_bytes(ACT[1 - in_buf], len(want))
     bad = next((k for k in range(len(want)) if got[k] != want[k]), None)
-    assert bad is None, f'{tag}{L} M={M} S={S}: first bad byte {bad} of {len(want)}'
-    dut._log.info(f'{tag}{L}: exact, {cyc} cycles')
+    assert bad is None, f'{tag}{L} M={M} S={S} zs={zs} {kind}: first bad byte {bad} of {len(want)}'
+    dut._log.info(f'{tag}{L}: exact, {cyc} cycles' + (f' (zs={zs}, {kind}, PIPE {cycles(L)})' if ZSKIP else ''))
+    if ZSKIP:
+        for bn in zs_bins(L, x, zs, kind):
+            cov().hit(bn)
 
 
 def random_layer(rng):
@@ -233,7 +344,7 @@ async def test_mem_reads_gap(dut):
     """a read of another word, then a cycle in which the address bus moves, as on the real core
     (its MMIO address is whatever the instruction in MEM computed, load or not), then the read:
     it must return its own word, whatever was on the bus before it"""
-    from cocotb.triggers import RisingEdge, FallingEdge
+    from cocotb.triggers import RisingEdge, FallingEdge, ReadOnly
     await start_clock(dut)
     bus = Bus(dut)
     words = {} if DDR else {WBUF + 8 * 7 + 4: 0x55667788, WBUF + 8 * 7: 0x11223344}
@@ -273,8 +384,8 @@ def big_bins(L):
     return b
 
 
-async def run_cov(bus, dut, rng, nrng, L, tag=''):
-    await run_one(bus, dut, rng, nrng, L, tag)
+async def run_cov(bus, dut, rng, nrng, L, tag='', zs=None, x=None):
+    await run_one(bus, dut, rng, nrng, L, tag, zs, x)
     for b in big_bins(L):
         cov().hit(b)
     cov().save()
@@ -282,18 +393,28 @@ async def run_cov(bus, dut, rng, nrng, L, tag=''):
 
 @cocotb.test()
 async def test_det_layers(dut):
-    """every layer of the detector, at its own W_BASE / B_BASE, back to back"""
+    """every layer of the detector, at its own W_BASE / B_BASE, back to back. ZSKIP: with
+    zero skipping on, each fed the real activations of the golden frame (golden/det_golden.npz),
+    so RUN_CYCLES is checked on the detector's own zeros"""
     import det_netdef as nd
     rng = seed()
     nrng = np.random.default_rng(rng.randrange(1 << 30))
     await start_clock(dut)
     bus = Bus(dut)
+    gold = np.load(os.path.join(os.path.dirname(im.__file__), '..', 'golden', 'det_golden.npz')) if ZSKIP else None
+    prev = 'frame'
     for D in nd.layout():
         L = dict(H=D['H'], W=D['W'], C=D['C'], KH=3, KW=3, Cout=D['Cout'], st2=int(D['stride'] == 2),
                  pad=1, w_base=D['W_BASE'], b_base=D['B_BASE'])
-        await run_cov(bus, dut, rng, nrng, L, f'{D["name"]}: ')
+        if ZSKIP:
+            await run_cov(bus, dut, rng, nrng, L, f'{D["name"]}: ', zs=1, x=gold[prev])
+            prev = D['name']
+        else:
+            await run_cov(bus, dut, rng, nrng, L, f'{D["name"]}: ')
         cov().hit(f'big:layer:{D["name"]}')
     cov().hit('big:back_to_back')
+    if ZSKIP:
+        cov().hit('zs:det_layers')
     if DDR:
         cov().hit('ddr:big:layers')
     cov().save()
@@ -357,11 +478,18 @@ async def test_soft_reset_big(dut):
                      Cout=rng.randrange(1, 20), st2=rng.randrange(2), pad=rng.randrange(2), w_base=0, b_base=0)
         else:
             L = sweep
-        await bus.write_bytes(ACT[0], bytes(L['C'] * L['H'] * L['W']))
-        for o, v in regs_for(L, 0, 1, 1, 0, 0).items():
+        # ZSKIP: every third one skips zeros, on sparse input so the FIFO holds a mix of kept
+        # and dropped slots when SOFT_RST lands (all zeros would make every tile one cycle)
+        zs = int(ZSKIP and t >= len(offs) and t % 3 == 2)
+        if zs:
+            x0, _ = sparse_input(rng, nrng, L['C'], L['H'], L['W'])
+        else:
+            x0 = np.zeros((L['C'], L['H'], L['W']), np.int8)
+        await bus.write_bytes(ACT[0], as_bytes(x0))
+        for o, v in regs_for(L, 0, 1, 1, 0, 0, zs).items():
             await bus.write(CSR + o, v)
         await bus.write(CSR, 1)
-        n = cycles(L)
+        n = expect_cycles(L, x0, zs)
         if t < len(offs):
             wait = offs[t]
         else:
@@ -381,6 +509,8 @@ async def test_soft_reset_big(dut):
         if PIPE and mon.seen:
             if mon.draining[-1]:
                 cov().hit('big:soft_rst:draining')
+        if zs and mon.seen and mon.seen[-1] in ('BIAS', 'FEED', 'PUSH', 'FLUSH'):
+            cov().hit(f'zs:soft_rst_in:{mon.seen[-1]}')
         await run_cov(bus, dut, rng, nrng, L, f'after SOFT_RST #{t}: ')
     cov().hit('big:soft_rst_mid_run')
     if DDR:

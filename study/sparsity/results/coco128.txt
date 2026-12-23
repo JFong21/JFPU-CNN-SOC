@@ -1,0 +1,18 @@
+128 images, params ml/build/det_qparams.npz
+layer    K  act0%  wt0%  Wrow%  Agrp%     feed    -W%    -A%  -W|A%   -CH%  -RSa%  -RSb%   -ZS% dead_in_ch
+c1      27   18.2   2.2    0.0   15.7    16200    0.0    6.9    6.9    6.0    5.3    5.8    6.1 0
+c2     108   25.3   3.6    0.0   10.6    32400    0.0   10.6   10.6    6.2    3.9   10.3    8.3 0
+c3     216   47.0   6.3    0.0   12.3    97200    0.0   12.3   12.3    4.4    8.9   12.3   12.2 0
+c4     432   56.3   3.2    0.0   19.7    58320    0.0   19.7   19.7    4.0    8.8   17.9   15.6 0
+c5     432   59.4   3.6    0.0   26.8   116640    0.0   26.8   26.8    8.4   19.3   26.6   26.5 0
+c6     864   81.1   3.5    0.0   61.5    82944    0.0   61.5   61.5   29.0   23.8   33.3   31.2 0
+c7     864   67.0  11.5    0.0   49.3    82944    0.0   49.3   49.3   20.8   35.1   48.2   47.1 0
+head   864   67.9  46.6    3.1   53.3    13824    3.1   53.3   54.9   29.5   37.3   52.3   50.8 0
+feed cycles 500472 of RUN_CYCLES 501296 (rest 824: bias, drain tail, flush, CSR gaps)
+  skip W  : RUN_CYCLES    500864  (  0.1% fewer)
+  skip A  : RUN_CYCLES    342802  ( 31.6% fewer)
+  skip WA : RUN_CYCLES    342580  ( 31.7% fewer)
+  skip CH : RUN_CYCLES    436476  ( 12.9% fewer)
+  skip RSa: RUN_CYCLES    408857  ( 18.4% fewer)
+  skip RSb: RUN_CYCLES    368642  ( 26.5% fewer)
+  built (ZS, exact): RUN_CYCLES 501296 -> 373575 ( 25.5% fewer); per image 301091 .. 396144

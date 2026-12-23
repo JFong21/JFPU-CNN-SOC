@@ -38,6 +38,7 @@ for bit, image by image.
 | `golden/` | generated: per-image scores and predictions, per-layer dumps for the first 10 images |
 | `sim/` | Verilator testbench for the whole SoC running real firmware |
 | `rtl/systolic/`, `study/systolic/` | a design study: output-stationary, pipelined output-stationary and weight-stationary GEMM engines at any array size, cycles per inference for both networks, Vivado resources at 100 MHz. See `docs/learn/16-systolic-tradeoffs.md` |
+| `study/sparsity/` | how many of the detector's accelerator cycles are all zeros (after ReLU most activations are), and the zero skipping built from it (`accel_engine` `ZSKIP`, MODE[5]): about 25% fewer accelerator cycles, outputs bit-exact. See `docs/learn/30-zero-skipping.md` |
 | `formal/` | formal proofs with SymbiYosys: the systolic array computes a matmul, requant matches the Python model, the engine and CSRs keep their contracts, the bus can never hang the CPU, UART frames. See `docs/learn/15-formal.md` |
 | `dv/` | cocotb block tests (PE, array, act buf, requant, UART, GPIO, ROM, bus, accel), the `soc_fabric` pyuvm integration env, coverage and mutation scripts. Status in `dv/COVERAGE.md` |
 | `host/` | `draw_digit.py`: draw a digit, the board classifies it. `cnn_host.py`: send images from a PC over the UART and check the scores |

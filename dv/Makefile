@@ -6,6 +6,7 @@
 #   make -C dv                 every block below, then the fabric
 #   make -C dv pe | array | act_buf | requant | uart | gpio | rom | bus | accel | fabric
 #   make -C dv accel_big | video_eth | bus_big | fabric_big     the detector (BIG) build
+#   make -C dv accel_big_pipe   the BIG build without zero skipping (ZSKIP=0, guide 30)
 #   make -C dv bus_kws         the keyword-spotting build's map (kws_io in slot 8)
 #   make -C dv accel_ddr | wcache   the detector's weights in DDR2 (guide 22)
 #   make -C dv snd             the sound tracker (mic array direction + pan servo + stepper)
@@ -36,7 +37,7 @@
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
 , := ,
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_load accel_ddr wcache video_eth video_eth_50 vga cam video_sys snd snd_ring stepper sar \
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_pipe accel_big_load accel_ddr wcache video_eth video_eth_50 vga cam video_sys snd snd_ring stepper sar \
           bus_big bus_kws fabric_big board_base board_mmcm board_det board_pins
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
@@ -185,14 +186,17 @@ bus_big:
 	$(call run,bus_big,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv,-GBIG=1)
 
 accel_big:
-	$(call run,accel_big,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1 -GCOLS=$(COLS),ACCEL_PIPE=1)
+	$(call run,accel_big,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1 -GCOLS=$(COLS) -GZSKIP=1,ACCEL_PIPE=1 ACCEL_ZSKIP=1)
 # the BIG build with the original LOAD/WAIT/DRAIN schedule (pe_array, PIPE=0), kept working
+# the pipelined schedule without zero skipping (ZSKIP=0): its own FEED/PAD loop, kept working
+accel_big_pipe:
+	$(call run,accel_big_pipe,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1 -GCOLS=$(COLS),ACCEL_PIPE=1)
 accel_big_load:
 	$(call run,accel_big_load,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1 -GCOLS=$(COLS) -GPIPE=0,ACCEL_PIPE=0)
 # the detector's accelerator with its weights in DDR2 (WMEM=1): the same tests through the
 # weight ring, the bridge and the MIG model (random app_rdy / app_wdf_rdy stalls)
 accel_ddr:
-	$(call run,accel_ddr,accel_ddr_tb,test_accel_big,$(ACCEL_SRCS) $(DDR_SRCS) dv/tb/accel_ddr_tb.sv,-GCOLS=$(COLS),ACCEL_PIPE=1 ACCEL_DDR=1)
+	$(call run,accel_ddr,accel_ddr_tb,test_accel_big,$(ACCEL_SRCS) $(DDR_SRCS) dv/tb/accel_ddr_tb.sv,-GCOLS=$(COLS),ACCEL_PIPE=1 ACCEL_DDR=1 ACCEL_ZSKIP=1)
 # the weight ring on its own against a Python engine, with the bridge and the MIG model
 wcache:
 	$(call run,wcache,wcache_tb,test_wcache,rtl/tdp_ram.sv rtl/accel/wcache.sv $(DDR_SRCS) dv/tb/wcache_tb.sv)
