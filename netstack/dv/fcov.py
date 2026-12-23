@@ -50,7 +50,7 @@ KINDS = {1: 'arp_req', 2: 'arp_rep', 3: 'icmp', 4: 'udp', 5: 'tcp'}
 def _bins():
     b = ['rx:ok', 'rx:bad_fcs', 'rx:pre_abort', 'rx:jabber', 'rx:both_pending']
     b += [f'rx:kind:{k}' for k in KINDS.values()]
-    b += [f'eng:tcp:{k}' for k in ('in', 'in_empty', 'in_opts', 'out', 'out_nodata',
+    b += [f'eng:tcp:{k}' for k in ('in', 'in_empty', 'in_opts', 'out', 'out_nodata', 'out_mss',
                                    'out_truncate', 'turn_tcp', 'turn_udp', 'held_busy',
                                    'held_sending', 'deliver_stall', 'pay_stall')]
     b += [f'x:send:tcp:{w}' for w in ('now', 'wait')]
@@ -237,8 +237,11 @@ async def sampler(stack, clk):
                             c.hit('eng:tcp:in_empty')
                         if _i(e.i) > 54:          # the payload starts past a 20-byte header
                             c.hit('eng:tcp:in_opts')
-                    elif (_i(e.ts_tuser) & 1) == 1:
-                        c.hit('eng:tcp:out_nodata')
+                    else:
+                        if (_i(e.ts_tuser) & 1) == 1:
+                            c.hit('eng:tcp:out_nodata')
+                        if (_i(e.ts_tuser) & 2) == 2:
+                            c.hit('eng:tcp:out_mss')
                     if _i(e.s_tvalid) == 1 and job == 'tcp_out':
                         c.hit('eng:tcp:turn_tcp')
                 else:

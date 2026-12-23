@@ -117,6 +117,15 @@ async def test_linux(dut):
                              f"http://{BOARD}/nothing-here")
     assert rc == 0 and out == "404", out + err
 
+    # a browser-sized request: Chrome's GET with its User-Agent, Accept, Accept-Language and
+    # Cache-Control lines is 500..700 bytes, more than the 536 a client may send without an MSS
+    # option from the server. It must still come in one segment (the server's SYN+ACK offers
+    # an MSS of 1460) and get the page
+    big = " ".join(f"-H 'X-Pad{k}: {'v' * 60}'" for k in range(10))
+    rc, out, err = await run(f"curl -sS -i --max-time 60 {big} http://{BOARD}/")
+    assert rc == 0 and out.startswith("HTTP/1.1 200 OK"), out + err
+    log.info(f"a {len(big)}-byte-header request got the page")
+
     # five at once, as a browser opening several connections would
     cmd = " & ".join(f"curl -sS --max-time 90 http://{BOARD}/json > /tmp/tap_par{k}.txt"
                      for k in range(5)) + " & wait"

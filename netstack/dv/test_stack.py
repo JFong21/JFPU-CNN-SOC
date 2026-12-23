@@ -94,7 +94,7 @@ class App:
 TCP_RX_F = [("smac", 48), ("sip", 32), ("sport", 16), ("dport", 16), ("seq", 32), ("ack", 32),
             ("flags", 6), ("len", 11)]
 TCP_TX_F = [("dmac", 48), ("dip", 32), ("dport", 16), ("sport", 16), ("seq", 32), ("ack", 32),
-            ("flags", 6), ("win", 16), ("nodata", 1)]
+            ("flags", 6), ("win", 16), ("mss", 1), ("nodata", 1)]
 
 
 def unpack(v, fields):
@@ -165,7 +165,7 @@ class TcpApp:
         """meta: TCP_TX_F fields (nodata is set from the payload); payload b"" sends one beat.
         gaps: tvalid goes low between beats now and then"""
         dut = self.dut
-        meta = dict(meta, nodata=int(len(payload) == 0))
+        meta = dict({"mss": 0}, **meta, nodata=int(len(payload) == 0))
         user = pack(meta, TCP_TX_F)
         beats = payload or bytes([0xEE])  # the nodata beat's data must be ignored
         await FallingEdge(dut.clk)
@@ -743,7 +743,8 @@ def want_tcp(m, payload, ip_id):
         IP(src=B.MY_IP, dst=f"{m['dip'] >> 24}.{(m['dip'] >> 16) & 255}.{(m['dip'] >> 8) & 255}.{m['dip'] & 255}",
            ttl=64, flags="DF", id=ip_id, tos=0) /
         TCP(sport=m["sport"], dport=m["dport"], seq=m["seq"], ack=m["ack"], flags=m["flags"],
-            window=m["win"], options=[]) / Raw(payload[:1460])))
+            window=m["win"], options=[("MSS", 1460)] if m.get("mss") else []) /
+        Raw(payload[:1456 if m.get("mss") else 1460])))
 
 
 def rand_opts(rng):
@@ -799,7 +800,8 @@ async def test_tcp_send(dut):
     for k, n in enumerate([0, 1, 5, 6, 300, 1459, 1460, 1500, 0]):
         m = {"dmac": rng.getrandbits(48) & ~(1 << 40), "dip": B.ip_int("192.168.7.3"),
              "dport": rng.randint(1, 65535), "sport": 80, "seq": rng.getrandbits(32),
-             "ack": rng.getrandbits(32), "flags": rng.getrandbits(6), "win": rng.getrandbits(16)}
+             "ack": rng.getrandbits(32), "flags": rng.getrandbits(6), "win": rng.getrandbits(16),
+             "mss": k % 3 == 0}
         pay = B.rand_payload(rng, n)
         await tcp.send(m, pay, gaps=k % 2 == 1)
         got = await mon.get()

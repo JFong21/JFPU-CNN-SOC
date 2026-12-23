@@ -56,9 +56,9 @@ window 64240, checksum 4269, urgent 0, option 02 04 05b4 = MSS 1460
 and the board's SYN+ACK:
 
 ```
-00 50 c7 38 5c 0f fe e5 00 00 03 e9 50 12 05 b4 f4 5b 00 00
-port 80 -> 51000, seq 5c0ffee5 (the cookie), ack 1001 (1000 + the SYN), offset 5,
-flags 12 = SYN+ACK, window 1460, no options
+00 50 c7 38 5c 0f fe e5 00 00 03 e9 60 12 0b 68 d6 eb 00 00 02 04 05 b4
+port 80 -> 51000, seq 5c0ffee5 (the cookie), ack 1001 (1000 + the SYN), offset 6,
+flags 12 = SYN+ACK, window 2920, option 02 04 05b4 = MSS 1460 (its only option)
 ```
 
 ### Opening and closing
@@ -149,14 +149,19 @@ SYN queue overflows. Here they are the whole design.
 ### What it can't do (and the labs that fix it)
 
 * **The request must be in the client's first data segment.** Browsers and curl send the
-  whole request in one. Only the request line's start (`GET / ` or `GET /json `) is read.
-* **The page must fit one segment of 536 bytes.** The server sends no MSS option, so the
-  client assumes 536 (RFC 9293's default), and the server doesn't know the client's MSS
-  either. `gen_rom.py` refuses a template that's longer.
+  whole request in one, and the SYN+ACK's MSS option (1460, what a receive slot holds) and
+  window of 2920 let a request of up to 1460 bytes do that. Without the option the client
+  would assume 536 (RFC 9293's default), and with a window of only 1460 Linux would cut its
+  segments to 730 (half the biggest window it was offered); either way a browser's request
+  (500..700 bytes with its User-Agent and Accept lines) would arrive in two segments, and
+  the second, not starting with `GET`, would be answered with a duplicate 404. Only the request line's start (`GET / ` or `GET /json `) is read.
+* **The page must fit one segment of 536 bytes.** The client's own MSS option says how much
+  it takes, but the server keeps nothing from the SYN, so it can only count on RFC 9293's
+  536. `gen_rom.py` refuses a template that's longer.
 * **The cookie hash is a CRC**, which is linear: someone who sees many cookies can work out
   the secret. Linux uses SipHash. Fine on a bench, not on the internet.
-* **No window scaling, SACK or timestamps:** the SYN+ACK carries no options, which tells the
-  client none of them are in use.
+* **No window scaling, SACK or timestamps:** the SYN+ACK carries only the MSS option, which
+  tells the client none of the others are in use.
 
 ## HTTP in five minutes
 
@@ -232,7 +237,7 @@ curl http://192.168.7.10/json
 
 SW12 up shows pages served | connections on the display, and LED5 flashes for each page. In
 Wireshark, filter `tcp.port == 80` and follow a connection: seven or eight segments, the
-SYN+ACK without options, the page in one segment with FIN set.
+SYN+ACK with only an MSS option, the page in one segment with FIN set.
 
 Without a board, two ways in simulation:
 
@@ -265,7 +270,8 @@ clock, the board's on simulated time (about 1/200 of real time here); TCP doesn'
 
 1. **Add `Content-Length`.** The page length is fixed: put it in the header (gen_rom.py knows
    it). Then try keeping the connection open: what would the server need to remember?
-2. **Send an MSS option** in the SYN+ACK (4 bytes, data offset 6). What else changes?
+2. **Remember the client's MSS in the cookie**, as Linux does: 3 bits of the cookie pick one
+   of 8 MSS values, so a page can be as big as the client takes. Where do the bits go?
 3. **A page bigger than one segment.** The offset in the client's ACK says where it is: send
    the next segment from there. What happens when an ACK is lost? (Hint: duplicate ACKs.)
 4. **A form that sets the LEDs:** `GET /led?5` lights LED 5. Where does the parser go?

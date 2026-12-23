@@ -11,7 +11,7 @@
 // That offset is all the state a one-response server needs:
 //
 //   client                         server (no memory between rows)
-//   SYN seq=x            ───►      SYN+ACK  seq=C   ack=x+1               C = cookie
+//   SYN seq=x            ───►      SYN+ACK  seq=C   ack=x+1  MSS 1460     C = cookie
 //   ACK ack=C+1          ───►      (nothing: the handshake's last step)
 //   "GET / ..." ack=C+1  ───►      response + PSH + FIN, seq=C+1, ack = the request's end
 //                                  (offset 0 and data: a request. A lost response means
@@ -23,8 +23,8 @@
 // (a SYN to another port; an ACK whose cookie doesn't check out; a SYN+ACK), or nothing (a
 // RST; a segment without ACK). See docs/learn/12-tcp-http.md for the whole story, and the
 // limits: the request must fit in the client's first data segment (browsers send it in one),
-// the response in one segment of 536 bytes (no MSS option is sent, so 536 is what both
-// sides may assume), and the cookie's hash is a CRC (linear, so not a defence against a
+// the response in one segment of 536 bytes (the client's MSS isn't kept, so 536, RFC 9293's
+// default, is all the server may assume), and the cookie's hash is a CRC (linear, so not a defence against a
 // determined attacker the way Linux's SipHash cookies are).
 //
 // Cookie: C = H + (epoch << 24), H = CRC-32 of {secret, client IP, client port}. The epoch
@@ -34,7 +34,10 @@
 module tcp_server #(
     parameter logic [15:0] PORT       = 16'd80,
     parameter int          EPOCH_LOG2 = 31,
-    parameter logic [15:0] WIN        = 16'd1460,    // window we advertise
+    // the window we advertise: two segments (the stack's two receive slots). Not one: Linux
+    // caps its segments at half the biggest window the peer offered (tcp_bound_to_half_wnd),
+    // so a 1460 window would split a 700-byte browser request in two
+    parameter logic [15:0] WIN        = 16'd2920,
     parameter int          OMAX       = 1024         // offsets above this fail the cookie check
 )(
     input  logic                    clk,
@@ -160,7 +163,8 @@ module tcp_server #(
     logic        o_nodata;
     assign ts_tuser = '{dmac: r.smac, dip: r.sip, dport: r.sport, sport: r.dport,
                         seq: o_seq, ack: o_ack, flags: o_flags,
-                        win: o_flags[RST] ? 16'd0 : WIN, nodata: o_nodata};
+                        win: o_flags[RST] ? 16'd0 : WIN,
+                        mss: o_flags[SYN], nodata: o_nodata};
     assign ts_tvalid = st == S_TX && (o_nodata || rsp_valid);
     assign ts_tdata  = o_nodata ? 8'h00 : rsp_data;
     assign ts_tlast  = o_nodata || rsp_last;
