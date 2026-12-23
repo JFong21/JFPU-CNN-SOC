@@ -22,7 +22,9 @@ QUICK := \
 	ptpclk/ptpclk.sby:prove \
 	ptpclk/ptpclk.sby:cover \
 	appmux/appmux.sby:prove \
-	appmux/appmux.sby:cover
+	appmux/appmux.sby:cover \
+	tcpsrv/tcpsrv.sby:prove \
+	tcpsrv/tcpsrv.sby:cover
 SLOW := \
 	csum/csum.sby:bmc \
 	echo/echo.sby:bmc \
@@ -34,9 +36,10 @@ SLOW := \
 	engine/engine.sby:bmc \
 	rmii/rmii.sby:loopback \
 	ptpclk/ptpclk.sby:bmc \
-	appmux/appmux.sby:bmc
+	appmux/appmux.sby:bmc \
+	tcpsrv/tcpsrv.sby:bmc
 
-DIRS := crc csum rmii echo engine netrx ptpclk appmux
+DIRS := crc csum rmii echo engine netrx ptpclk appmux tcpsrv
 
 .PHONY: all slow clean $(DIRS)
 all:

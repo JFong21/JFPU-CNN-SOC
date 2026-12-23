@@ -1,0 +1,15 @@
+HTTP/1.1 200 OK
+Content-Type: text/html
+Refresh: 1
+Connection: close
+
+<!DOCTYPE html><title>JFPU board</title><pre>
+JFPU netstack: a page made by RTL, no CPU
+
+up     {uptime:10} s   switches {sw:5}
+frames {rx_ok:5} in  {rx_bad:5} bad {rx_drop:5} ignored
+sent   {arp_tx:5} ARP {icmp_tx:5} ping
+UDP    {udp_rx:5} in  {udp_tx:5} out
+TCP    {tcp_rx:5} in  {tcp_tx:5} out {http:5} pages
+PTP    state {ptp_state:1}  offset {ptp_offset:11} ns
+       delay {ptp_delay:11} ns {ptp_ppb:11} ppb
