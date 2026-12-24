@@ -97,7 +97,10 @@ async def test_turns_to_sound(dut):
         if w == want and len(widths) > 3 and widths[-3:] == [want] * 3:
             break
     assert widths[-1] == want, f'servo pulses {sorted(set(widths))}, want {want}'
-    assert 1500 in widths or widths[0] > 1500, widths[:5]
+    # 0 = no pulse measured yet (last_width before the first one ends). The faster firmware
+    # can start the swing before the first 1 ms sample sees a whole 1500 us pulse
+    seen = [w for w in widths if w]
+    assert 1500 in seen or seen[0] > 1500, widths[:5]
     steps = sorted(set(widths))
     assert len(steps) > 5, f'no slew: {steps}'      # it moved in steps, not one jump
     await Timer(30, 'ms')            # the motor's echo (TRK_MUTE blocks) dies away
