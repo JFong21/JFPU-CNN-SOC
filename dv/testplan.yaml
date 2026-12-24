@@ -336,9 +336,9 @@ sections:
     kind: proof
     title: "branch prediction by bounded model checking: every ISA check with the predictor in, including stale entries and replays (the solver can change what a pc holds between fetches)"
     stimulus: "any instruction stream, any interrupts, and (stall_*) free bus waits (solver)"
-    check: "insn/reg/pc/trap checks (the pc check holds the predicted fetch to the next retired pc); c_bp_hit, c_bp_wrong, c_bp_jal, c_bp_rp reached; 9 predictor mutants in the core's formal/mutate.py"
+    check: "insn/reg/pc/trap checks (the pc check holds the predicted fetch to the next retired pc); c_bp_hit, c_bp_wrong, c_bp_jal, c_bp_rp reached; mem_valid/mem_rd_valid: a replayed or killed store or load never reaches the bus; 14 predictor mutants in the core's formal/mutate.py"
     no_bins: "formal: every isa.sby task now includes the predictor"
-    tests: [coreformal/pc_i0d0, coreformal/pc_i1d1, coreformal/ctrl_i1d0, coreformal/mem_i0d0, coreformal/cover]
+    tests: [coreformal/pc_i0d0, coreformal/pc_i1d1, coreformal/ctrl_i1d0, coreformal/mem_i0d0, coreformal/trap_i0d0, coreformal/cover]
     status: covered
 
 # ==================================================================================================

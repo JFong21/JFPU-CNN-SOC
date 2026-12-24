@@ -183,7 +183,12 @@ bigger than the thing you are trying to measure. Only Vivado on the real board s
   sees that. And a replay takes ~9 steps to set up (a branch must retire and then be fetched
   again as something else), so its damage lands past the pc proofs' depth of 12. Moved to the
   spec check and the depth-16 trap proofs, all ten fail as they should. A mutant that passes
-  is only good news if it *could* have failed inside the proof
+  is only good news if it *could* have failed inside the proof. The review added four
+  more (a replayed instruction that writes its register, loads, writes a CSR or returns
+  from `mret`), and one of those passed too: the proof checked that only real instructions
+  *store*, not that only real instructions *load*. On this SoC a load can change something
+  (reading the UART's data register pops its FIFO), so the proof now checks loads as well,
+  and all fourteen fail as they should
 - core cocotb (`make -C dv cov-regress`): 18 new coverage bins (each predicted and
   mispredicted case, counters crossing and saturating, predictions waiting behind loads, M
   instructions and bus waits, an interrupt on a predicted branch, a lookup that misses because
