@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m systest detect boardtest pintest sar sar_poll irqdemo kws rtos
+PROGS   := count memtest infer swbase swbase_m systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -59,6 +59,9 @@ $(BUILD)/rtos.elf: $(RTOS_SRC) $(wildcard rtos/*.h freertos/include/*.h $(RTOS_P
 		-Wl,--defsym=__freertos_irq_stack_top=_stack_top -Wl,--defsym=STACK_MIN=512 \
 		$(CORE)/sw/crt0.S $(RTOS_SRC) -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1
+# gdbdemo is for the debugger (guide 36): debug info, and -Og so every variable and line is
+# where GDB expects it
+$(BUILD)/gdbdemo.elf: CFLAGS := $(subst -Os,-Og -g,$(CFLAGS))
 LDSCRIPT ?= link.ld
 LDFLAGS = -T $(LDSCRIPT) -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 

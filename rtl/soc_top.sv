@@ -1,6 +1,12 @@
 // The SoC, board-independent: jfpu_riscv core + soc_fabric (Wishbone interconnect,
 // GPIO/7-seg, UART, image ROM, CNN accelerator; spec 5). Board tops add clocking,
 // reset and pins.
+//
+// DEBUG (on by default): the core's RISC-V debug module, so OpenOCD + GDB can halt, step, set
+// breakpoints and watchpoints and read/write registers and memory over JTAG (guide 36). The
+// JTAG pins are plain inputs sampled with clk (TCK up to clk/8): a Pmod in a board top, or
+// OpenOCD's remote_bitbang in the simulation (sim/tb_soc.cpp +jtag=PORT). The debugger's
+// ndmreset resets the core and the peripherals; the debug module itself only resets with rst_n.
 module soc_top
     import soc_pkg::*;
 #(
@@ -32,10 +38,16 @@ module soc_top
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
     parameter int    REFRESH_CYCLES  = CLK_HZ / 8000,
     parameter int    UART_BAUD       = 1_000_000,
-    parameter int    UART_DIV        = CLK_HZ / UART_BAUD
+    parameter int    UART_DIV        = CLK_HZ / UART_BAUD,
+    parameter bit    DEBUG           = 1'b1        // JTAG debug (guide 36)
 )(
     input  logic        clk,
     input  logic        rst_n,
+    // JTAG to the debug module (DEBUG): tie tck/tms/tdi low when unused
+    input  logic        jtag_tck,
+    input  logic        jtag_tms,
+    input  logic        jtag_tdi,
+    output logic        jtag_tdo,
     output logic [15:0] leds,
     input  logic [15:0] sw,
     input  logic [4:0]  btn,
@@ -114,6 +126,9 @@ module soc_top
 );
     logic        cyc, stb, we, ack;
     logic        irq_ext;
+    // the debugger's system reset: everything but the debug module (inside the core, on rst_n)
+    logic        ndmreset, sys_rst_n;
+    assign sys_rst_n = rst_n && !ndmreset;
     logic [31:0] adr, dat_w, dat_r;
     logic [3:0]  sel;
 
@@ -127,10 +142,17 @@ module soc_top
         .IO_BASE      (32'h1000_0000),
         .IO_MASK      (32'hF000_0000),
         // the core's timer (0x1F00_0000, CLINT layout) counts microseconds
-        .TIMER_DIV    (CLK_HZ / 1_000_000)
+        .TIMER_DIV    (CLK_HZ / 1_000_000),
+        .DEBUG        (DEBUG)
     ) u_cpu (
         .clk        (clk),
-        .rst_n      (rst_n),
+        .rst_n      (sys_rst_n),
+        .dbg_rst_n  (rst_n),
+        .jtag_tck   (jtag_tck),
+        .jtag_tms   (jtag_tms),
+        .jtag_tdi   (jtag_tdi),
+        .jtag_tdo   (jtag_tdo),
+        .ndmreset_o (ndmreset),
         .irq_ext_i  (irq_ext),       // console UART | MAVLink UART (soc_fabric)
         .wb_cyc_o   (cyc),
         .wb_stb_o   (stb),
@@ -169,7 +191,7 @@ module soc_top
         .REFRESH_CYCLES  (REFRESH_CYCLES),
         .UART_DIV        (UART_DIV)
     ) u_fabric (
-        .clk (clk), .rst_n (rst_n),
+        .clk (clk), .rst_n (sys_rst_n),
         .cyc (cyc), .stb (stb), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
         .ack (ack), .dat_r (dat_r),
         .leds (leds), .sw (sw), .btn (btn), .seg_n (seg_n), .an_n (an_n),
