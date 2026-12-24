@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo
+PROGS   := count memtest infer swbase swbase_m systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -62,12 +62,53 @@ $(BUILD)/rtos.elf: $(RTOS_SRC) $(wildcard rtos/*.h freertos/include/*.h $(RTOS_P
 # gdbdemo is for the debugger (guide 36): debug info, and -Og so every variable and line is
 # where GDB expects it
 $(BUILD)/gdbdemo.elf: CFLAGS := $(subst -Os,-Og -g,$(CFLAGS))
+# programs that run from DDR2 through the CPU's caches (guide 37): linked at 0x8010_0000
+# (link_ddr.ld), finished by mkddrimg.py into hex/<prog>.ddr.hex (one 128-bit word per line, the
+# DDR2 model's image) and build/<prog>.img (for host/load_ddr.py). ddrboot, the on-chip boot
+# loader that starts them, is an ordinary program
+DDR_PROGS := ddrmnist ddrcoremark
+$(BUILD)/ddr_%.bin: ../mem/%.hex hex2bin.py
+	@mkdir -p $(BUILD)
+	python3 hex2bin.py $< $@
+$(BUILD)/ddrmnist.elf: ddrmnist.c ddr_data.S soc.h model_params.h golden_scores.h link_ddr.ld $(CORE)/sw/crt0.S \
+		$(BUILD)/ddr_weights.bin $(BUILD)/ddr_bias.bin $(BUILD)/ddr_images.bin
+	$(RISCV)gcc $(CFLAGS) -T link_ddr.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		$(CORE)/sw/crt0.S ddrmnist.c ddr_data.S -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+hex/%.ddr.hex: $(BUILD)/%.elf mkddrimg.py
+	@mkdir -p hex
+	$(RISCV)objcopy -O binary $< $(BUILD)/$*.bin
+	python3 mkddrimg.py $(BUILD)/$*.bin $@ $(BUILD)/$*.img
+# CoreMark (coremark/README.md): the same sources from the on-chip memory (coremark, 32 KiB) and
+# from DDR2 through the caches (ddrcoremark), CM_ITER iterations, -O2 as CoreMark is usually built
+CM_ITER ?= 10
+CM_SRC  := coremark/core_list_join.c coremark/core_main.c coremark/core_matrix.c coremark/core_state.c \
+           coremark/core_util.c coremark/core_portme.c coremark/ee_printf.c coremark/cm_main.c rtos/libc.c
+CM_FLAGS = $(subst -Os,-O2,$(CFLAGS)) -Icoremark -Irtos -DITERATIONS=$(CM_ITER) -DPERFORMANCE_RUN=1 \
+           -DFLAGS_STR='"-O2"' -Wno-unused-parameter -Wno-implicit-fallthrough
+CM_DEPS := $(CM_SRC) $(wildcard coremark/*.h) soc.h $(CORE)/sw/crt0.S
+$(BUILD)/coremark.elf: $(CM_DEPS) link32.ld
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CM_FLAGS) -c coremark/core_main.c -Dmain=coremark_main -o $(BUILD)/cm_core_main_tcm.o
+	$(RISCV)gcc $(CM_FLAGS) -T link32.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments -Wl,--defsym=STACK_MIN=2048 \
+		$(CORE)/sw/crt0.S $(filter-out coremark/core_main.c,$(CM_SRC)) $(BUILD)/cm_core_main_tcm.o -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+$(BUILD)/ddrcoremark.elf: $(CM_DEPS) link_ddr.ld
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CM_FLAGS) -c coremark/core_main.c -Dmain=coremark_main -o $(BUILD)/cm_core_main_ddr.o
+	$(RISCV)gcc $(CM_FLAGS) -T link_ddr.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		$(CORE)/sw/crt0.S $(filter-out coremark/core_main.c,$(CM_SRC)) $(BUILD)/cm_core_main_ddr.o -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+
+# ddrboot runs fence.i, which needs zifencei in -march
+$(BUILD)/ddrboot.elf: CFLAGS := $(subst -march=rv32im_zicsr,-march=rv32im_zicsr_zifencei,$(CFLAGS))
+
 LDSCRIPT ?= link.ld
 LDFLAGS = -T $(LDSCRIPT) -Wl,--gc-sections -Wl,--no-warn-rwx-segments
 
 # hex/ is committed, so the Vivado build works on a machine without the RISC-V
 # toolchain. make keeps it in step with the sources.
-all: $(PROGS:%=hex/%.hex) hex/detect.end
+all: $(PROGS:%=hex/%.hex) hex/detect.end $(DDR_PROGS:%=hex/%.ddr.hex)
 
 hex/%.hex: $(BUILD)/%.hex
 	@mkdir -p hex
