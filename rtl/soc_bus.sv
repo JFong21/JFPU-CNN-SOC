@@ -3,9 +3,21 @@
 //
 // Every slave sees stb & sel_slave and acks with registered data: the next cycle, or the
 // second for a read of a BIG memory (registered read data; the core waits for it).
-// Responses are combined AND-OR, each gated by that slave's own ack, so no
+// Read data is combined AND-OR, each gated by that slave's own ack, so no
 // registered select is needed. An address that hits no slave window gets the
 // default slave: ack next cycle, read 0xDEAD_BEEF, writes dropped.
+//
+// The ack the core sees (m_ack) comes from the bus's own flop, not from the slaves' acks.
+// Every slave's latency is fixed by the address map: the next cycle, or the second for a read
+// of a BIG memory (slow_rd below). So the bus knows on the request which cycle the ack is due
+// and registers it. In the core, the ack decides whether the whole pipeline holds this cycle
+// (rv32i_dbus stall), which drives every pipeline enable and the next bus strobe, and with the
+// slaves' acks OR-ed together in front of it (two to three LUTs across the chip) that was one
+// of the two longest paths in the detector build (about 11 ns, estimated). From a flop it is
+// the same cycle, so no access gets slower.
+// formal/bus proves every slave acks exactly when slow_rd says (p_slaves) and that m_ack
+// agrees with the slaves' acks (p_agree); in simulation an `ifndef SYNTHESIS check below
+// stops on any difference. A slave whose latency changes must change slow_rd too.
 module soc_bus
     import soc_pkg::*;
 #(
@@ -17,6 +29,7 @@ module soc_bus
     // from the core
     input  logic        m_cyc,
     input  logic        m_stb,
+    input  logic        m_we,
     input  logic [31:0] m_adr,
     output logic        m_ack,
     output logic [31:0] m_dat_r,
@@ -50,8 +63,35 @@ module soc_bus
         else        def_ack <= req && (hit == '0);
     end
 
+    // reads acked on the second cycle (BIG only): the two activation buffers, the weight and
+    // bias buffers (accel_top), and video_eth's frame, RX and TX RAMs in the video slot
+    // (video_sys: 0x00000-0x3FFFF, 0xA0000-0xBFFFF, 0xC0000-0xDFFFF). The windows are the hit
+    // windows themselves, apart from the video slot
+    logic slow_rd, slow_pend, ack_q;
+    assign slow_rd = BIG && !m_we &&
+                     (hit[S_ACT0] || hit[S_ACT1] || hit[S_WBUF] || hit[S_BIAS] ||
+                      (hit[S_ROM] && (m_adr[19:18] == 2'b00 || m_adr[19:17] == 3'b101 ||
+                                      m_adr[19:17] == 3'b110)));
+
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            ack_q     <= 1'b0;
+            slow_pend <= 1'b0;
+        end else begin
+            ack_q     <= (req && !slow_rd) || slow_pend;
+            slow_pend <= req && slow_rd;
+        end
+    end
+    assign m_ack = ack_q;
+
+`ifndef SYNTHESIS
+    always_ff @(posedge clk)
+        if (rst_n && m_ack != (def_ack | (|s_ack)))
+            $error("soc_bus: predicted ack %0d but the slaves answered %0d (acks %b, default %0d): slow_rd is out of date",
+                   m_ack, def_ack | (|s_ack), s_ack, def_ack);
+`endif
+
     always_comb begin
-        m_ack   = def_ack | (|s_ack);
         m_dat_r = {32{def_ack}} & DEFAULT_RDATA;
         for (int i = 0; i < N_SLAVES; i++)
             m_dat_r |= {32{s_ack[i]}} & s_dat_r[i];
