@@ -66,6 +66,11 @@ MUTANTS = {
     "top_unlocked_cfg": ("accel/accel_top.sv",
         "assign locked = busy || start;", "assign locked = busy;",
         "accel_top/accel_top.sby:prove"),
+    # soc_bus predicts the ack from the address map: a stale map must fail the proof
+    "bus_slow_rd_stale": ("soc_bus.sv",
+        "(hit[S_ACT0] || hit[S_ACT1] || hit[S_WBUF] || hit[S_BIAS] ||",
+        "(hit[S_ACT0] || hit[S_ACT1] || hit[S_WBUF] ||",
+        "bus/fabric.sby:prove_big"),
     "bus_default_always": ("soc_bus.sv",
         "else        def_ack <= req && (hit == '0);", "else        def_ack <= req;",
         "bus/fabric.sby:prove"),

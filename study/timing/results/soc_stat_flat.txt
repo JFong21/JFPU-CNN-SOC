@@ -5,31 +5,32 @@
 
         +----------Local Count, excluding submodules.
         | 
-    37070 wires
-   140554 wire bits
-     2048 public wires
-    45371 public wire bits
+    36916 wires
+   139820 wire bits
+     2055 public wires
+    45556 public wire bits
        73 ports
       163 port bits
-    54252 cells
+    54103 cells
         1   $scopeinfo
         5   BUFG
-     1745   CARRY4
+     1742   CARRY4
       170   DSP48E1
-    15463   FDCE
+    15477   FDCE
       225   FDPE
-    11086   FDRE
+    11092   FDRE
        90   FDSE
        45   IBUF
-      657   INV
+      655   INV
         2   IOBUF
-     4412   LUT2
-     3955   LUT3
-     3092   LUT4
-     7628   LUT5
-     4945   LUT6
+     4382   LUT2
+     4027   LUT3
+     2830   LUT4
+     7517   LUT5
+     5114   LUT6
         2   MMCME2_BASE
-       19   MUXF7
+       15   MUXF7
+        2   MUXF8
       116   OBUF
         1   ODDR
       160   RAM32M

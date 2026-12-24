@@ -25,6 +25,8 @@
 //   p_ack_lat    every request is acked exactly when the map says: the next cycle, or the
 //                second for a big-memory read in the detector build (never later: no hang)
 //   p_ack_req    there is no ack without a request waiting for it
+//   p_agree      the master's ack (soc_bus makes it from its own flop, from the same address
+//                map) is exactly the OR of the slaves' acks and the default slave's
 //   p_onehot     at most one slave acks, so the read data is never two slaves OR-ed
 //   p_slaves     each slave, individually, acks exactly when its own request is due
 //   p_default    an unmapped address reads 0xDEAD_BEEF
@@ -130,6 +132,7 @@ module fabric_formal
         if (rst_n && rst_q && !init) begin
             p_ack_lat:  assert(ack == due);
             p_ack_req:  assert(!ack || pend);
+            p_agree:    assert(ack == (dut.u_bus.def_ack || |dut.s_ack));
             p_onehot:   assert($onehot0({dut.s_ack, dut.u_bus.def_ack}));
             p_slaves:   assert(dut.s_ack == (due ? pend_s : '0));
             if (due && pend_def) p_default: assert(dat_r == DEFAULT_RDATA);

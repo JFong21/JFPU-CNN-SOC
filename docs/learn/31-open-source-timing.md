@@ -168,6 +168,10 @@ roughly 0.7-1.9 ns over 10 ns by this estimate. Some of that is this method's no
 Yosys' weaker logic optimization, so it is a **risk, not a verdict**: these are the paths to
 read first in the Vivado report.
 
+**Update:** both core paths below are fixed in guide 34 without adding a cycle (load-use
+checked in EX from flops, the bus ack from the bus's own flop). By this estimate every CPU path
+is now under 10 ns.
+
 What the core paths would need, if Vivado confirms them:
 
 - **ack -> stall** (guide 26's warning, now measured): every slave's ack goes through the
