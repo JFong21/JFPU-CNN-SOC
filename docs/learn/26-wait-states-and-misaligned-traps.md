@@ -135,3 +135,8 @@ BRAM's address. That is a long, high-fanout path. **Whether the SoC still meets 
 been checked**: there was no Vivado run for this change. If it fails, the usual fix is to
 register the ack in the bus unit (costing one more cycle on every slow access), or to give the
 BIG memories' acks an earlier source.
+
+**Update (guide 34):** the open-source estimate (guide 31) measured this path at about 11 ns.
+It is now gone without costing a cycle: every access's latency is fixed by its address, so
+`soc_bus` registers the ack itself on the request, and the formal bus proof checks the slaves
+agree.

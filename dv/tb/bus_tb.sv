@@ -10,6 +10,7 @@ module bus_tb
     input  logic                  rst_n,
     input  logic                  m_cyc,
     input  logic                  m_stb,
+    input  logic                  m_we,
     input  logic [31:0]           m_adr,
     output logic                  m_ack,
     output logic [31:0]           m_dat_r,
@@ -21,7 +22,7 @@ module bus_tb
     for (genvar i = 0; i < N_SLAVES; i++) begin : g_d
         assign s_dat[i] = s_dat_flat[32*i +: 32];
     end
-    soc_bus #(.BIG(BIG), .KWS(KWS)) dut (.clk, .rst_n, .m_cyc, .m_stb, .m_adr, .m_ack, .m_dat_r,
+    soc_bus #(.BIG(BIG), .KWS(KWS)) dut (.clk, .rst_n, .m_cyc, .m_stb, .m_we, .m_adr, .m_ack, .m_dat_r,
                  .s_stb, .s_ack, .s_dat_r (s_dat));
     wb_checker chk (.clk, .rst_n, .cyc (m_cyc), .stb (m_stb), .ack (m_ack),
                     .s_stb, .s_ack);

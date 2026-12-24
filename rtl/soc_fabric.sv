@@ -126,6 +126,7 @@ module soc_fabric
         .rst_n   (rst_n),
         .m_cyc   (cyc),
         .m_stb   (stb),
+        .m_we    (we),
         .m_adr   (adr),
         .m_ack   (ack),
         .m_dat_r (dat_r),
