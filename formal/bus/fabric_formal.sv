@@ -69,7 +69,7 @@ module fabric_formal
         .vga_r(), .vga_g(), .vga_b(), .vga_hs(), .vga_vs(), .vga_sof(),
         .pdm_clk(), .pdm_dat(pdm_dat), .servo(), .stp_step(), .stp_dir(), .stp_en_n(),
         .stp_home(pdm_dat[0]),     // any value: it only feeds a synchroniser
-        .scratch_we(), .console_we(), .scratch(), .console_data(), .accel_busy()
+        .scratch_we(), .console_we(), .scratch(), .console_data(), .accel_busy(), .cache_ev(5'd0)
     );
 
     // ---- the spec: which requests are slow ------------------------------------------------

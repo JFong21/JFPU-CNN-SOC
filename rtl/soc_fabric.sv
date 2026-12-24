@@ -115,7 +115,8 @@ module soc_fabric
     output logic [127:0] ddr_c_wdata,
     output logic [15:0] ddr_c_wbe,
     input  logic        ddr_r_valid,
-    input  logic [127:0] ddr_r_data
+    input  logic [127:0] ddr_r_data,
+    input  logic [4:0]  cache_ev            // the CPU's cache events, counted in GPIO 0x40-0x50
 );
 
     logic [N_SLAVES-1:0] s_stb, s_ack;
@@ -157,7 +158,8 @@ module soc_fabric
         .scratch_we (scratch_we),
         .console_we (console_we),
         .scratch    (scratch),
-        .console_data (console_data)
+        .console_data (console_data),
+        .cache_ev   (cache_ev)
     );
 
     logic uart_irq, sar_irq;

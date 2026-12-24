@@ -20,6 +20,10 @@
 #                               windows through the CNN, scores against the integer model
 #   make kws-sim                the keyword spotter hearing a real test clip through the mic pin
 #                               (kws/dv/test_kws_soc.py)
+#   make run PROG=ddrmnist      a program too big for on-chip memory, run from DDR2 through the CPU's
+#                               caches (guide 37): fw/ddrboot.c in the on-chip memory starts
+#                               fw/ddrmnist.c from the DDR2 model. ICACHE_SETS=256 DCACHE_SETS=256
+#                               DC_WB=1 pick the caches (16-byte lines; DC_WB=0 write-through)
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
 #                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
 ROOT    := $(abspath .)
@@ -51,14 +55,30 @@ MEMDIR = $(if $(filter detect,$(PROG)),mem/det,$(if $(filter kws,$(PROG)),mem/kw
 # the detector's weights live in DDR2 (WMEM=1, guide 22) unless WMEM=0 asks for the block RAM build
 WMEM ?= 1
 DET_WMEM = $(if $(filter detect,$(PROG)),$(WMEM),0)
-# $(call mdir,dir,prog): where that program's model is built (the DDR2 detector gets its own)
-mdir = $(1)/$(2)$(if $(and $(filter detect,$(2)),$(filter 1,$(WMEM))),_ddr)
+# programs that run from DDR2 through the CPU's caches (guide 37): the model's on-chip memory boots
+# fw/ddrboot.c, and the DDR2 model starts out holding the program (fw/hex/<prog>.ddr.hex)
+DDR_PROGS   := ddrmnist ddrcoremark
+ICACHE_SETS ?= 256
+DCACHE_SETS ?= 256
+DC_WB       ?= 1
+IS_DDR       = $(filter $(DDR_PROGS),$(PROG))
+# DDR_LOAD=uart: the DDR2 model starts empty and the boot loader waits for the image on the UART
+# (host/load_ddr.py; make ddr-uart-test)
+DDR_LOAD    ?=
+CACHE_TAG    = _c$(ICACHE_SETS)x$(DCACHE_SETS)$(if $(filter 0,$(DC_WB)),wt,wb)$(if $(DDR_LOAD),_$(DDR_LOAD))
+RUN_ARGS_ddrmnist := +sw=0x8000
+# $(call mdir,dir,prog): where that program's model is built (the DDR2 detector gets its own, and
+# a DDR2 program one per cache configuration)
+mdir = $(1)/$(2)$(if $(and $(filter detect,$(2)),$(filter 1,$(WMEM))),_ddr)$(if $(filter $(DDR_PROGS),$(2)),$(CACHE_TAG))
 MODEL = $(call mdir,$(SIM_DIR),$(PROG))
 SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROOT)/$(MEMDIR)/bias.hex"' \
-             -GIMAGE_INIT='"$(ROOT)/$(MEMDIR)/images.hex"' -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"' \
+             -GIMAGE_INIT='"$(ROOT)/$(MEMDIR)/images.hex"' \
+             $(if $(IS_DDR),-GFW_HEX='"$(ROOT)/fw/hex/ddrboot.hex"' -GDDR_IMAGE='"$(if $(DDR_LOAD),,$(ROOT)/fw/hex/$(PROG).ddr.hex)"' \
+                 -GICACHE_SETS=$(ICACHE_SETS) -GDCACHE_SETS=$(DCACHE_SETS) -GDC_WB=$(DC_WB) -CFLAGS -DDDR_CLK, \
+                 -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"') \
              $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16 $(SND_PARAMS)) \
              $(if $(filter 1,$(DET_WMEM)),-GWMEM=1 -CFLAGS -DDDR_CLK) \
-             $(if $(filter detect rtos,$(PROG)),-GMEM_WORDS=8192) \
+             $(if $(filter detect rtos coremark,$(PROG)),-GMEM_WORDS=8192) \
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
@@ -76,7 +96,8 @@ fw:
 	$(MAKE) -C fw
 
 # one model per program, since the firmware is baked in through a parameter
-$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp fw/hex/$(PROG).hex $(MEMDIR)/weights.hex
+FW_DEPS = $(if $(IS_DDR),fw/hex/ddrboot.hex fw/hex/$(PROG).ddr.hex,fw/hex/$(PROG).hex)
+$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex
 	@mkdir -p $(MODEL)
 	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(MODEL).log 2>&1 || (tail -40 $(MODEL).log; false)
 
@@ -105,7 +126,21 @@ test: fw
 	$(MAKE) run PROG=detect
 	$(MAKE) run PROG=kws
 	$(MAKE) uart-sim
+	$(MAKE) ddr-test
 	$(MAKE) dv
+
+# programs from DDR2 through the CPU caches (guide 37): both programs preloaded in the DDR2
+# model, then CoreMark sent over the UART to the boot loader by host/load_ddr.py
+ddr-test: fw
+	$(MAKE) run PROG=ddrmnist
+	$(MAKE) run PROG=ddrcoremark
+	$(MAKE) ddr-uart-test
+
+DDR_PORT ?= 5571
+ddr-uart-test: DDR_LOAD = uart
+ddr-uart-test: fw
+	$(MAKE) sim PROG=ddrcoremark DDR_LOAD=uart
+	python3 scripts/ddr_uart_sim.py $(call mdir,$(SIM_DIR),ddrcoremark)/Vsoc_top fw/build/ddrcoremark.img $(DDR_PORT)
 
 # the real host script against the Verilator model over a pseudo-terminal
 UART_N ?= 20

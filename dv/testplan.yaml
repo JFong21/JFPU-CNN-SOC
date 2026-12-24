@@ -356,6 +356,22 @@ sections:
     no_bins: "formal"
     tests: [coreformal/dbg_pc_i0d0, coreformal/dbg_pc_i1d1, coreformal/dbg_reg_i0d0, coreformal/dbg_reg_i1d1, coreformal/dbg_mem_i0d0, coreformal/dbg_mem_i1d1, coreformal/dbg_stall_pc_i1d1, coreformal/dbg_trap_i0d0, coreformal/dbg_trap_i1d1, coreformal/coverdbg, coreformal/coverdbgtrap]
     status: covered
+  - id: CORE-27
+    kind: feature
+    title: "instruction and data caches (ICACHE_SETS/DCACHE_SETS > 0) in front of a 128-bit line memory: hits cost nothing, misses refetch (I) or hold the pipeline (D), write-back and write-through, fence.i cleans the data cache and invalidates the instruction cache, IO stays uncached; programs run from DDR2 in the SoC"
+    stimulus: "every directed test and 20 random programs per config in four cache shapes (8x4 and 64x32 lines write-back, 8x4 and 4x2 write-through) on an aliasing memory with random ready/latency, random interrupts; random self-modifying code followed by fence.i; in the SoC software MNIST and CoreMark from DDR2 through ddr_arb, and CoreMark sent over the UART to the boot loader"
+    check: "the ISS trace of every program (cycle-exact firmware checks only count without caches); SoC: per-image results against the integer model, CoreMark's three CRCs, the boot loader's checksum"
+    no_bins: "checks are per program (ISS comparison, firmware self-checks)"
+    tests: [make/ddr-test]
+    status: covered
+  - id: CORE-28
+    kind: proof
+    title: "instruction cache refetch by bounded model checking: an instruction cache miss on any instruction, any number of times, never loses, repeats or corrupts an instruction"
+    stimulus: "any instruction stream with a free if_miss (solver), with (ic_stall_pc) free bus waits and (ic_trap) any instruction word and interrupt lines"
+    check: "alu, ctrl, mem, reg, pc and trap checks with ICACHE=1 (live doesn't count the cycles a miss costs); 4 refetch mutants caught by ic_pc_i1d1"
+    no_bins: "formal"
+    tests: [coreformal/ic_alu_i1d1, coreformal/ic_ctrl_i1d1, coreformal/ic_mem_i1d1, coreformal/ic_pc_i1d1, coreformal/ic_reg_i1d1, coreformal/ic_stall_pc_i1d1, coreformal/ic_trap_i1d1]
+    status: covered
 
 # ==================================================================================================
 - id: BASE
