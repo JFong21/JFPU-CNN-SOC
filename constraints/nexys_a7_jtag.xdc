@@ -2,8 +2,8 @@
 ## nexys_a7_kws_top. Any OpenOCD JTAG adapter at 3.3 V (an FT232H/FT2232H breakout, a
 ## Digilent HS2, a J-Link): JA1 TCK, JA2 TMS, JA3 TDI, JA4 TDO, JA5 GND, JA6 VCC (3.3 V ref).
 ## The debug transport samples these pins with the system clock (rv32i_dtm), so they are
-## plain asynchronous inputs: keep the adapter's TCK at or below clk/8 (12.5 MHz at 100 MHz;
-## tests/debug uses 1-4 MHz). Pull-down on TCK and pull-up on TMS keep the TAP in reset
+## plain asynchronous inputs: keep the adapter's TCK at or below clk/16 (6 MHz at 100 MHz: TDO changes ~3 clk after TCK falls;
+## guide 36 uses 4 MHz). Pull-down on TCK and pull-up on TMS keep the TAP in reset
 ## with nothing plugged in.
 set_property -dict { PACKAGE_PIN C17 IOSTANDARD LVCMOS33 PULLDOWN TRUE } [get_ports JA_TCK]
 set_property -dict { PACKAGE_PIN D18 IOSTANDARD LVCMOS33 PULLUP   TRUE } [get_ports JA_TMS]
