@@ -4,7 +4,7 @@
 //
 // DEBUG (on by default): the core's RISC-V debug module, so OpenOCD + GDB can halt, step, set
 // breakpoints and watchpoints and read/write registers and memory over JTAG (guide 36). The
-// JTAG pins are plain inputs sampled with clk (TCK up to clk/8): a Pmod in a board top, or
+// JTAG pins are plain inputs sampled with clk (TCK up to clk/16 on a board): a Pmod in a board top, or
 // OpenOCD's remote_bitbang in the simulation (sim/tb_soc.cpp +jtag=PORT). The debugger's
 // ndmreset resets the core and the peripherals; the debug module itself only resets with rst_n.
 module soc_top

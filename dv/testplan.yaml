@@ -351,10 +351,10 @@ sections:
   - id: CORE-26
     kind: proof
     title: "debug halts by bounded model checking: a debugger halting and resuming at any cycle never loses, repeats or corrupts an instruction, and a load or store killed by the halt never reaches the bus"
-    stimulus: "any instruction stream with free halt and resume requests, and (dbg_stall_pc) free bus waits (solver)"
-    check: "pc, reg and mem checks with DEBUG=1 (live doesn't count halted cycles); coverdbg reaches a halt then a retirement after the resume, and a halt that kills a store"
+    stimulus: "any instruction stream with free halt and resume requests, and (dbg_stall_pc) free bus waits, (dbg_trap) any instruction word and interrupt lines (solver)"
+    check: "pc, reg, mem and (dbg_trap) trap checks with DEBUG=1 (live doesn't count halted cycles); coverdbg reaches a halt then a retirement after the resume, and a halt that kills a store"
     no_bins: "formal"
-    tests: [coreformal/dbg_pc_i0d0, coreformal/dbg_pc_i1d1, coreformal/dbg_reg_i0d0, coreformal/dbg_reg_i1d1, coreformal/dbg_mem_i0d0, coreformal/dbg_mem_i1d1, coreformal/dbg_stall_pc_i1d1, coreformal/coverdbg]
+    tests: [coreformal/dbg_pc_i0d0, coreformal/dbg_pc_i1d1, coreformal/dbg_reg_i0d0, coreformal/dbg_reg_i1d1, coreformal/dbg_mem_i0d0, coreformal/dbg_mem_i1d1, coreformal/dbg_stall_pc_i1d1, coreformal/dbg_trap_i0d0, coreformal/dbg_trap_i1d1, coreformal/coverdbg, coreformal/coverdbgtrap]
     status: covered
 
 # ==================================================================================================

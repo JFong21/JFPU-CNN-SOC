@@ -58,8 +58,9 @@ adapter. The textbook TAP runs on TCK, which means a second clock domain, a cloc
 crossing to the debug module, and extra timing constraints. Here the TAP runs on the system
 clock instead: TCK, TMS and TDI go through two-flop synchronizers and the TAP
 watches for TCK's edges. The whole debug path is then ordinary single-clock logic. The price
-is speed: TCK must stay below about clk/8 (12.5 MHz at 100 MHz). OpenOCD typically uses 1-10
-MHz anyway, and a full program load of 16 KiB takes well under a second at that speed.
+is speed: TCK must stay below about clk/8 in simulation, and on a board about clk/16 (6 MHz at
+100 MHz), because TDO changes about three clk cycles after TCK falls and the adapter samples it on
+the next rising edge. OpenOCD typically uses 1-4 MHz anyway, and a full program load of 16 KiB takes well under a second at that speed.
 
 ## 36.3 Halting a pipeline
 
