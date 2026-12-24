@@ -34,7 +34,8 @@ ifneq ($(UART_DIV),16)
 SIM_DIR := $(SIM_DIR)_div$(UART_DIV)
 endif
 VFLAGS  := --cc --exe --build -j 0 --top-module soc_top --assert -Wno-fatal -Wno-lint -Wno-style \
-           -Wno-MULTIDRIVEN -O3 -CFLAGS -O1 -I$(ROOT)/beamformer/rtl -I$(ROOT)/spectro/rtl -I$(ROOT)/kws/rtl
+           -Wno-MULTIDRIVEN -O3 -CFLAGS -O1 -I$(ROOT)/beamformer/rtl -I$(ROOT)/spectro/rtl -I$(ROOT)/kws/rtl \
+           -CFLAGS -I$(ROOT)/$(CORE)/tb
 VFLAGS  += $(XVFLAGS)
 ifeq ($(TRACE),1)
 VFLAGS  += --trace
@@ -86,6 +87,13 @@ sim: fw $(MODEL)/Vsoc_top
 
 run: sim
 	$(MODEL)/Vsoc_top $(if $(filter 1,$(TRACE)),+trace) $(RUN_ARGS_$(PROG)) $(RUN_ARGS)
+
+# JTAG debug (guide 36): stock OpenOCD + GDB debug fw/gdbdemo.c in the SoC model over
+# remote_bitbang (sim/tb_soc.cpp +jtag=PORT). The model boots count; the GDB script loads
+# gdbdemo.elf over JTAG itself. Needs openocd and gdb-multiarch (apt)
+gdb-test: fw
+	$(MAKE) sim PROG=count
+	$(CORE)/tests/debug/run_gdb_test.sh fw/build/gdbdemo.elf $(call mdir,$(SIM_DIR),count)/Vsoc_top
 
 test: fw
 	$(MAKE) run PROG=count
@@ -150,4 +158,4 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test kws-sim uart-sim uart-proto dv soc-cov ml export clean
+.PHONY: fw sim run test gdb-test kws-sim uart-sim uart-proto dv soc-cov ml export clean

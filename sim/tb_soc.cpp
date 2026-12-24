@@ -17,6 +17,9 @@
 // Prints the firmware's console output, ends when firmware writes SCRATCH
 // (1 = pass, anything else = fail) or on timeout. Exit code 0 only on pass.
 // SVAs in wb_checker / accel_top stop the run with an error if they fire.
+// +jtag=PORT puts the SoC's JTAG pins on an OpenOCD remote_bitbang port (127.0.0.1:PORT), so
+// OpenOCD + GDB can debug the running firmware (guide 36, dv/scripts/gdb_soc_test.sh). The run
+// then goes on until OpenOCD quits (or +cycles), whatever the firmware writes to SCRATCH.
 // Built with -DDDR_CLK (the WMEM=1 detector, Makefile): ui_clk, the MIG's user clock that runs
 // the DDR2 model, toggles at 81.25 MHz between the 100 MHz clk edges (DDR_UI_HALF_PS).
 #include <cstdio>
@@ -35,6 +38,7 @@
 #include <sys/socket.h>
 #include "Vsoc_top.h"
 #include "verilated.h"
+#include "jtag_bitbang.hpp"      // ip/riscv-core/tb
 #if VM_TRACE
 #include "verilated_vcd_c.h"
 #endif
@@ -327,11 +331,14 @@ int main(int argc, char **argv) {
     MdioModel mdio;
     PdmModel pdm;
     bool pdm_on = false;
+    JtagBitbang jtag;
+    bool max_set = false;
     for (int i = 1; i < argc; i++) {
+        if (!strncmp(argv[i], "+jtag=", 6))   jtag.listen_on(atoi(argv[i] + 6));
         if (!strncmp(argv[i], "+pdm=", 5))    { if (!pdm.open(argv[i] + 5)) return 2; pdm_on = true; }
         if (!strncmp(argv[i], "+tcp=", 5))    tcp_port = atoi(argv[i] + 5);
         if (!strncmp(argv[i], "+udp=", 5))    eth.open(atoi(argv[i] + 5));
-        if (!strncmp(argv[i], "+cycles=", 8)) max_cycles = strtoull(argv[i] + 8, nullptr, 0);
+        if (!strncmp(argv[i], "+cycles=", 8)) { max_cycles = strtoull(argv[i] + 8, nullptr, 0); max_set = true; }
         if (!strncmp(argv[i], "+sw=", 4))     sw = strtoul(argv[i] + 4, nullptr, 0);
         if (!strcmp(argv[i], "+trace"))       trace = true;
         if (!strcmp(argv[i], "+pty"))         uart.fd = 0;
@@ -339,6 +346,8 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "+uart_loop"))   uart.loop = true;
         if (!strncmp(argv[i], "+cov=", 5))    cov_file = argv[i] + 5;
     }
+    if (jtag.lfd >= 0 && !max_set) max_cycles = ~0ull;      // until the debugger is done
+    jtag.hold = 6;
 #if VM_TRACE
     std::unique_ptr<VerilatedVcdC> tfp;
     if (trace) {
@@ -401,6 +410,11 @@ int main(int argc, char **argv) {
         ctx->timeInc(5);
         uart.tick(top->uart_txd);
         top->uart_rxd = uart.line_to_soc();
+        if (jtag.lfd >= 0) {
+            jtag.tick(top->jtag_tdo);
+            top->jtag_tck = jtag.tck; top->jtag_tms = jtag.tms; top->jtag_tdi = jtag.tdi;
+            if (jtag.quit) { result = 1; break; }
+        }
         if (eth.fd >= 0) {
             // RMII inputs change between eth_clk rising edges
             if (cyc & 1) {
@@ -426,7 +440,11 @@ int main(int argc, char **argv) {
         if (pdm_on) top->pdm_dat = pdm.tick(top->pdm_clk);
         if (top->console_we) { putchar(top->console_data); fflush(stdout); }
         // with a host on +udp only END! ends the run: a stray 'Z' in a frame's pixels mustn't
-        if (top->scratch_we && eth.fd < 0) { result = top->scratch; break; }
+        if (top->scratch_we && eth.fd < 0) {
+            result = top->scratch;
+            if (jtag.lfd < 0) break;
+            printf("[scratch 0x%x at cycle %llu]\n", top->scratch, cyc); fflush(stdout);
+        }
     }
     top->final();
 #if VM_COVERAGE
