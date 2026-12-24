@@ -67,7 +67,7 @@ SAR_FABRIC_SRCS := voice/rtl/vd_pkg.sv voice/rtl/vd_core.sv rtl/lepton_vospi.sv 
 VIDEO_SRCS := rtl/video_eth.sv rtl/cam_dvp.sv rtl/vga_overlay.sv rtl/video_sys.sv
 ACCEL_SRCS := rtl/tdp_ram.sv rtl/accel/pe.sv rtl/accel/pe_array.sv rtl/accel/pe_array_pipe.sv rtl/accel/requant.sv \
               rtl/accel/act_buf.sv rtl/accel/accel_engine.sv rtl/accel/wcache.sv rtl/accel/accel_top.sv
-DDR_SRCS   := rtl/ddr/async_fifo.sv rtl/ddr/ddr_bridge.sv rtl/ddr/mig_ui_model.sv
+DDR_SRCS   := rtl/ddr/async_fifo.sv rtl/ddr/ddr_bridge.sv rtl/ddr/ddr_arb.sv rtl/ddr/mig_ui_model.sv
 
 pe:
 	$(call run,pe,pe,test_pe,rtl/accel/pe.sv)

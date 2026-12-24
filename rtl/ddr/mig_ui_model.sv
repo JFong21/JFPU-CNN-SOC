@@ -19,6 +19,8 @@
 `ifndef SYNTHESIS
 module mig_ui_model #(
     parameter        INIT         = "",      // $readmemh image, one 128-bit word per line, from word 0
+    parameter        INIT2        = "",      // a second image (the CPU's program, guide 37) ...
+    parameter int    INIT2_WORD   = 0,       // ... from this word on
     parameter bit    PATTERN      = 0,       // 1: word w starts as {w, w*2654435761, ~w, w^5A5A5A5A} (tests)
     parameter int    MEM_AW       = 16,      // modelled words: 2^16 x 16 B = 1 MB (the rest aliases)
     parameter int    APP_AW       = 27,
@@ -60,6 +62,7 @@ module mig_ui_model #(
         for (int i = 0; i < WORDS; i++)
             mem[i] = PATTERN ? {32'(i) ^ 32'h5A5A5A5A, ~32'(i), 32'(i) * 32'd2654435761, 32'(i)} : '0;
         if (INIT != "") $readmemh(INIT, mem);
+        if (INIT2 != "") $readmemh(INIT2, mem, INIT2_WORD);
     end
 
     // ---- reset and calibration ------------------------------------------------------

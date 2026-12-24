@@ -39,6 +39,7 @@ rtl/accel/wcache.sv
 rtl/accel/accel_top.sv
 rtl/ddr/async_fifo.sv
 rtl/ddr/ddr_bridge.sv
+rtl/ddr/ddr_arb.sv
 rtl/ddr/mig_ui_model.sv
 rtl/soc_fabric.sv
 rtl/soc_top.sv
