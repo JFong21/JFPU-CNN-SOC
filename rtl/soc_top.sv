@@ -7,6 +7,14 @@
 // JTAG pins are plain inputs sampled with clk (TCK up to clk/16 on a board): a Pmod in a board top, or
 // OpenOCD's remote_bitbang in the simulation (sim/tb_soc.cpp +jtag=PORT). The debugger's
 // ndmreset resets the core and the peripherals; the debug module itself only resets with rst_n.
+//
+// ICACHE_SETS / DCACHE_SETS > 0 (guide 37): the core's instruction and data caches, in front of
+// DDR2 mapped at 0x8000_0000-0x87FF_FFFF (all 128 MB: address 0x8000_0000 + x is DDR2 byte x).
+// Code and data there run through the caches; the on-chip memories at 0 and the peripherals
+// work as before. The caches' port shares the DDR2 bridge with the accelerator's weight cache
+// (WMEM) through ddr_arb. In simulation the DDR2 model starts with DDR_IMAGE at byte
+// DDR_IMAGE_BYTE (a program linked for DDR2, fw/link_ddr.ld); on a board a boot loader in the
+// on-chip memory puts it there (fw/ddrboot.c)
 module soc_top
     import soc_pkg::*;
 #(
@@ -39,7 +47,12 @@ module soc_top
     parameter int    REFRESH_CYCLES  = CLK_HZ / 8000,
     parameter int    UART_BAUD       = 1_000_000,
     parameter int    UART_DIV        = CLK_HZ / UART_BAUD,
-    parameter bit    DEBUG           = 1'b1        // JTAG debug (guide 36)
+    parameter bit    DEBUG           = 1'b1,       // JTAG debug (guide 36)
+    parameter int    ICACHE_SETS     = 0,          // CPU instruction cache, 16-byte lines (guide 37)
+    parameter int    DCACHE_SETS     = 0,          // CPU data cache
+    parameter bit    DC_WB           = 1'b1,       // data cache write-back (1) or write-through (0)
+    parameter        DDR_IMAGE       = "",         // simulation: the DDR2 model's CPU image ...
+    parameter int    DDR_IMAGE_BYTE  = 32'h0010_0000  // ... at this DDR2 byte (fw/link_ddr.ld)
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -132,6 +145,15 @@ module soc_top
     logic [31:0] adr, dat_w, dat_r;
     logic [3:0]  sel;
 
+    localparam bit CACHED = ICACHE_SETS > 0 || DCACHE_SETS > 0;
+    localparam bit DDR    = WMEM || CACHED;
+    // the CPU's cache port (rv32i_core m_*)
+    logic         cm_valid, cm_ready, cm_we, cm_rvalid;
+    logic [27:0]  cm_addr;
+    logic [127:0] cm_wdata;
+    logic [15:0]  cm_wbe;
+    logic [4:0]   cache_ev;
+
     rv32i_core #(
         .IMEM_HEXFILE (FW_HEX),
         .DMEM_HEXFILE (FW_HEX),
@@ -143,7 +165,13 @@ module soc_top
         .IO_MASK      (32'hF000_0000),
         // the core's timer (0x1F00_0000, CLINT layout) counts microseconds
         .TIMER_DIV    (CLK_HZ / 1_000_000),
-        .DEBUG        (DEBUG)
+        .DEBUG        (DEBUG),
+        .ICACHE_SETS  (ICACHE_SETS),
+        .DCACHE_SETS  (DCACHE_SETS),
+        .DC_WB        (DC_WB),
+        .CACHE_BASE   (32'h8000_0000),
+        .CACHE_MASK   (32'hF800_0000),
+        .CACHE_ABITS  (27)
     ) u_cpu (
         .clk        (clk),
         .rst_n      (sys_rst_n),
@@ -162,7 +190,16 @@ module soc_top
         .wb_sel_o   (sel),
         .wb_ack_i   (ack),
         .wb_dat_i   (dat_r),
-        .wb_stall_i (1'b0)
+        .wb_stall_i (1'b0),
+        .m_valid    (cm_valid),
+        .m_ready    (cm_ready),
+        .m_we       (cm_we),
+        .m_addr     (cm_addr),
+        .m_wdata    (cm_wdata),
+        .m_wbe      (cm_wbe),
+        .m_rvalid   (cm_rvalid),
+        .m_rdata    (ddr_r_data),
+        .cache_ev   (cache_ev)
     );
 
     soc_fabric #(
@@ -204,8 +241,10 @@ module soc_top
         .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
         .scratch_we (scratch_we), .console_we (console_we), .scratch (scratch),
         .console_data (console_data), .accel_busy (accel_busy),
-        .ddr_link_rst_n, .ddr_calib, .ddr_c_valid, .ddr_c_ready, .ddr_c_we, .ddr_c_addr,
-        .ddr_c_wdata, .ddr_c_wbe, .ddr_r_valid, .ddr_r_data
+        .ddr_link_rst_n, .ddr_calib, .ddr_c_valid (acc_c_valid), .ddr_c_ready (acc_c_ready),
+        .ddr_c_we (acc_c_we), .ddr_c_addr (acc_c_addr),
+        .ddr_c_wdata (acc_c_wdata), .ddr_c_wbe (acc_c_wbe), .ddr_r_valid (acc_r_valid),
+        .ddr_r_data, .cache_ev
     );
 
     // ---- DDR2 ------------------------------------------------------------------------------
@@ -213,11 +252,41 @@ module soc_top
     logic [22:0]  ddr_c_addr;
     logic [127:0] ddr_c_wdata, ddr_r_data;
     logic [15:0]  ddr_c_wbe;
+    // the accelerator's side of ddr_arb (its weight cache, WMEM)
+    logic         acc_c_valid, acc_c_ready, acc_c_we, acc_r_valid;
+    logic [22:0]  acc_c_addr;
+    logic [127:0] acc_c_wdata;
+    logic [15:0]  acc_c_wbe;
     // the user interface as the bridge sees it: the MIG's pins, or the model's
     logic         m_ui_rst, m_calib, m_app_rdy, m_app_wdf_rdy, m_app_rd_data_valid;
     logic [127:0] m_app_rd_data;
-    if (WMEM) begin : g_ddr
-        ddr_bridge u_bridge (
+    if (DDR) begin : g_ddr
+        if (CACHED) begin : g_arb
+            // the CPU's caches share the bridge: up to 32 weight reads + 1 CPU read in flight
+            ddr_arb #(.AW(23), .DEPTH(64)) u_arb (
+                .clk (clk), .rst_n (ddr_link_rst_n), .b_rst_n (sys_rst_n),
+                .a_valid (acc_c_valid), .a_ready (acc_c_ready), .a_we (acc_c_we),
+                .a_addr (acc_c_addr), .a_wdata (acc_c_wdata), .a_wbe (acc_c_wbe),
+                .a_rvalid (acc_r_valid),
+                .b_valid (cm_valid), .b_ready (cm_ready), .b_we (cm_we),
+                .b_addr (cm_addr[22:0]), .b_wdata (cm_wdata), .b_wbe (cm_wbe),
+                .b_rvalid (cm_rvalid),
+                .c_valid (ddr_c_valid), .c_ready (ddr_c_ready), .c_we (ddr_c_we),
+                .c_addr (ddr_c_addr), .c_wdata (ddr_c_wdata), .c_wbe (ddr_c_wbe),
+                .r_valid (ddr_r_valid)
+            );
+        end else begin : g_no_arb
+            assign ddr_c_valid = acc_c_valid;
+            assign ddr_c_we    = acc_c_we;
+            assign ddr_c_addr  = acc_c_addr;
+            assign ddr_c_wdata = acc_c_wdata;
+            assign ddr_c_wbe   = acc_c_wbe;
+            assign acc_c_ready = ddr_c_ready;
+            assign acc_r_valid = ddr_r_valid;
+            assign cm_ready    = 1'b0;
+            assign cm_rvalid   = 1'b0;
+        end
+        ddr_bridge #(.RSP_DEPTH(CACHED ? 64 : 32)) u_bridge (
             .clk (clk), .rst_n (rst_n),
             .c_valid (ddr_c_valid), .c_ready (ddr_c_ready), .c_we (ddr_c_we), .c_addr (ddr_c_addr),
             .c_wdata (ddr_c_wdata), .c_wbe (ddr_c_wbe), .r_valid (ddr_r_valid), .r_data (ddr_r_data),
@@ -232,7 +301,8 @@ module soc_top
             // power-on reset of the model's own (the MIG doesn't see the SoC's reset either)
             logic [3:0] por = '0;
             always_ff @(posedge ui_clk) if (!(&por)) por <= por + 4'd1;
-            mig_ui_model #(.INIT (WEIGHT_INIT)) u_mig (
+            mig_ui_model #(.INIT (WMEM ? WEIGHT_INIT : ""), .INIT2 (DDR_IMAGE),
+                           .INIT2_WORD (DDR_IMAGE_BYTE / 16), .MEM_AW (CACHED ? 18 : 16)) u_mig (
                 .ui_clk (ui_clk), .sys_rst_n (&por),
                 .ui_clk_sync_rst (m_ui_rst), .init_calib_complete (m_calib),
                 .app_addr, .app_cmd, .app_en, .app_rdy (m_app_rdy),
@@ -253,6 +323,8 @@ module soc_top
         end
     end else begin : g_no_ddr
         assign {ddr_link_rst_n, ddr_calib, ddr_c_ready, ddr_r_valid} = 4'b0000;
+        assign {acc_c_ready, acc_r_valid, cm_ready, cm_rvalid} = 4'b0000;
+        assign {ddr_c_valid, ddr_c_we, ddr_c_addr, ddr_c_wdata, ddr_c_wbe} = '0;
         assign ddr_r_data = '0;
         assign {app_addr, app_cmd, app_en, app_wdf_data, app_wdf_mask, app_wdf_wren, app_wdf_end} = '0;
         assign {m_ui_rst, m_calib, m_app_rdy, m_app_wdf_rdy, m_app_rd_data_valid} = '0;

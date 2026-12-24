@@ -160,6 +160,14 @@ MUTANTS = {
         "else if (rs_cnt != '0) rs_cnt <= rs_cnt - 1'b1;",
         "else if (rs_cnt > 1) rs_cnt <= rs_cnt - 2'd2;",
         "vospi/vospi.sby:prove"),
+    # a CPU reset with reads in flight (guide 37): their answers must not reach the CPU
+    "arb_no_orphan_drop": ("ddr/ddr_arb.sv",
+        "assign b_rvalid = r_valid &&  own_b && b_orphans == '0 && b_rst_n;",
+        "assign b_rvalid = r_valid &&  own_b && b_rst_n;",
+        "ddr_arb/ddr_arb.sby:prove"),
+    "arb_orphans_off_by_one": ("ddr/ddr_arb.sv",
+        "b_orphans <= b_out - (PW+1)'(r_valid && own_b);", "b_orphans <= b_out;",
+        "ddr_arb/ddr_arb.sby:prove"),
 }
 
 

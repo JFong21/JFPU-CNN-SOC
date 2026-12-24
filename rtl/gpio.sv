@@ -36,7 +36,10 @@ module gpio #(
     output logic        scratch_we,
     output logic        console_we,
     output logic [31:0] scratch,
-    output logic [7:0]  console_data
+    output logic [7:0]  console_data,
+    // the CPU's cache events (rv32i_core cache_ev): counted in 0x40-0x50, any write there
+    // clears all five. Tied to 0 in a build without caches, so the counters trim away
+    input  logic [4:0]  cache_ev
 );
     logic [4:0]  off;
     logic        wr;
@@ -44,6 +47,7 @@ module gpio #(
     assign wr  = stb && we;
 
     logic [31:0] leds_r, seg7_r, cycles;
+    logic [31:0] cnt [5];               // icache access, icache miss, dcache access, miss, write-back
     logic [7:0]  blank_r;
     logic [15:0] sw_s1, sw_s2;
     logic [4:0]  btn_s1, btn_s2, btn_db, btn_sticky;
@@ -62,9 +66,13 @@ module gpio #(
             blank_r <= '0;
             scratch <= '0;
             cycles  <= '0;
+            for (int i = 0; i < 5; i++) cnt[i] <= '0;
         end else begin
             ack    <= stb;
             cycles <= cycles + 32'd1;
+            for (int i = 0; i < 5; i++)
+                if (wr && off >= 5'h10 && off <= 5'h14) cnt[i] <= '0;
+                else if (cache_ev[i])                   cnt[i] <= cnt[i] + 32'd1;
             if (wr) begin
                 case (off)
                     5'h00: leds_r  <= merge(leds_r, dat_w, sel);
@@ -98,6 +106,11 @@ module gpio #(
                 5'h04:   dat_r <= {16'd0, sw_s2};
                 5'h05:   dat_r <= {19'd0, btn_sticky, 3'd0, btn_db};
                 5'h06:   dat_r <= scratch;
+                5'h10:   dat_r <= cnt[0];
+                5'h11:   dat_r <= cnt[1];
+                5'h12:   dat_r <= cnt[2];
+                5'h13:   dat_r <= cnt[3];
+                5'h14:   dat_r <= cnt[4];
                 default: dat_r <= 32'd0;
             endcase
         end
