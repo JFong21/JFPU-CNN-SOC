@@ -500,7 +500,12 @@ async def test_camera_zone(dut):
     await vga_frame(dut)
     assert dut.leds.value.integer & LED_ALARM
     dut.sw.value = 0
-    await Timer(2, 'ms')
+    # the firmware reads SW1 between frames, so it can take up to one camera frame's inference
+    # (~11 ms) to see it; a fixed 2 ms wait passed or failed by where in a frame SW1 dropped
+    for _ in range(50):
+        await Timer(1, 'ms')
+        if dut.leds.value.integer & (LED_CAM | LED_ALARM) == 0:
+            break
     assert dut.leds.value.integer & (LED_CAM | LED_ALARM) == 0, f'LEDs {dut.leds.value.integer:#x}'
     assert dut.cam_ctrl.value.integer & 0x6 == 0, f'camera still owns the frame RAM: {dut.cam_ctrl.value}'
     f = int(dut.cam_frames.value)

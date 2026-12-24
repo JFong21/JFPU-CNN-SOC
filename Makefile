@@ -10,6 +10,8 @@
 #   make ml                     retrain, quantize and export (needs torch, torchvision)
 #   make export                 just re-export mem/, fw/model_params.h, golden/ from ml/build
 #   make TRACE=1 run PROG=...   also dump soc.fst
+#   make run PROG=... SIM_DIR=sim/obj_bp XVFLAGS=+define+BP_TRACE
+#                               also write bp_trace.txt, every retired branch (guide 35)
 #   make run PROG=detect        the person detector's golden frame through every layer, weights in
 #                               DDR2 (the model preloaded); WMEM=0: the block RAM build
 #   make run PROG=systest       the SoC system test (fw/systest.c), UART looped back
@@ -33,6 +35,7 @@ SIM_DIR := $(SIM_DIR)_div$(UART_DIV)
 endif
 VFLAGS  := --cc --exe --build -j 0 --top-module soc_top --assert -Wno-fatal -Wno-lint -Wno-style \
            -Wno-MULTIDRIVEN -O3 -CFLAGS -O1 -I$(ROOT)/beamformer/rtl -I$(ROOT)/spectro/rtl -I$(ROOT)/kws/rtl
+VFLAGS  += $(XVFLAGS)
 ifeq ($(TRACE),1)
 VFLAGS  += --trace
 endif

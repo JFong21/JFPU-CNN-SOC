@@ -111,8 +111,9 @@ for an instruction two behind, but it took that path out of the timing picture e
 Branches are decided in **EX** (`rv32i_branch_unit.sv` has its own comparator). By then,
 two younger instructions have already been fetched (in IF and ID). If the branch is taken,
 those two are wrong, so the hazard unit **flushes** them (`if_id_flush`, `id_ex_flush`) and
-the PC jumps to `redirect_target`. A taken branch or jump costs 2 cycles. There's no
-branch prediction: the core always fetches PC+4 and fixes things up afterwards.
+the PC jumps to `redirect_target`. A taken branch or jump costs 2 cycles, unless the
+branch predictor (`rv32i_btb`, guide 35) already sent fetch to the target: then it costs
+nothing, and EX only redirects when the guess was wrong.
 
 Redirect outranks stall: if a load-use stall and a taken branch happen together, the
 stalled instruction is on the wrong path anyway, so the redirect wins.
