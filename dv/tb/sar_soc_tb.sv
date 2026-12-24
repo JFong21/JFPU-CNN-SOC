@@ -73,12 +73,13 @@ module sar_soc_tb #(
     int   lep_nbytes;
     logic [7:0] an_n, seg_n;
     soc_top #(
+        .DEBUG (1'b0),     // as nexys_a7_det_top
         .FW_HEX (FW_HEX), .WEIGHT_INIT (WEIGHT_INIT), .BIAS_INIT (BIAS_INIT), .IMAGE_INIT (IMAGE_INIT),
         .SND_COEF (SND_COEF), .SND_DELAY (SND_DELAY), .SERVO_PERIOD_US (3_000), .BIG (1'b1), .COLS (COLS),
         .MAV_BAUD (MAV_BAUD), .LEP_RESYNC (RESYNC), .SAR_TIME_DIV (100), .MEM_WORDS (MEM_WORDS),
         .DEBOUNCE_CYCLES (4), .REFRESH_CYCLES (4), .UART_DIV (16)
     ) dut (
-        .clk, .rst_n, .leds, .sw, .btn (5'd0), .seg_n, .an_n, .uart_rxd (1'b1), .uart_txd (),
+        .clk, .rst_n, .leds, .sw, .btn (5'd0), .seg_n, .an_n, .uart_rxd (1'b1), .uart_txd (), .jtag_tck (1'b0), .jtag_tms (1'b0), .jtag_tdi (1'b0), .jtag_tdo (),
         .eth_clk, .rmii_crs_dv (1'b0), .rmii_rxd (2'd0), .rmii_tx_en (), .rmii_txd (), .phy_rst_n,
         .mdc (), .mdio_o (), .mdio_oe (), .mdio_i (1'b1),
         .cam_pclk, .cam_href, .cam_vsync, .cam_d, .cam_xclk (),

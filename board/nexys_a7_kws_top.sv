@@ -33,7 +33,12 @@ module nexys_a7_kws_top #(
     output logic        UART_RXD_OUT,    // FPGA -> PC
     output logic        M_CLK,
     input  logic        M_DATA,
-    output logic        M_LRSEL
+    output logic        M_LRSEL,
+    // RISC-V JTAG debug on Pmod JA, as nexys_a7_top (constraints/nexys_a7_jtag.xdc)
+    input  logic        JA_TCK,
+    input  logic        JA_TMS,
+    input  logic        JA_TDI,
+    output logic        JA_TDO
 );
     assign M_LRSEL = 1'b0;
     logic clk, locked;
@@ -88,6 +93,10 @@ module nexys_a7_kws_top #(
         .CLK_HZ      (CLK_MHZ * 1_000_000)
     ) u_soc (
         .clk          (clk),
+        .jtag_tck     (JA_TCK),          // RISC-V JTAG debug on Pmod JA (guide 36)
+        .jtag_tms     (JA_TMS),
+        .jtag_tdi     (JA_TDI),
+        .jtag_tdo     (JA_TDO),
         .rst_n        (rst_n),
         .leds         (LED),
         .sw           (SW),

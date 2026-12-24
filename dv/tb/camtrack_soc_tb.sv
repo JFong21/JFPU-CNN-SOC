@@ -54,12 +54,13 @@ module camtrack_soc_tb #(
     logic       cam_pclk, cam_href, cam_vsync, cam_sioc, cam_siod_oe, cam_siod_i, cam_rst_n;
     logic [7:0] cam_d, an_n, seg_n;
     soc_top #(
+        .DEBUG (1'b0),     // as nexys_a7_det_top
         .FW_HEX (FW_HEX), .WEIGHT_INIT (WEIGHT_INIT), .BIAS_INIT (BIAS_INIT), .IMAGE_INIT (IMAGE_INIT),
         .SND_COEF (SND_COEF), .SND_DELAY (SND_DELAY), .SND_BLOCK_LOG2 (SND_BLOCK_LOG2),
         .SERVO_PERIOD_US (SERVO_PERIOD_US), .BIG (1'b1), .COLS (COLS),
         .DEBOUNCE_CYCLES (4), .REFRESH_CYCLES (4), .UART_DIV (16), .MEM_WORDS (MEM_WORDS)
     ) dut (
-        .clk, .rst_n, .leds, .sw, .btn, .seg_n, .an_n, .uart_rxd (1'b1), .uart_txd (),
+        .clk, .rst_n, .leds, .sw, .btn, .seg_n, .an_n, .uart_rxd (1'b1), .uart_txd (), .jtag_tck (1'b0), .jtag_tms (1'b0), .jtag_tdi (1'b0), .jtag_tdo (),
         .eth_clk, .rmii_crs_dv (1'b0), .rmii_rxd (2'd0), .rmii_tx_en (), .rmii_txd (), .phy_rst_n,
         .mdc (), .mdio_o (), .mdio_oe (), .mdio_i (1'b1),
         .cam_pclk, .cam_href, .cam_vsync, .cam_d, .cam_xclk (),
