@@ -1,0 +1,23 @@
+# ddr_arb: answers go to whoever asked, in order; a CPU reset drops the CPU's stale answers
+#   prove   every property in ddr_arb_formal.sv, any length of run (k-induction), 4-deep queue
+#   cover   a stale answer dropped after a CPU reset, then a fresh answer for the CPU
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 30
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL ddr_arb.sv ddr_arb_formal.sv --top ddr_arb_formal
+prep -top ddr_arb_formal
+
+[files]
+../../rtl/ddr/ddr_arb.sv
+ddr_arb_formal.sv

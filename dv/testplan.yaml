@@ -360,7 +360,7 @@ sections:
     kind: feature
     title: "instruction and data caches (ICACHE_SETS/DCACHE_SETS > 0) in front of a 128-bit line memory: hits cost nothing, misses refetch (I) or hold the pipeline (D), write-back and write-through, fence.i cleans the data cache and invalidates the instruction cache, IO stays uncached; programs run from DDR2 in the SoC"
     stimulus: "every directed test and 20 random programs per config in four cache shapes (8x4 and 64x32 lines write-back, 8x4 and 4x2 write-through) on an aliasing memory with random ready/latency, random interrupts; random self-modifying code followed by fence.i; in the SoC software MNIST and CoreMark from DDR2 through ddr_arb, and CoreMark sent over the UART to the boot loader"
-    check: "the ISS trace of every program (cycle-exact firmware checks only count without caches); SoC: per-image results against the integer model, CoreMark's three CRCs, the boot loader's checksum"
+    check: "the ISS trace of every program, and every firmware self-check but the few on exact cycle counts (CYCLE_CHECK, skipped with caches); DebugTest with caches: system-bus reads against the ISS, and code the debugger rewrites while halted is what runs after the resume; SoC: per-image results against the integer model, CoreMark's three CRCs, the boot loader's checksum"
     no_bins: "checks are per program (ISS comparison, firmware self-checks)"
     tests: [make/ddr-test]
     status: covered
@@ -758,6 +758,14 @@ sections:
     check: "every reply byte; grids bit exact"
     bins: ["soc:proto:det:*"]
     tests: [make/uart-proto-detect]
+    status: covered
+  - id: DDR-05
+    kind: proof
+    title: "ddr_arb: every read answer goes to the port that asked (CPU caches or weight cache), in order; a CPU reset with reads in flight drops their answers, so the CPU never takes a stale answer for a read it makes after the reset"
+    stimulus: "free commands on both ports, a free bridge answering in order, CPU resets of any length at any cycle (solver)"
+    check: "answer routing against a shadow queue with stale marks; command mux and ready; counters against the queue (k-induction, any length); 2 mutants (no orphan drop, orphan count off by one) caught"
+    no_bins: "formal"
+    tests: [formal/ddr_arb/ddr_arb.sby:prove, formal/ddr_arb/ddr_arb.sby:cover]
     status: covered
   - id: DET-13
     kind: feature
