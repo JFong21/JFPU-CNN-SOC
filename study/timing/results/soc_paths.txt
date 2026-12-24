@@ -1,33 +1,33 @@
-# Detector build (nexys_a7_det_top, WMEM=1, MIG stubbed), Yosys 0.60 synth_xilinx, worst path per block pair.
+# After guide 34 (core b9d08d1 = same logic as 1d0a7df, which only moved a sim check to the testbench; bus ack from soc_bus's own flop). Detector build (nexys_a7_det_top, WMEM=1, MIG stubbed), Yosys 0.60 synth_xilinx, worst path per block pair.
 # raw = depth.py ns; est = raw x 0.865 ~ Vivado post-synth. Estimates only. vga_overlay -> vga_overlay is on the 50 MHz vclk.
    raw    est lvl  start block -> end block   (end pin, start register)
- 14.23  12.31  15       vga_overlay -> vga_overlay        FDCE.D       FDCE:u_soc.u_fabric.g_video.u_video.u_vga.lbi[0]
- 13.71  11.86  12    brams_xc6v_map -> rv32i_pc_reg       FDCE.CE      RAMB18E1:$techmap1232973$abc$1206932$lut$aiger1206931$106423
- 13.71  11.86  12    brams_xc6v_map -> rv32i_pipe_if_id   FDCE.CE      RAMB18E1:$techmap1232973$abc$1206932$lut$aiger1206931$106423
- 12.87  11.13  12           cam_dvp -> rv32i_timer        FDCE.D       FDCE:(D)u_soc.u_fabric.g_video.u_video.sel_cam
- 12.74  11.02  12    brams_xc6v_map -> ff_map             FDRE.D       RAMB18E1:$techmap1232973$abc$1206932$lut$aiger1206931$106423
- 12.74  11.02  12    brams_xc6v_map -> rv32i_pipe_id_ex   FDCE.D       RAMB18E1:$techmap1232973$abc$1206932$lut$aiger1206931$106423
- 12.42  10.74  11    brams_xc6v_map -> brams_xc6v_map     RAMB18E1.ADDRARDADDR RAMB18E1:$techmap1232973$abc$1206932$lut$aiger1206931$106423
- 12.39  10.72  12           cam_dvp -> rv32i_pc_reg       FDCE.D       FDCE:(D)u_soc.u_fabric.g_video.u_video.sel_cam
- 12.36  10.69  11           cam_dvp -> rv32i_csr          FDCE.CE      FDCE:(D)u_soc.u_fabric.g_video.u_video.sel_cam
- 12.03  10.41  12           cam_dvp -> wcache             FDCE.D       FDCE:(D)u_soc.u_fabric.g_video.u_video.sel_cam
+ 14.21  12.29  15       vga_overlay -> vga_overlay        FDCE.D       FDCE:u_soc.u_fabric.g_video.u_video.u_vga.lbi[0]
  11.60  10.03  11         accel_top -> requant            FDRE.D       FDCE:(D)u_soc.dat_w[1]
- 11.51   9.96  13           cam_dvp -> drop_guard         FDCE.D       FDCE:(D)u_soc.u_fabric.g_video.u_video.sel_cam
- 11.29   9.77  12           vd_core -> vd_core            FDRE.D       FDCE:u_soc.u_fabric.g_sar.u_sar.u_vd.b[1]
- 11.17   9.66  13  rv32i_pipe_mem_wb -> rv32i_csr          FDCE.D       FDCE:(D)u_soc.u_cpu.dp.mem_wb_d[7]
- 11.17   9.66  13  rv32i_pipe_mem_wb -> rv32i_pipe_ex_mem  FDCE.D       FDCE:(D)u_soc.u_cpu.dp.mem_wb_d[7]
- 11.06   9.57  12         snd_track -> servo_pwm          FDCE.D       FDCE:(D)u_soc.dat_w[0]
- 10.96   9.48   7          DSP-comb -> thermal_stats      FDCE.D       DSP-comb:$techmap1251661$abc$1206932$lut$aiger1206931$120642
+ 11.50   9.95  10  rv32i_pipe_ex_mem -> rv32i_timer        FDCE.D       FDCE:u_soc.adr[2]
+ 11.28   9.76  11    brams_xc6v_map -> rv32i_datapath     FDCE.D       RAMB18E1:$techmap1229376\u_soc.u_cpu.u_instr_mem.u_base_mem.
+ 11.27   9.75  11    brams_xc6v_map -> rv32i_pipe_id_ex   FDCE.D       RAMB18E1:$techmap1229376\u_soc.u_cpu.u_instr_mem.u_base_mem.
+ 11.16   9.65  12           vd_core -> vd_core            FDRE.D       FDCE:u_soc.u_fabric.g_sar.u_sar.u_vd.b[1]
+ 10.95   9.47  13           act_buf -> accel_engine       FDRE.D       FDRE:u_soc.u_fabric.u_accel.u_act0.off_r[0]
+ 10.94   9.46  12  rv32i_pipe_mem_wb -> rv32i_csr          FDCE.D       FDCE:(D)u_soc.u_cpu.dp.mem_wb_d[6]
+ 10.94   9.46  12  rv32i_pipe_mem_wb -> rv32i_pipe_ex_mem  FDCE.D       FDCE:(D)u_soc.u_cpu.dp.mem_wb_d[6]
+ 10.88   9.41   7          DSP-comb -> thermal_stats      FDCE.D       DSP-comb:$techmap1252033$abc$1208164$lut$aiger1208163$118049
  10.86   9.39  12     video_eth_est -> vga_overlay        FDCE.D       FDRE:u_soc.u_fabric.g_video.u_video.u_eth.u_rx_mac.pidx[4]
+ 10.81   9.35  13              uart -> rv32i_pipe_id_ex   FDCE.D       FDCE:u_soc.u_fabric.u_uart.tx_rp[0]
+ 10.79   9.33  11         snd_track -> servo_pwm          FDCE.D       FDCE:(D)u_soc.dat_w[0]
+ 10.71   9.26  11  rv32i_pipe_ex_mem -> rv32i_csr          FDCE.CE      FDCE:u_soc.u_cpu.dp.mem_wb_d[6]
  10.66   9.22  10         accel_top -> cells_map          SRL16E.D     FDCE:(D)u_soc.dat_w[3]
- 10.53   9.11  14      accel_engine -> accel_engine       FDRE.CE      FDRE:u_soc.u_fabric.u_accel.u_engine.p_len[1]
- 10.41   9.00  11           cam_dvp -> vga_overlay        FDCE.CE      FDCE:(D)u_soc.u_fabric.g_video.u_video.sel_cam
- 10.37   8.97  12           act_buf -> accel_engine       FDRE.D       FDRE:u_soc.u_fabric.u_accel.u_act0.off_r[0]
- 10.34   8.94  11           cam_dvp -> sar_io             FDCE.D       FDCE:(D)u_soc.u_fabric.g_video.u_video.sel_cam
- 10.33   8.94  12         snd_track -> snd_track          FDCE.CE      FDCE:(D)u_soc.dat_w[0]
- 10.27   8.88  11           cam_dvp -> snd_track          FDCE.D       FDCE:(D)u_soc.u_fabric.g_video.u_video.sel_cam
- 10.26   8.87  11     video_eth_est -> video_eth_est      FDCE.CE      FDRE:u_soc.u_fabric.g_video.u_video.u_eth.u_rx_mac.pkt_id[5]
- 10.11   8.75   9           cam_dvp -> vd_core            FDCE.CE      FDCE:(D)u_soc.u_fabric.g_video.u_video.sel_cam
-  9.95   8.61   9         accel_top -> accel_engine       FDRE.CE      FDCE:(D)u_soc.dat_w[3]
-  9.93   8.59   9           cam_dvp -> rv32i_pipe_ex_mem  FDCE.D       FDCE:(D)u_soc.u_fabric.g_video.u_video.sel_cam
-  9.89   8.55   6          DSP-comb -> fir_dc             FDCE.D       DSP-comb:$auto$alumacc.cc:512:replace_alu$45743.B[0]
+ 10.59   9.16  11       stepper_ctl -> stepper_ctl        FDCE.D       FDCE:(D)$auto$xilinx_dffopt.cc:347:execute$1255609
+ 10.56   9.13  14      accel_engine -> accel_engine       FDRE.CE      FDRE:u_soc.u_fabric.u_accel.u_engine.p_len[1]
+ 10.45   9.04  10         accel_top -> accel_engine       FDRE.CE      FDCE:(D)u_soc.dat_w[3]
+ 10.44   9.03  11              uart -> rv32i_pc_reg       FDCE.D       FDCE:u_soc.u_fabric.u_uart.tx_rp[0]
+ 10.33   8.94  11  rv32i_pipe_ex_mem -> drop_guard         FDCE.D       FDCE:u_soc.adr[2]
+ 10.23   8.85  12              uart -> rv32i_pipe_if_id   FDCE.D       FDCE:u_soc.u_fabric.u_uart.tx_rp[0]
+ 10.19   8.81  11  rv32i_pipe_ex_mem -> rv32i_pipe_ex_mem  FDCE.D       FDCE:u_soc.u_cpu.dp.mem_wb_d[6]
+ 10.06   8.70  11         snd_track -> snd_track          FDCE.CE      FDCE:(D)u_soc.dat_w[0]
+ 10.04   8.68  11              uart -> rv32i_csr          FDCE.D       FDCE:u_soc.u_fabric.u_uart.tx_rp[0]
+  9.89   8.55   6          DSP-comb -> fir_dc             FDCE.D       DSP-comb:$auto$alumacc.cc:512:replace_alu$45792.B[0]
+  9.67   8.36  10            fir_dc -> fir_dc             FDCE.D       FDCE:u_soc.u_fabric.g_snd.u_snd.u_fir.fir_ch[2]
+  9.29   8.04   9     video_eth_est -> brams_xc6v_map     RAMB36E1.ADDRBWRADDR FDRE:u_soc.u_fabric.g_video.u_video.u_eth.u_rx_mac.pidx[4]
+  9.26   8.01  10  rv32i_pipe_ex_mem -> sar_io             FDCE.D       FDCE:u_soc.adr[2]
+  9.09   7.86   9     video_eth_est -> video_eth_est      FDCE.CE      FDRE:u_soc.u_fabric.g_video.u_video.u_eth.u_rx_mac.pkt_id[13
+  9.07   7.85  10  rv32i_pipe_ex_mem -> wcache             FDCE.D       FDCE:u_soc.adr[12]
