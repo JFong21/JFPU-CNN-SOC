@@ -324,6 +324,22 @@ sections:
     no_bins: "firmware self-check (the core's trap and interrupt bins are CORE-11..13)"
     tests: [make/run]
     status: covered
+  - id: CORE-23
+    kind: feature
+    title: "branch prediction (rv32i_btb, 32 entries): a predicted branch or jal fetches on from its target with no bubbles; a predicted one that falls through, and a taken one not predicted, redirect from EX as before; counters cross and saturate; a prediction waiting in ID or EX behind an M instruction, a load or a bus wait; an interrupt on a predicted branch; a pending update reads as a miss"
+    stimulus: "random programs (counted loops of every branch kind, status-poll-shaped IO loops, jumps) under every wait profile and random interrupts; the firmware suite; the SoC firmware runs (infer, detect, kws, rtos: same output, 9-18% fewer cycles)"
+    check: "trace against the ISS; a replay or a table hit that isn't the branch put in never happens with a fixed program (illegal bins core:pipe:bp:replay, core:pipe:bp:stale)"
+    bins: ["core:pipe:bp:*"]
+    tests: [core/RandomTest, core/FirmwareTest, make/run]
+    status: covered
+  - id: CORE-24
+    kind: proof
+    title: "branch prediction by bounded model checking: every ISA check with the predictor in, including stale entries and replays (the solver can change what a pc holds between fetches)"
+    stimulus: "any instruction stream, any interrupts, and (stall_*) free bus waits (solver)"
+    check: "insn/reg/pc/trap checks (the pc check holds the predicted fetch to the next retired pc); c_bp_hit, c_bp_wrong, c_bp_jal, c_bp_rp reached; 9 predictor mutants in the core's formal/mutate.py"
+    no_bins: "formal: every isa.sby task now includes the predictor"
+    tests: [coreformal/pc_i0d0, coreformal/pc_i1d1, coreformal/ctrl_i1d0, coreformal/mem_i0d0, coreformal/cover]
+    status: covered
 
 # ==================================================================================================
 - id: BASE
