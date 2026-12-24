@@ -86,6 +86,8 @@ if {$wmem} {
 set xdcs [list $root/constraints/nexys_a7.xdc]
 set kws_top [expr {$top eq "nexys_a7_kws_top"}]
 if {$kws_top} { lappend xdcs $root/constraints/nexys_a7_kws.xdc }
+# JTAG debug on Pmod JA (the detector top uses JA for its microphones and builds without it)
+if {$top eq "nexys_a7_top" || $kws_top} { lappend xdcs $root/constraints/nexys_a7_jtag.xdc }
 if {$top ne "nexys_a7_top" && !$kws_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
 # DDR2: the clock crossing into the MIG's ui_clk, or the idle pins when there's no MIG
 if {$det_top} { lappend xdcs $root/constraints/[expr {$wmem ? "nexys_a7_ddr.xdc" : "nexys_a7_ddr_idle.xdc"}] }

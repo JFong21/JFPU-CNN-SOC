@@ -17,7 +17,8 @@ module board_tb #(
 );
     nexys_a7_top #(.FW_HEX(FW_HEX), .CLK_MHZ(CLK_MHZ)) u_top (
         .CLK100MHZ, .CPU_RESETN, .SW, .BTNC, .BTNU, .BTNL, .BTNR, .BTND, .LED,
-        .CA, .CB, .CC, .CD, .CE, .CF, .CG, .DP, .AN, .UART_TXD_IN, .UART_RXD_OUT
+        .CA, .CB, .CC, .CD, .CE, .CF, .CG, .DP, .AN, .UART_TXD_IN, .UART_RXD_OUT,
+        .JA_TCK (1'b0), .JA_TMS (1'b1), .JA_TDI (1'b1), .JA_TDO ()
     );
 endmodule
 

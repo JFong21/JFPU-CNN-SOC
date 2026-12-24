@@ -172,6 +172,7 @@ module nexys_a7_det_top #(
     logic [15:0]  app_wdf_mask;
 
     soc_top #(
+        .DEBUG       (1'b0),           // no free Pmod pins for JTAG here (guide 36)
         .FW_HEX      (FW_HEX),
         .WEIGHT_INIT (WEIGHT_INIT),
         .BIAS_INIT   (BIAS_INIT),
@@ -194,6 +195,10 @@ module nexys_a7_det_top #(
         .UART_BAUD   (UART_BAUD)
     ) u_soc (
         .clk          (clk),
+        .jtag_tck     (1'b0),
+        .jtag_tms     (1'b0),
+        .jtag_tdi     (1'b0),
+        .jtag_tdo     (),
         .rst_n        (rst_n),
         .leds         (LED),
         .sw           (SW),

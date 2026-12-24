@@ -44,6 +44,8 @@ set_property include_dirs [list $root/beamformer/rtl] [current_fileset]   ;# bf_
 
 add_files -fileset constrs_1 -norecurse $root/constraints/nexys_a7.xdc
 set_property used_in_synthesis false [get_files nexys_a7.xdc]
+add_files -fileset constrs_1 -norecurse $root/constraints/nexys_a7_jtag.xdc
+set_property used_in_synthesis false [get_files nexys_a7_jtag.xdc]
 
 set fw $root/fw/hex/$prog.hex
 set_property generic [list "FW_HEX=\"$fw\"" "WEIGHT_INIT=\"$root/mem/weights.hex\"" \

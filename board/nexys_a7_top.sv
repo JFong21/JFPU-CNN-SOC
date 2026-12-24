@@ -21,7 +21,13 @@ module nexys_a7_top #(
     output logic        CA, CB, CC, CD, CE, CF, CG, DP,
     output logic [7:0]  AN,
     input  logic        UART_TXD_IN,     // PC -> FPGA
-    output logic        UART_RXD_OUT     // FPGA -> PC
+    output logic        UART_RXD_OUT,    // FPGA -> PC
+    // RISC-V JTAG debug (soc_top DEBUG, guide 36) on Pmod JA, for an FT2232H/FT232H or other
+    // OpenOCD adapter: JA1 TCK, JA2 TMS, JA3 TDI, JA4 TDO, JA5 GND (constraints/nexys_a7_jtag.xdc)
+    input  logic        JA_TCK,
+    input  logic        JA_TMS,
+    input  logic        JA_TDI,
+    output logic        JA_TDO
 );
     logic clk, locked;
 
@@ -71,6 +77,10 @@ module nexys_a7_top #(
         .MEM_WORDS   (MEM_WORDS)
     ) u_soc (
         .clk          (clk),
+        .jtag_tck     (JA_TCK),          // RISC-V JTAG debug on Pmod JA (guide 36)
+        .jtag_tms     (JA_TMS),
+        .jtag_tdi     (JA_TDI),
+        .jtag_tdo     (JA_TDO),
         .rst_n        (rst_n),
         .leds         (LED),
         .sw           (SW),

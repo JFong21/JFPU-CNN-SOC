@@ -340,6 +340,22 @@ sections:
     no_bins: "formal: every isa.sby task now includes the predictor"
     tests: [coreformal/pc_i0d0, coreformal/pc_i1d1, coreformal/ctrl_i1d0, coreformal/mem_i0d0, coreformal/trap_i0d0, coreformal/cover]
     status: covered
+  - id: CORE-25
+    kind: feature
+    title: "JTAG debug (DEBUG=1, RISC-V debug spec 0.13.2): stock OpenOCD + GDB halt, resume, single-step, software and hardware breakpoints, watchpoints, register/CSR/memory reads and writes (memory also while running), program load, reset; halting at any moment is invisible to the program"
+    stimulus: "a GDB session (load, break, continue, stepi, next, finish, set var, hbreak, watch, rwatch, monitor halt/resume, CSR access) against the core in all four memory configs and against the SoC (make gdb-test); random programs with random interrupts and bus waits while a model debugger halts them at random moments, reads/writes GPRs, CSRs and memory and single-steps"
+    check: "every GDB result checked in the script (24 checks); in DebugTest dcsr.cause, GPR reads against the register file, memory reads against RAM, cmderr for missing/read-only registers, one instruction or trap per step, and the ISS trace of every program unchanged"
+    no_bins: "checks are per action (GDB script, DebugTest's debugger); the core's pipeline bins still apply"
+    tests: [core/DebugTest, make/gdb-test]
+    status: covered
+  - id: CORE-26
+    kind: proof
+    title: "debug halts by bounded model checking: a debugger halting and resuming at any cycle never loses, repeats or corrupts an instruction, and a load or store killed by the halt never reaches the bus"
+    stimulus: "any instruction stream with free halt and resume requests, and (dbg_stall_pc) free bus waits, (dbg_trap) any instruction word and interrupt lines (solver)"
+    check: "pc, reg, mem and (dbg_trap) trap checks with DEBUG=1 (live doesn't count halted cycles); coverdbg reaches a halt then a retirement after the resume, and a halt that kills a store"
+    no_bins: "formal"
+    tests: [coreformal/dbg_pc_i0d0, coreformal/dbg_pc_i1d1, coreformal/dbg_reg_i0d0, coreformal/dbg_reg_i1d1, coreformal/dbg_mem_i0d0, coreformal/dbg_mem_i1d1, coreformal/dbg_stall_pc_i1d1, coreformal/dbg_trap_i0d0, coreformal/dbg_trap_i1d1, coreformal/coverdbg, coreformal/coverdbgtrap]
+    status: covered
 
 # ==================================================================================================
 - id: BASE
