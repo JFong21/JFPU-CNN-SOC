@@ -210,6 +210,13 @@ short by design.
 - **Formal** (guide 15): new `ic_*` tasks let the solver decide when *any* instruction misses in
   the instruction cache, as often as it likes; the ISA checks (results, registers, pc sequence,
   memory, traps, bus waits) must all still hold. Four planted refetch bugs are each caught.
+  And `formal/ddr_arb` proves, for runs of any length, that every DDR2 answer goes to the side
+  that asked for it, and that a CPU reset with reads in flight drops their answers instead of
+  handing one to the CPU's next read. Two planted bugs in the orphan count are caught.
+- **The debugger** (`DebugTest` with caches): it sometimes rewrites the next instruction over
+  the system bus while the core is halted, single-steps it and puts the old one back. The
+  write sits in the data cache and the old word may be in the instruction cache, so this only
+  matches the reference model if every resume cleans the one and invalidates the other.
 - **The SoC**: both programs match their expected results from DDR2 in every cache shape
   above, the UART loader works end to end, and builds without caches keep their old cycle
   counts.
