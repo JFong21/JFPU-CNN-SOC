@@ -62,7 +62,7 @@ strip memory's old contents (**stale**, still a valid JPEG) and counted.
 
 ```sh
 make -C jpeg model     # the model's self-test: libjpeg and ffmpeg decode it (~1 s)
-make -C jpeg test      # 20 encoder block tests, byte exact (~40 s)
+make -C jpeg test      # 24 encoder block tests, byte exact (~40 s)
 make -C jpeg board     # 5 whole-board tests (~2 min)
 make -C jpeg cov       # both with coverage, ~8 min: 100% line/branch/toggle with dv/coverage_waivers.txt
 make -C jpeg lint
