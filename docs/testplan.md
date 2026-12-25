@@ -38,6 +38,7 @@ so in the coverage column.
 | `beamformer` | stand-alone mic-array beamformer with UDP audio out, display and switches | beamformer/ (separate top) |
 | `spectro` | stand-alone live spectrogram: the board's PDM mic, 512-point FFT, scrolling spectrogram and spectrum bars on VGA | spectro/ (separate top; beamformer front end built with BF_NMIC_OVERRIDE=2) |
 | `kws` | keyword spotter: the MNIST-size SoC with kws_io in slot 8 (the board's PDM mic, FFT, 24 log bands every 21 ms) and an int8 CNN for ten words on the unchanged 8x8 accelerator | BIG=0, KWS=1; board/nexys_a7_kws_top.sv; PROG=kws (fw/kws.c, mem/kws); front end built with BF_NMIC_OVERRIDE=2 |
+| `gfx` | 3D graphics: the MNIST-size SoC with gfx_unit in slot 8 (triangle setup, 32x32 tile rasterizer with depth test and Gouraud shading, 320x240 RGB565 double-buffered framebuffer in DDR2, 640x480 VGA scanout); the CPU does the geometry | BIG=0, GFX=1; board/nexys_a7_gfx_top.sv; PROG=gfx (fw/gfx.c, MEM_WORDS=8192) |
 
 ## How to read the tables
 
@@ -57,7 +58,7 @@ so in the coverage column.
 
 ## Summary
 
-179 scenarios: 20 closed, 153 covered, 6 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+187 scenarios: 20 closed, 160 covered, 7 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -73,6 +74,7 @@ so in the coverage column.
 | [BF](#bf) Beamformer (separate top) | 4 | 4 | 0 | 0 | 0 |
 | [SPEC](#spec) Live spectrogram (separate top) | 8 | 7 | 0 | 1 | 0 |
 | [KWS](#kws) Keyword spotter (KWS build) | 10 | 9 | 0 | 1 | 0 |
+| [GFX](#gfx) 3D graphics unit (GFX build) | 8 | 7 | 0 | 1 | 0 |
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
 
 ## Gaps
@@ -105,6 +107,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | NET-16 | the web page on the board: Vivado timing and resources with TCP and HTTP in, a browser and curl on a PC through the real PHY | gap | needs Joseph's PC (Vivado) and the board |
 | SPEC-08 | on the board: timing closure at 100 MHz, resource use, the real microphone (which clock half it answers in), a real monitor | gap | not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
 | KWS-10 | on the board: timing at 100 MHz, resource use, the real microphone and real voices in a real room | gap | not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
+| GFX-08 | on the board: timing at 100 MHz, resource use, the MIG on this top, a real monitor | gap | not built or run yet (Yosys estimate: worst path 8.4 ns, ~5.3k LUT, 14 RAMB36, 8 DSP for the unit) |
 | SYS-09 | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | closed | bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack |
 | SYS-08 | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | gap | simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
 
@@ -397,6 +400,31 @@ toggle coverage (`make -C kws cov`) measure the RTL.
 | KWS-08 | system | the whole SoC listening: a real test-set yes and stop as PDM bits on the mic pin, the firmware's live loop (a window every 2 rows, scores summed over 3, margin, hold) | make kws-sim: 2 s of audio each through tb_soc.cpp's PDM mic (+pdm) | every window's top class and margin equal to the model on the samples kws_io took; the detections equal the Python detector's; the word is found | _bit-exact models_ | `py/kws/dv/test_kws_soc.py::test_mic` | covered |
 | KWS-09 | perf | accuracy: official 12-class Speech Commands v0.02 test set, and a continuous 2-hour test stream through the detector | kws/ml (make -C kws train): the bit-exact features of real recordings | int8 86.5% (float 86.8%) on the 4,890 test clips; stream: 66% of words found, 11.5 wrong words and 14.5 false alarms an hour (kws/EVAL.md) | _dataset evaluation_ | `py/kws/ml/kws_intmodel.py`<br>`py/kws/ml/kws_stream.py` | covered |
 | KWS-10 | system | on the board: timing at 100 MHz, resource use, the real microphone and real voices in a real room | Vivado (scripts/build.tcl -top nexys_a7_kws_top -prog kws -mem mem/kws) and the board | WNS/WHS >= 0; words spoken at the board light their LED | _lab_ |  | gap: not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
+
+## GFX
+
+**3D graphics unit (GFX build)** (builds: gfx)
+
+A spinning, lit torus drawn in hardware. fw/gfx.c rotates and projects 288 vertices, lights
+them (Blinn-Phong per vertex, fixed point) and pushes 576 screen-space triangles to gfx_unit
+(slot 8, 0x1800_0000). The unit sets each one up (cull, guard band, bounding box, edge and
+attribute planes, 8 serial dividers), then walks 80 tiles of 32x32: depth and colour stay in
+two on-chip tile buffers, finished tiles go to the DDR2 framebuffer while the next one draws.
+The scanout reads the other framebuffer, doubles pixels to 640x480 and dithers RGB565 down to
+the board's RGB444. Every framebuffer word and every VGA frame is bit exact with
+gfx/model/gfxmodel.py. No functional bins of its own: the model checks and line/branch/toggle
+coverage (`make -C gfx cov`, 100% with waivers) measure the RTL.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| GFX-01 | feature | setup + raster + tile writer: one large triangle, random scenes with and without culling, an empty list | hand-made and seeded random triangles (big, thin, off-screen, overlapping in depth) | DDR2 framebuffer word for word = gfxmodel.render; TRIS, DROPPED, PIX_IN, PIX_WR = the model's counts | _bit-exact model + code coverage_ | `py/gfx/dv/test_gfx.py::test_one_triangle`<br>`py/gfx/dv/test_gfx.py::test_random_cull`<br>`py/gfx/dv/test_gfx.py::test_random_both_sides`<br>`py/gfx/dv/test_gfx.py::test_empty_list`<br>`make/gfx:lint` | covered |
+| GFX-02 | feature | rasterization rules: shared edges of a jittered mesh covered exactly once (top-left rule); guard-band-sized triangles, 1/16-pixel slivers and a needle whose gradients wrap modulo 2^40 | 8x8 jittered quad mesh at one depth; extreme triangles over random ones | PIX_IN = PIX_WR = the mesh area; framebuffers equal the model | _bit-exact model + code coverage_ | `py/gfx/dv/test_gfx.py::test_shared_edges`<br>`py/gfx/dv/test_gfx.py::test_extreme_triangles` | covered |
+| GFX-03 | error | full triangle list and full push FIFO: the 513th triangle and the 65th queued word are dropped and flagged; CTRL ignored while busy; CLEAR empties the list, the FIFO (a half-pushed triangle too) and a triangle mid-setup | 600 tiny triangles; 72 words pushed during a render, CTRL written while busy, 4 words then CLEAR | TRIS = 512, OVERFLOW set then cleared; the next scene draws exactly | _code coverage_ | `py/gfx/dv/test_gfx.py::test_list_full`<br>`py/gfx/dv/test_gfx.py::test_push_overflow_and_clear` | covered |
+| GFX-04 | feature | DDR2 port shared by tile writes and scanout reads: random MIG refusals, a framebuffer at the top of the 128 MB, and a DDR2 that never answers (underflow counted, sync kept) | 30% and 100% refusals in the MIG model; FB_BASE 0x07FBFFF0 with all 128 MB modelled | frames exact under 30%; UNDERFLOW > 0 and the VGA timing unchanged under 100% | _code coverage_ | `py/gfx/dv/test_gfx.py::test_random_ddr_stalls`<br>`py/gfx/dv/test_gfx.py::test_high_address`<br>`py/gfx/dv/test_gfx.py::test_scan_underflow` | covered |
+| GFX-05 | feature | registers and double buffering: read-back, byte lanes, unmapped words; SCAN_BASE takes effect only at the end of a visible frame (SWAP_PENDING), so the screen shows A then B, never a mix | register writes and reads; two scenes swapped during scanout | read values; VGA frames off the pins = the model's frames A, B; no underflow | _code coverage_ | `py/gfx/dv/test_gfx.py::test_registers`<br>`py/gfx/dv/test_gfx.py::test_double_buffer`<br>`make/gfx:cov` | covered |
+| GFX-06 | system | the whole SoC on fw/gfx.c: CPU geometry and lighting, triangles pushed, rendered, swapped, VGA frames off soc_top's pins | make gfx-test: 3 frames of the spinning torus (+sw=3) | every VGA frame equals a model frame of the same triangles (fw/gfx3d.h built for the host), in order, all shown; console counters = the model; no underflow | _bit-exact model_ | `make/gfx-test` | covered |
+| GFX-07 | system | the board top: MMCM, MIG stub, JTAG, the VGA pins of nexys_a7_gfx_top | fw/gfx.c on board/nexys_a7_gfx_top.sv in Verilator (Xilinx primitives and the MIG stubbed), 2 frames | frames sampled off VGA_R/G/B/HS/VS equal the model's | _bit-exact model_ | `py/gfx/dv/test_gfx.py::test_board_top` | covered |
+| GFX-08 | system | on the board: timing at 100 MHz, resource use, the MIG on this top, a real monitor | Vivado (scripts/build.tcl -top nexys_a7_gfx_top -prog gfx) and the board | WNS/WHS >= 0; the torus spins on the monitor | _lab_ |  | gap: not built or run yet (Yosys estimate: worst path 8.4 ns, ~5.3k LUT, 14 RAMB36, 8 DSP for the unit) |
 
 ## SYS
 
