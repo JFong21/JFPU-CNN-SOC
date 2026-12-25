@@ -24,6 +24,7 @@ struct cpu {
   struct context context;     // swtch() here to enter scheduler().
   int noff;                   // Depth of push_off() nesting.
   int intena;                 // Were interrupts enabled before push_off()?
+  int runs;                   // processes this CPU has switched to (procdump, ^P)
 };
 
 extern struct cpu cpus[NCPU];

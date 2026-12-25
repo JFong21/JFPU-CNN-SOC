@@ -1,6 +1,7 @@
 rtl/soc_pkg.sv
 rtl/tdp_ram.sv
 rtl/soc_bus.sv
+rtl/wb_arb.sv
 rtl/wb_checker.sv
 rtl/gpio.sv
 rtl/image_rom.sv
