@@ -7,6 +7,8 @@
 //       F <n>                    grab the next n VGA frames off the pins: <out>/frame<k>.txt,
 //                                480 lines of 640 RGB444 hex pixels
 //       D <word> <count>         dump DDR2 words from the model: <out>/ddr.txt, 32 hex digits each
+//       C <n>                    wait n clocks (words the unit has handed to the bridge may still
+//                                be on their way into the model's memory)
 //       Q                        end
 //   +out=<dir>  +stall=<pct>: the MIG model refuses commands at random that often
 `timescale 1ns/1ps
@@ -148,6 +150,10 @@ module gfx_tb;
                     dd = $fopen({out, "/ddr.txt"}, "w");
                     for (int i = 0; i < n; i++) $fwrite(dd, "%h\n", u_mig.mem[a + i]);
                     $fclose(dd);
+                end
+                "C": begin
+                    void'($sscanf(line, "C %d", n));
+                    repeat (n) @(posedge clk);
                 end
                 "Q": break;
                 default: ;

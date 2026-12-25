@@ -12,10 +12,12 @@
 //                                                  DDR2 (front framebuffer) --> gfx_scan --> VGA
 //
 // Registers (byte offsets; everything acks the next clock):
-//   0x00 W CTRL       bit 0 RENDER: draw the list into FB_BASE (waits for setup to finish the
-//                     FIFO); bit 1 CLEAR: empty the list. Ignored while STATUS.BUSY.
-//   0x00 R STATUS     0 BUSY (render asked for or running), 1 SETUP (FIFO not empty or setup
-//                     working), 2 SWAP_PENDING, 3 OVERFLOW (a push into a full FIFO or a
+//   0x00 W CTRL       bit 0 RENDER: draw the list into FB_BASE (waits for setup to take every
+//                     whole triangle in the FIFO; the words of a part-pushed one stay there for
+//                     after the render, and CLEAR drops them); bit 1 CLEAR: empty the list and
+//                     the FIFO. Ignored while STATUS.BUSY.
+//   0x00 R STATUS     0 BUSY (render asked for or running), 1 SETUP (a whole triangle in the
+//                     FIFO or setup working), 2 SWAP_PENDING, 3 OVERFLOW (a push into a full FIFO or a
 //                     triangle past the list's end since CLEAR), 4 ROOM (9+ words free in the
 //                     FIFO: room for a triangle), 5 VBLANK, 6 DDR2 calibrated
 //   0x04 RW CONFIG    0 CULL (reset 1: drop back faces; 0: draw both sides), 1 SCAN (reset 0:
@@ -99,8 +101,12 @@ module gfx_unit
     assign clear   = ctrl_wr && dat_w[1];
     assign push_wr = wr && off == 10'h10 && sel == 4'hF;
 
+    // a render starts once setup has taken every whole triangle: waiting for an empty FIFO would
+    // hang the unit for good on a part-pushed triangle (CTRL, CLEAR included, is ignored while busy)
+    logic tri_waiting;
+    assign tri_waiting = fcnt >= 7'd9;
     logic start;
-    assign start = render_req && !r_busy && !s_busy && fcnt == '0;
+    assign start = render_req && !r_busy && !s_busy && !tri_waiting;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -131,7 +137,7 @@ module gfx_unit
             if (rd) begin
                 case (off)
                     10'h00: dat_r <= {25'd0, ddr_calib, vblank, fcnt <= 7'(FD - 9),
-                                      push_ovf || s_ovf, pending, s_busy || fcnt != '0, busy};
+                                      push_ovf || s_ovf, pending, s_busy || tri_waiting, busy};
                     10'h01: dat_r <= {30'd0, scan_on, cull};
                     10'h02: dat_r <= 32'({fb_word, 4'd0});
                     10'h03: dat_r <= 32'({scan_word, 4'd0});

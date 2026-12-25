@@ -1661,19 +1661,19 @@ sections:
     status: covered
   - id: GFX-03
     kind: error
-    title: "full triangle list and full push FIFO: the 513th triangle and the 65th queued word are dropped and flagged; CTRL ignored while busy; CLEAR empties the list, the FIFO (a half-pushed triangle too) and a triangle mid-setup"
-    stimulus: "600 tiny triangles; 72 words pushed during a render, CTRL written while busy, 4 words then CLEAR"
+    title: "full triangle list and full push FIFO: the 513th triangle and the 65th queued word are dropped and flagged; CTRL ignored while busy; CLEAR empties the list, the FIFO (a half-pushed triangle too) and a triangle mid-setup; RENDER with a half-pushed triangle in the FIFO draws the whole ones and finishes"
+    stimulus: "600 tiny triangles; 72 words pushed during a render, CTRL written while busy, 4 words then CLEAR; 12 triangles + 4 words then RENDER"
     check: "TRIS = 512, OVERFLOW set then cleared; the next scene draws exactly"
     no_bins: "code coverage"
-    tests: [py/gfx/dv/test_gfx.py::test_list_full, py/gfx/dv/test_gfx.py::test_push_overflow_and_clear]
+    tests: [py/gfx/dv/test_gfx.py::test_list_full, py/gfx/dv/test_gfx.py::test_push_overflow_and_clear, py/gfx/dv/test_gfx.py::test_render_with_part_pushed_triangle]
     status: covered
   - id: GFX-04
     kind: feature
-    title: "DDR2 port shared by tile writes and scanout reads: random MIG refusals, a framebuffer at the top of the 128 MB, and a DDR2 that never answers (underflow counted, sync kept)"
-    stimulus: "30% and 100% refusals in the MIG model; FB_BASE 0x07FBFFF0 with all 128 MB modelled"
-    check: "frames exact under 30%; UNDERFLOW > 0 and the VGA timing unchanged under 100%"
+    title: "DDR2 port shared by tile writes and scanout reads: random MIG refusals (90%: the tile writer's queue full), a framebuffer at the top of the 128 MB, and a DDR2 that never answers (underflow counted, sync kept)"
+    stimulus: "30%, 90% and 100% refusals in the MIG model; FB_BASE 0x07FBFFF0 with all 128 MB modelled"
+    check: "frames exact under 30%, the framebuffer under 90%; UNDERFLOW > 0 and the VGA timing unchanged under 100%"
     no_bins: "code coverage"
-    tests: [py/gfx/dv/test_gfx.py::test_random_ddr_stalls, py/gfx/dv/test_gfx.py::test_high_address, py/gfx/dv/test_gfx.py::test_scan_underflow]
+    tests: [py/gfx/dv/test_gfx.py::test_random_ddr_stalls, py/gfx/dv/test_gfx.py::test_long_ddr_stalls, py/gfx/dv/test_gfx.py::test_high_address, py/gfx/dv/test_gfx.py::test_scan_underflow]
     status: covered
   - id: GFX-05
     kind: feature

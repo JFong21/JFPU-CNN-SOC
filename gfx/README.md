@@ -32,7 +32,7 @@ are still to do (testplan GFX-08).
 
 | offset | name | |
 |---|---|---|
-| 0x00 | CTRL / STATUS | write: bit 0 RENDER, bit 1 CLEAR (empties the list and the push FIFO; ignored while busy). read: 0 BUSY, 1 SETUP (setup busy or FIFO not empty), 2 SWAP_PENDING, 3 OVERFLOW (list or FIFO), 4 ROOM (a whole triangle fits in the FIFO), 5 VBLANK, 6 DDR2 calibrated |
+| 0x00 | CTRL / STATUS | write: bit 0 RENDER, bit 1 CLEAR (empties the list and the push FIFO; ignored while busy). read: 0 BUSY, 1 SETUP (setup busy or a whole triangle in the FIFO); RENDER waits for setup to take every whole triangle (a part-pushed one waits in the FIFO, CLEAR drops it), 2 SWAP_PENDING, 3 OVERFLOW (list or FIFO), 4 ROOM (a whole triangle fits in the FIFO), 5 VBLANK, 6 DDR2 calibrated |
 | 0x04 | CONFIG | bit 0 CULL back faces (reset 1), bit 1 SCAN on (reset 0) |
 | 0x08 | FB_BASE | DDR2 byte address of the framebuffer to draw into (16-byte aligned) |
 | 0x0C | SCAN_BASE | framebuffer to show, taken at the next vblank |
