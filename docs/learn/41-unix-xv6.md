@@ -217,20 +217,47 @@ The MMU build is a different core: both caches, the TLBs, the walker, the S CSRs
 open-source flow (guide 31's Yosys estimate, not Vivado), the core with 256+256-set caches grows
 from about 7.6 thousand to 9.2 thousand LUTs and from 3.8 thousand to 5.1 thousand flip-flops.
 
-The slow part is **timing**. The default core's longest path is estimated at about 9.7 ns. The
-MMU build is about **12.5 ns** (12.3 to 12.7 across synthesis runs): about 80 MHz, not 100. The first version was
-worse (13.4 ns): the walker's bus request, the TLB flush and the translated access's checks all
-fed the pipeline's hold signal, which drives the enable of nearly every register. Each was moved
-behind a flop (the walker is granted the bus a cycle later, the flush lands a cycle after the
-`sfence.vma` retires and lookups miss meanwhile, the access's verdict is registered). What is
-left is the D-cache's miss signal and the walker's bus grant reaching the pipeline registers'
-enables through a deeper chain of stall terms. That is a follow-up, and the default build doesn't pay any of it.
+The slow part was **timing**. The default core's longest path is estimated at about 9.7 ns. The
+MMU build's first version was 13.4 ns, and by the time it merged about **12.5 ns** (12.3 to 12.7
+across synthesis runs): about 80 MHz, not 100. The walker's bus request, the TLB flush and the
+translated access's checks all fed the pipeline's hold signal, which drives the enable of nearly
+every register. Each was moved behind a flop (the walker is granted the bus a cycle later, the
+flush lands a cycle after the `sfence.vma` retires and lookups miss meanwhile, the access's
+verdict is registered).
+
+A second pass (core `docs/mmu.md`, Cost) took it to **9.9 to 10.1 ns**, the same as the default
+core, and the worst path is now the same one the default core has (a forwarded operand, the
+jump target adder, the misaligned-target trap, the commit enables). Five more things left the
+critical path, all by working something out a cycle earlier:
+
+- the walker's bus slot chose the address the data bus decoded into timer / IO / cached, so the
+  grant flop sat in front of a 16-bit compare on the way to the stall. The walker's slave is now
+  decoded a cycle ahead, and the bus takes the decoded slave.
+- "this load or store takes EX's multi-cycle path" was worked out in EX; it is now a flop loaded
+  with the ID/EX register. EX's busy signal for that path is a flop too, set with each state
+  change.
+- the walker took the late flush into its kill flag, which the flush landing a cycle later
+  already covers.
+- the trap vector added the interrupt offset after choosing S or M, a choice that waits for the
+  exception cause. Both get their offset first now.
+
+None of it costs a cycle (the core's MMU tests finish in the same number of cycles as before, and
+xv6 still reaches its prompt at about cycle 45.4 million), and a Yosys
+equivalence check proves the default core logically unchanged. LUTs went up by about 500
+(9.4 thousand), flip-flops by a handful. These are still estimates: the open-source place and
+route (pessimistic, guide 31) moved from about 50 MHz to 56, level with the default core's 54-55, and Vivado has not seen any of it.
+
+Address translation also has its own formal proof now (core `formal/mmu.sby`): one page, any
+page, a page table that is anything at all, and the TLBs, walker and permission checks must
+always agree with the Sv32 spec's walk of it, including across a flush that lands mid-walk.
+k-induction makes that hold at any depth, not just to a bound, and 21 deliberately broken copies
+of the MMU each fail it.
 
 ## 41.10 Not done
 
 - Vivado and the board: none of this has been built for the FPGA
 - ASIDs, hardware A/D updates, a PLIC, the Sstc timer: xv6 doesn't need them
 - a real disk: the file system lives in the kernel image, so writes are lost at reset
-- the MMU build's timing (above), and translating in parallel with the cache lookup
+- translating in parallel with the cache lookup
 - Linux: it needs more memory and drivers, and an SBI firmware layer in M-mode, but the core's
   side (S/U, Sv32, A, delegation) is what it asks for
