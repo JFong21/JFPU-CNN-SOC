@@ -201,6 +201,31 @@ xv6-test: xv6-sim
 xv6-run: xv6-sim
 	$(XV6_MODEL)/Vsoc_top +pty +cycles=0xffffffffffff
 
+# two harts (guide 42): HARTS=2, coherent write-through caches (rv32i_coh), the shared CLINT, the
+# bus lock for atomics. One model; the DDR2 image is chosen when it starts (+ddr_image=):
+#   make smp-test       fw/smptest.c: coherence, atomics, IPIs, per-hart timers, code, speedup
+#   make xv6-smp-test   xv6 on both harts (the same shell test as xv6-test)
+#   make xv6-smp-run    the same model on a pseudo-terminal
+SMP_MODEL  = $(SIM_DIR)/smp
+SMP_PARAMS = -GFW_HEX='"$(ROOT)/fw/hex/ddrboot.hex"' -GHARTS=2 \
+             -GICACHE_SETS=256 -GDCACHE_SETS=256 -GDC_WB=0 -GMMU=1 -GA_EXT=1 -GDDR_SIM_AW=19 \
+             -CFLAGS -DDDR_CLK -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
+
+$(SMP_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
+	@mkdir -p $(SMP_MODEL)
+	verilator $(VFLAGS) $(SMP_PARAMS) -Mdir $(SMP_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(SMP_MODEL).log 2>&1 || (tail -40 $(SMP_MODEL).log; false)
+
+smp-sim: fw $(SMP_MODEL)/Vsoc_top
+
+smp-test: smp-sim
+	$(SMP_MODEL)/Vsoc_top +ddr_image=$(ROOT)/fw/hex/smptest.ddr.hex +cycles=20000000
+
+xv6-smp-test: smp-sim xv6
+	python3 scripts/xv6_sim.py $(SMP_MODEL)/Vsoc_top $(XV6_PORT) --harts 2 +ddr_image=$(XV6_IMAGE)
+
+xv6-smp-run: smp-sim xv6
+	$(SMP_MODEL)/Vsoc_top +ddr_image=$(XV6_IMAGE) +pty +cycles=0xffffffffffff
+
 dv:
 	$(MAKE) -C dv
 
@@ -246,4 +271,4 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test gdb-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run
+.PHONY: fw sim run test gdb-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run

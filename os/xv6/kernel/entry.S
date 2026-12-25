@@ -4,14 +4,24 @@
 .section .text.entry
 .global _entry
 _entry:
-        # .bss isn't part of the image: clear it. (qemu's loader did.)
+        # .bss isn't part of the image: hart 0 clears it. (qemu's loader did.)
+        # On the two-hart SoC (guide 42) the boot loader keeps hart 1 parked
+        # until hart 0 writes hart 1's msip, which hart 0 does once .bss is
+        # clear, so nothing hart 1 writes is wiped. hart 1 skips to its stack.
+        csrr t0, mhartid
+        bnez t0, 2f
         la t0, _bss_start
         la t1, _bss_end
 1:
-        bgeu t0, t1, 2f
+        bgeu t0, t1, 3f
         sw zero, 0(t0)
         addi t0, t0, 4
         j 1b
+3:
+        fence w, w
+        li t0, 0x1F000004       # CLINT msip[1]: let hart 1 go (one hart: ignored)
+        li t1, 1
+        sw t1, 0(t0)
 2:
         # set up a stack for C.
         # stack0 is declared in start.c,

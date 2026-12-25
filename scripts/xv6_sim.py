@@ -2,7 +2,11 @@
 """xv6 on the SoC model, end to end (guide 41): boot the kernel from the DDR2 model, wait for the
 shell's prompt on the UART (over TCP), type commands at it and check what comes back.
 
-    xv6_sim.py <Vsoc_top> <tcp port> [--log FILE] [--boot-only]
+    xv6_sim.py <Vsoc_top> <tcp port> [--log FILE] [--boot-only] [--harts 2] [plusargs...]
+
+With --harts 2 (the two-hart SoC, guide 42) the boot must also print "hart 1 starting", and after
+the steps a ^P (procdump) must show that both harts have run processes. Extra arguments that
+start with + go to the model (+ddr_image=..., which kernel to boot).
 
 Each step sends one line to the shell and waits for the next "$ " prompt; the output in between
 must contain the expected text. The simulation has no other way to end, so the script stops it.
@@ -40,12 +44,14 @@ def main():
     ap.add_argument('--log', default=None)
     ap.add_argument('--boot-only', action='store_true')
     ap.add_argument('--timeout', type=float, default=1800, help='seconds of wall time in all')
+    ap.add_argument('--harts', type=int, default=1)
+    ap.add_argument('plusargs', nargs='*')
     a = ap.parse_args()
 
     log = open(a.log, 'w') if a.log else None
     readme = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'os', 'xv6', 'README')
     readme_xv6 = sum('xv6' in line for line in open(readme))
-    sim = subprocess.Popen([a.sim, f'+tcp={a.port}', '+uart_div=16', '+cycles=0xffffffffffff'],
+    sim = subprocess.Popen([a.sim, f'+tcp={a.port}', '+uart_div=16', '+cycles=0xffffffffffff'] + a.plusargs,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     line = sim.stdout.readline()
     if not line.startswith('UART tcp:'):
@@ -94,6 +100,9 @@ def main():
     if boot is None or 'init: starting sh' not in boot:
         print('\nxv6: FAIL, no shell prompt')
         ok = False
+    elif a.harts > 1 and 'hart 1 starting' not in boot:
+        print('\nxv6: FAIL, hart 1 did not start')
+        ok = False
     else:
         sim.send_signal(signal.SIGUSR1)              # the model prints "[cycle N]"
         cyc = ''
@@ -123,6 +132,20 @@ def main():
                 print(f'\nxv6: FAIL, "{cmd}" printed {body!r}')
                 ok = False
                 break
+    if ok and not a.boot_only and a.harts > 1:
+        # ^P: procdump, which ends with one "cpuN runs M" line per hart
+        s.sendall(b'\x10')
+        out = read_until(f'cpu{a.harts - 1} runs ')
+        out = (out or '') + (read_until('\n') or '')
+        runs = {}
+        for ln in out.splitlines():
+            f = ln.split()
+            if len(f) == 3 and f[0].startswith('cpu') and f[1] == 'runs':
+                runs[f[0]] = int(f[2])
+        print(f'\n[xv6: processes run per hart: {runs}]')
+        if len(runs) != a.harts or min(runs.values()) == 0:
+            print('\nxv6: FAIL, not every hart ran processes')
+            ok = False
     s.close()
     sim.kill()
     sim.wait()
