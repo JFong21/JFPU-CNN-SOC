@@ -9,7 +9,7 @@ mig_ui_model.sv:* v_ .*  # the simulation model of the MIG, not hardware
 
 # ---- unreachable by construction ----
 gfx_raster.sv:260-280 v_line ^case$  # default of an 11-state enum in 4 bits: the other 5 codes are never assigned
-gfx_setup.sv:270-290 v_line ^case$  # default of a 7-state enum in 3 bits: the eighth code is never assigned
+gfx_setup.sv:280-305 v_line ^case$  # default of a 7-state enum in 3 bits: the eighth code is never assigned
 gfx_div.sv:* v_toggle ^d\[30\]$  # the divisor is the doubled area, < (2 x 16383)^2 < 2^30 inside the guard band (test_extreme_triangles reaches 0x3FFE0004)
 gfx_div.sv:* v_toggle ^rem\[3[01]\]$  # restoring division keeps the stored remainder below the divisor (< 2^30); the extra bits are for the trial subtraction only
 gfx_drain.sv:* v_toggle ^a_end\[[0-8]\]$  # a_end is 512 (last tile row) or 1024: its low 9 bits are constant 0

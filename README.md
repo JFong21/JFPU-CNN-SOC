@@ -48,6 +48,7 @@ for bit, image by image.
 | `rtl/snd_track.sv`, `servo_pwm.sv`, `fw/tracker.h` | the sound-tracking pan head (BIG build): the mic array finds a sound, a servo turns the camera, the detector keeps the person centred. See below and `docs/learn/18-sound-tracking-camera.md` |
 | `spectro/` | a live sound spectrogram with its own board top: the board's PDM mic, a 512-point FFT in RTL, a scrolling spectrogram on VGA. See `spectro/README.md` |
 | `kws/`, `fw/kws.c`, `board/nexys_a7_kws_top.sv` | a keyword spotter on the MNIST-size SoC: the board's PDM mic, an FFT and 24 log bands in RTL (`kws_io`, slot 8), and an int8 CNN for ten spoken words on the unchanged 8x8 accelerator. See `kws/README.md` and `docs/learn/29-keyword-spotting.md` |
+| `gfx/`, `fw/gfx.c`, `board/nexys_a7_gfx_top.sv` | a 3D graphics unit on the MNIST-size SoC (slot 8): the CPU rotates, projects and lights a torus, the hardware sets up triangles and fills them tile by tile with a depth test and smooth shading into a double-buffered DDR2 framebuffer, shown on VGA. Every frame bit exact with a Python model. See `gfx/README.md` and `docs/learn/39-3d-graphics.md` |
 | `rtl/sar_io.sv`, `fw/sar.c`, `sar/` | the search-and-rescue drone payload (BIG build): FLIR Lepton thermal camera, MAVLink to the flight controller, geotagged finds, a drop release behind a hardware interlock, strobe and siren; ground tools for search plans and maps. See below and `docs/learn/20-search-and-rescue-drone.md` |
 
 ## Running it
