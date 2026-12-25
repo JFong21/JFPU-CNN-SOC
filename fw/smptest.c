@@ -6,6 +6,9 @@
 //            of the data in its cache (invalidation must drop them); both directions
 //   amoadd   both harts amoadd.w one counter
 //   lrsc     both harts lr.w/sc.w one counter
+//   mix      one hart lr.w/sc.w increments a counter while the other amoadd.w's it, with a
+//            varying gap to sweep the race windows (each amo must kill the reservation),
+//            then the other way round
 //   lock     a spinlock (amoswap.w.aq, sw with release) around plain loads and stores
 //   bytes    each hart stores to its own bytes of the same 16-byte line (write-through masks)
 //   ipi      each hart interrupts the other through the CLINT's msip (inter-processor interrupt)
@@ -88,6 +91,33 @@ static void t_lrsc(void) {
             "   sc.w   %1, %0, (%2)\n"
             "   bnez   %1, 1b\n"
             : "=&r"(v), "=&r"(fail_) : "r"(&cnt_lrsc) : "memory");
+    }
+}
+
+// ---- mix: lr/sc on one hart against amoadd on the other, the same word
+static volatile uint32_t cnt_mix, mix_retry;
+static inline void spin(uint32_t n) {
+    __asm__ volatile("1: beqz %0, 2f\n addi %0, %0, -1\n j 1b\n 2:" : "+r"(n));
+}
+static void t_mix(uint32_t me, uint32_t lrsc_hart) {
+    for (uint32_t i = 0; i < N_ATOM; i++) {
+        if (me == lrsc_hart) {
+            uint32_t v, fail_, n = 0;
+            __asm__ volatile(
+                "1: lr.w   %0, (%3)\n"
+                "   addi   %0, %0, 1\n"
+                "   sc.w   %1, %0, (%3)\n"
+                "   beqz   %1, 2f\n"
+                "   addi   %2, %2, 1\n"
+                "   j      1b\n"
+                "2:"
+                : "=&r"(v), "=&r"(fail_), "+r"(n) : "r"(&cnt_mix) : "memory");
+            mix_retry += n;
+            spin(i % 5);
+        } else {
+            __atomic_fetch_add(&cnt_mix, 1, __ATOMIC_RELAXED);
+            spin((i * 3) % 7);
+        }
     }
 }
 
@@ -209,6 +239,11 @@ void main(uint32_t me) {
     if (me == 0) check("amoadd", cnt_amo == NHARTS * N_ATOM);
     barrier(); t_lrsc();    barrier();
     if (me == 0) check("lrsc", cnt_lrsc == NHARTS * N_ATOM);
+    barrier(); t_mix(me, 0); barrier(); t_mix(me, 1); barrier();
+    if (me == 0) {
+        check("mix", cnt_mix == 2 * NHARTS * N_ATOM);
+        puts_("smptest: mix, sc failed and retried "); putdec(mix_retry); puts_(" times\n");
+    }
     barrier(); t_lock();    barrier();
     if (me == 0) check("lock", cnt_lock == NHARTS * N_ATOM && pair_a == NHARTS * N_ATOM &&
                                errors[0] == 0 && errors[1] == 0);

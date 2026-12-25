@@ -440,7 +440,7 @@ sections:
   - id: CORE-36
     kind: feature
     title: "Two harts (HARTS=2) share DDR2 through rv32i_coh with coherent write-through caches: atomics (amoadd, lr/sc, a spinlock), byte stores to one word from both harts, code written by one hart and run by the other"
-    stimulus: "make smp-test: fw/smptest.c on both harts of the HARTS=2 SoC model; hart 1 parked in fw/ddrboot.c until hart 0 sets its msip; message passing (data then a release flag, the reader holding stale copies), 2 x 2000 amoadd.w, 2 x 2000 lr.w/sc.w increments, 2 x 2000 increments of a word pair under an amoswap spinlock, byte stores from both harts into one line, a routine hart 0 rewrites in DDR2 that hart 1 then runs again with no fence.i, a 64 KiB checksum split between the harts"
+    stimulus: "make smp-test: fw/smptest.c on both harts of the HARTS=2 SoC model; hart 1 parked in fw/ddrboot.c until hart 0 sets its msip; message passing (data then a release flag, the reader holding stale copies), 2 x 2000 amoadd.w, 2 x 2000 lr.w/sc.w increments, lr.w/sc.w on one hart against amoadd.w on the other (same word, varying gaps, both ways round), 2 x 2000 increments of a word pair under an amoswap spinlock, byte stores from both harts into one line, a routine hart 0 rewrites in DDR2 that hart 1 then runs again with no fence.i, a 64 KiB checksum split between the harts"
     check: "the reader sees the new data; every counter ends at the exact total and the locked pair never disagrees; every byte of the line holds its own hart's count; hart 1 gets the rewritten routine's value; the split checksum equals the one-hart checksum; smptest prints PASS and writes SIM_PASS"
     no_bins: "pass/fail per subtest (firmware self-check)"
     tests: [make/smp-test]
