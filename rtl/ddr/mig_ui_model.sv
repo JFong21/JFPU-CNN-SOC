@@ -58,11 +58,14 @@ module mig_ui_model #(
 );
     localparam int WORDS = 1 << MEM_AW;
     logic [127:0] mem [WORDS];
+    string        img2;
     initial begin
         for (int i = 0; i < WORDS; i++)
             mem[i] = PATTERN ? {32'(i) ^ 32'h5A5A5A5A, ~32'(i), 32'(i) * 32'd2654435761, 32'(i)} : '0;
         if (INIT != "") $readmemh(INIT, mem);
-        if (INIT2 != "") $readmemh(INIT2, mem, INIT2_WORD);
+        // +ddr_image=FILE in place of INIT2: one model for several CPU programs (guide 42)
+        if ($value$plusargs("ddr_image=%s", img2)) $readmemh(img2, mem, INIT2_WORD);
+        else if (INIT2 != "") $readmemh(INIT2, mem, INIT2_WORD);
     end
 
     // ---- reset and calibration ------------------------------------------------------

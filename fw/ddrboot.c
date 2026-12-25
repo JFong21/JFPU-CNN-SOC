@@ -14,6 +14,12 @@
 //      lines from before. fence.i writes the dirty lines back and empties the instruction cache,
 //      so what gets fetched is the image just written.
 // Progress goes to the simulation console (and LEDs: 0x1 checking, 0x2 loading, 0x4 starting).
+//
+// Two harts (HARTS = 2, guide 42): both start here, each in its own on-chip memory. Hart 1 does
+// none of the above: it waits until its msip bit in the shared CLINT is set, clears it, and
+// jumps to the same entry point. The program decides when: one written for two harts sets it
+// once it is ready for hart 1 (xv6 after clearing .bss, fw/smptest.c after its setup); any
+// other never does, and hart 1 stays here. On one hart mhartid is 0 and nothing changes.
 #include "soc.h"
 
 #define DDR_IMG   0x80100000u
@@ -51,7 +57,22 @@ static void load_over_uart(void) {
     }
 }
 
+#define CLINT_MSIP1 (*(volatile uint32_t *)0x1F000004u)
+
+static void hart1_park(void) {
+    while (!(CLINT_MSIP1 & 1)) ;
+    CLINT_MSIP1 = 0;
+    const volatile uint32_t *h = (const volatile uint32_t *)DDR_IMG;
+    uint32_t entry = h[2];
+    __asm__ volatile ("fence.i" ::: "memory");
+    ((void (*)(void))entry)();
+    for (;;) ;
+}
+
 void main(void) {
+    uint32_t hart;
+    __asm__ volatile ("csrr %0, mhartid" : "=r"(hart));
+    if (hart) hart1_park();
     LEDS = 0x1;
     puts_("ddrboot: ");
     if (!image_ok()) {

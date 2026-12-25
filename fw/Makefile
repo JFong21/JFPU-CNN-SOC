@@ -84,7 +84,7 @@ $(BUILD)/gdbdemo.elf: CFLAGS := $(subst -Os,-Og -g,$(CFLAGS))
 # (link_ddr.ld), finished by mkddrimg.py into hex/<prog>.ddr.hex (one 128-bit word per line, the
 # DDR2 model's image) and build/<prog>.img (for host/load_ddr.py). ddrboot, the on-chip boot
 # loader that starts them, is an ordinary program
-DDR_PROGS := ddrmnist ddrcoremark
+DDR_PROGS := ddrmnist ddrcoremark smptest
 $(BUILD)/ddr_%.bin: ../mem/%.hex hex2bin.py
 	@mkdir -p $(BUILD)
 	python3 hex2bin.py $< $@
@@ -92,6 +92,12 @@ $(BUILD)/ddrmnist.elf: ddrmnist.c ddr_data.S soc.h model_params.h golden_scores.
 		$(BUILD)/ddr_weights.bin $(BUILD)/ddr_bias.bin $(BUILD)/ddr_images.bin
 	$(RISCV)gcc $(CFLAGS) -T link_ddr.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
 		$(CORE)/sw/crt0.S ddrmnist.c ddr_data.S -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+# smptest: the two-hart self-test (guide 42), both harts from DDR2, with atomics (rv32ima)
+$(BUILD)/smptest.elf: smptest.c smp_start.S soc.h irq.h link_ddr.ld
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(subst -march=rv32im_zicsr,-march=rv32ima_zicsr_zifencei,$(CFLAGS)) -T link_ddr.ld \
+		-Wl,--gc-sections -Wl,--no-warn-rwx-segments smp_start.S smptest.c -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1
 hex/%.ddr.hex: $(BUILD)/%.elf mkddrimg.py
 	@mkdir -p hex

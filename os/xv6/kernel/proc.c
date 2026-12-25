@@ -464,6 +464,7 @@ scheduler(void)
         // before jumping back to us.
         p->state = RUNNING;
         c->proc = p;
+        c->runs++;
         swtch(&c->context, &p->context);
 
         // Process is done running for now.
@@ -687,4 +688,7 @@ procdump(void)
     printf("%d %s %s", p->pid, state, p->name);
     printf("\n");
   }
+  // this SoC port: how often each hart has run a process (two harts, guide 42)
+  for(int i = 0; i < NCPU; i++)
+    printf("cpu%d runs %d\n", i, cpus[i].runs);
 }
