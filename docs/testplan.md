@@ -39,6 +39,7 @@ so in the coverage column.
 | `spectro` | stand-alone live spectrogram: the board's PDM mic, 512-point FFT, scrolling spectrogram and spectrum bars on VGA | spectro/ (separate top; beamformer front end built with BF_NMIC_OVERRIDE=2) |
 | `kws` | keyword spotter: the MNIST-size SoC with kws_io in slot 8 (the board's PDM mic, FFT, 24 log bands every 21 ms) and an int8 CNN for ten words on the unchanged 8x8 accelerator | BIG=0, KWS=1; board/nexys_a7_kws_top.sv; PROG=kws (fw/kws.c, mem/kws); front end built with BF_NMIC_OVERRIDE=2 |
 | `gfx` | 3D graphics: the MNIST-size SoC with gfx_unit in slot 8 (triangle setup, 32x32 tile rasterizer with depth test and Gouraud shading, 320x240 RGB565 double-buffered framebuffer in DDR2, 640x480 VGA scanout); the CPU does the geometry | BIG=0, GFX=1; board/nexys_a7_gfx_top.sv; PROG=gfx (fw/gfx.c, MEM_WORDS=8192) |
+| `jpeg` | stand-alone JPEG video streamer: OV7670 camera or a test picture, baseline JPEG encoder in RTL (colour conversion, 4:2:0, DCT, quantization, Huffman), RTP/JPEG over the netstack UDP/IP stack; no CPU | jpeg/ (separate top jpeg/board/nexys_a7_jpeg_top.sv) |
 
 ## How to read the tables
 
@@ -58,7 +59,7 @@ so in the coverage column.
 
 ## Summary
 
-187 scenarios: 20 closed, 160 covered, 7 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+195 scenarios: 20 closed, 167 covered, 8 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -75,6 +76,7 @@ so in the coverage column.
 | [SPEC](#spec) Live spectrogram (separate top) | 8 | 7 | 0 | 1 | 0 |
 | [KWS](#kws) Keyword spotter (KWS build) | 10 | 9 | 0 | 1 | 0 |
 | [GFX](#gfx) 3D graphics unit (GFX build) | 8 | 7 | 0 | 1 | 0 |
+| [JPG](#jpg) JPEG video streamer (jpeg/) | 8 | 7 | 0 | 1 | 0 |
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
 
 ## Gaps
@@ -108,6 +110,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | SPEC-08 | on the board: timing closure at 100 MHz, resource use, the real microphone (which clock half it answers in), a real monitor | gap | not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
 | KWS-10 | on the board: timing at 100 MHz, resource use, the real microphone and real voices in a real room | gap | not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
 | GFX-08 | on the board: timing at 100 MHz, resource use, the MIG on this top, a real monitor | gap | not built or run yet (Yosys estimate: worst path 8.4 ns, ~5.3k LUT, 14 RAMB36, 8 DSP for the unit) |
+| JPG-08 | on the board: Vivado timing and resources, a real OV7670, a PC player over the cable | gap | not built or run yet: no Vivado or board in the cloud container (Yosys estimate: ~5.5k LUT, 25 DSP, 11 RAMB36 + 11 RAMB18, worst path ~13 ns of 20) |
 | SYS-09 | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | closed | bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack |
 | SYS-08 | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | gap | simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
 
@@ -425,6 +428,31 @@ coverage (`make -C gfx cov`, 100% with waivers) measure the RTL.
 | GFX-06 | system | the whole SoC on fw/gfx.c: CPU geometry and lighting, triangles pushed, rendered, swapped, VGA frames off soc_top's pins | make gfx-test: 3 frames of the spinning torus (+sw=3) | every VGA frame equals a model frame of the same triangles (fw/gfx3d.h built for the host), in order, all shown; console counters = the model; no underflow | _bit-exact model_ | `make/gfx-test` | covered |
 | GFX-07 | system | the board top: MMCM, MIG stub, JTAG, the VGA pins of nexys_a7_gfx_top | fw/gfx.c on board/nexys_a7_gfx_top.sv in Verilator (Xilinx primitives and the MIG stubbed), 2 frames | frames sampled off VGA_R/G/B/HS/VS equal the model's | _bit-exact model_ | `py/gfx/dv/test_gfx.py::test_board_top` | covered |
 | GFX-08 | system | on the board: timing at 100 MHz, resource use, the MIG on this top, a real monitor | Vivado (scripts/build.tcl -top nexys_a7_gfx_top -prog gfx) and the board | WNS/WHS >= 0; the torus spins on the monitor | _lab_ |  | gap: not built or run yet (Yosys estimate: worst path 8.4 ns, ~5.3k LUT, 14 RAMB36, 8 DSP for the unit) |
+
+## JPG
+
+**JPEG video streamer (jpeg/)** (builds: jpeg)
+
+A camera (OV7670) or a moving test picture compressed to baseline JPEG in hardware and sent
+as RTP/JPEG (RFC 2435) over 100 Mbit/s Ethernet to any player (ffmpeg/ffplay, VLC,
+jpeg/host/jpeg_view.py). jpeg_strip converts RGB565 to YCbCr and buffers 16-line strips in
+two slots; jpeg_dct (integer 8x8 DCT), jpeg_quant (IJG quality tables, reciprocal multiply,
+tables built ahead by a serial divider), jpeg_huff (standard Annex K tables) and jpeg_pack
+(byte stuffing) make the scan; rtp_jpeg cuts it into datagrams; jpeg_ctl takes subscriptions.
+Every scan is byte exact with jpeg/model/jpeg_model.py, which libjpeg and ffmpeg decode. No
+functional bins of its own: the model checks and line/branch/toggle coverage
+(`make -C jpeg cov`, 100% with waivers in jpeg/dv/coverage_waivers.txt) measure the RTL.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| JPG-01 | feature | encoder: whole frames 32x16 to 640x480, flat / noise / colour bars / mixed pictures, Q 1, 2, 3, 10, 50, 75, 90, 99, with output stalls | pixels from the command file, random o_ready / info_ready stalls (0-60%) | each scan byte exact = jpeg_model.encode; libjpeg decodes it, PSNR vs the input; frame info (Q, size, stamp) in order | _bit-exact model + code coverage_ | `py/jpeg/dv/test_jpeg.py::test_one_small_frame`<br>`py/jpeg/dv/test_jpeg.py::test_frame_exact`<br>`py/jpeg/dv/test_jpeg.py::test_frames_and_q_changes`<br>`py/jpeg/dv/test_jpeg.py::test_dc_clamp_and_colour_clamp`<br>`py/jpeg/dv/test_jpeg.py::test_last_byte_stuffed`<br>`make/jpeg:model`<br>`make/jpeg:lint` | covered |
+| JPG-02 | feature | settings change: Q and size written mid-frame take effect at the next frame (the quantizer's second table bank built ahead) | C commands during a frame, gaps for the table build | the running frame keeps its settings, the next one has the new ones, both exact | _bit-exact model + code coverage_ | `py/jpeg/dv/test_jpeg.py::test_cfg_change_mid_frame` | covered |
+| JPG-03 | error | bad input: ragged lines, short lines (line 15 of a strip, the frame's last line, with the next slot free or busy), short frames, a new frame mid-frame, more pixels than the encoder can take | edited pixel streams, no gaps (pxgap 0), heavy output stalls | complete frames exact; cut frames finished from stale strips (counted) and still decode; the strip before the fault exact | _bit-exact model + code coverage_ | `py/jpeg/dv/test_jpeg.py::test_ragged_input`<br>`py/jpeg/dv/test_jpeg.py::test_short_line_ends_strip`<br>`py/jpeg/dv/test_jpeg.py::test_short_last_line_of_frame`<br>`py/jpeg/dv/test_jpeg.py::test_short_line_then_overrun`<br>`py/jpeg/dv/test_jpeg.py::test_overrun_and_short_frames` | covered |
+| JPG-04 | concurrency | back-pressure: output stopped (whole frames skipped, counted), frame info not taken (info FIFO full, reader waits), network slower than the encoder (packetizer FIFO full through every stage to the strip buffer) | 97% output stall; info_ready held low for 14 frames; noise at Q 95 from the camera with a 2 KiB packetizer FIFO | taken + skipped = frames sent in; every frame out is an input frame's exact encoding, in order; the RTP stream stays exact | _bit-exact model + code coverage_ | `py/jpeg/dv/test_jpeg.py::test_skip_when_queue_full`<br>`py/jpeg/dv/test_jpeg.py::test_frame_info_backs_up`<br>`py/jpeg/dv/test_board.py::test_network_slower_than_encoder` | covered |
+| JPG-05 | system | the board top in simulation: ARP, a subscription, RTP/JPEG to the PC (headers, sequence, 90 kHz stamps, offsets, marker), ffmpeg's own RTP/JPEG receiver plays it; broadcast with SW15 and no subscription | nexys_a7_jpeg_top + Xilinx stubs, a PC on the RMII pins (scapy frames), test picture 320x240 and 640x480 | each frame bit exact vs the model of the pixels the encoder took; ffmpeg (jpeg/host/jpeg.sdp over a real UDP socket) decodes the same pictures | _bit-exact model_ | `py/jpeg/dv/test_board.py::test_pattern_qvga_subscribed`<br>`py/jpeg/dv/test_board.py::test_broadcast_vga_no_subscription`<br>`make/jpeg:cov` | covered |
+| JPG-06 | system | camera path: the OV7670 set up over SCCB (29 register writes), DVP pixels sampled, QVGA frames streamed; a stop command ends the stream | dv/tb/ov7670_model.sv for SCCB, a clocked DVP pixel driver from a 640x480 picture; JS q 75 src 3, then JX | frames exact and close to the camera's picture (PSNR); nothing sent after the stop | _bit-exact model_ | `py/jpeg/dv/test_board.py::test_camera_and_stop` | covered |
+| JPG-07 | error | control port rules: not 'J', wrong port, unknown and short commands ignored; port 0 = the sender's port; out-of-range Q and source keep the old values; a subscription runs out unless renewed; the 7-segment views | junk datagrams, JS with port 0 / q 0 / src 0 and q 120 / src 7, a 400k-clock timeout, SW12:11 moved | stream to the right port with Q 50 and the switches' source, silence between the timeout and the renewal | _code coverage_ | `py/jpeg/dv/test_board.py::test_control_rules` | covered |
+| JPG-08 | system | on the board: Vivado timing and resources, a real OV7670, a PC player over the cable | jpeg/scripts/build.tcl in Vivado, the board with the camera on JC/JD, ffplay / jpeg_view.py on a PC | WNS/WHS >= 0; the camera's picture plays on the PC | _lab_ |  | gap: not built or run yet: no Vivado or board in the cloud container (Yosys estimate: ~5.5k LUT, 25 DSP, 11 RAMB36 + 11 RAMB18, worst path ~13 ns of 20) |
 
 ## SYS
 
