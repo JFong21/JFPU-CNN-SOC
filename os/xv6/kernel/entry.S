@@ -1,10 +1,18 @@
-        # qemu -kernel loads the kernel at 0x80000000
-        # and causes each hart (i.e. CPU) to jump there.
-        # kernel.ld causes the following code to
-        # be placed at 0x80000000.
-.section .text
+        # the SoC's boot loader (fw/ddrboot.c) checks the image header at
+        # 0x80100000 (kernel.ld) and jumps here in machine mode.
+        # (rv32 port: qemu -kernel loaded xv6-riscv at 0x80000000.)
+.section .text.entry
 .global _entry
 _entry:
+        # .bss isn't part of the image: clear it. (qemu's loader did.)
+        la t0, _bss_start
+        la t1, _bss_end
+1:
+        bgeu t0, t1, 2f
+        sw zero, 0(t0)
+        addi t0, t0, 4
+        j 1b
+2:
         # set up a stack for C.
         # stack0 is declared in start.c,
         # with a 4096-byte stack per CPU.

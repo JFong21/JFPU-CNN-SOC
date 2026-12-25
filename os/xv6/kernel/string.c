@@ -1,11 +1,19 @@
 #include "types.h"
 
+// rv32 port: memset and memmove copy a word at a time when they can.
+// kalloc fills every free page at boot and the ramdisk copies whole blocks,
+// and a byte at a time is four times the stores, which is slow in simulation.
 void*
 memset(void *dst, int c, uint n)
 {
   char *cdst = (char *) dst;
-  int i;
-  for(i = 0; i < n; i++){
+  uint i = 0;
+  if((((uint64)cdst | n) & 3) == 0){
+    uint32 w = (uchar)c * 0x01010101U;
+    for(; i < n; i += 4)
+      *(uint32*)(cdst + i) = w;
+  }
+  for(; i < n; i++){
     cdst[i] = c;
   }
   return dst;
@@ -43,6 +51,9 @@ memmove(void *dst, const void *src, uint n)
     d += n;
     while(n-- > 0)
       *--d = *--s;
+  } else if((((uint64)s | (uint64)d | n) & 3) == 0){
+    for(; n > 0; n -= 4, s += 4, d += 4)
+      *(uint32*)d = *(const uint32*)s;
   } else
     while(n-- > 0)
       *d++ = *s++;

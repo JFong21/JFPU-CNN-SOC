@@ -1,5 +1,9 @@
 //
-// ramdisk that uses the disk image loaded by qemu -initrd fs.img
+// ramdisk: the file system image (fs.img, made by mkfs) linked into the
+// kernel's data (fsimg.S), in place of xv6-riscv's virtio disk. Writes
+// change the copy in memory only: the file system starts fresh at each boot.
+// (rv32 port for JFPU-CNN-SOC; the old qemu -initrd ramdisk.c rewritten for
+// the current buf.)
 //
 
 #include "types.h"
@@ -12,34 +16,28 @@
 #include "fs.h"
 #include "buf.h"
 
+extern char fsimg_start[], fsimg_end[];   // fsimg.S
+
 void
 ramdiskinit(void)
 {
+  if(fsimg_end - fsimg_start != FSSIZE * BSIZE)
+    panic("ramdiskinit: fs.img size");
 }
 
-// If B_DIRTY is set, write buf to disk, clear B_DIRTY, set B_VALID.
-// Else if B_VALID is not set, read buf from disk, set B_VALID.
+// write b to the disk if write is set, else read it.
 void
-ramdiskrw(struct buf *b)
+ramdiskrw(struct buf *b, int write)
 {
   if(!holdingsleep(&b->lock))
     panic("ramdiskrw: buf not locked");
-  if((b->flags & (B_VALID|B_DIRTY)) == B_VALID)
-    panic("ramdiskrw: nothing to do");
-
   if(b->blockno >= FSSIZE)
     panic("ramdiskrw: blockno too big");
 
-  uint64 diskaddr = b->blockno * BSIZE;
-  char *addr = (char *)RAMDISK + diskaddr;
+  char *addr = fsimg_start + b->blockno * BSIZE;
 
-  if(b->flags & B_DIRTY){
-    // write
+  if(write)
     memmove(addr, b->data, BSIZE);
-    b->flags &= ~B_DIRTY;
-  } else {
-    // read
+  else
     memmove(b->data, addr, BSIZE);
-    b->flags |= B_VALID;
-  }
 }

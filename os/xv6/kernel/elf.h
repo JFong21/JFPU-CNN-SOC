@@ -21,15 +21,16 @@ struct elfhdr {
   ushort shstrndx;
 };
 
-// Program section header
+// Program section header (rv32: ELF32 puts flags after memsz;
+// uint64 is 32 bits under ilp32, so elfhdr above is ELF32's as it is)
 struct proghdr {
   uint32 type;
-  uint32 flags;
   uint64 off;
   uint64 vaddr;
   uint64 paddr;
   uint64 filesz;
   uint64 memsz;
+  uint32 flags;
   uint64 align;
 };
 

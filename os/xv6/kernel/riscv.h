@@ -196,10 +196,11 @@ w_pmpaddr0(uint64 x)
   asm volatile("csrw pmpaddr0, %0" : : "r" (x));
 }
 
-// use riscv's sv39 page table scheme.
-#define SATP_SV39 (8L << 60)
+// rv32 (this SoC's port): riscv's sv32 page table scheme, two levels of
+// 1024 four-byte entries. (uint64 is unsigned long, 32 bits under ilp32.)
+#define SATP_SV32 (1UL << 31)
 
-#define MAKE_SATP(pagetable) (SATP_SV39 | (((uint64)pagetable) >> 12))
+#define MAKE_SATP(pagetable) (SATP_SV32 | (((uint64)pagetable) >> 12))
 
 // supervisor address translation and protection;
 // holds the address of the page table.
@@ -319,6 +320,16 @@ r_ra()
   return x;
 }
 
+// make instructions written as data fetchable (rv32 port): this SoC's
+// core has caches, and fence.i writes the data cache's dirty lines back and
+// empties the instruction cache. exec(), fork() and userinit() call it
+// after they put code in a process's memory.
+static inline void
+fence_i()
+{
+  asm volatile("fence.i" : : : "memory");
+}
+
 // flush the TLB.
 static inline void
 sfence_vma()
@@ -343,6 +354,8 @@ typedef uint64 *pagetable_t; // 512 PTEs
 #define PTE_W (1L << 2)
 #define PTE_X (1L << 3)
 #define PTE_U (1L << 4) // user can access
+#define PTE_A (1L << 6) // accessed: this core faults when it is 0 (no
+#define PTE_D (1L << 7) // dirty:    hardware update), so mappages sets both
 
 // shift a physical address to the right place for a PTE.
 #define PA2PTE(pa) ((((uint64)pa) >> 12) << 10)
@@ -351,13 +364,12 @@ typedef uint64 *pagetable_t; // 512 PTEs
 
 #define PTE_FLAGS(pte) ((pte) & 0x3FF)
 
-// extract the three 9-bit page table indices from a virtual address.
-#define PXMASK          0x1FF // 9 bits
-#define PXSHIFT(level)  (PGSHIFT+(9*(level)))
+// extract the two 10-bit page table indices from a virtual address.
+#define PXMASK          0x3FF // 10 bits
+#define PXSHIFT(level)  (PGSHIFT+(10*(level)))
 #define PX(level, va) ((((uint64) (va)) >> PXSHIFT(level)) & PXMASK)
 
-// one beyond the highest possible virtual address.
-// MAXVA is actually one bit less than the max allowed by
-// Sv39, to avoid having to sign-extend virtual addresses
-// that have the high bit set.
-#define MAXVA (1L << (9 + 9 + 9 + 12 - 1))
+// one beyond the highest virtual address xv6 uses. Sv32 reaches all of
+// 4 GB, but one beyond it doesn't fit in 32 bits, so the top page is left
+// out: the trampoline sits just below it.
+#define MAXVA 0xFFFFF000UL

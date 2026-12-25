@@ -11,7 +11,7 @@ void timerinit();
 __attribute__ ((aligned (16))) char stack0[4096 * NCPU];
 
 // a scratch area per CPU for machine-mode timer interrupts.
-uint64 timer_scratch[NCPU][5];
+uint32 timer_scratch[NCPU][6];
 
 // assembly code in kernelvec.S for machine-mode timer interrupt.
 extern void timervec();
@@ -40,7 +40,9 @@ start()
 
   // configure Physical Memory Protection to give supervisor mode
   // access to all of physical memory.
-  w_pmpaddr0(0x3fffffffffffffull);
+  // (this SoC's core has no PMP entries: the CSRs read 0 and the writes are
+  // ignored, and every access is allowed.)
+  w_pmpaddr0(0xffffffffu);
   w_pmpcfg0(0xf);
 
   // ask for clock interrupts.
@@ -66,16 +68,28 @@ timerinit()
   int id = r_mhartid();
 
   // ask the CLINT for a timer interrupt.
-  int interval = 1000000; // cycles; about 1/10th second in qemu.
-  *(uint64*)CLINT_MTIMECMP(id) = *(uint64*)CLINT_MTIME + interval;
+  // this SoC's mtime counts microseconds, so TICK_US is the tick (param.h).
+  // rv32: mtime and mtimecmp are 64-bit, read and written as two words.
+  int interval = TICK_US;
+  volatile uint32 *mtime = (volatile uint32 *)CLINT_MTIME;
+  volatile uint32 *cmp = (volatile uint32 *)CLINT_MTIMECMP(id);
+  uint32 hi, lo;
+  do {
+    hi = mtime[1];
+    lo = mtime[0];
+  } while(mtime[1] != hi);
+  uint32 nlo = lo + interval;
+  cmp[0] = 0xffffffffu;
+  cmp[1] = hi + (nlo < lo);
+  cmp[0] = nlo;
 
   // prepare information in scratch[] for timervec.
-  // scratch[0..2] : space for timervec to save registers.
-  // scratch[3] : address of CLINT MTIMECMP register.
-  // scratch[4] : desired interval (in cycles) between timer interrupts.
-  uint64 *scratch = &timer_scratch[id][0];
-  scratch[3] = CLINT_MTIMECMP(id);
-  scratch[4] = interval;
+  // scratch[0..3] : space for timervec to save registers.
+  // scratch[4] : address of CLINT MTIMECMP register.
+  // scratch[5] : desired interval (in microseconds) between timer interrupts.
+  uint32 *scratch = &timer_scratch[id][0];
+  scratch[4] = CLINT_MTIMECMP(id);
+  scratch[5] = interval;
   w_mscratch((uint64)scratch);
 
   // set the machine-mode trap handler.
