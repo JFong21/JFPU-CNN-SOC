@@ -146,7 +146,8 @@ sections:
     the core's 1069 bins (union of the four configurations). Machine-mode traps, the Zicsr
     CSRs, interrupts and the CLINT-style timer (docs/interrupts.md in the core) are CORE-11..15;
     Wishbone wait states (a MEM-stage stall) and misaligned-access traps are CORE-16..18.
-    The M extension (rv32i_mdu, multiply and divide) is CORE-19..21.
+    The M extension (rv32i_mdu, multiply and divide) is CORE-19..21. The neural-network
+    instructions (Xjfnn, rv32i_nnu, guide 38) are CORE-29..32.
   scenarios:
   - id: CORE-01
     kind: feature
@@ -371,6 +372,38 @@ sections:
     check: "alu, ctrl, mem, reg, pc and trap checks with ICACHE=1 (live doesn't count the cycles a miss costs); 4 refetch mutants caught by ic_pc_i1d1"
     no_bins: "formal"
     tests: [coreformal/ic_alu_i1d1, coreformal/ic_ctrl_i1d1, coreformal/ic_mem_i1d1, coreformal/ic_pc_i1d1, coreformal/ic_reg_i1d1, coreformal/ic_stall_pc_i1d1, coreformal/ic_trap_i1d1]
+    status: covered
+  - id: CORE-29
+    kind: feature
+    title: "neural-network instructions (custom-0): nn.mac 4x int8 dot product into one of 4 accumulators, nn.acc read/set, nn.rq requantize to int8 (rounding, saturation both ways, ReLU, s = 0 and 31, m = 0, junk config bits) and set, x0 / same-register corners, every other custom-0 encoding illegal"
+    stimulus: "rvgen nn() items with corner operands (int8 extremes, mixed signs) and random requantize configs; nn.S (34 directed checks); illegal custom-0 words in the random illegal mix"
+    check: "retired-instruction trace against the ISS (iss.py dot4/requant, its own accumulators); tb_rv32i_nnu checks the unit alone against a C model (200k random ops); nn.S and csr.S also run on an NN_EXT=0 core (all of custom-0 traps, misa X bit clear)"
+    bins: ["core:op:nn.*", "core:nn.*", "core:illegal:nn_*"]
+    tests: [core/RandomTest, core/FirmwareTest]
+    status: covered
+  - id: CORE-30
+    kind: concurrency
+    title: "neural-network instructions in the pipeline: nn.mac one per cycle with operands forwarded or held by a bus wait / load, killed by an interrupt (never counts), nn.acc/nn.rq waiting in EX for older nn.macs to land, operands taken in their first unheld cycle while forwarding still has them, an interrupt waiting for or taken on a read (reruns after mret), results forwarded from MEM and WB"
+    stimulus: "random programs (nn ops as RAW producers and consumers in all 288 hazard-walk cells, after MMIO and loads) under every wait profile and random interrupts"
+    check: "trace against the ISS; EX never retires while the unit is busy (illegal bin pipe nn:busy_retire)"
+    bins: ["core:pipe:nn:*", "core:raw:nn:*", "core:raw:*:nn_rs1:*", "core:raw:*:nn_rs2:*"]
+    tests: [core/RandomTest]
+    status: covered
+  - id: CORE-31
+    kind: proof
+    title: "neural-network instructions by bounded model checking: every nn.acc/nn.rq result equals the harness's own accumulators updated from retired instructions only (stand-in arithmetic, RV32I_NNU_ALTOPS), operands match the register file at issue, reads wait at most 6 cycles of their own"
+    stimulus: "any instruction stream, (regtrap) with traps and interrupts, (stall) with bus waits (solver)"
+    check: "alu checks against sh_acc (nn_trap: the same with interrupts and traps), reg and regtrap on the operands, nn_live / nn_hold; cover reaches a read taking a forwarded operand while nn.macs drain and a read's result forwarded on; 8 Xjfnn mutants caught (2 by nn_alu_i0d0, the alu check at depth 14; 2 by nn_trap_i0d0: a killed nn.mac that counts, a killed read that sets its accumulator)"
+    no_bins: "formal"
+    tests: [coreformal/alu_i0d0, coreformal/alu_i1d1, coreformal/nn_alu_i0d0, coreformal/nn_trap_i0d0, coreformal/nn_trap_i1d1, coreformal/reg_i0d0, coreformal/reg_i1d1, coreformal/regtrap_i0d0, coreformal/cover]
+    status: covered
+  - id: CORE-32
+    kind: feature
+    title: "the MNIST CNN in software on the neural-network instructions (fw/swnn.c): weights packed from the accelerator's buffer, HWC activations, conv + pool fused, scores bit-exact with the integer model; and the same code with the instructions emulated in C"
+    stimulus: "make nn-test: swnn and swnn_soft on 2 test images each in the SoC model (all 100 with +sw=0xE400)"
+    check: "every class score against golden_scores.h (the integer model), SIM PASS only if all match"
+    no_bins: "checks are per image (exact scores)"
+    tests: [make/nn-test]
     status: covered
 
 # ==================================================================================================

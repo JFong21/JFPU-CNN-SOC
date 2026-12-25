@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark
+PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -43,6 +43,24 @@ $(BUILD)/sar_poll.elf: sar.c $(wildcard *.h) link32.ld $(CORE)/sw/crt0.S
 $(BUILD)/swbase.elf: CFLAGS := $(subst -march=rv32im_zicsr,-march=rv32i_zicsr,$(CFLAGS))
 $(BUILD)/swbase_m.elf: CFLAGS += -DHW_MUL
 $(BUILD)/swbase_m.elf: swbase.c $(wildcard *.h) link.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+# swnn: the network with the core's packed int8 MAC instructions (Xjfnn, fw/nn.h, guide 38).
+# swnn_soft is the same file with each instruction written as C (-DNN_SOFT): rv32im only, the
+# same algorithm and data layout, so the two differ by the instructions alone
+# (the C versions inline into a bigger program than 16 KiB: 32 KiB like detect, the same
+# single-cycle on-chip memory, so the timing is unchanged)
+$(BUILD)/swnn_soft.elf: CFLAGS += -DNN_SOFT
+$(BUILD)/swnn_soft.elf: LDSCRIPT := link32.ld
+$(BUILD)/swnn_soft.elf: swnn.c $(wildcard *.h) link32.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+# swnn_rqsoft: nn.mac and nn.acc, the requant in C (-DNN_RQ_SOFT): what nn.rq is worth
+$(BUILD)/swnn_rqsoft.elf: CFLAGS += -DNN_RQ_SOFT
+$(BUILD)/swnn_rqsoft.elf: LDSCRIPT := link32.ld
+$(BUILD)/swnn_rqsoft.elf: swnn.c $(wildcard *.h) link32.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1

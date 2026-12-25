@@ -24,6 +24,8 @@
 #                               caches (guide 37): fw/ddrboot.c in the on-chip memory starts
 #                               fw/ddrmnist.c from the DDR2 model. ICACHE_SETS=256 DCACHE_SETS=256
 #                               DC_WB=1 pick the caches (16-byte lines; DC_WB=0 write-through)
+#   make nn-test                the MNIST CNN in software on the core's neural-network instructions
+#                               (fw/swnn.c, guide 38), and again with them emulated in C (swnn_soft)
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
 #                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
 ROOT    := $(abspath .)
@@ -67,6 +69,10 @@ IS_DDR       = $(filter $(DDR_PROGS),$(PROG))
 DDR_LOAD    ?=
 CACHE_TAG    = _c$(ICACHE_SETS)x$(DCACHE_SETS)$(if $(filter 0,$(DC_WB)),wt,wb)$(if $(DDR_LOAD),_$(DDR_LOAD))
 RUN_ARGS_ddrmnist := +sw=0x8000
+# the software CNN on the core's neural-network instructions (guide 38): 2 images, then SIM PASS
+RUN_ARGS_swnn        := +sw=0x8000
+RUN_ARGS_swnn_soft   := +sw=0x8000
+RUN_ARGS_swnn_rqsoft := +sw=0x8000
 # $(call mdir,dir,prog): where that program's model is built (the DDR2 detector gets its own, and
 # a DDR2 program one per cache configuration)
 mdir = $(1)/$(2)$(if $(and $(filter detect,$(2)),$(filter 1,$(WMEM))),_ddr)$(if $(filter $(DDR_PROGS),$(2)),$(CACHE_TAG))
@@ -78,7 +84,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
                  -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"') \
              $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16 $(SND_PARAMS)) \
              $(if $(filter 1,$(DET_WMEM)),-GWMEM=1 -CFLAGS -DDDR_CLK) \
-             $(if $(filter detect rtos coremark,$(PROG)),-GMEM_WORDS=8192) \
+             $(if $(filter detect rtos coremark swnn_soft swnn_rqsoft,$(PROG)),-GMEM_WORDS=8192) \
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
@@ -127,7 +133,14 @@ test: fw
 	$(MAKE) run PROG=kws
 	$(MAKE) uart-sim
 	$(MAKE) ddr-test
+	$(MAKE) nn-test
 	$(MAKE) dv
+
+# the MNIST CNN in software on the core's neural-network instructions (guide 38), and the same
+# code with the instructions emulated in C: both must give the accelerator's exact scores
+nn-test: fw
+	$(MAKE) run PROG=swnn
+	$(MAKE) run PROG=swnn_soft
 
 # programs from DDR2 through the CPU caches (guide 37): both programs preloaded in the DDR2
 # model, then CoreMark sent over the UART to the boot loader by host/load_ddr.py
