@@ -1,0 +1,325 @@
+"""RTL tests for the 3D graphics unit, bit exact against gfx/model/gfxmodel.py.
+
+  python3 -m pytest -q gfx/dv/test_gfx.py          (make -C gfx test)
+
+Simulator: Verilator (--binary --timing). dv/tb/gfx_tb.sv runs gfx_unit with the DDR2 bridge
+and the MIG model from a command file written here; the checks are here: every framebuffer word
+in DDR2, the unit's counters, and whole VGA frames grabbed off the pins, against the model.
+GFX_VCOV=1 builds with line/toggle coverage (build/cov/*.dat).
+"""
+import os
+import random
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+REPO = os.path.dirname(ROOT)
+sys.path.insert(0, os.path.join(ROOT, "model"))
+import gfxmodel as M      # noqa: E402
+
+BUILD = os.path.join(HERE, "build")
+RTL = [os.path.join(ROOT, l.strip()) for l in open(os.path.join(ROOT, "rtl", "gfx.f")) if l.strip()]
+DDR = [os.path.join(REPO, "rtl", "ddr", f) for f in ("async_fifo.sv", "ddr_bridge.sv", "mig_ui_model.sv")]
+VCOV = os.environ.get("GFX_VCOV") == "1"
+COV_MAIN = os.path.join(REPO, "beamformer", "dv", "tb", "bf_cov_main.cpp")
+
+FB0, FB1 = 0x00000, 0x40000            # DDR2 byte addresses of the two framebuffers
+FB_WORDS = M.W * M.H * 2 // 16
+
+# register offsets
+CTRL, CONFIG, FB_BASE, SCAN_BASE, BG, TRIS, FRAMES, DROPPED = 0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x18, 0x1C
+PIX_IN, PIX_WR, R_CYCLES, S_CYCLES, UNDERFLOW, PUSH = 0x20, 0x24, 0x28, 0x2C, 0x30, 0x40
+ST_BUSY, ST_SETUP, ST_SWAP, ST_OVF, ST_ROOM = 1, 2, 4, 8, 16
+
+
+def build(stall=0):
+    name = "gfx_s%d%s" % (stall, "_cov" if VCOV else "")
+    obj = os.path.join(BUILD, "obj_" + name)
+    exe = os.path.join(obj, "Vgfx_tb")
+    srcs = RTL + DDR + [os.path.join(HERE, "tb", "gfx_tb.sv")]
+    if os.path.exists(exe) and all(os.path.getmtime(exe) > os.path.getmtime(s) for s in srcs):
+        return exe
+    os.makedirs(obj, exist_ok=True)
+    if VCOV:
+        head = ["--cc", "--exe", "--build", COV_MAIN, "-CFLAGS", "-DVTOP=Vgfx_tb -DVTOP_H=Vgfx_tb.h",
+                "--coverage-line", "--coverage-toggle", "--coverage-underscore"]
+    else:
+        head = ["--binary"]
+    cmd = (["verilator"] + head + ["--timing", "-j", "0", "-O3", "--assert", "-Wno-fatal", "-Wno-lint",
+           "-Wno-style", "-Wno-TIMESCALEMOD", "--top-module", "gfx_tb", "--Mdir", obj, "-o", "Vgfx_tb",
+           "-GSTALL_PCT=%d" % stall] + srcs)
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+    return exe
+
+
+class Cmds:
+    def __init__(self):
+        self.lines = []
+
+    def w(self, a, d):
+        self.lines.append("W %x %x" % (a, d & 0xFFFFFFFF))
+
+    def poll(self, a, m, v):
+        self.lines.append("P %x %x %x" % (a, m, v))
+
+    def log(self, a):
+        self.lines.append("L %x" % a)
+
+    def frames(self, n):
+        self.lines.append("F %d" % n)
+
+    def dump(self, word, n):
+        self.lines.append("D %x %d" % (word, n))
+
+    def push_tris(self, words):
+        for i in range(0, len(words), 9):
+            self.poll(CTRL, ST_ROOM, ST_ROOM)
+            for w in words[i:i + 9]:
+                self.w(PUSH, w)
+
+    def render(self):
+        self.w(CTRL, 1)
+        self.poll(CTRL, ST_BUSY, 0)
+        for r in (TRIS, DROPPED, PIX_IN, PIX_WR, R_CYCLES, S_CYCLES):
+            self.log(r)
+
+
+def run(name, cmds, stall=0, seed=1):
+    exe = build(stall)
+    out = os.path.join(BUILD, name)
+    os.makedirs(out, exist_ok=True)
+    for f in os.listdir(out):
+        os.remove(os.path.join(out, f))
+    cmds.lines.append("Q")
+    cf = os.path.join(out, "cmd.txt")
+    open(cf, "w").write("\n".join(cmds.lines) + "\n")
+    args = [exe, "+cmd=" + cf, "+out=" + out]
+    if VCOV:
+        os.makedirs(os.path.join(BUILD, "cov"), exist_ok=True)
+        args.append("+cov=" + os.path.join(BUILD, "cov", name + ".dat"))
+    subprocess.run(args, check=True, cwd=out, stdout=subprocess.DEVNULL)
+    log = {}
+    sync_err = None
+    for l in open(os.path.join(out, "log.txt")):
+        p = l.split()
+        if p[0] == "L":
+            log.setdefault(int(p[1], 16), []).append(int(p[2], 16))
+        elif p[0] == "SYNC_ERR":
+            sync_err = int(p[1])
+    assert sync_err == 0, "VGA sync/blanking errors: %d" % sync_err
+    return out, log
+
+
+def read_frame(path):
+    rows = [l.strip() for l in open(path) if l.strip()]
+    assert len(rows) == 480
+    a = np.array([[int(r[i:i + 3], 16) for i in range(0, 1920, 3)] for r in rows], np.int32)
+    f = np.empty((480, 640, 3), np.uint8)
+    f[..., 0], f[..., 1], f[..., 2] = a >> 8, (a >> 4) & 15, a & 15
+    return f
+
+
+def read_ddr(path):
+    return [int(l, 16) for l in open(path) if l.strip()]
+
+
+def fb_from_ddr(words):
+    fb = np.zeros(M.W * M.H, np.uint16)
+    for i, w in enumerate(words):
+        for k in range(8):
+            fb[8 * i + k] = (w >> (16 * k)) & 0xFFFF
+    return fb.reshape(M.H, M.W)
+
+
+def diff_report(got, exp):
+    bad = np.argwhere(got != exp)
+    if len(bad) == 0:
+        return ""
+    y, x = bad[0][:2]
+    return "%d pixels differ, first at (x %d, y %d): got %s want %s" % (
+        len(bad), x, y, got[y, x], exp[y, x])
+
+
+# ---- random triangles ----------------------------------------------------------------------------
+def rand_tri(rng, kind):
+    if kind == "small":
+        cx, cy = rng.randint(-200, 5300), rng.randint(-200, 4000)
+        pts = [(cx + rng.randint(-120, 120), cy + rng.randint(-120, 120)) for _ in range(3)]
+    elif kind == "big":
+        pts = [(rng.randint(-3000, 8000), rng.randint(-3000, 7000)) for _ in range(3)]
+    elif kind == "sliver":
+        x0, y0 = rng.randint(0, 5000), rng.randint(0, 3800)
+        dx, dy = rng.randint(-3000, 3000), rng.randint(-3000, 3000)
+        pts = [(x0, y0), (x0 + dx, y0 + dy), (x0 + dx + rng.randint(-6, 6), y0 + dy + rng.randint(-6, 6))]
+    elif kind == "guard":           # some vertex near or past the guard band
+        pts = [(rng.randint(-16500, 16500), rng.randint(-16500, 16500)) for _ in range(3)]
+    else:                           # axis-aligned edges, exactly on pixel centres (fill rule)
+        x0, y0 = 16 * rng.randint(0, 300) + 8, 16 * rng.randint(0, 220) + 8
+        w, h = 16 * rng.randint(1, 20), 16 * rng.randint(1, 20)
+        pts = [(x0, y0), (x0 + w, y0), (x0, y0 + h)]
+        rng.shuffle(pts)
+    words = []
+    for x, y in pts:
+        x = max(-32768, min(32767, x))
+        y = max(-32768, min(32767, y))
+        words += M.pack_vertex(x, y, rng.randint(0, 0xFFFE),
+                               (rng.randint(0, 255), rng.randint(0, 255), rng.randint(0, 255)))
+    return words
+
+
+def rand_scene(rng, n):
+    kinds = ["small"] * 5 + ["big"] * 2 + ["sliver", "guard", "axis"]
+    words = []
+    for _ in range(n):
+        words += rand_tri(rng, rng.choice(kinds))
+    return words
+
+
+def check_render(name, words, cull=True, bg=0x0841, stall=0, frames=1, fb=FB0):
+    c = Cmds()
+    c.w(CONFIG, (2 if frames else 0) | (1 if cull else 0))
+    c.w(FB_BASE, fb)
+    c.w(BG, bg)
+    c.w(CTRL, 2)
+    c.push_tris(words)
+    c.render()
+    if frames:
+        c.w(SCAN_BASE, fb)
+        c.poll(CTRL, ST_SWAP, 0)
+        c.frames(frames)
+    c.dump(fb // 16, FB_WORDS)
+    out, log = run(name, c, stall)
+
+    counts = {}
+    tris = M.setup_all(words, cull, counts=counts)
+    stats = {"pix_in": 0, "pix_wr": 0}
+    efb, _ = M.render(tris, bg, stats)
+    got = fb_from_ddr(read_ddr(os.path.join(out, "ddr.txt")))
+    assert not diff_report(got, efb), diff_report(got, efb)
+    assert log[TRIS][-1] == len(tris)
+    assert log[DROPPED][-1] == len(words) // 9 - counts.get(M.OK, 0)
+    assert log[PIX_IN][-1] == stats["pix_in"]
+    assert log[PIX_WR][-1] == stats["pix_wr"]
+    if frames:
+        exp = M.scanout(efb)
+        for k in range(frames):
+            f = read_frame(os.path.join(out, "frame%d.txt" % k))
+            assert not diff_report(f, exp), "frame %d: %s" % (k, diff_report(f, exp))
+    return log, efb
+
+
+def test_one_triangle():
+    words = M.pack_vertex(800, 600, 1000, (255, 0, 0)) + M.pack_vertex(4000, 1200, 30000, (0, 255, 0)) \
+        + M.pack_vertex(1600, 3400, 60000, (0, 0, 255))
+    log, _ = check_render("one", words)
+    assert log[PIX_IN][-1] > 10000
+
+
+def test_random_cull():
+    check_render("rand_cull", rand_scene(random.Random(1), 60), cull=True)
+
+
+def test_random_both_sides():
+    check_render("rand_nocull", rand_scene(random.Random(2), 60), cull=False, frames=0)
+
+
+def test_random_ddr_stalls():
+    """The MIG model refuses commands 30% of the time: the tile writer and the scanout share
+    the port and must both get through, the frame still exact."""
+    check_render("rand_stall", rand_scene(random.Random(3), 40), stall=30, frames=2)
+
+
+def test_empty_list():
+    """No triangles: every tile is background, and the counters say so."""
+    log, _ = check_render("empty", [], bg=0xF81F, frames=1)
+    assert log[PIX_IN][-1] == 0 and log[TRIS][-1] == 0
+
+
+def test_shared_edges():
+    """A jittered grid of 2x8x8 triangles, all at one depth: with the top-left rule every pixel
+    centre in the square is inside exactly one triangle (PIX_IN = the area, PIX_WR = PIX_IN)."""
+    rng = random.Random(4)
+    n = 8
+    pts = {}
+    for i in range(n + 1):
+        for j in range(n + 1):
+            jx = rng.randint(-60, 60) if 0 < i < n else 0
+            jy = rng.randint(-60, 60) if 0 < j < n else 0
+            pts[i, j] = (40 * 16 + i * 288 + jx, 20 * 16 + j * 256 + jy)
+    words = []
+    for i in range(n):
+        for j in range(n):
+            a, b, c, d = pts[i, j], pts[i + 1, j], pts[i + 1, j + 1], pts[i, j + 1]
+            for tri in ((a, b, c), (a, c, d)):
+                for x, y in tri:
+                    words += M.pack_vertex(x, y, 5000, (rng.randint(0, 255), 128, 64))
+    log, _ = check_render("mesh", words, cull=False, frames=0)
+    area = (n * 288 // 16) * (n * 256 // 16)
+    assert log[PIX_IN][-1] == area and log[PIX_WR][-1] == area
+
+
+def test_list_full():
+    """600 tiny triangles into a 512-entry list: the first 512 that draw are kept, OVERFLOW set."""
+    rng = random.Random(5)
+    words = []
+    for _ in range(600):
+        x, y = rng.randint(0, 5000), rng.randint(0, 3700)
+        words += M.pack_vertex(x, y, 100, (9, 9, 9)) + M.pack_vertex(x + 40, y, 100, (9, 9, 9)) \
+            + M.pack_vertex(x, y + 40, 100, (9, 9, 9))
+    c = Cmds()
+    c.w(FB_BASE, FB1)
+    c.w(CTRL, 2)
+    c.push_tris(words)
+    c.poll(CTRL, ST_SETUP, 0)
+    c.log(CTRL)
+    c.log(TRIS)
+    c.render()
+    c.w(CTRL, 2)
+    c.log(CTRL)
+    c.log(TRIS)
+    c.dump(FB1 // 16, FB_WORDS)
+    out, log = run("full", c)
+    counts = {}
+    tris = M.setup_all(words, True, counts=counts)
+    assert log[TRIS][0] == 512 and log[CTRL][0] & ST_OVF
+    assert log[TRIS][-1] == 0 and not log[CTRL][-1] & ST_OVF
+    efb, _ = M.render(tris, 0)
+    got = fb_from_ddr(read_ddr(os.path.join(out, "ddr.txt")))
+    assert not diff_report(got, efb), diff_report(got, efb)
+
+
+def test_double_buffer():
+    """Render A into FB0, show it; render B into FB1 while A is on screen; swap: the frames on
+    the pins are A then B, never a mix."""
+    rng = random.Random(6)
+    wa, wb = rand_scene(rng, 30), rand_scene(rng, 30)
+    c = Cmds()
+    c.w(CONFIG, 3)
+    c.w(FB_BASE, FB0)
+    c.w(CTRL, 2)
+    c.push_tris(wa)
+    c.render()
+    c.w(SCAN_BASE, FB0)
+    c.poll(CTRL, ST_SWAP, 0)
+    c.w(FB_BASE, FB1)
+    c.w(CTRL, 2)
+    c.push_tris(wb)
+    c.render()
+    c.frames(1)
+    c.w(SCAN_BASE, FB1)
+    c.poll(CTRL, ST_SWAP, 0)
+    c.frames(1)
+    c.log(UNDERFLOW)
+    c.log(FRAMES)
+    out, log = run("dbuf", c)
+    ea = M.scanout(M.render(M.setup_all(wa), 0)[0])
+    eb = M.scanout(M.render(M.setup_all(wb), 0)[0])
+    fa = read_frame(os.path.join(out, "frame0.txt"))
+    fb = read_frame(os.path.join(out, "frame1.txt"))
+    assert not diff_report(fa, ea), diff_report(fa, ea)
+    assert not diff_report(fb, eb), diff_report(fb, eb)
+    assert log[UNDERFLOW][-1] == 0
