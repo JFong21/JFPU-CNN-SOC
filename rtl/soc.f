@@ -41,5 +41,12 @@ rtl/ddr/async_fifo.sv
 rtl/ddr/ddr_bridge.sv
 rtl/ddr/ddr_arb.sv
 rtl/ddr/mig_ui_model.sv
+gfx/rtl/gfx_pkg.sv
+gfx/rtl/gfx_div.sv
+gfx/rtl/gfx_setup.sv
+gfx/rtl/gfx_raster.sv
+gfx/rtl/gfx_drain.sv
+gfx/rtl/gfx_scan.sv
+gfx/rtl/gfx_unit.sv
 rtl/soc_fabric.sv
 rtl/soc_top.sv

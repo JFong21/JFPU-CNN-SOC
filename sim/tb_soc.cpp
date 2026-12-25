@@ -20,6 +20,9 @@
 // +jtag=PORT puts the SoC's JTAG pins on an OpenOCD remote_bitbang port (127.0.0.1:PORT), so
 // OpenOCD + GDB can debug the running firmware (guide 36, dv/scripts/gdb_soc_test.sh). The run
 // then goes on until OpenOCD quits (or +cycles), whatever the firmware writes to SCRATCH.
+// +vga=DIR grabs every whole VGA frame off the pins (the graphics build, PROG=gfx, guide 39) into
+// DIR/frameNNN.ppm, 640x480, each 4-bit colour x 17. vga_sof is high while pixel (0, 0) is out;
+// a pixel lasts 4 clocks (25 MHz), so pixel (x, y) is sampled 4 (800 y + x) clocks after it rose.
 // Built with -DDDR_CLK (the WMEM=1 detector, Makefile): ui_clk, the MIG's user clock that runs
 // the DDR2 model, toggles at 81.25 MHz between the 100 MHz clk edges (DDR_UI_HALF_PS).
 #include <cstdio>
@@ -42,6 +45,34 @@
 #if VM_TRACE
 #include "verilated_vcd_c.h"
 #endif
+
+// VGA frames off the pins (+vga=DIR)
+struct VgaGrab {
+    std::string dir;
+    bool on = false, act = false;
+    int prev_sof = 0, n = 0;
+    unsigned long long t0 = 0;
+    std::vector<uint8_t> img = std::vector<uint8_t>(640 * 480 * 3);
+    void tick(unsigned long long cyc, int sof, int r, int g, int b) {
+        if (!on) return;
+        if (sof && !prev_sof) { act = true; t0 = cyc; }
+        prev_sof = sof;
+        if (!act || ((cyc - t0) & 3)) return;
+        unsigned long long p = (cyc - t0) >> 2;
+        unsigned x = p % 800, y = (unsigned)(p / 800);
+        if (y < 480 && x < 640) {
+            uint8_t *q = &img[(y * 640 + x) * 3];
+            q[0] = (uint8_t)(r * 17); q[1] = (uint8_t)(g * 17); q[2] = (uint8_t)(b * 17);
+        }
+        if (y == 479 && x == 639) {
+            char name[64];
+            snprintf(name, sizeof name, "/frame%03d.ppm", n++);
+            FILE *f = fopen((dir + name).c_str(), "wb");
+            if (f) { fprintf(f, "P6\n640 480\n255\n"); fwrite(img.data(), 1, img.size(), f); fclose(f); }
+            act = false;
+        }
+    }
+};
 
 // bit-level 8N1 UART on the other end of the SoC's uart_rxd / uart_txd
 struct UartModel {
@@ -332,6 +363,7 @@ int main(int argc, char **argv) {
     PdmModel pdm;
     bool pdm_on = false;
     JtagBitbang jtag;
+    VgaGrab vga;
     bool max_set = false;
     for (int i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "+jtag=", 6))   jtag.listen_on(atoi(argv[i] + 6));
@@ -345,6 +377,7 @@ int main(int argc, char **argv) {
         if (!strncmp(argv[i], "+uart_div=", 10)) uart.div = atoi(argv[i] + 10);
         if (!strcmp(argv[i], "+uart_loop"))   uart.loop = true;
         if (!strncmp(argv[i], "+cov=", 5))    cov_file = argv[i] + 5;
+        if (!strncmp(argv[i], "+vga=", 5))    { vga.dir = argv[i] + 5; vga.on = true; }
     }
     if (jtag.lfd >= 0 && !max_set) max_cycles = ~0ull;      // until the debugger is done
     jtag.hold = 6;
@@ -398,6 +431,7 @@ int main(int argc, char **argv) {
         ui_until(cyc * 10000ULL);
         top->clk = 1; top->eval();
         if (!(cyc & 1)) eth.tx_sample(top->rmii_tx_en, top->rmii_txd);
+        vga.tick(cyc, top->vga_sof, top->vga_r, top->vga_g, top->vga_b);
 #if VM_TRACE
         if (tfp) tfp->dump(ctx->time());
 #endif

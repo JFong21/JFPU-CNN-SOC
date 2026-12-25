@@ -37,6 +37,8 @@ module soc_top
     parameter        KWS_HANN    = "",
     parameter        KWS_TW      = "",
     parameter        KWS_MEL     = "",
+    parameter bit    GFX         = 0,          // 3D graphics unit in slot 8 + VGA, framebuffers in DDR2
+                                               // (BIG = KWS = WMEM = 0; guide 39)
     parameter int    COLS        = 8,
     parameter bit    WMEM        = 0,          // 1: the accelerator's weights in DDR2 (guide 22)
     parameter bit    DDR_MODEL   = 1,          // WMEM: 1 = mig_ui_model here, preloaded with WEIGHT_INIT
@@ -146,7 +148,7 @@ module soc_top
     logic [3:0]  sel;
 
     localparam bit CACHED = ICACHE_SETS > 0 || DCACHE_SETS > 0;
-    localparam bit DDR    = WMEM || CACHED;
+    localparam bit DDR    = WMEM || CACHED || GFX;
     // the CPU's cache port (rv32i_core m_*)
     logic         cm_valid, cm_ready, cm_we, cm_rvalid;
     logic [27:0]  cm_addr;
@@ -221,6 +223,7 @@ module soc_top
         .KWS_HANN        (KWS_HANN),
         .KWS_TW          (KWS_TW),
         .KWS_MEL         (KWS_MEL),
+        .GFX             (GFX),
         .COLS            (COLS),
         .WMEM            (WMEM),
         .CLK_HZ          (CLK_HZ),
@@ -252,7 +255,7 @@ module soc_top
     logic [22:0]  ddr_c_addr;
     logic [127:0] ddr_c_wdata, ddr_r_data;
     logic [15:0]  ddr_c_wbe;
-    // the accelerator's side of ddr_arb (its weight cache, WMEM)
+    // the accelerator's side of ddr_arb (its weight cache, WMEM, or the graphics unit, GFX)
     logic         acc_c_valid, acc_c_ready, acc_c_we, acc_r_valid;
     logic [22:0]  acc_c_addr;
     logic [127:0] acc_c_wdata;
@@ -262,7 +265,8 @@ module soc_top
     logic [127:0] m_app_rd_data;
     if (DDR) begin : g_ddr
         if (CACHED) begin : g_arb
-            // the CPU's caches share the bridge: up to 32 weight reads + 1 CPU read in flight
+            // the CPU's caches share the bridge: up to 32 weight reads (or the graphics unit's 16
+            // scanout reads) + 1 CPU read in flight
             ddr_arb #(.AW(23), .DEPTH(64)) u_arb (
                 .clk (clk), .rst_n (ddr_link_rst_n), .b_rst_n (sys_rst_n),
                 .a_valid (acc_c_valid), .a_ready (acc_c_ready), .a_we (acc_c_we),
