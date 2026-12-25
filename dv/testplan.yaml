@@ -132,6 +132,9 @@ builds:
   kws:
     what: "keyword spotter: the MNIST-size SoC with kws_io in slot 8 (the board's PDM mic, FFT, 24 log bands every 21 ms) and an int8 CNN for ten words on the unchanged 8x8 accelerator"
     select: "BIG=0, KWS=1; board/nexys_a7_kws_top.sv; PROG=kws (fw/kws.c, mem/kws); front end built with BF_NMIC_OVERRIDE=2"
+  gfx:
+    what: "3D graphics: the MNIST-size SoC with gfx_unit in slot 8 (triangle setup, 32x32 tile rasterizer with depth test and Gouraud shading, 320x240 RGB565 double-buffered framebuffer in DDR2, 640x480 VGA scanout); the CPU does the geometry"
+    select: "BIG=0, GFX=1; board/nexys_a7_gfx_top.sv; PROG=gfx (fw/gfx.c, MEM_WORDS=8192)"
 
 sections:
 
@@ -1624,6 +1627,87 @@ sections:
     tests: []
     status: gap
     open: "not built or run yet: Joseph's PC wasn't available for Vivado when this was written"
+
+# ==================================================================================================
+- id: GFX
+  title: "3D graphics unit (GFX build)"
+  builds: [gfx]
+  about: |
+    A spinning, lit torus drawn in hardware. fw/gfx.c rotates and projects 288 vertices, lights
+    them (Blinn-Phong per vertex, fixed point) and pushes 576 screen-space triangles to gfx_unit
+    (slot 8, 0x1800_0000). The unit sets each one up (cull, guard band, bounding box, edge and
+    attribute planes, 8 serial dividers), then walks 80 tiles of 32x32: depth and colour stay in
+    two on-chip tile buffers, finished tiles go to the DDR2 framebuffer while the next one draws.
+    The scanout reads the other framebuffer, doubles pixels to 640x480 and dithers RGB565 down to
+    the board's RGB444. Every framebuffer word and every VGA frame is bit exact with
+    gfx/model/gfxmodel.py. No functional bins of its own: the model checks and line/branch/toggle
+    coverage (`make -C gfx cov`, 100% with waivers) measure the RTL.
+  scenarios:
+  - id: GFX-01
+    kind: feature
+    title: "setup + raster + tile writer: one large triangle, random scenes with and without culling, an empty list"
+    stimulus: "hand-made and seeded random triangles (big, thin, off-screen, overlapping in depth)"
+    check: "DDR2 framebuffer word for word = gfxmodel.render; TRIS, DROPPED, PIX_IN, PIX_WR = the model's counts"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/gfx/dv/test_gfx.py::test_one_triangle, py/gfx/dv/test_gfx.py::test_random_cull, py/gfx/dv/test_gfx.py::test_random_both_sides, py/gfx/dv/test_gfx.py::test_empty_list, make/gfx:lint]
+    status: covered
+  - id: GFX-02
+    kind: feature
+    title: "rasterization rules: shared edges of a jittered mesh covered exactly once (top-left rule); guard-band-sized triangles, 1/16-pixel slivers and a needle whose gradients wrap modulo 2^40"
+    stimulus: "8x8 jittered quad mesh at one depth; extreme triangles over random ones"
+    check: "PIX_IN = PIX_WR = the mesh area; framebuffers equal the model"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/gfx/dv/test_gfx.py::test_shared_edges, py/gfx/dv/test_gfx.py::test_extreme_triangles]
+    status: covered
+  - id: GFX-03
+    kind: error
+    title: "full triangle list and full push FIFO: the 513th triangle and the 65th queued word are dropped and flagged; CTRL ignored while busy; CLEAR empties the list, the FIFO (a half-pushed triangle too) and a triangle mid-setup; RENDER with a half-pushed triangle in the FIFO draws the whole ones and finishes"
+    stimulus: "600 tiny triangles; 72 words pushed during a render, CTRL written while busy, 4 words then CLEAR; 12 triangles + 4 words then RENDER"
+    check: "TRIS = 512, OVERFLOW set then cleared; the next scene draws exactly"
+    no_bins: "code coverage"
+    tests: [py/gfx/dv/test_gfx.py::test_list_full, py/gfx/dv/test_gfx.py::test_push_overflow_and_clear, py/gfx/dv/test_gfx.py::test_render_with_part_pushed_triangle]
+    status: covered
+  - id: GFX-04
+    kind: feature
+    title: "DDR2 port shared by tile writes and scanout reads: random MIG refusals (90%: the tile writer's queue full), a framebuffer at the top of the 128 MB, and a DDR2 that never answers (underflow counted, sync kept)"
+    stimulus: "30%, 90% and 100% refusals in the MIG model; FB_BASE 0x07FBFFF0 with all 128 MB modelled"
+    check: "frames exact under 30%, the framebuffer under 90%; UNDERFLOW > 0 and the VGA timing unchanged under 100%"
+    no_bins: "code coverage"
+    tests: [py/gfx/dv/test_gfx.py::test_random_ddr_stalls, py/gfx/dv/test_gfx.py::test_long_ddr_stalls, py/gfx/dv/test_gfx.py::test_high_address, py/gfx/dv/test_gfx.py::test_scan_underflow]
+    status: covered
+  - id: GFX-05
+    kind: feature
+    title: "registers and double buffering: read-back, byte lanes, unmapped words; SCAN_BASE takes effect only at the end of a visible frame (SWAP_PENDING), so the screen shows A then B, never a mix"
+    stimulus: "register writes and reads; two scenes swapped during scanout"
+    check: "read values; VGA frames off the pins = the model's frames A, B; no underflow"
+    no_bins: "code coverage"
+    tests: [py/gfx/dv/test_gfx.py::test_registers, py/gfx/dv/test_gfx.py::test_double_buffer, make/gfx:cov]
+    status: covered
+  - id: GFX-06
+    kind: system
+    title: "the whole SoC on fw/gfx.c: CPU geometry and lighting, triangles pushed, rendered, swapped, VGA frames off soc_top's pins"
+    stimulus: "make gfx-test: 3 frames of the spinning torus (+sw=3)"
+    check: "every VGA frame equals a model frame of the same triangles (fw/gfx3d.h built for the host), in order, all shown; console counters = the model; no underflow"
+    no_bins: "bit-exact model"
+    tests: [make/gfx-test]
+    status: covered
+  - id: GFX-07
+    kind: system
+    title: "the board top: MMCM, MIG stub, JTAG, the VGA pins of nexys_a7_gfx_top"
+    stimulus: "fw/gfx.c on board/nexys_a7_gfx_top.sv in Verilator (Xilinx primitives and the MIG stubbed), 2 frames"
+    check: "frames sampled off VGA_R/G/B/HS/VS equal the model's"
+    no_bins: "bit-exact model"
+    tests: [py/gfx/dv/test_gfx.py::test_board_top]
+    status: covered
+  - id: GFX-08
+    kind: system
+    title: "on the board: timing at 100 MHz, resource use, the MIG on this top, a real monitor"
+    stimulus: "Vivado (scripts/build.tcl -top nexys_a7_gfx_top -prog gfx) and the board"
+    check: "WNS/WHS >= 0; the torus spins on the monitor"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built or run yet (Yosys estimate: worst path 8.4 ns, ~5.3k LUT, 14 RAMB36, 8 DSP for the unit)"
 
 # ==================================================================================================
 - id: SYS

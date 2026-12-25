@@ -23,6 +23,8 @@ module soc_fabric
     parameter        KWS_HANN    = "",      // KWS: spectro/mem/sp_hann.hex
     parameter        KWS_TW      = "",      // KWS: spectro/mem/sp_twiddle.hex
     parameter        KWS_MEL     = "",      // KWS: kws/mem/kws_mel.hex (SND_COEF: the front end's FIR)
+    parameter bit    GFX         = 0,       // the graphics build (BIG = KWS = 0): gfx_unit in slot 8,
+                                            // drawing into DDR2 and driving the VGA pins (guide 39)
     parameter int    COLS        = 8,       // accelerator array columns
     parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 22)
     parameter int    CLK_HZ      = 100_000_000,
@@ -120,9 +122,18 @@ module soc_fabric
 );
 
     logic [N_SLAVES-1:0] s_stb, s_ack;
+    // DDR2 command port, from the accelerator (WMEM) or the graphics unit (GFX)
+    logic         acc_c_valid, acc_c_we, gfx_c_valid, gfx_c_we;
+    logic [22:0]  acc_c_addr, gfx_c_addr;
+    logic [127:0] acc_c_wdata, gfx_c_wdata;
+    logic [15:0]  acc_c_wbe, gfx_c_wbe;
     logic [31:0]         s_dat [N_SLAVES];
 
-    soc_bus #(.BIG(BIG), .KWS(KWS && !BIG)) u_bus (
+    if (GFX && (BIG || KWS || WMEM)) begin : g_bad_gfx
+        $error("soc_fabric: GFX is a build of its own (BIG = KWS = WMEM = 0): slot 8, VGA and DDR2 are its");
+    end
+
+    soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS)) u_bus (
         .clk     (clk),
         .rst_n   (rst_n),
         .m_cyc   (cyc),
@@ -206,7 +217,9 @@ module soc_fabric
         assign mdio_o     = 1'b0;
         assign mdio_oe    = 1'b0;
         assign {cam_xclk, cam_sioc, cam_siod_oe, cam_rst_n, cam_pwdn} = 5'b0_1_0_0_1;
-        assign {vga_r, vga_g, vga_b, vga_hs, vga_vs, vga_sof} = {12'd0, 1'b1, 1'b1, 1'b0};
+        if (!GFX) begin : g_no_vga         // the graphics build drives VGA from slot 8 (g_gfx below)
+            assign {vga_r, vga_g, vga_b, vga_hs, vga_vs, vga_sof} = {12'd0, 1'b1, 1'b1, 1'b0};
+        end
     end
 
     // the mic ring's samples, from the sound tracker's front end to the voice detector (sar_io)
@@ -247,6 +260,22 @@ module soc_fabric
             .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]),
             .pdm_clk, .pdm_dat (pdm_dat[0])
         );
+        assign servo        = 1'b0;
+        assign {stp_step, stp_dir, stp_en_n} = 3'b001;
+        assign {mic_v, mic_ch, mic_y} = '0;
+    end else if (GFX) begin : g_gfx
+        // the 3D graphics unit (gfx/rtl/gfx_unit.sv, guide 39): triangles in, VGA out, its
+        // framebuffers in DDR2 on the port the accelerator's weight cache has in the detector
+        gfx_unit u_gfx (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]),
+            .ddr_link_rst_n, .ddr_calib, .ddr_c_valid (gfx_c_valid), .ddr_c_ready, .ddr_c_we (gfx_c_we),
+            .ddr_c_addr (gfx_c_addr), .ddr_c_wdata (gfx_c_wdata), .ddr_c_wbe (gfx_c_wbe),
+            .ddr_r_valid, .ddr_r_data,
+            .vga_r, .vga_g, .vga_b, .vga_hs, .vga_vs, .vga_sof
+        );
+        assign pdm_clk      = 1'b0;
         assign servo        = 1'b0;
         assign {stp_step, stp_dir, stp_en_n} = 3'b001;
         assign {mic_v, mic_ch, mic_y} = '0;
@@ -294,9 +323,20 @@ module soc_fabric
         .wbuf_stb (s_stb[S_WBUF]), .wbuf_ack (s_ack[S_WBUF]), .wbuf_dat (s_dat[S_WBUF]),
         .bias_stb (s_stb[S_BIAS]), .bias_ack (s_ack[S_BIAS]), .bias_dat (s_dat[S_BIAS]),
         .busy     (accel_busy),
-        .ddr_link_rst_n, .ddr_calib, .ddr_c_valid, .ddr_c_ready, .ddr_c_we, .ddr_c_addr,
-        .ddr_c_wdata, .ddr_c_wbe, .ddr_r_valid, .ddr_r_data
+        .ddr_link_rst_n, .ddr_calib, .ddr_c_valid (acc_c_valid), .ddr_c_ready, .ddr_c_we (acc_c_we),
+        .ddr_c_addr (acc_c_addr), .ddr_c_wdata (acc_c_wdata), .ddr_c_wbe (acc_c_wbe),
+        .ddr_r_valid, .ddr_r_data
     );
+
+    // the DDR2 command port: the weight cache's (WMEM) or the graphics unit's (GFX)
+    if (!GFX) begin : g_no_gfx_ddr
+        assign {gfx_c_valid, gfx_c_we, gfx_c_addr, gfx_c_wdata, gfx_c_wbe} = '0;
+    end
+    assign ddr_c_valid = GFX ? gfx_c_valid : acc_c_valid;
+    assign ddr_c_we    = GFX ? gfx_c_we    : acc_c_we;
+    assign ddr_c_addr  = GFX ? gfx_c_addr  : acc_c_addr;
+    assign ddr_c_wdata = GFX ? gfx_c_wdata : acc_c_wdata;
+    assign ddr_c_wbe   = GFX ? gfx_c_wbe   : acc_c_wbe;
 
 `ifndef SYNTHESIS
     wb_checker u_wb_chk (
