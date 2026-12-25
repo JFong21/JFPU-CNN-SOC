@@ -156,7 +156,7 @@ with `jpeg/host/jpeg.sdp`.
 1. **A model first.** `jpeg_model.py` is the encoder in numpy with the RTL's integer steps. Its
    output is wrapped in JFIF headers and decoded by libjpeg (Pillow) and ffmpeg, and compared with
    libjpeg's own encoder at the same Q (luma PSNR within ~0.1 dB up to Q 90).
-2. **Block tests** (`make -C jpeg test`, 20 tests): pixels from a command file, random stalls on
+2. **Block tests** (`make -C jpeg test`, 24 tests): pixels from a command file, random stalls on
    both outputs, every scan compared byte for byte with the model. Plus the ugly cases: ragged
    and short lines, frames cut short, settings changed mid-frame, all outputs stopped.
 3. **The whole board** (`make -C jpeg board`, 5 tests): the Nexys A7 top in Verilator with a PC
@@ -173,6 +173,13 @@ RTL on purpose (making that branch never taken) showed it: the test still passed
 wider picture and heavier stalls, and checks the strip before the fault picture-exact, so the
 broken RTL fails it. Two clamps that Verilator's coverage reported as never reached were checked
 the same way: remove the clamp and a test fails, so they are exercised and the counter is wrong.
+
+A review found one more. A frame finished from stale strips was only checked by decoding it
+with Pillow, and libjpeg quietly fills in a scan that ends early. Making the stale descriptor one
+strip short (`count = f_h16 - strip - 1`) passed every test. `test_random_frames_strict` now walks
+each scan with the Huffman tables itself: exactly `w16 x h16` macroblocks, every 0xFF stuffed,
+nothing left but the last byte's padding. It runs random sizes, qualities, cut frames, lost
+pixel runs and stalls, and fails on that broken RTL.
 
 ## 40.9 Size and speed (estimates)
 

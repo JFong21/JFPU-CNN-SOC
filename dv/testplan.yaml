@@ -1746,10 +1746,10 @@ sections:
   - id: JPG-03
     kind: error
     title: "bad input: ragged lines, short lines (line 15 of a strip, the frame's last line, with the next slot free or busy), short frames, a new frame mid-frame, more pixels than the encoder can take"
-    stimulus: "edited pixel streams, no gaps (pxgap 0), heavy output stalls"
-    check: "complete frames exact; cut frames finished from stale strips (counted) and still decode; the strip before the fault exact"
+    stimulus: "edited pixel streams, no gaps (pxgap 0), heavy output stalls; random frame sizes, Q, cuts, lost pixel runs and stalls"
+    check: "complete frames exact; cut frames finished from stale strips (counted) and still decode; the strip before the fault exact; every frame out a strictly valid scan for its size (exact block count, stuffing, only the last byte's padding left)"
     no_bins: "bit-exact model + code coverage"
-    tests: [py/jpeg/dv/test_jpeg.py::test_ragged_input, py/jpeg/dv/test_jpeg.py::test_short_line_ends_strip, py/jpeg/dv/test_jpeg.py::test_short_last_line_of_frame, py/jpeg/dv/test_jpeg.py::test_short_line_then_overrun, py/jpeg/dv/test_jpeg.py::test_overrun_and_short_frames]
+    tests: [py/jpeg/dv/test_jpeg.py::test_ragged_input, py/jpeg/dv/test_jpeg.py::test_short_line_ends_strip, py/jpeg/dv/test_jpeg.py::test_short_last_line_of_frame, py/jpeg/dv/test_jpeg.py::test_short_line_then_overrun, py/jpeg/dv/test_jpeg.py::test_overrun_and_short_frames, py/jpeg/dv/test_jpeg.py::test_random_frames_strict]
     status: covered
   - id: JPG-04
     kind: concurrency

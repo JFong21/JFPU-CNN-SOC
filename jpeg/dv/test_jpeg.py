@@ -301,3 +301,84 @@ def test_short_line_then_overrun():
     ref = decode(M.encode(img, 90), 640, 64, 90)
     # the first strip went out whole, the rest of the frame is stale
     assert M.psnr(M.luma(dec[:14]), M.luma(ref[:14])) > 40     # (rows 14, 15: chroma upsampling)
+
+
+def strict_scan_check(scan, w16, h16):
+    """Walk a scan with the standard Huffman tables, stricter than a decoder: every 0xFF is
+    followed by 0x00, exactly w16 * h16 macroblocks (6 blocks each, none past 64 coefficients),
+    and after the last block only the 1-bit padding of the last byte (< 8 bits) is left."""
+    dec = [[{(ln, code): sym for sym, (code, ln) in codes[t].items()} for t in range(2)]
+           for codes in (M.DC_CODES, M.AC_CODES)]
+    raw, i = bytearray(), 0
+    while i < len(scan):
+        raw.append(scan[i])
+        if scan[i] == 0xFF:
+            assert i + 1 < len(scan) and scan[i + 1] == 0, "0xFF not stuffed at byte %d" % i
+            i += 1
+        i += 1
+    s = "".join(format(b, "08b") for b in raw)
+    pos = 0
+
+    def sym(tab):
+        nonlocal pos
+        for ln in range(1, 17):
+            key = (ln, int(s[pos:pos + ln] or "0", 2))
+            if pos + ln <= len(s) and key in tab:
+                pos += ln
+                return tab[key]
+        raise AssertionError("no Huffman code at bit %d of %d" % (pos, len(s)))
+    for _ in range(w16 * h16):
+        for b in range(6):
+            t = 0 if b < 4 else 1
+            size = sym(dec[0][t])                      # (sym moves pos first)
+            pos += size
+            k = 1
+            while k < 64:
+                rs = sym(dec[1][t])
+                if rs == 0x00:
+                    break
+                k += 16 if rs == 0xF0 else (rs >> 4) + 1
+                pos += rs & 15
+                assert k <= 64, "block runs past 64 coefficients"
+    assert pos <= len(s), "scan ends inside a block"
+    rest = s[pos:]
+    assert len(rest) < 8 and set(rest) <= {"1"}, "%d bits after the last block" % len(rest)
+
+
+@pytest.mark.parametrize("seed,pxgap,stall", [(1, 0, 50), (2, 1, 0), (3, 3, 30), (4, 1, 10)])
+def test_random_frames_strict(seed, pxgap, stall):
+    """Random frame sizes and qualities, frames cut short, pixels dropped mid-line (lines merge,
+    a strip ends early), back to back or with gaps, output stalled at random; then one whole
+    frame so every frame before it is finished. Each frame out must be a strictly valid scan
+    for its size (strict_scan_check), the counters must add up, and when nothing was skipped,
+    finished stale or damaged, every frame must equal the model's."""
+    rng = random.Random(seed)
+    cmds, sent, nsof, damaged = [], [], 0, False
+    for _ in range(rng.randrange(3, 7)):
+        w16, h16 = rng.randrange(1, 9), rng.randrange(1, 4)
+        q = rng.choice([1, 5, 30, 50, 75, 90, 99])
+        img = M.test_image(16 * w16, 16 * h16, rng.choice(["mix", "noise", "bars", "flat"]),
+                           seed=rng.randrange(999))
+        c = frame_cmds(img, q, gap_lines=rng.choice([0, 0, 500, 5000]))
+        body, r = c[1:], rng.random()
+        if r < 0.15:                                       # cut short: the next frame ends it
+            body = body[:rng.randrange(1, len(body))]
+        elif r < 0.3:                                      # a run of pixels lost
+            k = rng.randrange(1, len(body))
+            body = body[:k] + body[k + rng.randrange(1, 40):]
+        damaged |= r < 0.3
+        cmds += [c[0]] + body
+        nsof += sum(1 for b in body if b.startswith("P") and b.endswith(" 3"))
+        sent.append((img, q))
+    img = M.test_image(32, 16, "mix", seed=1)
+    cmds += ["G 20000"] + frame_cmds(img, 50) + ["G 20000"]
+    sent.append((img, 50))
+    nsof += 1
+    frames, infos, cnt = run_enc(cmds, "random_%d" % seed, pxgap=pxgap, stall=stall)
+    taken, skipped, stale = cnt
+    assert taken + skipped == nsof and len(frames) == taken == len(infos)
+    for f, inf in zip(frames, infos):
+        strict_scan_check(f, inf[2], inf[3])
+    if not skipped and not stale and not damaged:
+        for f, (img, q) in zip(frames, sent):
+            assert f == M.encode(img, q)
