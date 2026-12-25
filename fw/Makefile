@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark
+PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -117,6 +117,11 @@ $(BUILD)/ddrcoremark.elf: $(CM_DEPS) link_ddr.ld
 	$(RISCV)gcc $(CM_FLAGS) -T link_ddr.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
 		$(CORE)/sw/crt0.S $(filter-out coremark/core_main.c,$(CM_SRC)) $(BUILD)/cm_core_main_ddr.o -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1
+
+# gfx: the 3D graphics demo (guide 39); its torus tables and vertex array take ~13 KiB, so it
+# links for 32 KiB like detect (the GFX build's MEM_WORDS = 8192)
+$(BUILD)/gfx.elf: LDSCRIPT := link32.ld
+$(BUILD)/gfx.elf: gfx3d.h gfx_mesh.h
 
 # ddrboot runs fence.i, which needs zifencei in -march
 $(BUILD)/ddrboot.elf: CFLAGS := $(subst -march=rv32im_zicsr,-march=rv32im_zicsr_zifencei,$(CFLAGS))

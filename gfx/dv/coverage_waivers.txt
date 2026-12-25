@@ -1,0 +1,37 @@
+# Coverage waivers for the graphics unit (make -C gfx cov). Format, as in dv/coverage_waivers.txt:
+#   <file>:<line|first-last|*> <page> <comment-regex>  # why
+# A waived point leaves the denominator and is listed in the report, never counted as hit.
+
+# ---- shared DDR2 path: closed by make -C dv (ddr_bridge, async_fifo) ----
+ddr_bridge.sv:* v_ .*  # dv/ closes this file's coverage (accel_ddr, wcache, ddr tests); here it only carries the graphics traffic
+async_fifo.sv:* v_ .*  # (same)
+mig_ui_model.sv:* v_ .*  # the simulation model of the MIG, not hardware
+
+# ---- unreachable by construction ----
+gfx_raster.sv:260-280 v_line ^case$  # default of an 11-state enum in 4 bits: the other 5 codes are never assigned
+gfx_setup.sv:280-305 v_line ^case$  # default of a 7-state enum in 3 bits: the eighth code is never assigned
+gfx_div.sv:* v_toggle ^d\[30\]$  # the divisor is the doubled area, < (2 x 16383)^2 < 2^30 inside the guard band (test_extreme_triangles reaches 0x3FFE0004)
+gfx_div.sv:* v_toggle ^rem\[3[01]\]$  # restoring division keeps the stored remainder below the divisor (< 2^30); the extra bits are for the trial subtraction only
+gfx_drain.sv:* v_toggle ^a_end\[[0-8]\]$  # a_end is 512 (last tile row) or 1024: its low 9 bits are constant 0
+gfx_raster.sv:* v_toggle ^t[xy]0\[[0-4]\]$  # tile origin = tile index x 32: the low 5 bits are constant 0
+gfx_raster.sv:* v_toggle ^m_[xy]\[[0-3]\]$  # pixel coordinate x 16 (the step is per pixel, 16 sub-pixel units): the low 4 bits are constant 0
+gfx_scan.sv:* v_toggle ^[rb]_s\[5\]$  # (31 + 1) >> 1 = 16 at most: bit 5 is always 0 (the saturation to 15 is covered)
+gfx_scan.sv:* v_toggle ^g_s\[[56]\]$  # (63 + 3) >> 2 = 16 at most: bits 5 and 6 are always 0
+gfx_setup.sv:* v_toggle ^A\[[123]\]\[\d\]\[(8|9|1[0-5])\]$  # R, G, B are 8-bit, zero-extended to the 16-bit attribute width shared with Z
+gfx_unit.sv:* v_toggle ^adr\[([01]|1[2-9]|2\d|3[01])\]$  # bus addresses are word aligned and the slot decode fixes bits 31:12 (the bus tests cover the decode)
+gfx_unit.sv:* v_toggle ^dat_r\[(2[7-9]|3[01])\]$  # only the free-running counters reach bit 27 (2^27 clocks = 1.3 s): see the counter waivers
+
+# ---- free-running 32-bit counters: the low bits count and are checked against the model ----
+gfx_raster.sv:* v_toggle ^(pix_in|pix_wr|cycles)\[(1[89]|2\d|3[01])\]$  # per-frame counters: a frame is ~33k pixels and ~140k clocks, 2^18+ needs seconds of simulation
+gfx_setup.sv:* v_toggle ^dropped\[([5-9]|[12]\d|3[01])\]$  # the block tests drop up to ~30 per scene; the full-chip test drops 321 per torus frame
+gfx_setup.sv:* v_toggle ^cycles\[(1[7-9]|2\d|3[01])\]$  # setup takes ~2^17 clocks for a 576-triangle frame
+gfx_scan.sv:* v_toggle ^frames\[([3-9]|[12]\d|3[01])\]$  # 60 frames per second: 2^3 frames is 133 ms of simulation
+gfx_scan.sv:* v_toggle ^underflow\[([89]|[12]\d|3[01])\]$  # up to 240 per frame when DDR2 never answers (test_scan_underflow)
+gfx_unit.sv:* v_toggle ^dropped\[([5-9]|[12]\d|3[01])\]$  # (the same counters, wired up to the register file)
+gfx_unit.sv:* v_toggle ^frames\[([3-9]|[12]\d|3[01])\]$  # (same)
+gfx_unit.sv:* v_toggle ^(pix_in|pix_wr)\[(1[89]|2\d|3[01])\]$  # (same)
+gfx_unit.sv:* v_toggle ^(r_cycles|s_cycles)\[(1[7-9]|2\d|3[01])\]$  # (same)
+gfx_unit.sv:* v_toggle ^underflow\[([89]|[12]\d|3[01])\]$  # (same)
+
+# ---- the tile writer's queue: one entry of slack ----
+gfx_drain.sv:* v_toggle ^qcnt\[4\]$  # a word starts only with qcnt <= DEPTH - 3 (room for it and the one still being packed), so the queue peaks at 15 of 16: bit 4 never sets (test_long_ddr_stalls fills it to 15)

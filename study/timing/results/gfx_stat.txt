@@ -1,0 +1,33 @@
+
+3. Printing statistics.
+
+=== gfx_unit ===
+
+        +----------Local Count, excluding submodules.
+        | 
+    12877 wires
+    33570 wire bits
+      250 public wires
+     9866 public wire bits
+       25 ports
+      421 port bits
+    10638 cells
+        1   BUFG
+      711   CARRY4
+        8   DSP48E1
+     2944   FDCE
+        3   FDPE
+      259   FDRE
+       14   FDSE
+      204   IBUF
+      890   INV
+     1272   LUT2
+      826   LUT3
+     1191   LUT4
+     1502   LUT5
+      545   LUT6
+      217   OBUF
+       26   RAM32M
+       11   RAM64M
+       14   RAMB36E1
+
