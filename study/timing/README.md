@@ -6,6 +6,8 @@ them: docs/learn/31-open-source-timing.md. **Estimates, not Vivado sign-off.**
 
     setup.sh              build the tools into $TOOLS (default ~/fpga-tools), ~40 min
     core/run_core.sh      rv32i_core at any commit of ip/riscv-core, out of context
+    core/run_core_os.sh   the core built for an OS (caches, MMU / A_EXT), via read_slang
+    core/core_wrap_os.sv  its wrapper
     core/core_wrap.sv     registers every core port (nextpnr needs pins; only reg2reg paths matter)
     core/wrap.xdc         4 pins and the 100 MHz clock for core_wrap
     soc/run_soc.sh        the detector build (nexys_a7_det_top, WMEM=1) through synthesis
