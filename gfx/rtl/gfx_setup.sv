@@ -103,19 +103,31 @@ module gfx_setup
         m = a > b ? a : b;
         return m > c ? m : c;
     endfunction
+    // two register stages (timing): the vertices settle in S_LOAD; the box is first used at
+    // step 1 (8+ clocks later) and in S_WRITE. Swapping v1 and v2 leaves it unchanged.
+    logic signed [15:0] xmin, xmax, ymin, ymax;
     logic signed [12:0] lx, hx, ly, hy;      // before clipping to the screen
-    logic [8:0]         bx0, bx1;
-    logic [7:0]         by0, by1;
-    logic               bbox_empty;
-    assign lx = 13'((17'(min3(X[0], X[1], X[2])) + 17'sd7) >>> 4);
-    assign hx = 13'((17'(max3(X[0], X[1], X[2])) - 17'sd8) >>> 4);
-    assign ly = 13'((17'(min3(Y[0], Y[1], Y[2])) + 17'sd7) >>> 4);
-    assign hy = 13'((17'(max3(Y[0], Y[1], Y[2])) - 17'sd8) >>> 4);
-    assign bx0 = lx < 0 ? 9'd0 : lx[8:0];                 // lx <= 1023 >> 4 + 1: fits after the check
-    assign by0 = ly < 0 ? 8'd0 : ly[7:0];
-    assign bx1 = hx > 13'(FB_W - 1) ? 9'(FB_W - 1) : hx[8:0];
-    assign by1 = hy > 13'(FB_H - 1) ? 8'(FB_H - 1) : hy[7:0];
-    assign bbox_empty = lx > 13'(FB_W - 1) || ly > 13'(FB_H - 1) || hx < 0 || hy < 0 || lx > hx || ly > hy;
+    logic [8:0]         cx0, cx1, bx0, bx1;
+    logic [7:0]         cy0, cy1, by0, by1;
+    logic               c_empty, bbox_empty;
+    always_ff @(posedge clk) begin
+        xmin <= min3(X[0], X[1], X[2]);
+        xmax <= max3(X[0], X[1], X[2]);
+        ymin <= min3(Y[0], Y[1], Y[2]);
+        ymax <= max3(Y[0], Y[1], Y[2]);
+    end
+    assign lx = 13'((17'(xmin) + 17'sd7) >>> 4);
+    assign hx = 13'((17'(xmax) - 17'sd8) >>> 4);
+    assign ly = 13'((17'(ymin) + 17'sd7) >>> 4);
+    assign hy = 13'((17'(ymax) - 17'sd8) >>> 4);
+    assign cx0 = lx < 0 ? 9'd0 : lx[8:0];
+    assign cy0 = ly < 0 ? 8'd0 : ly[7:0];
+    assign cx1 = hx > 13'(FB_W - 1) ? 9'(FB_W - 1) : hx[8:0];
+    assign cy1 = hy > 13'(FB_H - 1) ? 8'(FB_H - 1) : hy[7:0];
+    assign c_empty = lx > 13'(FB_W - 1) || ly > 13'(FB_H - 1) || hx < 0 || hy < 0 || lx > hx || ly > hy;
+    always_ff @(posedge clk) begin
+        {bx0, bx1, by0, by1, bbox_empty} <= {cx0, cx1, cy0, cy1, c_empty};
+    end
 
     // ---- the multiplier and its schedule --------------------------------------------------------
     logic signed [40:0] ma, op_a;
@@ -240,17 +252,17 @@ module gfx_setup
                     end
                 end
                 S_MUL: begin
+                    // ph 0: operands -> ma, mb; 1: product; 2: accumulate; 3: use the sum
                     ph <= ph + 1'b1;
-                    if (ph == 2'd2) begin
-                        ph   <= '0;
-                        acc  <= acc_new;
+                    if (ph == 2'd2) acc <= acc_new;
+                    if (ph == 2'd3) begin
                         step <= step + 1'b1;
                         if (step == 5'd1) begin
-                            area <= acc_new;
-                            if (acc_new == 0 || (acc_new < 0 && cull) || (acc_new > 0 && bbox_empty)) begin
+                            area <= acc;
+                            if (acc == 0 || (acc < 0 && cull) || (acc > 0 && bbox_empty)) begin
                                 dropped <= dropped + 1'b1;
                                 st      <= S_IDLE;
-                            end else if (acc_new < 0) begin
+                            end else if (acc < 0) begin
                                 // a back face drawn anyway: swap v1 and v2, and start again
                                 for (int i = 0; i < 3; i++) begin
                                     w[3+i] <= w[6+i];
@@ -260,12 +272,12 @@ module gfx_setup
                             end
                         end
                         for (int k = 0; k < 3; k++)
-                            if (step == 5'(3 + 2*k)) e0[k] <= 32'(acc_new) - (tl[k] ? 32'd0 : 32'd1);
+                            if (step == 5'(3 + 2*k)) e0[k] <= 32'(acc) - (tl[k] ? 32'd0 : 32'd1);
                         for (int j = 0; j < 4; j++) begin
-                            if (step == 5'(9 + 4*j))  num[2*j]   <= 35'(acc_new);
-                            if (step == 5'(11 + 4*j)) num[2*j+1] <= 35'(acc_new);
+                            if (step == 5'(9 + 4*j))  num[2*j]   <= 35'(acc);
+                            if (step == 5'(11 + 4*j)) num[2*j+1] <= 35'(acc);
                             if (step == 5'(25 + 2*j))
-                                pv[j] <= VW'(acc_new) + (VW'(A[j][0]) << F) + (VW'(1) << (F - 1));
+                                pv[j] <= VW'(acc) + (VW'(A[j][0]) << F) + (VW'(1) << (F - 1));
                         end
                         if (step == 5'd23) st <= S_DIV;
                         if (step == 5'd31) st <= S_WRITE;
