@@ -251,7 +251,12 @@ Address translation also has its own formal proof now (core `formal/mmu.sby`): o
 page, a page table that is anything at all, and the TLBs, walker and permission checks must
 always agree with the Sv32 spec's walk of it, including across a flush that lands mid-walk.
 k-induction makes that hold at any depth, not just to a bound, and 21 deliberately broken copies
-of the MMU each fail it.
+of the MMU each fail it. The proof lets the bus take as long as it likes to answer the walker, as
+a D-cache miss to DDR2 does.
+
+A debugger writing `satp` while the hart is halted now flushes the TLBs too, and the core's
+`make sys-dbg-test` checks it: the testbench plays debugger over JTAG, switches the page table
+under a halted program, and the program's next load and call must land on the new pages.
 
 ## 41.10 Not done
 
