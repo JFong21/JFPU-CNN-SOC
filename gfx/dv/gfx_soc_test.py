@@ -44,6 +44,48 @@ def host_frames(n, out):
     return frames
 
 
+def model_frames(n, out):
+    """The model's VGA frames and counters (kept, dropped, pixels in, written) for frames 0..n-1."""
+    exp, stats = [], []
+    for k, words in enumerate(host_frames(n, out)):
+        counts = {}
+        st = {"pix_in": 0, "pix_wr": 0}
+        tris = M.setup_all(words, True, counts=counts)
+        fb, _ = M.render(tris, BG, st)
+        exp.append(M.scanout(fb))
+        M.rgb444_to_png(exp[-1], os.path.join(out, "model%d.png" % k))
+        stats.append((len(tris), len(words) // 9 - counts.get(M.OK, 0), st["pix_in"], st["pix_wr"]))
+    return exp, stats
+
+
+def check_frames(out, exp):
+    """Every out/frame*.ppm is black (before the first frame went on screen) or exactly one of
+    exp, in order, each shown. Returns the model frame each VGA frame showed (-1: black)."""
+    n = len(exp)
+    shown, seq = [], []
+    files = sorted(glob.glob(os.path.join(out, "frame*.ppm")))
+    assert files, "no VGA frames"
+    for f in files:
+        img = np.asarray(Image.open(f)) // 17
+        Image.open(f).save(f[:-4] + ".png")
+        if not img.any():
+            assert not shown, "%s: black after frame %d was shown" % (f, shown[-1])
+            seq.append(-1)
+            continue
+        match = [k for k in range(n) if np.array_equal(img, exp[k])]
+        if not match:
+            best = min(range(n), key=lambda k: int((img != exp[k]).any(2).sum()))
+            bad = np.argwhere((img != exp[best]).any(2))
+            raise AssertionError("%s matches no model frame: %d pixels differ from frame %d, first at "
+                                 "(x %d, y %d)" % (f, len(bad), best, bad[0][1], bad[0][0]))
+        k = match[0]
+        assert not shown or k >= shown[-1], "%s: frame %d after frame %d" % (f, k, shown[-1])
+        shown.append(k)
+        seq.append(k)
+    assert sorted(set(shown)) == list(range(n)), "frames shown: %s" % shown
+    return seq
+
+
 def main():
     sim = sys.argv[1]
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 3
@@ -56,16 +98,7 @@ def main():
     print(r.stdout)
     assert r.returncode == 0, "the SoC run failed"
 
-    exp, stats = [], []
-    for k, words in enumerate(host_frames(n, out)):
-        counts = {}
-        st = {"pix_in": 0, "pix_wr": 0}
-        tris = M.setup_all(words, True, counts=counts)
-        fb, _ = M.render(tris, BG, st)
-        exp.append(M.scanout(fb))
-        M.rgb444_to_png(exp[-1], os.path.join(out, "model%d.png" % k))
-        stats.append((len(tris), len(words) // 9 - counts.get(M.OK, 0), st["pix_in"], st["pix_wr"]))
-
+    exp, stats = model_frames(n, out)
     lines = [l for l in r.stdout.splitlines() if l.startswith("frame")]
     assert len(lines) == n, lines
     for k, l in enumerate(lines):
@@ -74,27 +107,8 @@ def main():
         assert got == stats[k], "frame %d counters %s, model %s" % (k, got, stats[k])
         assert int(v["underflow"]) == 0, l
         assert "OVERFLOW" not in l, l
-
-    shown = []
-    files = sorted(glob.glob(os.path.join(out, "frame*.ppm")))
-    assert files, "no VGA frames"
-    for f in files:
-        img = np.asarray(Image.open(f)) // 17
-        Image.open(f).save(f[:-4] + ".png")
-        if not img.any():
-            assert not shown, "%s: black after frame %d was shown" % (f, shown[-1])
-            continue
-        match = [k for k in range(n) if np.array_equal(img, exp[k])]
-        if not match:
-            best = min(range(n), key=lambda k: int((img != exp[k]).any(2).sum()))
-            bad = np.argwhere((img != exp[best]).any(2))
-            raise AssertionError("%s matches no model frame: %d pixels differ from frame %d, first at "
-                                 "(x %d, y %d)" % (f, len(bad), best, bad[0][1], bad[0][0]))
-        k = match[0]
-        assert not shown or k >= shown[-1], "%s: frame %d after frame %d" % (f, k, shown[-1])
-        shown.append(k)
-    assert sorted(set(shown)) == list(range(n)), "frames shown: %s" % shown
-    print("gfx-test PASS: %d VGA frames, model frames shown %s, all pixel-exact" % (len(files), shown))
+    seq = check_frames(out, exp)
+    print("gfx-test PASS: %d VGA frames showed model frames %s (-1 = black), all pixel-exact" % (len(seq), seq))
 
 
 if __name__ == "__main__":

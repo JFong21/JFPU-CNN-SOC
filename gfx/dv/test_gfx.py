@@ -20,6 +20,7 @@ ROOT = os.path.dirname(HERE)
 REPO = os.path.dirname(ROOT)
 sys.path.insert(0, os.path.join(ROOT, "model"))
 import gfxmodel as M      # noqa: E402
+sys.path.insert(0, HERE)
 
 BUILD = os.path.join(HERE, "build")
 RTL = [os.path.join(ROOT, l.strip()) for l in open(os.path.join(ROOT, "rtl", "gfx.f")) if l.strip()]
@@ -323,3 +324,37 @@ def test_double_buffer():
     assert not diff_report(fa, ea), diff_report(fa, ea)
     assert not diff_report(fb, eb), diff_report(fb, eb)
     assert log[UNDERFLOW][-1] == 0
+
+
+def test_board_top():
+    """fw/gfx.c on board/nexys_a7_gfx_top.sv (Xilinx primitives and the MIG stubbed): the VGA
+    frames off the board's own pins (timed from VGA_VS) are the model's, pixel for pixel."""
+    import gfx_soc_test as S
+    core = os.path.join(REPO, "ip", "riscv-core")
+    fw = os.path.join(REPO, "fw", "hex", "gfx.hex")
+    soc = [os.path.join(REPO, l.strip()) for l in open(os.path.join(REPO, "rtl", "soc.f")) if l.strip()]
+    srcs = soc + [os.path.join(REPO, "dv", "tb", "xilinx_stubs.sv"),
+                  os.path.join(REPO, "board", "nexys_a7_gfx_top.sv"),
+                  os.path.join(HERE, "tb", "gfx_board_tb.sv")]
+    obj = os.path.join(BUILD, "obj_board")
+    exe = os.path.join(obj, "Vgfx_board_tb")
+    deps = srcs + [fw]
+    if not (os.path.exists(exe) and all(os.path.getmtime(exe) > os.path.getmtime(s) for s in deps)):
+        os.makedirs(obj, exist_ok=True)
+        subprocess.run(["verilator", "--binary", "--timing", "-j", "0", "-O3", "--assert", "-Wno-fatal",
+                        "-Wno-lint", "-Wno-style", "-Wno-TIMESCALEMOD", "-Wno-MULTIDRIVEN",
+                        "--top-module", "gfx_board_tb", "--Mdir", obj, "-o", "Vgfx_board_tb",
+                        "+define+MMCM_UNLOCK=gfx_board_tb.mmcm_unlock", '+define+FW_HEX="%s"' % fw,
+                        "-I" + os.path.join(REPO, "beamformer", "rtl"), "-I" + os.path.join(REPO, "spectro", "rtl"),
+                        "-I" + os.path.join(REPO, "kws", "rtl"), "-CFLAGS", "-I" + os.path.join(core, "tb"),
+                        "-F", os.path.join(core, "rv32i_core.f")] + srcs,
+                       check=True, stdout=subprocess.DEVNULL)
+    out = os.path.join(BUILD, "board")
+    os.makedirs(out, exist_ok=True)
+    for f in os.listdir(out):
+        os.remove(os.path.join(out, f))
+    n = 2
+    r = subprocess.run([exe, "+out=" + out, "+frames=%d" % n], cwd=out, capture_output=True, text=True)
+    assert "SCRATCH 1" in r.stdout, r.stdout[-2000:]
+    exp, _ = S.model_frames(n, out)
+    S.check_frames(out, exp)
