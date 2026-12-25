@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import os
+import signal
 import time
 
 # (command, text that must appear in its output before the next prompt)
@@ -94,7 +95,12 @@ def main():
         print('\nxv6: FAIL, no shell prompt')
         ok = False
     else:
-        print(f'\n[xv6: shell prompt after {time.time() - t0:.0f} s of wall time]')
+        sim.send_signal(signal.SIGUSR1)              # the model prints "[cycle N]"
+        cyc = ''
+        while not cyc.startswith('[cycle'):              # after the boot loader's console lines
+            cyc = sim.stdout.readline().strip()
+        cyc = cyc.strip('[]')
+        print(f'\n[xv6: shell prompt after {time.time() - t0:.0f} s of wall time, {cyc}]')
     if ok and not a.boot_only:
         for cmd, want in STEPS:
             s.sendall((cmd + '\n').encode())

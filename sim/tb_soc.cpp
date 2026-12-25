@@ -25,6 +25,7 @@
 // a pixel lasts 4 clocks (25 MHz), so pixel (x, y) is sampled 4 (800 y + x) clocks after it rose.
 // Built with -DDDR_CLK (the WMEM=1 detector, Makefile): ui_clk, the MIG's user clock that runs
 // the DDR2 model, toggles at 81.25 MHz between the 100 MHz clk edges (DDR_UI_HALF_PS).
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -347,7 +348,13 @@ struct PdmModel {
     }
 };
 
+// SIGUSR1 prints the cycle count and carries on: a host script that drives the model (xv6_sim.py)
+// asks it when something it waits for shows up
+static volatile sig_atomic_t g_report = 0;
+static void on_usr1(int) { g_report = 1; }
+
 int main(int argc, char **argv) {
+    signal(SIGUSR1, on_usr1);
     auto ctx = std::make_unique<VerilatedContext>();
     ctx->commandArgs(argc, argv);
     auto top = std::make_unique<Vsoc_top>(ctx.get());
@@ -418,6 +425,7 @@ int main(int argc, char **argv) {
     auto ui_until = [](unsigned long long) {};
 #endif
     for (; cyc < max_cycles && !ctx->gotFinish(); cyc++) {
+        if (g_report) { g_report = 0; printf("[cycle %llu]\n", cyc); fflush(stdout); }
         if (cyc == 5) top->rst_n = 1;
         if (eth.rst && --eth.rst == 0) top->rst_n = 1;
         else if (eth.rst) top->rst_n = 0;
