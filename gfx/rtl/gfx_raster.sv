@@ -112,14 +112,10 @@ module gfx_raster
 
     // ---- pixel pipeline ---------------------------------------------------------------------------
     function automatic logic [15:0] clamp16(input logic [VW-1:0] v);
-        if (v[VW-1])                return 16'd0;
-        if (v[VW-2:F+16] != '0)     return 16'hFFFF;
-        return v[F+15:F];
+        return v[VW-1] ? 16'd0 : v[VW-2:F+16] != '0 ? 16'hFFFF : v[F+15:F];
     endfunction
     function automatic logic [7:0] clamp8(input logic [VW-1:0] v);
-        if (v[VW-1])                return 8'd0;
-        if (v[VW-2:F+8] != '0)      return 8'hFF;
-        return v[F+7:F];
+        return v[VW-1] ? 8'd0 : v[VW-2:F+8] != '0 ? 8'hFF : v[F+7:F];
     endfunction
 
     logic        p_v;                      // P0: a pixel this clock

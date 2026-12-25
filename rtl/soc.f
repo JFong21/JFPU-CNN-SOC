@@ -47,6 +47,7 @@ gfx/rtl/gfx_setup.sv
 gfx/rtl/gfx_raster.sv
 gfx/rtl/gfx_drain.sv
 gfx/rtl/gfx_scan.sv
+gfx/rtl/gfx_tbuf.sv
 gfx/rtl/gfx_unit.sv
 rtl/soc_fabric.sv
 rtl/soc_top.sv

@@ -37,8 +37,8 @@ PIX_IN, PIX_WR, R_CYCLES, S_CYCLES, UNDERFLOW, PUSH = 0x20, 0x24, 0x28, 0x2C, 0x
 ST_BUSY, ST_SETUP, ST_SWAP, ST_OVF, ST_ROOM = 1, 2, 4, 8, 16
 
 
-def build(stall=0):
-    name = "gfx_s%d%s" % (stall, "_cov" if VCOV else "")
+def build(stall=0, mem_aw=16):
+    name = "gfx_s%d%s%s" % (stall, "_m%d" % mem_aw if mem_aw != 16 else "", "_cov" if VCOV else "")
     obj = os.path.join(BUILD, "obj_" + name)
     exe = os.path.join(obj, "Vgfx_tb")
     srcs = RTL + DDR + [os.path.join(HERE, "tb", "gfx_tb.sv")]
@@ -52,7 +52,7 @@ def build(stall=0):
         head = ["--binary"]
     cmd = (["verilator"] + head + ["--timing", "-j", "0", "-O3", "--assert", "-Wno-fatal", "-Wno-lint",
            "-Wno-style", "-Wno-TIMESCALEMOD", "--top-module", "gfx_tb", "--Mdir", obj, "-o", "Vgfx_tb",
-           "-GSTALL_PCT=%d" % stall] + srcs)
+           "-GSTALL_PCT=%d" % stall, "-GMEM_AW=%d" % mem_aw] + srcs)
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
     return exe
 
@@ -61,8 +61,8 @@ class Cmds:
     def __init__(self):
         self.lines = []
 
-    def w(self, a, d):
-        self.lines.append("W %x %x" % (a, d & 0xFFFFFFFF))
+    def w(self, a, d, sel=0xF):
+        self.lines.append("W %x %x %x" % (a, d & 0xFFFFFFFF, sel))
 
     def poll(self, a, m, v):
         self.lines.append("P %x %x %x" % (a, m, v))
@@ -89,8 +89,8 @@ class Cmds:
             self.log(r)
 
 
-def run(name, cmds, stall=0, seed=1):
-    exe = build(stall)
+def run(name, cmds, stall=0, mem_aw=16):
+    exe = build(stall, mem_aw)
     out = os.path.join(BUILD, name)
     os.makedirs(out, exist_ok=True)
     for f in os.listdir(out):
@@ -180,7 +180,7 @@ def rand_scene(rng, n):
     return words
 
 
-def check_render(name, words, cull=True, bg=0x0841, stall=0, frames=1, fb=FB0):
+def check_render(name, words, cull=True, bg=0x0841, stall=0, frames=1, fb=FB0, mem_aw=16):
     c = Cmds()
     c.w(CONFIG, (2 if frames else 0) | (1 if cull else 0))
     c.w(FB_BASE, fb)
@@ -193,7 +193,7 @@ def check_render(name, words, cull=True, bg=0x0841, stall=0, frames=1, fb=FB0):
         c.poll(CTRL, ST_SWAP, 0)
         c.frames(frames)
     c.dump(fb // 16, FB_WORDS)
-    out, log = run(name, c, stall)
+    out, log = run(name, c, stall, mem_aw)
 
     counts = {}
     tris = M.setup_all(words, cull, counts=counts)
@@ -324,6 +324,108 @@ def test_double_buffer():
     assert not diff_report(fa, ea), diff_report(fa, ea)
     assert not diff_report(fb, eb), diff_report(fb, eb)
     assert log[UNDERFLOW][-1] == 0
+
+
+def test_registers():
+    """Every register reads back what was written; a CONFIG write without byte lane 0 changes
+    nothing; unmapped offsets read 0."""
+    c = Cmds()
+    c.w(CONFIG, 0)
+    c.w(CONFIG, 3, sel=0xE)             # byte 0 not selected: ignored
+    c.w(FB_BASE, 0x07FE0000)
+    c.w(SCAN_BASE, 0x0123ABC0)
+    c.w(BG, 0x5A5AA5A5)
+    for a in (CONFIG, FB_BASE, SCAN_BASE, BG, 0x34, 0x38, 0x3C, 0x44, 0xFFC):
+        c.log(a)
+    c.w(CONFIG, 1)
+    c.log(CONFIG)
+    _, log = run("regs", c)
+    assert log[CONFIG] == [0, 1]
+    assert log[FB_BASE] == [0x07FE0000] and log[SCAN_BASE] == [0x0123ABC0] and log[BG] == [0xA5A5]
+    for a in (0x34, 0x38, 0x3C, 0x44, 0xFFC):
+        assert log[a] == [0], hex(a)
+
+
+def test_push_overflow_and_clear():
+    """Pushes while the raster runs pile up in the 64-word FIFO; the 65th is lost and OVERFLOW
+    set. CTRL writes are ignored while busy. CLEAR afterwards empties the list and the FIFO,
+    including a part-pushed triangle, so the next scene draws exactly."""
+    rng = random.Random(7)
+    wa = rand_scene(rng, 40)
+    junk = rand_scene(rng, 8)[:72]
+    wb = rand_scene(rng, 20)
+    c = Cmds()
+    c.w(FB_BASE, FB1)
+    c.w(CTRL, 2)
+    c.push_tris(wa)
+    c.poll(CTRL, ST_SETUP, 0)
+    c.w(CTRL, 1)                        # render
+    for w in junk:                      # setup is held while the raster runs: these pile up
+        c.w(PUSH, w)
+    c.w(CTRL, 3)                        # ignored: busy
+    c.log(CTRL)
+    c.poll(CTRL, ST_BUSY, 0)
+    c.log(TRIS)
+    c.log(CTRL)
+    c.w(CTRL, 2)                        # clear: flushes the leftover words
+    c.log(CTRL)
+    c.log(TRIS)
+    for w in wb[:4]:                    # a part-pushed triangle, then clear again
+        c.w(PUSH, w)
+    c.w(CTRL, 2)
+    c.w(BG, 0x1234)
+    c.push_tris(wb)
+    c.render()
+    c.dump(FB1 // 16, FB_WORDS)
+    out, log = run("push_ovf", c)
+    na = len(M.setup_all(wa))
+    st0, st1, st2 = log[CTRL]
+    assert st0 & ST_BUSY and st0 & ST_OVF, hex(st0)
+    assert st1 & ST_OVF and st1 & ST_SETUP, hex(st1)     # setup now chewing on the junk
+    assert not st2 & (ST_OVF | ST_SETUP | ST_BUSY), hex(st2)
+    assert log[TRIS][0] >= na and log[TRIS][1] == 0       # junk triangles may have joined
+    tris = M.setup_all(wb)
+    assert log[TRIS][-1] == len(tris)
+    efb, _ = M.render(tris, 0x1234)
+    got = fb_from_ddr(read_ddr(os.path.join(out, "ddr.txt")))
+    assert not diff_report(got, efb), diff_report(got, efb)
+
+
+def test_high_address():
+    """Framebuffer and scanout near the top of the 128 MB DDR2 (every address bit toggles)."""
+    check_render("high", rand_scene(random.Random(8), 20), fb=0x07FBFFF0, mem_aw=23)
+
+
+def test_extreme_triangles():
+    """The setup's corners: a triangle filling the whole guard band (doubled area near 2^30, the
+    divider's widest remainder) and slivers 1/16 pixel high across the screen with the full depth
+    and colour range; a needle whose gradients wrap modulo 2^40; behind them, ordinary triangles."""
+    g = 16383
+    words = M.pack_vertex(-g, -g, 60000, (10, 200, 30)) + M.pack_vertex(-g, g, 60000, (200, 10, 30)) \
+        + M.pack_vertex(g, -g, 2000, (30, 30, 250))
+    for k in range(6):
+        y = 400 + 500 * k + 8
+        words += M.pack_vertex(-g, y, 0, (255, 255, 255)) + M.pack_vertex(g, y + 1, 65534, (0, 0, 0)) \
+            + M.pack_vertex(g, y, 65534, (0, 255, 0))
+    # a needle corner to corner with doubled area 1 (1/256 pixel^2): gradients near 2^51
+    words += M.pack_vertex(-g, -g, 0, (0, 0, 0)) + M.pack_vertex(g, g - 1, 0, (0, 0, 0)) \
+        + M.pack_vertex(-g + 1, -g + 1, 65534, (255, 255, 255))
+    words += rand_scene(random.Random(9), 10)
+    check_render("extreme", words, cull=False, frames=0)
+
+
+def test_scan_underflow():
+    """The MIG model refuses every command: no scanout row ever arrives. Every later row request
+    finds the fetcher still busy and counts an underflow; the sync timing carries on (checked by
+    the monitor); the picture is not checked."""
+    c = Cmds()
+    c.w(SCAN_BASE, FB0)
+    c.w(CONFIG, 3)
+    c.frames(1)
+    c.log(UNDERFLOW)
+    c.log(FRAMES)
+    _, log = run("underflow", c, stall=100)
+    assert log[UNDERFLOW][-1] >= 100 and log[FRAMES][-1] >= 1
 
 
 def test_board_top():

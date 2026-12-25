@@ -18,10 +18,11 @@ module gfx_div #(
     output logic                 busy,
     output logic [QW-1:0]        q
 );
-    localparam int BITS = NW - 1 + F;          // dividend magnitude bits
+    localparam int MW   = NW - 1;              // numerator magnitude bits
+    localparam int BITS = MW + F;              // dividend bits (the magnitude, then F zeros)
     localparam int CW   = $clog2(BITS + 1);
 
-    logic [BITS-1:0] dvd;                      // dividend bits still to bring down, MSB first
+    logic [MW-1:0]   dvd;                      // magnitude bits still to bring down, MSB first
     logic [DW:0]     rem;                      // partial remainder (< 2 den)
     logic [QW-1:0]   qa;                       // quotient magnitude, low QW bits
     logic [DW-1:0]   d;
@@ -29,7 +30,9 @@ module gfx_div #(
     logic [CW-1:0]   cnt;
     logic [DW:0]     trial;
 
-    assign trial = {rem[DW-1:0], dvd[BITS-1]} - {1'b0, d};
+    logic nb;                                  // the dividend bit brought down this clock
+    assign nb    = cnt > CW'(F) && dvd[MW-1];
+    assign trial = {rem[DW-1:0], nb} - {1'b0, d};
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -43,7 +46,7 @@ module gfx_div #(
         end else if (start) begin
             busy <= 1'b1;
             cnt  <= CW'(BITS);
-            dvd  <= BITS'({(num[NW-1] ? NW'(-num) : NW'(num)), F'(0)});   // |num| << F
+            dvd  <= MW'(num[NW-1] ? -num : num);       // |num|
             rem  <= '0;
             qa   <= '0;
             d    <= den;
@@ -53,7 +56,7 @@ module gfx_div #(
                 rem <= trial;
                 qa  <= {qa[QW-2:0], 1'b1};
             end else begin
-                rem <= {rem[DW-1:0], dvd[BITS-1]};
+                rem <= {rem[DW-1:0], nb};
                 qa  <= {qa[QW-2:0], 1'b0};
             end
             dvd <= dvd << 1;

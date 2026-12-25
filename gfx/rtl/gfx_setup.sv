@@ -20,7 +20,7 @@ module gfx_setup
     input  logic          rst_n,
     input  logic          hold,
     input  logic          cull,          // drop back faces (else draw both sides)
-    input  logic          clear,         // empty the list (only while idle)
+    input  logic          clear,         // empty the list (the raster must be idle)
     // push FIFO
     input  logic [6:0]    fifo_cnt,
     input  logic [31:0]   fifo_data,
@@ -46,15 +46,15 @@ module gfx_setup
 
     // ---- the vertices -------------------------------------------------------------------------
     logic signed [15:0] X [3], Y [3];
-    logic signed [16:0] A [4][3];          // Z, R, G, B per vertex, zero-extended
+    logic [15:0]        A [4][3];          // Z, R, G, B per vertex
     always_comb begin
         for (int i = 0; i < 3; i++) begin
             X[i]    = w[3*i][15:0];
             Y[i]    = w[3*i][31:16];
-            A[0][i] = {1'b0, w[3*i+1][15:0]};
-            A[1][i] = {9'd0, w[3*i+2][23:16]};
-            A[2][i] = {9'd0, w[3*i+2][15:8]};
-            A[3][i] = {9'd0, w[3*i+2][7:0]};
+            A[0][i] = w[3*i+1][15:0];
+            A[1][i] = {8'd0, w[3*i+2][23:16]};
+            A[2][i] = {8'd0, w[3*i+2][15:8]};
+            A[3][i] = {8'd0, w[3*i+2][7:0]};
         end
     end
 
@@ -62,8 +62,8 @@ module gfx_setup
     logic signed [16:0] d1 [4], d2 [4];     // attribute differences: vertex 1, 2 minus vertex 0
     always_comb begin
         for (int j = 0; j < 4; j++) begin
-            d1[j] = A[j][1] - A[j][0];
-            d2[j] = A[j][2] - A[j][0];
+            d1[j] = $signed({1'b0, A[j][1]}) - $signed({1'b0, A[j][0]});
+            d2[j] = $signed({1'b0, A[j][2]}) - $signed({1'b0, A[j][0]});
         end
     end
     assign dx1 = 17'(X[1]) - 17'(X[0]);
@@ -103,25 +103,19 @@ module gfx_setup
         m = a > b ? a : b;
         return m > c ? m : c;
     endfunction
-    logic signed [12:0] lx, hx, ly, hy;
+    logic signed [12:0] lx, hx, ly, hy;      // before clipping to the screen
     logic [8:0]         bx0, bx1;
     logic [7:0]         by0, by1;
     logic               bbox_empty;
-    always_comb begin
-        lx = 13'((17'(min3(X[0], X[1], X[2])) + 17'sd7) >>> 4);
-        hx = 13'((17'(max3(X[0], X[1], X[2])) - 17'sd8) >>> 4);
-        ly = 13'((17'(min3(Y[0], Y[1], Y[2])) + 17'sd7) >>> 4);
-        hy = 13'((17'(max3(Y[0], Y[1], Y[2])) - 17'sd8) >>> 4);
-        if (lx < 0) lx = '0;
-        if (ly < 0) ly = '0;
-        if (hx > 13'(FB_W - 1)) hx = 13'(FB_W - 1);
-        if (hy > 13'(FB_H - 1)) hy = 13'(FB_H - 1);
-        bbox_empty = lx > hx || ly > hy;
-        bx0 = lx[8:0];
-        bx1 = hx[8:0];
-        by0 = ly[7:0];
-        by1 = hy[7:0];
-    end
+    assign lx = 13'((17'(min3(X[0], X[1], X[2])) + 17'sd7) >>> 4);
+    assign hx = 13'((17'(max3(X[0], X[1], X[2])) - 17'sd8) >>> 4);
+    assign ly = 13'((17'(min3(Y[0], Y[1], Y[2])) + 17'sd7) >>> 4);
+    assign hy = 13'((17'(max3(Y[0], Y[1], Y[2])) - 17'sd8) >>> 4);
+    assign bx0 = lx < 0 ? 9'd0 : lx[8:0];                 // lx <= 1023 >> 4 + 1: fits after the check
+    assign by0 = ly < 0 ? 8'd0 : ly[7:0];
+    assign bx1 = hx > 13'(FB_W - 1) ? 9'(FB_W - 1) : hx[8:0];
+    assign by1 = hy > 13'(FB_H - 1) ? 8'(FB_H - 1) : hy[7:0];
+    assign bbox_empty = lx > 13'(FB_W - 1) || ly > 13'(FB_H - 1) || hx < 0 || hy < 0 || lx > hx || ly > hy;
 
     // ---- the multiplier and its schedule --------------------------------------------------------
     logic signed [40:0] ma, op_a;
@@ -225,12 +219,7 @@ module gfx_setup
             if (st != S_IDLE) cycles <= cycles + 1'b1;
             case (st)
                 S_IDLE: begin
-                    if (clear) begin
-                        cnt      <= '0;
-                        dropped  <= '0;
-                        overflow <= 1'b0;
-                        cycles   <= '0;
-                    end else if (!hold && fifo_cnt >= 7'd9) begin
+                    if (!clear && !hold && fifo_cnt >= 7'd9) begin
                         st <= S_LOAD;
                         n  <= '0;
                     end
@@ -291,6 +280,13 @@ module gfx_setup
                 end
                 default: st <= S_IDLE;
             endcase
+            if (clear) begin                 // also abandons a triangle in flight
+                st       <= S_IDLE;
+                cnt      <= '0;
+                dropped  <= '0;
+                overflow <= 1'b0;
+                cycles   <= '0;
+            end
         end
     end
 

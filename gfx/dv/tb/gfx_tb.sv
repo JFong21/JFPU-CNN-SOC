@@ -1,7 +1,7 @@
 // Testbench for the graphics unit: gfx_unit + ddr_bridge + the MIG model, driven by a command
 // file that gfx/dv/test_gfx.py writes; the test checks every log against gfx/model/gfxmodel.py.
 //   +cmd=<file>  one command per line:
-//       W <addr> <data>          bus write (hex, addr = byte offset in the slot)
+//       W <addr> <data> [<sel>]  bus write (hex, addr = byte offset in the slot; byte lanes, default F)
 //       P <addr> <mask> <value>  read until (data & mask) == value
 //       L <addr>                 read once, log "L <addr> <data>" to <out>/log.txt
 //       F <n>                    grab the next n VGA frames off the pins: <out>/frame<k>.txt,
@@ -13,6 +13,7 @@
 module gfx_tb;
     parameter int STALL_PCT = 0;
     parameter int SEED      = 1;
+    parameter int MEM_AW    = 16;           // DDR2 words modelled (23: all 128 MB)
 
     logic clk = 1'b0, ui_clk = 1'b0, rst_n = 1'b0;
     always #5 clk = !clk;
@@ -51,7 +52,7 @@ module gfx_tb;
     );
     logic [3:0] por = '0;
     always_ff @(posedge ui_clk) if (!(&por)) por <= por + 4'd1;
-    mig_ui_model #(.STALL_PCT (STALL_PCT), .SEED (SEED)) u_mig (
+    mig_ui_model #(.STALL_PCT (STALL_PCT), .SEED (SEED), .MEM_AW (MEM_AW)) u_mig (
         .ui_clk, .sys_rst_n (&por), .ui_clk_sync_rst (ui_rst), .init_calib_complete (ui_calib),
         .app_addr, .app_cmd, .app_en, .app_rdy, .app_wdf_data, .app_wdf_mask, .app_wdf_wren,
         .app_wdf_end, .app_wdf_rdy, .app_rd_data, .app_rd_data_valid,
@@ -117,8 +118,11 @@ module gfx_tb;
             c = line.getc(0);
             case (c)
                 "W": begin
-                    void'($sscanf(line, "W %h %h", a, v));
+                    m = 32'hF;
+                    void'($sscanf(line, "W %h %h %h", a, v, m));
+                    sel = m[3:0];
                     bus(1'b1, a, v, q);
+                    sel = 4'hF;
                 end
                 "P": begin
                     void'($sscanf(line, "P %h %h %h", a, m, v));
