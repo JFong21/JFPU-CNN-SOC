@@ -241,6 +241,7 @@ userinit(void)
   // and data into it.
   uvmfirst(p->pagetable, initcode, sizeof(initcode));
   p->sz = PGSIZE;
+  fence_i();  // initcode was copied as data (rv32 port)
 
   // prepare for the very first "return" from kernel to user.
   p->trapframe->epc = 0;      // user program counter
@@ -295,6 +296,7 @@ fork(void)
     return -1;
   }
   np->sz = p->sz;
+  fence_i();  // the child's code was copied as data (rv32 port)
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);

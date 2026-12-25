@@ -53,6 +53,9 @@ module soc_top
     parameter int    ICACHE_SETS     = 0,          // CPU instruction cache, 16-byte lines (guide 37)
     parameter int    DCACHE_SETS     = 0,          // CPU data cache
     parameter bit    DC_WB           = 1'b1,       // data cache write-back (1) or write-through (0)
+    parameter bit    MMU             = 1'b0,       // S/U modes + Sv32 MMU (guide 41; needs both caches)
+    parameter bit    A_EXT           = 1'b0,       // lr/sc + AMOs (guide 41)
+    parameter int    DDR_SIM_AW      = 0,          // simulation: DDR2 model words 2^N x 16 B (0: 4 MB cached, 1 MB not)
     parameter        DDR_IMAGE       = "",         // simulation: the DDR2 model's CPU image ...
     parameter int    DDR_IMAGE_BYTE  = 32'h0010_0000  // ... at this DDR2 byte (fw/link_ddr.ld)
 )(
@@ -171,6 +174,8 @@ module soc_top
         .ICACHE_SETS  (ICACHE_SETS),
         .DCACHE_SETS  (DCACHE_SETS),
         .DC_WB        (DC_WB),
+        .MMU          (MMU),
+        .A_EXT        (A_EXT),
         .CACHE_BASE   (32'h8000_0000),
         .CACHE_MASK   (32'hF800_0000),
         .CACHE_ABITS  (27)
@@ -306,7 +311,7 @@ module soc_top
             logic [3:0] por = '0;
             always_ff @(posedge ui_clk) if (!(&por)) por <= por + 4'd1;
             mig_ui_model #(.INIT (WMEM ? WEIGHT_INIT : ""), .INIT2 (DDR_IMAGE),
-                           .INIT2_WORD (DDR_IMAGE_BYTE / 16), .MEM_AW (CACHED ? 18 : 16)) u_mig (
+                           .INIT2_WORD (DDR_IMAGE_BYTE / 16), .MEM_AW (DDR_SIM_AW != 0 ? DDR_SIM_AW : CACHED ? 18 : 16)) u_mig (
                 .ui_clk (ui_clk), .sys_rst_n (&por),
                 .ui_clk_sync_rst (m_ui_rst), .init_calib_complete (m_calib),
                 .app_addr, .app_cmd, .app_en, .app_rdy (m_app_rdy),

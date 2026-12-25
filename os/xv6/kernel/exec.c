@@ -127,6 +127,7 @@ exec(char *path, char **argv)
   p->trapframe->epc = elf.entry;  // initial program counter = main
   p->trapframe->sp = sp; // initial stack pointer
   proc_freepagetable(oldpagetable, oldsz);
+  fence_i();  // the program was written as data (rv32 port)
 
   return argc; // this ends up in a0, the first argument to main(argc, argv)
 
