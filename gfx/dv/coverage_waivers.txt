@@ -33,5 +33,5 @@ gfx_unit.sv:* v_toggle ^(pix_in|pix_wr)\[(1[89]|2\d|3[01])\]$  # (same)
 gfx_unit.sv:* v_toggle ^(r_cycles|s_cycles)\[(1[7-9]|2\d|3[01])\]$  # (same)
 gfx_unit.sv:* v_toggle ^underflow\[([89]|[12]\d|3[01])\]$  # (same)
 
-# ---- needs DDR2 stalls longer than the MIG model's random refusals ----
-gfx_drain.sv:* v_toggle ^qcnt\[[2-4]\]$  # the tile writer makes one word per 8 clocks; at 30% refusals (test_random_ddr_stalls) its queue never passes 3 words. A deeper backlog needs a stall of tens of clocks, which the MIG model only makes for refresh
+# ---- the tile writer's queue: one entry of slack ----
+gfx_drain.sv:* v_toggle ^qcnt\[4\]$  # a word starts only with qcnt <= DEPTH - 3 (room for it and the one still being packed), so the queue peaks at 15 of 16: bit 4 never sets (test_long_ddr_stalls fills it to 15)

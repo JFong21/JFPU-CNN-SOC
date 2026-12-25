@@ -73,6 +73,9 @@ class Cmds:
     def frames(self, n):
         self.lines.append("F %d" % n)
 
+    def wait(self, n):
+        self.lines.append("C %d" % n)
+
     def dump(self, word, n):
         self.lines.append("D %x %d" % (word, n))
 
@@ -180,7 +183,7 @@ def rand_scene(rng, n):
     return words
 
 
-def check_render(name, words, cull=True, bg=0x0841, stall=0, frames=1, fb=FB0, mem_aw=16):
+def check_render(name, words, cull=True, bg=0x0841, stall=0, frames=1, fb=FB0, mem_aw=16, settle=0):
     c = Cmds()
     c.w(CONFIG, (2 if frames else 0) | (1 if cull else 0))
     c.w(FB_BASE, fb)
@@ -192,6 +195,8 @@ def check_render(name, words, cull=True, bg=0x0841, stall=0, frames=1, fb=FB0, m
         c.w(SCAN_BASE, fb)
         c.poll(CTRL, ST_SWAP, 0)
         c.frames(frames)
+    if settle:
+        c.wait(settle)
     c.dump(fb // 16, FB_WORDS)
     out, log = run(name, c, stall, mem_aw)
 
@@ -232,6 +237,44 @@ def test_random_ddr_stalls():
     """The MIG model refuses commands 30% of the time: the tile writer and the scanout share
     the port and must both get through, the frame still exact."""
     check_render("rand_stall", rand_scene(random.Random(3), 40), stall=30, frames=2)
+
+
+def test_long_ddr_stalls():
+    """The MIG model refuses 90% of commands: DDR2 takes tile words slower than the tile writer
+    makes them, so its queue fills and the writer waits for room (the go/qcnt throttle); the
+    framebuffer is still exact. BUSY drops once the last word is in the bridge's command FIFO,
+    not yet in DDR2 (anything that reads it later goes through the same strictly ordered path),
+    so the memory model is read a few thousand clocks later."""
+    check_render("long_stall", rand_scene(random.Random(12), 25), stall=90, frames=0, settle=5000)
+
+
+def test_render_with_part_pushed_triangle():
+    """RENDER with a part-pushed triangle in the FIFO: the render draws every whole triangle and
+    finishes (it used to wait for an empty FIFO for ever, with CLEAR ignored as busy); the
+    leftover words don't count as SETUP work, and CLEAR drops them."""
+    rng = random.Random(11)
+    words = rand_scene(rng, 12)
+    c = Cmds()
+    c.w(FB_BASE, FB1)
+    c.w(BG, 0x0841)
+    c.w(CTRL, 2)
+    c.push_tris(words)
+    for w in words[:4]:                 # 4 words of a 13th triangle
+        c.w(PUSH, w)
+    c.render()
+    c.log(CTRL)
+    c.w(CTRL, 2)
+    c.log(CTRL)
+    c.dump(FB1 // 16, FB_WORDS)
+    out, log = run("part_pushed", c)
+    tris = M.setup_all(words)
+    assert log[TRIS][-1] == len(tris)
+    st0, st1 = log[CTRL]
+    assert not st0 & (ST_BUSY | ST_SETUP), hex(st0)
+    assert not st1 & (ST_BUSY | ST_SETUP), hex(st1)
+    efb, _ = M.render(tris, 0x0841)
+    got = fb_from_ddr(read_ddr(os.path.join(out, "ddr.txt")))
+    assert not diff_report(got, efb), diff_report(got, efb)
 
 
 def test_empty_list():

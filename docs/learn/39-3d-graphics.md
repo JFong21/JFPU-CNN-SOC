@@ -154,14 +154,17 @@ wait for the swap. Setup runs while the CPU is still pushing, so it costs no tim
 
 | test | what it proves |
 |---|---|
-| `make -C gfx test` (14 block tests, ~1 min) | random scenes with and without culling, the mesh, the full list, push overflow and CLEAR, DDR2 stalls, a framebuffer at the top of the 128 MB, register read-back, double buffering, and the board top from its VGA pins: all bit exact |
+| `make -C gfx test` (16 block tests, ~1.5 min) | random scenes with and without culling, the mesh, the full list, push overflow and CLEAR, RENDER with a part-pushed triangle, DDR2 stalls (30% and 90% refused, the second filling the tile writer's queue), a framebuffer at the top of the 128 MB, register read-back, double buffering, and the board top from its VGA pins: all bit exact |
 | `make gfx-test` | the whole SoC running `fw/gfx.c`: every VGA frame off `soc_top`'s pins equals a model frame, in order, and the firmware's counters match |
 | `make -C gfx cov` | 100% line, branch and toggle coverage of the unit, with each waived point explained in `gfx/dv/coverage_waivers.txt` |
 
 Things the tests found while this was built: the tile writer's clear mode stayed on after the
 first frame and blocked tile 0; CLEAR left a half-pushed triangle in the FIFO, which would have
 shifted every later triangle by a few words (CLEAR now empties the FIFO and abandons a triangle in
-setup); the first capture at reset started mid-frame.
+setup); the first capture at reset started mid-frame. The review found two more: RENDER waited
+for an empty FIFO, so a part-pushed triangle hung the unit for good (CTRL, CLEAR included, is
+ignored while busy; RENDER now waits only for the whole triangles), and the tile writer's full
+queue had never been tested (now DDR2 refusing 90% of commands).
 
 ## 39.9 Size and speed (estimates)
 
