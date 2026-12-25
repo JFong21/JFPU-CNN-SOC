@@ -119,8 +119,11 @@ must be one `mtime` for both (so `time` agrees everywhere) but a `mtimecmp` per 
 hart's `msip` must be writable by the other: that's how one CPU interrupts another, an
 **inter-processor interrupt** (IPI). The new `rv32i_clint` sits at the same address
 (`0x1F00_0000`) with the standard CLINT layout: `msip[h]` at `+4h`, `mtimecmp[h]` at
-`+0x4000 + 8h`, `mtime` at `+0xBFF8`. The two harts' Wishbone ports go through a round-robin
-arbiter (`rtl/wb_arb.sv`) to the CLINT and the rest of the IO.
+`+0x4000 + 8h`, `mtime` at `+0xBFF8`. The two harts' Wishbone ports go through an arbiter
+(`rtl/wb_arb.sv`) to the CLINT and the rest of the IO. It passes a token round-robin, and only
+the hart holding it may go, so neither hart's stall waits on what the other asks for in the same
+cycle (wb_stall feeds every pipeline enable in the core); a hart that finds the bus idle without
+the token waits one cycle for it.
 
 ## 42.5 Memory ordering and fences
 
@@ -196,6 +199,7 @@ What `make smp-test` prints, and what each line shows:
 | `mp` | message passing both ways, with the reader holding stale copies |
 | `amoadd` | 2 x 2,000 `amoadd.w` on one counter: exactly 4,000 |
 | `lrsc` | 2 x 2,000 `lr`/`sc` increments: exactly 4,000 |
+| `mix` | one hart's `lr`/`sc` increments against the other's `amoadd.w` on the same word, with varying gaps, then the other way round: exactly 8,000 (each amo must kill the reservation; the line after it says how many `sc` failed, about 2,000) |
 | `lock` | 2 x 2,000 plain increments of a pair of words under an `amoswap` spinlock: the pair never disagrees, ends at 4,000 |
 | `bytes` | both harts increment their own bytes of one 16-byte line, 2,000 times |
 | `ipi` | each hart interrupts the other through `msip` |
@@ -215,8 +219,9 @@ split changes from run to run).
 - The default build (`HARTS=1`) is unchanged: the core repo's `formal/equiv.sh` proves the
   default core and a caches + MMU + atomics + debug core logically identical to before, and its
   `make sys-test` cycle counts are identical.
-- Not checked in Vivado (or on the board). The Wishbone arbiter puts a combinational path from
-  one hart's bus request to the other's stall input; if it limits timing, register it.
+- Not checked in Vivado (or on the board). The Wishbone arbiter's stall comes from its own
+  flops (the token, busy) and the slave side's registered ack, not from the other hart's
+  request (changed in review: the first version picked among both harts' strobes each cycle).
 - Write-through means every store uses the DDR2 port. With more than two harts, or store-heavy
   code, MESI (write-back with ownership) would cut the traffic. A snoop filter would save the
   other caches' lookups.
