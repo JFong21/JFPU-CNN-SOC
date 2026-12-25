@@ -49,6 +49,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 35 | [Predicting branches](35-branch-prediction.md) | why a taken branch costs two cycles in a 5-stage pipeline, measuring it on the real firmware first (15-26% of every run, minus the status polls), choosing a predictor from a Python model of the trace, a 32-entry branch target buffer in LUT RAM with 2-bit counters, checking every guess (and replaying when the table is wrong), keeping it off the longest paths, 9-18% fewer cycles |
 | 36 | [Debugging the firmware with GDB](36-jtag-debug.md) | what GDB needs from the hardware, JTAG, the RISC-V debug spec's three layers (DTM, DMI, Debug Module), a TAP clocked by the system clock, halting a 5-stage pipeline at the commit point, single-step, software and hardware breakpoints, watchpoints, memory access while running, stock OpenOCD + GDB against the simulation and on Pmod JA |
 | 37 | [Running programs from DDR2: caches](37-caches-and-ddr2.md) | why a cache works (locality, lines, tags, direct mapping), an instruction cache whose hit is decided from flops and a miss that refetches like a branch, a data cache that answers in WB and holds the pipeline on a miss, write-back vs write-through, fence.i for code written as data, sharing DDR2 with the accelerator, a boot loader and a program image, CoreMark within 4% of on-chip memory with 4 KB + 4 KB, which program wants which cache, why valid bits in flip-flops cost LUTs, two bugs the random tests found |
+| 38 | [Neural-network instructions in the CPU](38-nn-instructions.md) | where a software CNN spends its time, a 4x int8 dot-product instruction in RISC-V custom-0 space, why the accumulators live in the unit and not the register file, an instruction that never stalls and two that wait in EX, a forwarding bug the random tests found, rewriting the CNN four-at-a-time (packed weights, channel-last activations, conv fused with pool), load scheduling with an empty asm, 18x from the instructions and 29x overall, two long paths found and fixed |
 
 ## Runnable examples (numpy only)
 
@@ -74,13 +75,16 @@ is the detector build's real worst timing path, used in guide 11.
 | **context switch** | saving one task's registers and loading another's, so the CPU carries on with a different program | 33 |
 | **counterexample** | the input trace a formal tool returns when a property can fail | 15 |
 | **CSR** | control/status register, a memory-mapped register | 4 |
+| **custom opcode** | one of the four RISC-V major opcodes (custom-0..3) reserved for non-standard instructions, so they never collide with a standard one | 38 |
 | **DSP48** | the FPGA's hard multiply-accumulate block | 4, 11, 16 |
+| **dot-product instruction** | one instruction multiplying several packed small values pairwise and adding the products (nn.mac: four int8) | 38 |
 | **dataflow** | which operand stays inside the PEs of a systolic array: outputs, weights or inputs | 16 |
 | **FCS** | frame check sequence: the CRC-32 at the end of an Ethernet frame | 6 |
 | **fanout** | how many inputs one signal drives | 11 |
 | **folding** | running a big layer on a small array by looping over tiles | 3 |
 | **forwarding** | sending a result straight to a later instruction before it reaches the register file | 5 |
 | **induction (k-)** | a formal proof that a property holds forever: k good cycles always lead to a good next one | 15 |
+| **HWC** | channel-last layout: all channels of a pixel next to each other in memory | 38 |
 | **im2col** | rewriting a convolution as a matrix multiply | 3 |
 | **IoU** | intersection over union: overlap of two boxes, 0..1 | 9 |
 | **K** | the reduction length, C_in × KH × KW, the MACs per output | 1, 3 |
