@@ -26,6 +26,9 @@
 #                               DC_WB=1 pick the caches (16-byte lines; DC_WB=0 write-through)
 #   make nn-test                the MNIST CNN in software on the core's neural-network instructions
 #                               (fw/swnn.c, guide 38), and again with them emulated in C (swnn_soft)
+#   make gfx-test               the 3D graphics demo (fw/gfx.c, guide 39): 3 frames of a spinning torus
+#                               drawn by the graphics unit into DDR2, every VGA frame off the pins
+#                               compared pixel for pixel with gfx/model (gfx/dv/gfx_soc_test.py)
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
 #                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
 ROOT    := $(abspath .)
@@ -73,6 +76,8 @@ RUN_ARGS_ddrmnist := +sw=0x8000
 RUN_ARGS_swnn        := +sw=0x8000
 RUN_ARGS_swnn_soft   := +sw=0x8000
 RUN_ARGS_swnn_rqsoft := +sw=0x8000
+# the graphics demo: 3 frames (SW7..0); +vga=DIR also grabs the VGA frames
+RUN_ARGS_gfx         := +sw=3
 # $(call mdir,dir,prog): where that program's model is built (the DDR2 detector gets its own, and
 # a DDR2 program one per cache configuration)
 mdir = $(1)/$(2)$(if $(and $(filter detect,$(2)),$(filter 1,$(WMEM))),_ddr)$(if $(filter $(DDR_PROGS),$(2)),$(CACHE_TAG))
@@ -84,7 +89,8 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
                  -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"') \
              $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16 $(SND_PARAMS)) \
              $(if $(filter 1,$(DET_WMEM)),-GWMEM=1 -CFLAGS -DDDR_CLK) \
-             $(if $(filter detect rtos coremark swnn_soft swnn_rqsoft,$(PROG)),-GMEM_WORDS=8192) \
+             $(if $(filter detect rtos coremark swnn_soft swnn_rqsoft gfx,$(PROG)),-GMEM_WORDS=8192) \
+             $(if $(filter gfx,$(PROG)),-GGFX=1 -CFLAGS -DDDR_CLK) \
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
@@ -141,6 +147,12 @@ test: fw
 nn-test: fw
 	$(MAKE) run PROG=swnn
 	$(MAKE) run PROG=swnn_soft
+
+# the 3D graphics demo against the model (guide 39): the host build of the firmware's geometry
+# (gfx/model/geom_host.c) -> gfxmodel.py -> the frames the VGA pins must show
+gfx-test: fw
+	$(MAKE) sim PROG=gfx
+	python3 gfx/dv/gfx_soc_test.py $(call mdir,$(SIM_DIR),gfx)/Vsoc_top
 
 # programs from DDR2 through the CPU caches (guide 37): both programs preloaded in the DDR2
 # model, then CoreMark sent over the UART to the boot loader by host/load_ddr.py
