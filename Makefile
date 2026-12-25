@@ -29,6 +29,9 @@
 #   make gfx-test               the 3D graphics demo (fw/gfx.c, guide 39): 3 frames of a spinning torus
 #                               drawn by the graphics unit into DDR2, every VGA frame off the pins
 #                               compared pixel for pixel with gfx/model (gfx/dv/gfx_soc_test.py)
+#   make xv6-test               xv6 (os/xv6, guide 41), a small Unix, booted from DDR2 on the core's MMU
+#                               build (MMU=1 A_EXT=1): waits for the shell, runs commands over the UART
+#   make xv6-run                the same model on a pseudo-terminal, to type at the shell yourself
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
 #                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
 ROOT    := $(abspath .)
@@ -173,6 +176,31 @@ uart-sim:
 	$(MAKE) sim PROG=infer
 	python3 scripts/uart_sim.py $(SIM_DIR)/infer/Vsoc_top $(UART_N)
 
+# xv6 (guide 41): the kernel image boots from the DDR2 model through fw/ddrboot.c, on a core with
+# S/U modes, the Sv32 MMU and the A extension. The model reads the image when it starts, so a kernel
+# change needs no Verilator rebuild. 8 MB of DDR2 model (DDR_SIM_AW=19) for xv6's PHYS_MB.
+XV6_MODEL  = $(SIM_DIR)/xv6
+XV6_IMAGE  = $(ROOT)/os/xv6/build/xv6.ddr.hex
+XV6_PORT  ?= 5591
+XV6_PARAMS = -GFW_HEX='"$(ROOT)/fw/hex/ddrboot.hex"' -GDDR_IMAGE='"$(XV6_IMAGE)"' \
+             -GICACHE_SETS=256 -GDCACHE_SETS=256 -GDC_WB=1 -GMMU=1 -GA_EXT=1 -GDDR_SIM_AW=19 \
+             -CFLAGS -DDDR_CLK -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
+
+xv6:
+	$(MAKE) -C os/xv6
+
+$(XV6_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
+	@mkdir -p $(XV6_MODEL)
+	verilator $(VFLAGS) $(XV6_PARAMS) -Mdir $(XV6_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(XV6_MODEL).log 2>&1 || (tail -40 $(XV6_MODEL).log; false)
+
+xv6-sim: fw xv6 $(XV6_MODEL)/Vsoc_top
+
+xv6-test: xv6-sim
+	python3 scripts/xv6_sim.py $(XV6_MODEL)/Vsoc_top $(XV6_PORT)
+
+xv6-run: xv6-sim
+	$(XV6_MODEL)/Vsoc_top +pty +cycles=0xffffffffffff
+
 dv:
 	$(MAKE) -C dv
 
@@ -218,4 +246,4 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test gdb-test kws-sim uart-sim uart-proto dv soc-cov ml export clean
+.PHONY: fw sim run test gdb-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run
