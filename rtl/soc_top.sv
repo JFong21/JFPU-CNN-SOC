@@ -62,6 +62,7 @@ module soc_top
     parameter bit    DC_WB           = 1'b1,       // data cache write-back (1) or write-through (0)
     parameter bit    MMU             = 1'b0,       // S/U modes + Sv32 MMU (guide 41; needs both caches)
     parameter bit    A_EXT           = 1'b0,       // lr/sc + AMOs (guide 41)
+    parameter bit    F_EXT           = 1'b0,       // single-precision floating point (guide 43)
     parameter int    DDR_SIM_AW      = 0,          // simulation: DDR2 model words 2^N x 16 B (0: 4 MB cached, 1 MB not)
     parameter        DDR_IMAGE       = "",         // simulation: the DDR2 model's CPU image ...
     parameter int    DDR_IMAGE_BYTE  = 32'h0010_0000, // ... at this DDR2 byte (fw/link_ddr.ld)
@@ -197,6 +198,7 @@ module soc_top
         .DC_WB        (DC_WB),
         .MMU          (MMU),
         .A_EXT        (A_EXT),
+        .F_EXT        (F_EXT),
         .CACHE_BASE   (32'h8000_0000),
         .CACHE_MASK   (32'hF800_0000),
         .CACHE_ABITS  (27),
@@ -286,6 +288,7 @@ module soc_top
             .DC_WB        (DC_WB),
             .MMU          (MMU),
             .A_EXT        (A_EXT),
+            .F_EXT        (F_EXT),
             .CACHE_BASE   (32'h8000_0000),
             .CACHE_MASK   (32'hF800_0000),
             .CACHE_ABITS  (27),
