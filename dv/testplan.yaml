@@ -423,9 +423,9 @@ sections:
     status: covered
   - id: CORE-34
     kind: feature
-    title: "MMU and privilege corners riscv-tests leave out: megapages and a misaligned one, SUM, MXR, MPRV, Svade A=0 / D=0 faults with the PTE untouched, invalid PTEs, U/S page rules for loads and fetches, a fetch from a PA outside cached memory, sfence.vma, a satp switch seen by the next load, LR/SC with a trap killing the reservation, AMO faults, atomics to IO (access faults), a delegated page fault, delegated software and timer interrupts in S and U but not M, TVM/TSR/TW and the M-only CSRs"
-    stimulus: "tests/sys/mmu.S (19 subtests) in tb_sys, fixed and random memory timing"
-    check: "the test's own checks of cause, tval, trap counts and loaded values; 8 hand-made RTL bugs (no SUM, no MXR, no A check, no megapage alignment check, no DTLB flush, reservation kept across traps, S interrupts in M, sfence.vma legal under TVM) each fail it"
+    title: "MMU and privilege corners riscv-tests leave out: megapages and a misaligned one, SUM, MXR, MPRV, Svade A=0 / D=0 faults with the PTE untouched, invalid PTEs, U/S page rules for loads and fetches, a fetch from a PA outside cached memory, sfence.vma, a satp switch seen by the next load, LR/SC with a trap killing the reservation, AMO faults, atomics to IO (access faults), a delegated page fault, delegated software and timer interrupts in S and U but not M, TVM/TSR/TW and the M-only CSRs, medeleg ignored in M, the walker sharing the data bus with MEM, a satp write while a walk reads the old root, an interrupt pending as an AMO starts, the fetch-fault memory, MPP/MPRV after xRET, MPRV on the next load, sc after sc, pointer-at-level-0 and past-4-GiB PTEs, SUM vs fetch, counter access from U"
+    stimulus: "tests/sys/mmu.S (31 subtests) in tb_sys, fixed and random memory timing"
+    check: "the test's own checks of cause, tval, trap counts and loaded values; tests/sys/mutate.py: 28 hand-made RTL bugs (permission rules, flushes, the walker's bus slot and kill, delegation, MPRV/MPP after xRET, LR/SC, AMO vs interrupts, PTE format faults, counter enables) each fail it, with fixed and random memory timing"
     no_bins: "checks are per subtest (self-checking program)"
     tests: [make/ip/riscv-core:sys-test]
     status: covered
