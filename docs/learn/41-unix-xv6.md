@@ -197,10 +197,15 @@ fork test OK
   the `p` environment for rv32ui/um/ua/mi/si, and the `v` environment, which runs each user test
   in U-mode under Sv32 with a tiny kernel that maps pages on demand. 140 tests, run with a fixed
   and a random memory latency (`SYS_ARGS=+rand`).
-- **`tests/sys/mmu.S`**, 19 subtests for what riscv-tests leaves out: megapages, SUM, MXR,
+- **`tests/sys/mmu.S`**, 31 subtests for what riscv-tests leaves out: megapages, SUM, MXR,
   MPRV, A/D faults, U/S rules, `sfence.vma` (including the very next instruction fetched from a
   remapped page), a `satp` switch seen by the next load, LR/SC across a trap, atomics to IO,
-  delegated interrupts. 10 hand-made RTL bugs each fail it.
+  delegated interrupts, and the timing corners: the walker sharing the data bus with loads and
+  stores, a `satp` write while a walk is still reading the old tables, an interrupt arriving
+  during an AMO. `tests/sys/mutate.py` checks that 28 hand-made RTL bugs each fail it. (The
+  first 19 subtests caught 10; an AI review wrote the other 18 bugs, found 13 of them slipped
+  past, and added subtests 20-31 to catch them. Writing bugs on purpose is a cheap way to find
+  out what a test really checks: see 12.7 on mutation testing.)
 - **The old core is unchanged**: with `MMU=0 A_EXT=0` (the default) every existing test, the
   random dv regressions and the formal tasks pass as before.
 - **xv6** itself is the biggest test: two address spaces per process, thousands of page faults
