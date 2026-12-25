@@ -437,6 +437,30 @@ sections:
     no_bins: "checks are per command (shell output)"
     tests: [make/xv6-test]
     status: covered
+  - id: CORE-36
+    kind: feature
+    title: "Two harts (HARTS=2) share DDR2 through rv32i_coh with coherent write-through caches: atomics (amoadd, lr/sc, a spinlock), byte stores to one word from both harts, code written by one hart and run by the other"
+    stimulus: "make smp-test: fw/smptest.c on both harts of the HARTS=2 SoC model; hart 1 parked in fw/ddrboot.c until hart 0 sets its msip; message passing (data then a release flag, the reader holding stale copies), 2 x 2000 amoadd.w, 2 x 2000 lr.w/sc.w increments, 2 x 2000 increments of a word pair under an amoswap spinlock, byte stores from both harts into one line, a routine hart 0 rewrites in DDR2 that hart 1 then runs again with no fence.i, a 64 KiB checksum split between the harts"
+    check: "the reader sees the new data; every counter ends at the exact total and the locked pair never disagrees; every byte of the line holds its own hart's count; hart 1 gets the rewritten routine's value; the split checksum equals the one-hart checksum; smptest prints PASS and writes SIM_PASS"
+    no_bins: "pass/fail per subtest (firmware self-check)"
+    tests: [make/smp-test]
+    status: covered
+  - id: CORE-37
+    kind: feature
+    title: "The shared CLINT (rv32i_clint at 0x1F00_0000): an inter-processor interrupt each way through msip, a timer interrupt on each hart from its own mtimecmp, one mtime"
+    stimulus: "make smp-test (ipi, timer subtests): each hart writes the other's msip and arms its own mtimecmp"
+    check: "each hart's handler sees mcause 3 (software) or 7 (timer) and counts it; the waiting hart sees the count change"
+    no_bins: "pass/fail per subtest (firmware self-check)"
+    tests: [make/smp-test]
+    status: covered
+  - id: CORE-38
+    kind: feature
+    title: "xv6 runs on both harts (NCPU 2): hart 0 starts hart 1 after clearing .bss, both schedulers run processes"
+    stimulus: "make xv6-smp-test: the HARTS=2 SoC model boots the xv6 image; scripts/xv6_sim.py --harts 2 types the shell commands of CORE-35, then ^P"
+    check: "the boot shows 'hart 1 starting'; every command's output as in CORE-35; the ^P dump shows runs > 0 for cpu0 and cpu1"
+    no_bins: "checks are per command (shell output)"
+    tests: [make/xv6-smp-test]
+    status: covered
 
 # ==================================================================================================
 - id: BASE
