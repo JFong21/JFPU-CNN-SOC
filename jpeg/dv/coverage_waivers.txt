@@ -1,0 +1,156 @@
+# Coverage waivers for the JPEG streamer (make -C jpeg cov). Format, as in dv/coverage_waivers.txt:
+#   <file>:<line|first-last|*> <page> <comment-regex>  # why
+# A waived point leaves the denominator and is listed in the report, never counted as hit.
+
+# ---- the UDP/IP stack: closed by make -C netstack/dv (net, stack, board tests) ----
+net_engine.sv:* v_ .*  # netstack/dv closes this file's coverage; here it only carries the control datagrams and the video
+net_ram.sv:* v_ .*  # (same)
+net_rx.sv:* v_ .*  # (same)
+net_stack.sv:* v_ .*  # (same)
+rmii_rx.sv:* v_ .*  # (same)
+rmii_tx.sv:* v_ .*  # (same)
+
+# ---- exercised, but not counted by Verilator 5.020 (each checked by breaking it: a test fails) ----
+jpeg_quant.sv:180 v_branch .*  # the 1023 clamp: test_dc_clamp_and_colour_clamp fails with it removed (black at Q99 makes 1024); Verilator doesn't count this branch on a blocking temporary
+jpeg_strip.sv:79 v_line .*  # clamp8's > 255: pure blue / red (test_dc_clamp_and_colour_clamp fails with it removed); lines inside the function aren't counted
+jpeg_strip.sv:78 v_line .*  # clamp8's < 0: unreachable, Cb and Cr are at least 1 ((-43*255 - 85*255 + 128) >> 8 = -127, + 128); kept as the model's clamp
+
+# ---- unreachable by construction ----
+jpeg_quant.sv:139 v_line ^case$  # default of a 7-state enum in 3 bits: the eighth code is never assigned
+rtp_jpeg.sv:165 v_branch ^else$  # s_tready low mid-header: net_engine takes a datagram a byte a clock once it has started it (netstack/dv checks that interface)
+
+# ---- left untested on purpose ----
+jpeg_pattern.sv:41-44 v_branch .*  # the test picture's box bouncing off an edge: 90+ frames of simulation for a cosmetic detail (the frames before it are checked bit exact)
+nexys_a7_jpeg_top.sv:103 v_line .*  # the CPU_RESETN button: the same reset as netstack's top; the board tests run from power-up
+
+# ======== toggle coverage ========
+# ---- statistics counters: the low bits count and the tests check the totals ----
+jpeg_cam.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # 16-bit event counters for the LEDs and the 7-segment display: a board test sends tens of frames, 2^16 needs hours of simulation
+jpeg_ctl.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+jpeg_dct.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+jpeg_div.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+jpeg_enc.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+jpeg_fifo.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+jpeg_huff.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+jpeg_pack.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+jpeg_pattern.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+jpeg_quant.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+jpeg_strip.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+nexys_a7_jpeg_top.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+ov7670_init.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+rtp_jpeg.sv:* v_toggle ^(n_\w+|unused_cnt|rx_q|tx_q|sk_q|tx_frames|shown|stats\.\w+|tcp_rx|tcp_tx)\[\d+\]$  # (same)
+# ---- time stamps and sizes that only grow with time or picture size ----
+jpeg_cam.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # the 32-bit 90 kHz RTP stamp (and the clock count it is taken from): bit 14 is 0.18 s, the board tests run 0.02-0.12 s
+jpeg_ctl.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+jpeg_dct.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+jpeg_div.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+jpeg_enc.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+jpeg_fifo.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+jpeg_huff.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+jpeg_pack.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+jpeg_pattern.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+jpeg_quant.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+jpeg_strip.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+nexys_a7_jpeg_top.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+ov7670_init.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+rtp_jpeg.sv:* v_toggle ^(ts90k|ts_in|info_ts|f_ts|d\.ts|q_din\.ts|q_dout\.ts)\[(1[4-9]|2\d|3[01])\]$  # (same)
+jpeg_strip.sv:* v_toggle ^info_d\[(3[5-9]|4\d)\]$  # (the same stamp, packed in the frame info FIFO's word)
+jpeg_fifo.sv:* v_toggle ^(din|dout|mem\[\d\])\[(4[3-9]|5\d)\]$  # (the same stamp, in the descriptor FIFO's word)
+jpeg_fifo.sv:* v_toggle ^mem\[[4-7]\]\[\d+\]$  # entries 4-7 exist only in the 8-deep FIFOs: the frame-info one (filled by test_frame_info_backs_up, its 50-bit entries mostly stamp) and the frame-length one (see l_count)
+rtp_jpeg.sv:* v_toggle ^(flen|l_out|off)\[(1[5-9]|2[0-3])\]$  # 24-bit frame length / JPEG offset: a frame of 32 KiB-16 MiB (the largest in the tests is ~84 KiB at Q 95 on noise)
+rtp_jpeg.sv:* v_toggle ^off\[[0-2]\]$  # the offset advances by 1400 bytes a datagram, a multiple of 8
+rtp_jpeg.sv:* v_toggle ^seq\[(9|1[0-5])\]$  # the 16-bit RTP sequence number: the longest test sends ~300 datagrams (it wraps by plain 16-bit overflow)
+rtp_jpeg.sv:* v_toggle ^n\[9\]$  # a datagram's payload: 1400 (bit 9 clear) or the frame's last 1-1399 bytes; never had a last piece of 512-1023 bytes
+jpeg_fifo.sv:* v_toggle ^count\[1[2-4]\]$  # the packetizer's 16 KiB data FIFO above 4 KiB: test_network_slower_than_encoder fills it (2 KiB build); the 16 KiB build never backs up that far
+rtp_jpeg.sv:* v_toggle ^d_count\[1[2-4]\]$  # (same)
+rtp_jpeg.sv:* v_toggle ^l_count\[[1-3]\]$  # two whole frames waiting to be sent: needs frames smaller than the FIFO coming faster than the network takes them; not reached
+rtp_jpeg.sv:* v_toggle ^l_full$  # (same)
+jpeg_pattern.sv:* v_toggle ^(fr\[[3-7]\]|bx\[[6-9]\]|by\[[0-9]\]|bdx|bdy)$  # the frame number and the box position: the box moves 3 and 2 pixels a frame (see the bounce waiver)
+# ---- fixed by the test bench's board settings ----
+jpeg_cam.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # the IP / MAC from SW7..0 (the PC's address is fixed too), the camera's power-down (held off), MDIO (unused, as in netstack's top), the switches only in the patterns used
+jpeg_ctl.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+jpeg_dct.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+jpeg_div.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+jpeg_enc.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+jpeg_fifo.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+jpeg_huff.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+jpeg_pack.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+jpeg_pattern.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+jpeg_quant.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+jpeg_strip.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+nexys_a7_jpeg_top.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+ov7670_init.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+rtp_jpeg.sv:* v_toggle ^(my_mac|my_ip|octet|ssrc|sub_ip|m_tuser\.sip|LED|SW|sw_m|sw_s|CAM_PWDN|cam_pwdn|ETH_MDC|ETH_MDIO)(\[\d+\])?$  # (same)
+jpeg_cam.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # UDP ports: 5004, 5005, 40000, 40001 only
+jpeg_ctl.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+jpeg_dct.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+jpeg_div.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+jpeg_enc.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+jpeg_fifo.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+jpeg_huff.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+jpeg_pack.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+jpeg_pattern.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+jpeg_quant.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+jpeg_strip.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+nexys_a7_jpeg_top.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+ov7670_init.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+rtp_jpeg.sv:* v_toggle ^(dport|sport|sub_port|s_tuser\.dport|s_tuser\.sport|m_tuser\.dport|m_tuser\.sport|p_hi|p_lo)\[\d+\]$  # (same)
+jpeg_ctl.sv:* v_toggle ^(b0|unused_b0|b[1-5]|cmd|q_b|s_b)(\[\d+\])?$  # command bytes: 'J', 'S', 'X', 'Z' and the q / src values in the tests (b0 is unused)
+jpeg_cam.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # the control datagrams' length (unused by jpeg_ctl)
+jpeg_ctl.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+jpeg_dct.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+jpeg_div.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+jpeg_enc.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+jpeg_fifo.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+jpeg_huff.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+jpeg_pack.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+jpeg_pattern.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+jpeg_quant.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+jpeg_strip.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+nexys_a7_jpeg_top.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+ov7670_init.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+rtp_jpeg.sv:* v_toggle ^m_tuser\.len\[\d+\]$  # (same)
+# ---- netstack outputs this design doesn't use (TCP off, no PTP) ----
+nexys_a7_jpeg_top.sv:* v_toggle ^(tm_\w+(\.\w+)?|m_tts|tx_ts|tx_ts_v|ts_tready)(\[\d+\])?$  # TCP_EN=0 and no time stamps: tied off / unconnected
+nexys_a7_jpeg_top.sv:* v_toggle ^CAM_SIOD$  # open-drain: the top drives 0 or Z, the pull-up is the board's
+# ---- constant by construction ----
+jpeg_cam.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # 40 or 20 macroblocks wide (640 / 320 pixels): bits 0 and 1 are 0
+jpeg_ctl.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+jpeg_dct.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+jpeg_div.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+jpeg_enc.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+jpeg_fifo.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+jpeg_huff.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+jpeg_pack.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+jpeg_pattern.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+jpeg_quant.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+jpeg_strip.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+nexys_a7_jpeg_top.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+ov7670_init.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+rtp_jpeg.sv:* v_toggle ^(w16|info_w16)\[[01]\]$  # (same)
+jpeg_pattern.sv:* v_toggle ^(wpx\[[0-5]\]|hpx\[[0-39]\]|y\[9\])$  # width / height x 16 (640, 320; 480, 240): the low bits are 0, y < 480 < 512
+jpeg_dct.sv:* v_toggle ^acc2?\[[04]\]\[[0-3]\]$  # rows 0 and 4 of the DCT matrix are all 2896 = 0xB50: their products end in 4 zero bits
+jpeg_dct.sv:* v_toggle ^(tp_tag|cf_tags)\[0\]\[(7|10)\]$  # blocks alternate halves (Y0 Y2 Cb in half 0, Y1 Y3 Cr in half 1): half 0 never holds Cr (bit 10) or a frame's last block (bit 7, on a Cr)
+jpeg_dct.sv:* v_toggle ^(tp_tag|cf_tags)\[1\]\[(8|9)\]$  # ...and half 1 never holds Cb (bit 9) or a frame's first block (bit 8, on a Y0)
+jpeg_div.sv:* v_toggle ^rem\[9\]$  # restoring division keeps the remainder below the 9-bit divisor; the extra bit is for the trial subtraction
+jpeg_quant.sv:* v_toggle ^p2_prod\[(29|30)\]$  # |F x 8| <= 8190 (the integer DCT of all -128) times 65536: < 2^29
+jpeg_quant.sv:* v_toggle ^(o_full|o_count\[4\])$  # reads are issued only with room for everything in flight: the output FIFO peaks at 15 of 16
+jpeg_strip.sv:* v_toggle ^(q_full|q_count\[2\])$  # the descriptor queue holds at most 3 (two slots' strips and one stale end; a frame starts only with <= 1 queued)
+jpeg_strip.sv:* v_toggle ^(x|n_x|wx)\[10\]$  # 11-bit column for a MAX_W of 640: bit 10 (1024) is the room the counter's width rounds up to
+jpeg_pack.sv:* v_toggle ^(n|n1|n2)\[6\]$  # bits in the accumulator: at most 8 + 27 = 35 (bytes go out once 9 are there)
+jpeg_cam.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # an item of 25-27 bits: a 16-bit Huffman code with a 9-11 bit magnitude (|coefficient| >= 256 behind a long run), not met in the test pictures
+jpeg_ctl.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+jpeg_dct.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+jpeg_div.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+jpeg_enc.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+jpeg_fifo.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+jpeg_huff.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+jpeg_pack.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+jpeg_pattern.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+jpeg_quant.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+jpeg_strip.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+nexys_a7_jpeg_top.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+ov7670_init.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+rtp_jpeg.sv:* v_toggle ^(bits|o_bits|i_bits|h_bits)\[2[4-6]\]$  # (same)
+ov7670_init.sv:* v_toggle ^idx\[5\]$  # 29 table entries: the index never reaches 32
+ov7670_init.sv:* v_toggle ^tick\[2\]$  # CAM_STEP is 4 in simulation (250 on the board)
