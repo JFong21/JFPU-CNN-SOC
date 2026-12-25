@@ -153,7 +153,9 @@ sections:
     CSRs, interrupts and the CLINT-style timer (docs/interrupts.md in the core) are CORE-11..15;
     Wishbone wait states (a MEM-stage stall) and misaligned-access traps are CORE-16..18.
     The M extension (rv32i_mdu, multiply and divide) is CORE-19..21. The neural-network
-    instructions (Xjfnn, rv32i_nnu, guide 38) are CORE-29..32.
+    instructions (Xjfnn, rv32i_nnu, guide 38) are CORE-29..32. Supervisor and user modes, Sv32
+    virtual memory and the A extension (MMU=1 A_EXT=1, docs/mmu.md in the core, guide 41) are
+    CORE-33..35, with xv6 booting on them.
   scenarios:
   - id: CORE-01
     kind: feature
@@ -410,6 +412,30 @@ sections:
     check: "every class score against golden_scores.h (the integer model), SIM PASS only if all match"
     no_bins: "checks are per image (exact scores)"
     tests: [make/nn-test]
+    status: covered
+  - id: CORE-33
+    kind: feature
+    title: "S and U modes, trap delegation, the S CSRs, Sv32 paging and the A extension against the RISC-V test suite: every RV32I/M/A instruction, the M and S privileged tests, and each user-mode test again under Sv32 paging (riscv-tests v environment: page faults handled by an S-mode kernel that sets A/D on demand)"
+    stimulus: "riscv-tests (pinned d11abcf) p env rv32ui/um/ua/mi/si and v env rv32ui/um/ua on the core with MMU=1 A_EXT=1 and 256+256-line caches (tb_sys.cpp memory model), also with random memory ready/latency (SYS_ARGS=+rand)"
+    check: "each test's own tohost verdict (140 pass); skipped by design: ma_data (hardware misaligned access), breakpoint (triggers belong to the debugger), pmpaddr (no PMP entries)"
+    no_bins: "checks are per test (self-checking binaries)"
+    tests: [make/ip/riscv-core:sys-test]
+    status: covered
+  - id: CORE-34
+    kind: feature
+    title: "MMU and privilege corners riscv-tests leave out: megapages and a misaligned one, SUM, MXR, MPRV, Svade A=0 / D=0 faults with the PTE untouched, invalid PTEs, U/S page rules for loads and fetches, a fetch from a PA outside cached memory, sfence.vma, a satp switch seen by the next load, LR/SC with a trap killing the reservation, AMO faults, atomics to IO (access faults), a delegated page fault, delegated software and timer interrupts in S and U but not M, TVM/TSR/TW and the M-only CSRs"
+    stimulus: "tests/sys/mmu.S (19 subtests) in tb_sys, fixed and random memory timing"
+    check: "the test's own checks of cause, tval, trap counts and loaded values; 8 hand-made RTL bugs (no SUM, no MXR, no A check, no megapage alignment check, no DTLB flush, reservation kept across traps, S interrupts in M, sfence.vma legal under TVM) each fail it"
+    no_bins: "checks are per subtest (self-checking program)"
+    tests: [make/ip/riscv-core:sys-test]
+    status: covered
+  - id: CORE-35
+    kind: feature
+    title: "xv6 (os/xv6, the rv32 port of xv6-riscv) boots from DDR2 on the MMU core in the SoC and runs a shell: processes, fork/exec, pipes, the file system on a RAM disk, the console on the UART"
+    stimulus: "make xv6-test: fw/ddrboot.c starts the kernel image from the DDR2 model; scripts/xv6_sim.py types 12 commands at the shell over the UART (TCP): echo, ls, a three-stage pipe, mkdir, redirection, cat, rm, forktest, stressfs, a missing program"
+    check: "the boot reaches 'init: starting sh' and a prompt; each command's output has the expected text (the pipe's line count against the host's count of the README, forktest's 'fork test OK', the removed file gone)"
+    no_bins: "checks are per command (shell output)"
+    tests: [make/xv6-test]
     status: covered
 
 # ==================================================================================================

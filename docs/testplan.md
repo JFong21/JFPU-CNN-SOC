@@ -59,11 +59,11 @@ so in the coverage column.
 
 ## Summary
 
-195 scenarios: 20 closed, 167 covered, 8 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+198 scenarios: 20 closed, 170 covered, 8 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
-| [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 32 | 32 | 0 | 0 | 0 |
+| [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 35 | 35 | 0 | 0 | 0 |
 | [BASE](#base) Base SoC: MNIST build (BIG=0) | 34 | 34 | 0 | 0 | 0 |
 | [DET](#det) Person detector build (BIG=1) | 20 | 16 | 4 | 0 | 0 |
 | [CAM](#cam) Smart camera (OV7670 in, VGA overlay out, zone alarm) | 8 | 4 | 4 | 0 | 0 |
@@ -125,7 +125,9 @@ the core's 1069 bins (union of the four configurations). Machine-mode traps, the
 CSRs, interrupts and the CLINT-style timer (docs/interrupts.md in the core) are CORE-11..15;
 Wishbone wait states (a MEM-stage stall) and misaligned-access traps are CORE-16..18.
 The M extension (rv32i_mdu, multiply and divide) is CORE-19..21. The neural-network
-instructions (Xjfnn, rv32i_nnu, guide 38) are CORE-29..32.
+instructions (Xjfnn, rv32i_nnu, guide 38) are CORE-29..32. Supervisor and user modes, Sv32
+virtual memory and the A extension (MMU=1 A_EXT=1, docs/mmu.md in the core, guide 41) are
+CORE-33..35, with xv6 booting on them.
 
 | id | kind | scenario | stimulus | check | coverage | tests | status |
 |---|---|---|---|---|---|---|---|
@@ -161,6 +163,9 @@ instructions (Xjfnn, rv32i_nnu, guide 38) are CORE-29..32.
 | CORE-30 | concurrency | neural-network instructions in the pipeline: nn.mac one per cycle with operands forwarded or held by a bus wait / load, killed by an interrupt (never counts), nn.acc/nn.rq waiting in EX for older nn.macs to land, operands taken in their first unheld cycle while forwarding still has them, an interrupt waiting for or taken on a read (reruns after mret), results forwarded from MEM and WB | random programs (nn ops as RAW producers and consumers in all 288 hazard-walk cells, after MMIO and loads) under every wait profile and random interrupts | trace against the ISS; EX never retires while the unit is busy (illegal bin pipe nn:busy_retire) | `core:pipe:nn:*`<br>`core:raw:nn:*`<br>`core:raw:*:nn_rs1:*`<br>`core:raw:*:nn_rs2:*` | `core/RandomTest` | covered |
 | CORE-31 | proof | neural-network instructions by bounded model checking: every nn.acc/nn.rq result equals the harness's own accumulators updated from retired instructions only (stand-in arithmetic, RV32I_NNU_ALTOPS), operands match the register file at issue, reads wait at most 6 cycles of their own | any instruction stream, (regtrap) with traps and interrupts, (stall) with bus waits (solver) | alu checks against sh_acc (nn_trap: the same with interrupts and traps), reg and regtrap on the operands, nn_live / nn_hold; cover reaches a read taking a forwarded operand while nn.macs drain and a read's result forwarded on; 8 Xjfnn mutants caught (2 by nn_alu_i0d0, the alu check at depth 14; 2 by nn_trap_i0d0: a killed nn.mac that counts, a killed read that sets its accumulator) | _formal_ | `coreformal/alu_i0d0`<br>`coreformal/alu_i1d1`<br>`coreformal/nn_alu_i0d0`<br>`coreformal/nn_trap_i0d0`<br>`coreformal/nn_trap_i1d1`<br>`coreformal/reg_i0d0`<br>`coreformal/reg_i1d1`<br>`coreformal/regtrap_i0d0`<br>`coreformal/cover` | covered |
 | CORE-32 | feature | the MNIST CNN in software on the neural-network instructions (fw/swnn.c): weights packed from the accelerator's buffer, HWC activations, conv + pool fused, scores bit-exact with the integer model; and the same code with the instructions emulated in C | make nn-test: swnn and swnn_soft on 2 test images each in the SoC model (all 100 with +sw=0xE400) | every class score against golden_scores.h (the integer model), SIM PASS only if all match | _checks are per image (exact scores)_ | `make/nn-test` | covered |
+| CORE-33 | feature | S and U modes, trap delegation, the S CSRs, Sv32 paging and the A extension against the RISC-V test suite: every RV32I/M/A instruction, the M and S privileged tests, and each user-mode test again under Sv32 paging (riscv-tests v environment: page faults handled by an S-mode kernel that sets A/D on demand) | riscv-tests (pinned d11abcf) p env rv32ui/um/ua/mi/si and v env rv32ui/um/ua on the core with MMU=1 A_EXT=1 and 256+256-line caches (tb_sys.cpp memory model), also with random memory ready/latency (SYS_ARGS=+rand) | each test's own tohost verdict (140 pass); skipped by design: ma_data (hardware misaligned access), breakpoint (triggers belong to the debugger), pmpaddr (no PMP entries) | _checks are per test (self-checking binaries)_ | `make/ip/riscv-core:sys-test` | covered |
+| CORE-34 | feature | MMU and privilege corners riscv-tests leave out: megapages and a misaligned one, SUM, MXR, MPRV, Svade A=0 / D=0 faults with the PTE untouched, invalid PTEs, U/S page rules for loads and fetches, a fetch from a PA outside cached memory, sfence.vma, a satp switch seen by the next load, LR/SC with a trap killing the reservation, AMO faults, atomics to IO (access faults), a delegated page fault, delegated software and timer interrupts in S and U but not M, TVM/TSR/TW and the M-only CSRs | tests/sys/mmu.S (19 subtests) in tb_sys, fixed and random memory timing | the test's own checks of cause, tval, trap counts and loaded values; 8 hand-made RTL bugs (no SUM, no MXR, no A check, no megapage alignment check, no DTLB flush, reservation kept across traps, S interrupts in M, sfence.vma legal under TVM) each fail it | _checks are per subtest (self-checking program)_ | `make/ip/riscv-core:sys-test` | covered |
+| CORE-35 | feature | xv6 (os/xv6, the rv32 port of xv6-riscv) boots from DDR2 on the MMU core in the SoC and runs a shell: processes, fork/exec, pipes, the file system on a RAM disk, the console on the UART | make xv6-test: fw/ddrboot.c starts the kernel image from the DDR2 model; scripts/xv6_sim.py types 12 commands at the shell over the UART (TCP): echo, ls, a three-stage pipe, mkdir, redirection, cat, rm, forktest, stressfs, a missing program | the boot reaches 'init: starting sh' and a prompt; each command's output has the expected text (the pipe's line count against the host's count of the README, forktest's 'fork test OK', the removed file gone) | _checks are per command (shell output)_ | `make/xv6-test` | covered |
 
 ## BASE
 
