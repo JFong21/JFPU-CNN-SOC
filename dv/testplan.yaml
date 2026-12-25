@@ -393,9 +393,9 @@ sections:
     kind: proof
     title: "neural-network instructions by bounded model checking: every nn.acc/nn.rq result equals the harness's own accumulators updated from retired instructions only (stand-in arithmetic, RV32I_NNU_ALTOPS), operands match the register file at issue, reads wait at most 6 cycles of their own"
     stimulus: "any instruction stream, (regtrap) with traps and interrupts, (stall) with bus waits (solver)"
-    check: "alu, reg and regtrap checks against sh_acc, nn_live / nn_hold; cover reaches a read taking a forwarded operand while nn.macs drain and a read's result forwarded on; 6 Xjfnn mutants caught (2 by nn_alu_i0d0, the alu check at depth 14)"
+    check: "alu checks against sh_acc (nn_trap: the same with interrupts and traps), reg and regtrap on the operands, nn_live / nn_hold; cover reaches a read taking a forwarded operand while nn.macs drain and a read's result forwarded on; 8 Xjfnn mutants caught (2 by nn_alu_i0d0, the alu check at depth 14; 2 by nn_trap_i0d0: a killed nn.mac that counts, a killed read that sets its accumulator)"
     no_bins: "formal"
-    tests: [coreformal/alu_i0d0, coreformal/alu_i1d1, coreformal/nn_alu_i0d0, coreformal/reg_i0d0, coreformal/reg_i1d1, coreformal/regtrap_i0d0, coreformal/cover]
+    tests: [coreformal/alu_i0d0, coreformal/alu_i1d1, coreformal/nn_alu_i0d0, coreformal/nn_trap_i0d0, coreformal/nn_trap_i1d1, coreformal/reg_i0d0, coreformal/reg_i1d1, coreformal/regtrap_i0d0, coreformal/cover]
     status: covered
   - id: CORE-32
     kind: feature
