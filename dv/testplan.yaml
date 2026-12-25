@@ -135,6 +135,9 @@ builds:
   gfx:
     what: "3D graphics: the MNIST-size SoC with gfx_unit in slot 8 (triangle setup, 32x32 tile rasterizer with depth test and Gouraud shading, 320x240 RGB565 double-buffered framebuffer in DDR2, 640x480 VGA scanout); the CPU does the geometry"
     select: "BIG=0, GFX=1; board/nexys_a7_gfx_top.sv; PROG=gfx (fw/gfx.c, MEM_WORDS=8192)"
+  jpeg:
+    what: "stand-alone JPEG video streamer: OV7670 camera or a test picture, baseline JPEG encoder in RTL (colour conversion, 4:2:0, DCT, quantization, Huffman), RTP/JPEG over the netstack UDP/IP stack; no CPU"
+    select: "jpeg/ (separate top jpeg/board/nexys_a7_jpeg_top.sv)"
 
 sections:
 
@@ -1708,6 +1711,87 @@ sections:
     tests: []
     status: gap
     open: "not built or run yet (Yosys estimate: worst path 8.4 ns, ~5.3k LUT, 14 RAMB36, 8 DSP for the unit)"
+
+# ==================================================================================================
+- id: JPG
+  title: "JPEG video streamer (jpeg/)"
+  builds: [jpeg]
+  about: |
+    A camera (OV7670) or a moving test picture compressed to baseline JPEG in hardware and sent
+    as RTP/JPEG (RFC 2435) over 100 Mbit/s Ethernet to any player (ffmpeg/ffplay, VLC,
+    jpeg/host/jpeg_view.py). jpeg_strip converts RGB565 to YCbCr and buffers 16-line strips in
+    two slots; jpeg_dct (integer 8x8 DCT), jpeg_quant (IJG quality tables, reciprocal multiply,
+    tables built ahead by a serial divider), jpeg_huff (standard Annex K tables) and jpeg_pack
+    (byte stuffing) make the scan; rtp_jpeg cuts it into datagrams; jpeg_ctl takes subscriptions.
+    Every scan is byte exact with jpeg/model/jpeg_model.py, which libjpeg and ffmpeg decode. No
+    functional bins of its own: the model checks and line/branch/toggle coverage
+    (`make -C jpeg cov`, 100% with waivers in jpeg/dv/coverage_waivers.txt) measure the RTL.
+  scenarios:
+  - id: JPG-01
+    kind: feature
+    title: "encoder: whole frames 32x16 to 640x480, flat / noise / colour bars / mixed pictures, Q 1, 2, 3, 10, 50, 75, 90, 99, with output stalls"
+    stimulus: "pixels from the command file, random o_ready / info_ready stalls (0-60%)"
+    check: "each scan byte exact = jpeg_model.encode; libjpeg decodes it, PSNR vs the input; frame info (Q, size, stamp) in order"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/jpeg/dv/test_jpeg.py::test_one_small_frame, py/jpeg/dv/test_jpeg.py::test_frame_exact, py/jpeg/dv/test_jpeg.py::test_frames_and_q_changes, py/jpeg/dv/test_jpeg.py::test_dc_clamp_and_colour_clamp, py/jpeg/dv/test_jpeg.py::test_last_byte_stuffed, make/jpeg:model, make/jpeg:lint]
+    status: covered
+  - id: JPG-02
+    kind: feature
+    title: "settings change: Q and size written mid-frame take effect at the next frame (the quantizer's second table bank built ahead)"
+    stimulus: "C commands during a frame, gaps for the table build"
+    check: "the running frame keeps its settings, the next one has the new ones, both exact"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/jpeg/dv/test_jpeg.py::test_cfg_change_mid_frame]
+    status: covered
+  - id: JPG-03
+    kind: error
+    title: "bad input: ragged lines, short lines (line 15 of a strip, the frame's last line, with the next slot free or busy), short frames, a new frame mid-frame, more pixels than the encoder can take"
+    stimulus: "edited pixel streams, no gaps (pxgap 0), heavy output stalls"
+    check: "complete frames exact; cut frames finished from stale strips (counted) and still decode; the strip before the fault exact"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/jpeg/dv/test_jpeg.py::test_ragged_input, py/jpeg/dv/test_jpeg.py::test_short_line_ends_strip, py/jpeg/dv/test_jpeg.py::test_short_last_line_of_frame, py/jpeg/dv/test_jpeg.py::test_short_line_then_overrun, py/jpeg/dv/test_jpeg.py::test_overrun_and_short_frames]
+    status: covered
+  - id: JPG-04
+    kind: concurrency
+    title: "back-pressure: output stopped (whole frames skipped, counted), frame info not taken (info FIFO full, reader waits), network slower than the encoder (packetizer FIFO full through every stage to the strip buffer)"
+    stimulus: "97% output stall; info_ready held low for 14 frames; noise at Q 95 from the camera with a 2 KiB packetizer FIFO"
+    check: "taken + skipped = frames sent in; every frame out is an input frame's exact encoding, in order; the RTP stream stays exact"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/jpeg/dv/test_jpeg.py::test_skip_when_queue_full, py/jpeg/dv/test_jpeg.py::test_frame_info_backs_up, py/jpeg/dv/test_board.py::test_network_slower_than_encoder]
+    status: covered
+  - id: JPG-05
+    kind: system
+    title: "the board top in simulation: ARP, a subscription, RTP/JPEG to the PC (headers, sequence, 90 kHz stamps, offsets, marker), ffmpeg's own RTP/JPEG receiver plays it; broadcast with SW15 and no subscription"
+    stimulus: "nexys_a7_jpeg_top + Xilinx stubs, a PC on the RMII pins (scapy frames), test picture 320x240 and 640x480"
+    check: "each frame bit exact vs the model of the pixels the encoder took; ffmpeg (jpeg/host/jpeg.sdp over a real UDP socket) decodes the same pictures"
+    no_bins: "bit-exact model"
+    tests: [py/jpeg/dv/test_board.py::test_pattern_qvga_subscribed, py/jpeg/dv/test_board.py::test_broadcast_vga_no_subscription, make/jpeg:cov]
+    status: covered
+  - id: JPG-06
+    kind: system
+    title: "camera path: the OV7670 set up over SCCB (29 register writes), DVP pixels sampled, QVGA frames streamed; a stop command ends the stream"
+    stimulus: "dv/tb/ov7670_model.sv for SCCB, a clocked DVP pixel driver from a 640x480 picture; JS q 75 src 3, then JX"
+    check: "frames exact and close to the camera's picture (PSNR); nothing sent after the stop"
+    no_bins: "bit-exact model"
+    tests: [py/jpeg/dv/test_board.py::test_camera_and_stop]
+    status: covered
+  - id: JPG-07
+    kind: error
+    title: "control port rules: not 'J', wrong port, unknown and short commands ignored; port 0 = the sender's port; out-of-range Q and source keep the old values; a subscription runs out unless renewed; the 7-segment views"
+    stimulus: "junk datagrams, JS with port 0 / q 0 / src 0 and q 120 / src 7, a 400k-clock timeout, SW12:11 moved"
+    check: "stream to the right port with Q 50 and the switches' source, silence between the timeout and the renewal"
+    no_bins: "code coverage"
+    tests: [py/jpeg/dv/test_board.py::test_control_rules]
+    status: covered
+  - id: JPG-08
+    kind: system
+    title: "on the board: Vivado timing and resources, a real OV7670, a PC player over the cable"
+    stimulus: "jpeg/scripts/build.tcl in Vivado, the board with the camera on JC/JD, ffplay / jpeg_view.py on a PC"
+    check: "WNS/WHS >= 0; the camera's picture plays on the PC"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built or run yet: no Vivado or board in the cloud container (Yosys estimate: ~5.5k LUT, 25 DSP, 11 RAMB36 + 11 RAMB18, worst path ~13 ns of 20)"
 
 # ==================================================================================================
 - id: SYS
