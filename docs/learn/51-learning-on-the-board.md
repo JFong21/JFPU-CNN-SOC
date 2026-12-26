@@ -192,32 +192,31 @@ estimate (about 3 minutes; results in `study/timing/results/learn_top_stat_flat.
 | flip-flops | 10,831 | 126,800 |
 | DSP48 | 120 (the engine's 24, the rest the MNIST accelerator and the core's multiply and nn units) | 240 |
 | block RAM (36 Kb) | 59.5 (27 RAMB36 + 65 RAMB18: the CPU's 32 KiB, the 130-image ROM, the engine's samples and weights, the MNIST accelerator) | 135 |
-| worst path, estimated | 10.35 ns | 10 ns at 100 MHz |
+| worst path, estimated | 10.08 ns (10.35 ns before guide 52) | 10 ns at 100 MHz |
 
-About a quarter of the logic and under half the block RAM. The paths over 10 ns, estimated
-Vivado post-synthesis delay (raw x 0.865):
+About a quarter of the logic and under half the block RAM. (The table's other numbers are from
+before guide 52, which moved the LUT and flip-flop counts by under 10.)
 
-- **10.35 ns, the MNIST accelerator's requantize stage** (from the CPU's bus write data
-  `h_dat_w` into `sh3`). The same RTL and the same estimate as guide 47's language model build
-  (10.4 ns), which hasn't been through Vivado either. The last Vivado runs that met 100 MHz
-  (the detector build, guide 17, WNS +0.09 ns) came before the debug module, the branch predictor
-  and the wait-state changes, so they don't vouch for this path as it is now.
-- **10.28 and 10.23 ns, CPU bus writes**: they start at a debug-module flip-flop (the halt
-  logic, `rv32i_dm.sv` line 143) that gates the core's `go`, run through the bus address and write
-  data (`h_adr`, `h_dat_w`, fanouts of 100 to 365), and end at the timer's compare register and at
-  the enables of the learning engine's control registers (its `CTRL` write decode). The same start
-  point gave 9.7 ns in the language model build, where slot 8 is the matrix engine instead, and
-  guide 31 measured about 1 ns of noise between Yosys runs on SoC-level paths. If Vivado does
-  flag the engine end, registering the engine's `CTRL` decode (one clock later to start, as guide
-  50 did for the bias update) is the fix; not done, since nothing says it is needed.
-- Everything else is 9.9 ns or less: the CPU's memory into decode (9.9) and the core's own paths
+When this guide was written the worst paths were 10.35 ns in the MNIST accelerator's requantize
+stage and 10.28 ns from the debug module's halt logic through the bus into the CPU's timer.
+**Guide 52 removed both** (same logic, done faster: no cycle counts changed), so the paths now
+estimated over 10 ns (estimated Vivado post-synthesis delay, raw x 0.865,
+`study/timing/results/learn_top_paths.txt`) are:
+
+- **10.08 ns, a CPU write to the learning engine's `CTRL` register**: from a debug-module
+  flip-flop (the halt logic, `rv32i_dm.sv` line 143) that gates the core's bus, through the
+  write data (`h_dat_w`, fanout over 100), into the engine's start decode, which enables the
+  reset of about 365 engine registers. Guide 31 measured about 1 ns of noise between Yosys runs
+  on SoC-level paths, and this one has been 10.03 to 10.23 ns. If Vivado does flag it,
+  registering the start decode is the fix (guide 52.6 says what else that has to change).
+- Everything else is 9.9 ns or less: the CPU's memory into decode (9.8) and the core's own paths
   of guides 34 and 37. The learning engine's own worst is 8.6 ns (guide 50).
 
-So the estimate says **100 MHz is not shown to close**: three paths are 0.2 to 0.35 ns over, which is
-inside the estimator's noise (about 1 ns between Yosys runs, and depth.py's calibration is a fit
-to a few Vivado paths) but on the wrong side of it. No RTL changed for this guide, because
-an estimate this close can't say which path Vivado will actually report. Vivado's placed and
-routed timing report is the real answer. If it shows WNS below 0, build at 50 MHz instead
+So the estimate no longer shows a path clearly over 10 ns, but **it doesn't show 100 MHz closing
+either**: it comes from synthesis only, calibrated on a few Vivado paths, and the last Vivado
+runs that met 100 MHz (the detector build, guide 17) came before the debug module, the branch
+predictor and the wait-state changes. Vivado's placed and routed timing report is the real
+answer. If it shows WNS below 0, build at 50 MHz instead
 (`-clk_mhz 50`: an MMCM makes the clock, the UART divider and button debounce follow it, and the
 firmware's 100 ms and 20 ms UART timeouts become 200 ms and 40 ms, which the PC tools allow;
 the board test passes with the top at `CLK_MHZ = 50`, given 1 ms after reset for the MMCM to lock
@@ -230,7 +229,7 @@ cd JFPU-CNN-SOC
 git pull
 vivado -mode batch -source scripts/build.tcl -tclargs -top nexys_a7_learn_top -prog learn
 #   -> build/learn/nexys_a7_learn.bit, timing in build/learn/timing_summary.txt
-#   WNS below 0 there? the estimate (51.7) was 0.35 ns over: build again with -clk_mhz 50 added
+#   WNS below 0 there? (the estimate, 51.7, is 0.08 ns over) build again with -clk_mhz 50 added
 vivado -mode batch -source scripts/program.tcl -tclargs build/learn/nexys_a7_learn.bit
 pip install pyserial numpy pillow
 python host/draw_digit.py --port COM6
