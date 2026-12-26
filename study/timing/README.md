@@ -14,6 +14,8 @@ them: docs/learn/31-open-source-timing.md. **Estimates, not Vivado sign-off.**
     soc/mig_stub.sv       stands in for the MIG: makes ui_clk, loops the app port (MIG not counted)
     soc/prims.sv          black boxes so read_slang can elaborate the board top
     soc/mk_est_copies.py  estimation-only copies of the board top and video_eth (Yosys limits)
+    llm/run_mve.sh        the language model's matrix-vector engine alone
+    llm/run_llm_top.sh    the language model's board build (nexys_a7_llm_top, guide 47)
     depth.py              worst register-to-register paths on a synth_xilinx JSON netlist
     group.py              depth.py output -> worst path per (start block, end block)
     hier.py               per-block LUT/FF/DSP/BRAM table from a hierarchical stat

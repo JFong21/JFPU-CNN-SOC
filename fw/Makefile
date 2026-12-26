@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm
+PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm llmchat
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -156,11 +156,23 @@ $(BUILD)/gfx.elf: gfx3d.h gfx_mesh.h
 # llm: the tiny language model (guide 46) on the LLM build: integer fixed point around the matrix
 # engine's int8 products (the PC reference, llm/model/llm_ref.c, runs the same fw/llm_model.h).
 # The per-row multipliers and the key/value scales take ~30 KiB: 64 KiB (link64.ld, MEM_WORDS = 16384)
-$(BUILD)/llm.elf: llm.c llm_model.h llm_params.h llm_exp2.h soc.h nn.h link64.ld $(CORE)/sw/crt0.S
+$(BUILD)/llm.elf: llm.c llm_hw.h llm_model.h llm_params.h llm_exp2.h soc.h nn.h link64.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) -O2 -T link64.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
 		-Wl,--defsym=STACK_MIN=2048 $(CORE)/sw/crt0.S llm.c -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1
+
+# llmchat: the same model as a chat program for the board (guide 47, board/nexys_a7_llm_top.sv):
+# the PC loads the model image into DDR2 and sends prompts (host/llm_chat.py). fence.i (after a
+# load) needs zifencei. llm_sum.h is the image's checksum, so the program knows a good model
+$(BUILD)/llmchat.elf: llmchat.c llm_hw.h llm_model.h llm_params.h llm_exp2.h llm_sum.h soc.h nn.h link64.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(subst -march=rv32im_zicsr,-march=rv32im_zicsr_zifencei,$(CFLAGS)) -O2 -T link64.ld \
+		-Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		-Wl,--defsym=STACK_MIN=2048 $(CORE)/sw/crt0.S llmchat.c -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+llm_sum.h: ../mem/llm/model.hex mkllmsum.py
+	python3 mkllmsum.py $< $@
 
 # ddrboot runs fence.i, which needs zifencei in -march
 $(BUILD)/ddrboot.elf: CFLAGS := $(subst -march=rv32im_zicsr,-march=rv32im_zicsr_zifencei,$(CFLAGS))
