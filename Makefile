@@ -282,6 +282,8 @@ uart-sim:
 # key: its private half is in this repository). One model per ROM, the DDR2 image chosen when it
 # starts (+ddr_image=): sboot uses the SHA-256 engine, sboot_sw the same ROM in software.
 # SB_MIN_SVN: the lowest security version the models accept (the rollback test signs one below).
+# The sboot model is a development board (SB_DBG_OK=1: a debug-signed image opens JTAG); the
+# sboot_sw model a production one (SB_DBG_OK=0: it never does), which the JTAG test checks too.
 #   make sb-test     signs images, then boots good, altered, wrong-key, cut-off and old ones, over
 #                    the UART too, checks the lock and the JTAG gate, and prints boot times
 SB_KEY      := sboot/keys/TEST-ONLY-key.json
@@ -293,16 +295,16 @@ SB_PARAMS    = -GSECURE=1 -GSB_KEYHASH="256'h$(SB_KEYHASH)" -GSB_MIN_SVN=$(SB_MI
 SB_MODEL     = $(SIM_DIR)/sboot
 SB_MODEL_SW  = $(SIM_DIR)/sboot_sw
 
-# $(call sb_model,rom): one SECURE model with that ROM
+# $(call sb_model,rom,dbg_ok): one SECURE model with that ROM
 define sb_model
 	@mkdir -p $(@D)
-	verilator $(VFLAGS) $(SB_PARAMS) -GFW_HEX='"$(ROOT)/fw/hex/$(1).hex"' -Mdir $(@D) -F $(CORE)/rv32i_core.f \
+	verilator $(VFLAGS) $(SB_PARAMS) -GSB_DBG_OK=$(2) -GFW_HEX='"$(ROOT)/fw/hex/$(1).hex"' -Mdir $(@D) -F $(CORE)/rv32i_core.f \
 		$(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(@D).log 2>&1 || (tail -40 $(@D).log; false)
 endef
 $(SB_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/sboot.hex $(SB_KEY)
-	$(call sb_model,sboot)
+	$(call sb_model,sboot,1)
 $(SB_MODEL_SW)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/sboot_sw.hex $(SB_KEY)
-	$(call sb_model,sboot_sw)
+	$(call sb_model,sboot_sw,0)
 
 sb-sim: fw $(SB_MODEL)/Vsoc_top $(SB_MODEL_SW)/Vsoc_top
 

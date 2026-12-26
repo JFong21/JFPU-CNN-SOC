@@ -21,7 +21,8 @@ KEYHASH it was built with, then the signature (fw/sboot.c).
 
 LMS keys are stateful: each signature uses up one one-time key, and two signatures from the same one
 let anyone forge. The key file keeps the next unused index, and `sign` saves the advanced index
-*before* it writes the signature. --index picks one by hand, and is refused unless the key file is
+*before* it writes the signature. So never restore an older copy of a real key file, or sign from
+two copies at once: both would hand out the same one-time keys again. --index picks one by hand, and is refused unless the key file is
 marked as a test key (test keys are public anyway: sboot/keys/).
 """
 import argparse
@@ -75,6 +76,8 @@ def pubhash(pub):
 def cmd_keygen(a):
     if os.path.exists(a.key):
         sys.exit("%s exists: a new key would orphan every image signed with it" % a.key)
+    if a.seed and not a.test:
+        sys.exit("--seed is for test keys only: anyone who learns or guesses the seed can sign")
     levels = parse_levels(a.levels)
     seed = bytes.fromhex(a.seed) if a.seed else os.urandom(32)
     I = hashlib.sha256(b"jfpu-hss-I" + seed).digest()[:16] if a.seed else os.urandom(16)

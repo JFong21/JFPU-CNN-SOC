@@ -21,4 +21,5 @@ nic/nic/
 mve/mve/
 sbu/sbu/
 sbu/sbu_lock/
+sbu/sbu_lock_prod/
 sbu/sbu_engine/

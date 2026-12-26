@@ -16,7 +16,8 @@ Signs the DDR2 test programs with the TEST key (sboot/keys/), then boots the SEC
   JTAG               the debugger reads IDCODE 0 and can't halt the CPU while the ROM runs and after
                      an image that doesn't allow debug; after one that does, IDCODE is 0x1DEB0001 and
                      it halts the CPU; its system reset (ndmreset) closes the gate again until the ROM
-                     has checked the image again
+                     has checked the image again. On the sboot_sw model (SB_DBG_OK=0, a production
+                     board) the same debug-signed image boots but the gate stays shut
   boot time          cycles from the ROM's start to the jump, with the engine and in software, for
                      each good image (sim/sboot/boot_times.csv)
 """
@@ -147,9 +148,9 @@ class Jtag:
         self.s.sendall(b"Q")
 
 
-def jtag_session(model, image, port, steps):
+def jtag_session(model, image, port, steps, cycles=40_000_000):
     """Start the model with +jtag, wait for console lines, run JTAG steps. Returns the console."""
-    p = subprocess.Popen([model, "+ddr_image=" + image, "+sw=0", "+jtag=%d" % port, "+cycles=40000000"],
+    p = subprocess.Popen([model, "+ddr_image=" + image, "+sw=0", "+jtag=%d" % port, "+cycles=%d" % cycles],
                          stdout=subprocess.PIPE, text=True)
     line = p.stdout.readline()
     assert "remote_bitbang" in line, line
@@ -268,6 +269,17 @@ def main():
         check(j.idcode() == 0x1DEB0001, "  ... and it opens again once the image has passed again")
     out = jtag_session(a.hw, ddr_hex(hello_dbg, "jtag2"), 5582, with_debug)
     check(out.count("sboot: verified") == 2 and "JTAG debug allowed" in out, "two boots, both checked, both allow debug")
+
+    # the sboot_sw model is a production board (SB_DBG_OK=0): the same debug-signed image boots,
+    # but the debugger stays shut out (signatures aren't tied to a board)
+    def prod_board(j, wait_for):
+        wait_for("lock holds")
+        check(j.idcode() == 0, "production board (DBG_OK=0), debug-signed image booted: IDCODE reads 0")
+        j.dmi(0x10, 1, write=True); j.dmi(0x10, 0x80000001, write=True)
+        check(j.dmi(0x11) & 0x200 == 0, "  ... and a halt request does nothing")
+    out = jtag_session(a.sw, ddr_hex(hello_dbg, "jtag3"), 5583, prod_board, cycles=120_000_000)
+    check("debug flag ignored" in out and "BOOT=0x80000001" in out and "lock holds" in out,
+          "  ... it ran, with DBG_EN clear (BOOT=0x80000001)")
 
     print("boot time: the engine against software SHA-256")
     rows = []

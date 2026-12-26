@@ -44,6 +44,8 @@
 // with that key. The debugger is cut off until a signed image that allows it has booted (sbu
 // dbg_en): its JTAG pins read as idle and the debug module is held in reset, so nothing can halt
 // the CPU in the boot ROM, change what it checks, or write the on-chip memories meanwhile.
+// SB_DBG_OK = 0 (the default) keeps it cut off even then: signed images aren't tied to one board,
+// so only boards built with SB_DBG_OK = 1 (development boards) let a debug-signed image open it.
 module soc_top
     import soc_pkg::*;
 #(
@@ -99,7 +101,8 @@ module soc_top
     parameter        LLM_INIT        = "",         // simulation, LLM: the DDR2 model's image (mem/llm/model.hex)
     parameter bit    SECURE          = 1'b0,       // secure boot: the secure boot unit in slot 10, JTAG held off (guide 49)
     parameter logic [255:0] SB_KEYHASH = '0,       // SECURE: SHA-256 of the trusted HSS public key ('0: none, nothing boots)
-    parameter logic [31:0]  SB_MIN_SVN = '0        // SECURE: the lowest security version the boot ROM accepts
+    parameter logic [31:0]  SB_MIN_SVN = '0,       // SECURE: the lowest security version the boot ROM accepts
+    parameter bit    SB_DBG_OK       = 1'b0        // SECURE: 1 on development boards only: a debug-signed image may open JTAG
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -446,6 +449,7 @@ module soc_top
         .SECURE          (SECURE),
         .SB_KEYHASH      (SB_KEYHASH),
         .SB_MIN_SVN      (SB_MIN_SVN),
+        .SB_DBG_OK       (SB_DBG_OK),
         .COLS            (COLS),
         .WMEM            (WMEM),
         .CLK_HZ          (CLK_HZ),

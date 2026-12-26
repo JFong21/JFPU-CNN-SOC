@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.join(ROOT, "host"))
 import hsslms  # noqa: E402
 
 ID, CTRL, STATUS, CHAIN_N, M_BE, M_LE, H_BE, H_LE = 0x000, 0x004, 0x008, 0x00C, 0x040, 0x080, 0x0C0, 0x0E0
-KEYHASH, MIN_SVN, BOOT, SVN, MEASURE = 0x100, 0x120, 0x140, 0x144, 0x160
+KEYHASH, MIN_SVN, CONFIG, BOOT, SVN, MEASURE = 0x100, 0x120, 0x124, 0x140, 0x144, 0x160
 INIT, START, CHAIN = 1, 2, 4
 BUSY, MBUSY = 1, 2
 VERIFIED, DBG_EN, LOCKED = 1, 2, 1 << 31
@@ -40,8 +40,8 @@ TB_KEYHASH = bytes(range(32))
 TB_MIN_SVN = 3
 
 
-def build():
-    name = "sbu" + ("_cov" if VCOV else "")
+def build(dbg_ok=1):
+    name = "sbu" + ("_cov" if VCOV else "") + ("" if dbg_ok else "_nodbg")
     obj = os.path.join(BUILD, "obj_" + name)
     exe = os.path.join(obj, "Vsbu_tb")
     if os.path.exists(exe) and all(os.path.getmtime(exe) > os.path.getmtime(s) for s in SRCS):
@@ -53,7 +53,7 @@ def build():
     else:
         head = ["--binary"]
     cmd = (["verilator"] + head + ["--timing", "-j", "0", "-O3", "--assert", "-Wno-fatal", "-Wno-lint",
-           "-Wno-style", "--top-module", "sbu_tb", "--Mdir", obj, "-o", "Vsbu_tb"] + SRCS)
+           "-Wno-style", "--top-module", "sbu_tb", "-GDBG_OK=%d" % dbg_ok, "--Mdir", obj, "-o", "Vsbu_tb"] + SRCS)
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
     return exe
 
@@ -83,8 +83,8 @@ class Script:
     def reset(self):
         self.lines.append("x")
 
-    def run(self, tag):
-        exe = build()
+    def run(self, tag, dbg_ok=1):
+        exe = build(dbg_ok)
         os.makedirs(BUILD, exist_ok=True)
         sc = os.path.join(BUILD, tag + ".script")
         lg = os.path.join(BUILD, tag + ".log")
@@ -310,6 +310,22 @@ def test_windows_and_ids():
     assert out[1] == 0x11223344 and out[2] == 0x44332211 and out[3] == 0x44332211
     assert digest_of(out[4:12], le=True) == TB_KEYHASH
     assert out[12] == TB_MIN_SVN and out[13] == 0 and out[14] == struct.unpack("<I", TB_KEYHASH[:4])[0]
+
+
+def test_production_board_keeps_jtag_shut():
+    """DBG_OK = 0: a debug-signed image's DBG_EN never takes, so dbg_en stays 0 (signatures aren't
+    tied to one board, so a production board must not trust the image's debug flag)."""
+    s = Script()
+    s.r(CONFIG)
+    s.w(BOOT, VERIFIED | DBG_EN)
+    s.r(BOOT); s.d()
+    s.w(BOOT, VERIFIED | DBG_EN | LOCKED)
+    s.r(BOOT); s.d()
+    out = s.run("nodbg", dbg_ok=0)
+    assert out == [0, VERIFIED, 0, LOCKED | VERIFIED, 0]
+    s = Script()
+    s.r(CONFIG)
+    assert s.run("dbgok") == [1]
 
 
 def test_lock():

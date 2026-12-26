@@ -2321,11 +2321,11 @@ sections:
     status: covered
   - id: SB-04
     kind: feature
-    title: "boot lock: BOOT, SVN, MEASURE frozen once LOCKED, until reset; debug only if verified; KEYHASH/MIN_SVN read-only"
-    stimulus: "writes before and after LOCKED, partial byte lanes, reset"
-    check: "values after lock unchanged; dbg_en = locked && verified && debug"
+    title: "boot lock: BOOT, SVN, MEASURE frozen once LOCKED, until reset; debug only if verified and the board allows it (DBG_OK); KEYHASH/MIN_SVN/CONFIG read-only"
+    stimulus: "writes before and after LOCKED, partial byte lanes, reset; DBG_OK = 1 and 0"
+    check: "values after lock unchanged; dbg_en = locked && verified && debug && DBG_OK"
     no_bins: "exact checks + proof SB-07"
-    tests: [py/sboot/dv/test_sbu.py::test_lock]
+    tests: [py/sboot/dv/test_sbu.py::test_lock, py/sboot/dv/test_sbu.py::test_production_board_keeps_jtag_shut]
     status: covered
   - id: SB-05
     kind: feature
@@ -2337,19 +2337,19 @@ sections:
     status: covered
   - id: SB-06
     kind: system
-    title: "whole SoC: signed images boot (DDR2 and UART), altered/wrong-key/cut-off/rollback images refused with the right reason, JTAG closed until a debug-signed image, boot time with and without the engine"
-    stimulus: "sbhello, sbtest (RFC vectors on the engine), ddrcoremark, ddrmnist signed with the TEST key; 9 bad images; UART loads; remote_bitbang JTAG during and after boot and across ndmreset; the software-SHA ROM"
+    title: "whole SoC: signed images boot (DDR2 and UART), altered/wrong-key/cut-off/rollback images refused with the right reason, JTAG closed until a debug-signed image (and always on a production board), boot time with and without the engine"
+    stimulus: "sbhello, sbtest (RFC vectors on the engine), ddrcoremark, ddrmnist signed with the TEST key; 9 bad images; UART loads; remote_bitbang JTAG during and after boot and across ndmreset, and on the SB_DBG_OK=0 model; the software-SHA ROM"
     check: "programs run; MEASURE = Q; refusal reasons; IDCODE 0 until allowed; cycles written to sboot/results/boot_times.csv"
-    no_bins: "pass/fail per check (31 + 4 timing)"
+    no_bins: "pass/fail per check (34 + 4 timing)"
     tests: [make/sb-test]
     status: covered
   - id: SB-07
     kind: proof
     title: "k-induction: the lock's rules for any length of run; SHA rounds against the textbook formula, block load, final add, M held while in use, chain message layout and step count"
     stimulus: "SymbiYosys, unconstrained bus"
-    check: "proofs pass, covers reached, 6 bug mutants caught (formal/mutate.py sb_*)"
+    check: "proofs pass, covers reached, 7 bug mutants caught (formal/mutate.py sb_*)"
     no_bins: "formal"
-    tests: [formal/sbu/sbu.sby:lock, formal/sbu/sbu.sby:engine, formal/sbu/sbu.sby:cover_lock, formal/sbu/sbu.sby:cover_engine]
+    tests: [formal/sbu/sbu.sby:lock, formal/sbu/sbu.sby:lock_prod, formal/sbu/sbu.sby:engine, formal/sbu/sbu.sby:cover_lock, formal/sbu/sbu.sby:cover_lock_prod, formal/sbu/sbu.sby:cover_engine]
     status: covered
   - id: SB-08
     kind: system

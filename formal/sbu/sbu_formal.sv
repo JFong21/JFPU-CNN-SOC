@@ -5,7 +5,9 @@
 // The lock (task lock):
 //   p_sticky     once LOCKED, it stays set until reset
 //   p_frozen     once LOCKED, VERIFIED, DBG_EN, SVN and MEASURE never change until reset
-//   p_dbg        dbg_en (soc_top opens JTAG) only when LOCKED and VERIFIED and DBG_EN
+//   p_dbg        dbg_en (soc_top opens JTAG) only when LOCKED and VERIFIED and DBG_EN (and DBG_OK)
+//   p_prod       (task lock_prod, DBG_OK = 0, a production board) DBG_EN never sets and dbg_en is
+//                never 1, whatever is written: a debug-signed image can't open JTAG there
 //   p_dbg_ver    DBG_EN is never set without VERIFIED
 //   p_keyhash    KEYHASH and MIN_SVN always read as built; nothing writes them
 //   p_ack        every request acked the next cycle, nothing else acked
@@ -30,6 +32,11 @@ module sbu_formal (
 );
     localparam logic [255:0] KH = 256'h0123456789abcdeffedcba9876543210_00112233445566778899aabbccddeeff;
     localparam logic [31:0]  MS = 32'd7;
+`ifdef NODBG
+    localparam bit           DOK = 1'b0;
+`else
+    localparam bit           DOK = 1'b1;
+`endif
 
     logic rst_n, init = 1'b1;
     always @(posedge clk) init <= 1'b0;
@@ -37,7 +44,7 @@ module sbu_formal (
 
     logic ack, dbg_en;
     logic [31:0] dat_r;
-    sbu #(.KEYHASH (KH), .MIN_SVN (MS)) dut (
+    sbu #(.KEYHASH (KH), .MIN_SVN (MS), .DBG_OK (DOK)) dut (
         .clk, .rst_n, .stb, .we, .adr, .dat_w, .sel, .ack, .dat_r, .dbg_en);
 
     // the core: one access at a time (stb for a cycle, the next no earlier than the ack)
@@ -143,6 +150,7 @@ module sbu_formal (
         end
         p_dbg:     assert(dbg_en == (dut.locked && dut.verified && dut.dbg));
         p_dbg_ver: assert(!dut.dbg || dut.verified);
+        if (!DOK) p_prod: assert(!dut.dbg && !dbg_en);
     end
     // reads of the read-only words: what was built
     logic rd_q; logic [9:0] a_q;
@@ -157,7 +165,11 @@ module sbu_formal (
     always @(posedge clk) req_q <= rst_n && stb;
     always @(*) if (past_ok) p_ack: assert(ack == req_q);
     // covers: a lock with debug allowed; a write ignored after it
+`ifndef NODBG
     always @(*) c_dbg: cover(past_ok && dbg_en);
+`else
+    always @(*) c_prod_locked: cover(past_ok && dut.locked && dut.verified);
+`endif
     always @(*) c_locked_write: cover(past_ok && locked_q && stb && we && sel == 4'hF && adr[11:2] == 10'h050 && dat_w == 32'd0);
 `endif
 

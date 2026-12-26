@@ -33,6 +33,7 @@ module soc_fabric
     parameter bit    SECURE      = 0,       // the secure boot unit in slot 10 (sboot/rtl/sbu.sv, guide 49)
     parameter logic [255:0] SB_KEYHASH = '0,  // SECURE: SHA-256 of the trusted signing key
     parameter logic [31:0]  SB_MIN_SVN = '0,  // SECURE: the lowest security version the boot ROM accepts
+    parameter bit    SB_DBG_OK   = 0,       // SECURE: a debug-signed image may open JTAG on this board
     parameter int    COLS        = 8,       // accelerator array columns
     parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 22)
     parameter int    CLK_HZ      = 100_000_000,
@@ -400,7 +401,7 @@ module soc_fabric
 
     // ---- slot 10: the secure boot unit (SECURE, guide 49), else the default slave
     if (SECURE) begin : g_sb
-        sbu #(.KEYHASH (SB_KEYHASH), .MIN_SVN (SB_MIN_SVN)) u_sbu (
+        sbu #(.KEYHASH (SB_KEYHASH), .MIN_SVN (SB_MIN_SVN), .DBG_OK (SB_DBG_OK)) u_sbu (
             .clk (clk), .rst_n (rst_n),
             .stb (s_stb[S_SB]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
             .ack (s_ack[S_SB]), .dat_r (s_dat[S_SB]), .dbg_en (sb_dbg_en)
