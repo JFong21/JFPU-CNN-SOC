@@ -25,7 +25,8 @@ main()
     binit();         // buffer cache
     iinit();         // inode table
     fileinit();      // file table
-    ramdiskinit();   // the file system image, linked into the kernel
+    if(sdinit() < 0) // the microSD card, if this SoC build has its controller ...
+      ramdiskinit(); // ... else the file system image linked into the kernel
     userinit();      // first user process
     __sync_synchronize();
     started = 1;

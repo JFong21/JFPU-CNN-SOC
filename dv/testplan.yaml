@@ -139,6 +139,10 @@ builds:
     what: "stand-alone JPEG video streamer: OV7670 camera or a test picture, baseline JPEG encoder in RTL (colour conversion, 4:2:0, DCT, quantization, Huffman), RTP/JPEG over the netstack UDP/IP stack; no CPU"
     select: "jpeg/ (separate top jpeg/board/nexys_a7_jpeg_top.sv)"
 
+  sd:
+    what: "microSD card storage: the MNIST-size SoC with sd_spi in slot 9 (SPI-mode SD controller, 512-byte buffer, CRC7/CRC16 in hardware, polled or irq) and xv6 using the card as its disk"
+    select: "BIG=0, SD=1 (SD_MODEL=1 puts the spec-written card model sd/model/sd_card.sv on the pins in simulation); PROG: xv6 via fw/ddrboot.c; make xv6-sd-test"
+
 sections:
 
 # ==================================================================================================
@@ -1866,6 +1870,103 @@ sections:
     tests: []
     status: gap
     open: "not built or run yet: no Vivado or board in the cloud container (Yosys estimate: ~5.5k LUT, 25 DSP, 11 RAMB36 + 11 RAMB18, worst path ~13 ns of 20)"
+
+- id: SD
+  title: "microSD card storage (SD build) and xv6 on the card"
+  builds: [sd]
+  about: |
+    sd/rtl/sd_spi.sv talks to a microSD card in SPI mode: a byte transceiver (mode 0, SCK from
+    CLKDIV, 400 kHz at start-up, 25 MHz after), a command sequencer that adds the CRC7, waits up
+    to 8 bytes for the response, moves one 512-byte block through its buffer with CRC16 both ways,
+    waits out the card's busy, and ends every error with a status bit. The card model
+    sd/model/sd_card.sv was written from the SD Physical Layer Simplified Specification
+    (start-up, CSD/CID, CRC checks, NCR, busy, error tokens), keeps its blocks in a file so they
+    survive a reset or a power cut, can inject every fault, and counts host protocol violations
+    (always 0 in every test). os/xv6/kernel/sd.c makes xv6 boot from the card's partition.
+    No functional bins of its own: the tests check exact values and line/branch/toggle coverage
+    (`make -C sd cov`, 100% with waivers) measures the RTL.
+  scenarios:
+  - id: SD-01
+    kind: feature
+    title: "registers: reset values, byte lanes, every register bit, ID; the slowest and fastest SCK"
+    stimulus: "reads after reset; partial-lane writes; walking values in DLEN/TIMEOUT/ARG; CLKDIV 0, 1, 124, 255"
+    check: "read-back exact; SCK period = 2 x (div + 1) clocks; the card counts no violations"
+    no_bins: "exact checks + code coverage"
+    tests: [py/sd/dv/test_sd.py::test_registers, py/sd/dv/test_sd.py::test_byte_lanes_and_values, py/sd/dv/test_sd.py::test_clock_divider, make/sd:lint]
+    status: covered
+  - id: SD-02
+    kind: flow
+    title: "card start-up per the spec: power, 74+ clocks with CS high, CMD0, CMD8, ACMD41 loop, CMD58, CMD59; SDHC and standard-capacity cards; a host without HCS; a command too early"
+    stimulus: "INIT command + the start-up sequence on SDHC and SDSC models; ACMD41 without HCS on SDHC; CMD0 before the clocks"
+    check: "R1/R7/R3 values, OCR CCS bit, CSD/CID CRC7; the card ignores the early command and logs a violation"
+    no_bins: "exact checks + code coverage"
+    tests: [py/sd/dv/test_sd.py::test_init_sdhc, py/sd/dv/test_sd.py::test_init_sdsc, py/sd/dv/test_sd.py::test_hcs_missing, py/sd/dv/test_sd.py::test_command_before_clocks]
+    status: covered
+  - id: SD-03
+    kind: feature
+    title: "single-block read and write (CMD17/CMD24), random data and addresses, CRC16 both ways, card image block by block"
+    stimulus: "random blocks at random addresses on both card kinds"
+    check: "read data = written data = the card's image; CRC register = CRC16 in Python"
+    no_bins: "exact checks + code coverage"
+    tests: [py/sd/dv/test_sd.py::test_rw_random, py/sd/dv/test_sd.py::test_image_file]
+    status: covered
+  - id: SD-04
+    kind: error
+    title: "read faults: data CRC error, error token, no start token, no response, command CRC error, illegal command, out of range"
+    stimulus: "card model fault injection, one fault per command"
+    check: "the right STATUS error bit and nothing else; the next command works"
+    no_bins: "exact checks + code coverage"
+    tests: [py/sd/dv/test_sd.py::test_read_crc_error, py/sd/dv/test_sd.py::test_read_error_token, py/sd/dv/test_sd.py::test_read_no_token, py/sd/dv/test_sd.py::test_no_response, py/sd/dv/test_sd.py::test_command_crc_error, py/sd/dv/test_sd.py::test_illegal_command]
+    status: covered
+  - id: SD-05
+    kind: error
+    title: "write faults: block garbled on the wire (card answers CRC error, keeps the old data), write error, long busy and busy timeout"
+    stimulus: "a flipped bit in the written block, write-error data response, busy held for 200 us / past TIMEOUT"
+    check: "E_WCRC / E_WERR / E_BTO; old block unchanged after a CRC error; busy measured in clocks"
+    no_bins: "exact checks + code coverage"
+    tests: [py/sd/dv/test_sd.py::test_write_crc_error, py/sd/dv/test_sd.py::test_write_crc_error_keeps_old, py/sd/dv/test_sd.py::test_write_error, py/sd/dv/test_sd.py::test_busy]
+    status: covered
+  - id: SD-06
+    kind: error
+    title: "abort mid-transfer, power cycle, card removed, interrupt"
+    stimulus: "CTRL abort during a block, power off and on, card-detect high, IE with DONE"
+    check: "abort waits for the byte on the wire, then CS goes high and E_ABORT; pins low with power off; E_NOCARD; irq = IE and DONE every clock"
+    no_bins: "exact checks + code coverage"
+    tests: [py/sd/dv/test_sd.py::test_abort, py/sd/dv/test_sd.py::test_power_cycle, py/sd/dv/test_sd.py::test_no_card, py/sd/dv/test_sd.py::test_interrupt, py/sd/dv/test_sd.py::test_power_cut, make/sd:cov]
+    status: covered
+  - id: SD-07
+    kind: feature
+    title: "formal: SPI mode 0 timing, command frames with the CRC7, data CRC16 and lengths, byte counters bounded, ack/irq/done rules; every run length; the SD build's fabric acks slot 9 like every other slave"
+    stimulus: "free bus writes and a free MISO (any card behaviour)"
+    check: "k-induction proof; 8 hand-made RTL bugs in formal/mutate.py each caught"
+    no_bins: "formal"
+    tests: [formal/sd/sd_spi.sby:prove, formal/sd/sd_spi.sby:cover, formal/bus/fabric.sby:prove_sd, formal/bus/fabric.sby:cover_sd]
+    status: covered
+  - id: SD-08
+    kind: system
+    title: "xv6 on the card: boots from the MBR partition, files survive a reset, the driver retries a lost response, a bad read CRC and a garbled write"
+    stimulus: "make xv6-sd-test: boot 1 runs the shell tests and writes files; boot 2 on the same card image reads and deletes them; boot 3 with card faults injected"
+    check: "shell output; host fsck (os/xv6/fsck.py) of the card image clean after every boot; the driver's retry count; no card protocol violations"
+    no_bins: "system test"
+    tests: [make/xv6-sd-test]
+    status: covered
+  - id: SD-09
+    kind: error
+    title: "power cut in the middle of a file write: xv6's log recovers the file system"
+    stimulus: "make xv6-sd-cut-test: the card loses power while programming a chosen write (log blocks, log header, home blocks); then a clean boot"
+    check: "fsck clean after recovery; the file is absent, empty or whole, never partly written; 'log: recovering' when the header was committed"
+    no_bins: "system test"
+    tests: [make/xv6-sd-cut-test]
+    status: covered
+  - id: SD-10
+    kind: system
+    title: "on the board: Vivado timing and resources, a real microSD card in the Nexys A7 slot"
+    stimulus: "a board top with SD=1 (constraints/nexys_a7_sd.xdc), xv6 or a card test program"
+    check: "WNS/WHS >= 0; a real card starts up, files survive a power cycle"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (Yosys estimate for sd_spi: ~700 LUT, ~500 FF, buffer in LUTRAM, worst path ~5.7 ns est of 10)"
 
 # ==================================================================================================
 - id: SYS

@@ -34,6 +34,11 @@
 #   make xv6-test               xv6 (os/xv6, guide 41), a small Unix, booted from DDR2 on the core's MMU
 #                               build (MMU=1 A_EXT=1): waits for the shell, runs commands over the UART
 #   make xv6-run                the same model on a pseudo-terminal, to type at the shell yourself
+#   make sd-test                the microSD controller against the card model (sd/, guide 44)
+#   make xv6-sd-test            xv6 with its disk on a microSD card (SD=1): write files, reset (a second
+#                               simulation on the same card image), read them back; host fsck
+#   make xv6-sd-cut-test        power cuts in the middle of a file write; xv6's log recovers (CUTS=all: every one)
+#   make xv6-sd-run             xv6 on the microSD build on a pseudo-terminal, card image os/xv6/build/sd.img
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
 #                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
 ROOT    := $(abspath .)
@@ -49,7 +54,7 @@ SIM_DIR := $(SIM_DIR)_div$(UART_DIV)
 endif
 VFLAGS  := --cc --exe --build -j 0 --top-module soc_top --assert -Wno-fatal -Wno-lint -Wno-style \
            -Wno-MULTIDRIVEN -O3 -CFLAGS -O1 -I$(ROOT)/beamformer/rtl -I$(ROOT)/spectro/rtl -I$(ROOT)/kws/rtl \
-           -CFLAGS -I$(ROOT)/$(CORE)/tb
+           -CFLAGS -I$(ROOT)/$(CORE)/tb $(ROOT)/sd/model/sd_img.c
 VFLAGS  += $(XVFLAGS)
 ifeq ($(TRACE),1)
 VFLAGS  += --trace
@@ -230,6 +235,31 @@ xv6-test: xv6-sim
 xv6-run: xv6-sim
 	$(XV6_MODEL)/Vsoc_top +pty +cycles=0xffffffffffff
 
+# xv6 with its disk on a microSD card (guide 44): the same kernel finds the controller (SD=1) and
+# the card model in soc_top, which holds a raw card image (os/xv6/mksdimg.py: MBR + fs.img)
+XV6SD_MODEL = $(SIM_DIR)/xv6sd
+XV6SD_IMAGE = $(ROOT)/os/xv6/build/sd.img
+
+$(XV6SD_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex sd/model/sd_img.c
+	@mkdir -p $(XV6SD_MODEL)
+	verilator $(VFLAGS) $(XV6_PARAMS) -GSD=1 -Mdir $(XV6SD_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(XV6SD_MODEL).log 2>&1 || (tail -40 $(XV6SD_MODEL).log; false)
+
+sd-test:
+	$(MAKE) -C sd test
+
+xv6-sd-sim: fw xv6 $(XV6SD_MODEL)/Vsoc_top
+
+xv6-sd-test: xv6-sd-sim
+	python3 scripts/xv6_sd_sim.py $(XV6SD_MODEL)/Vsoc_top --port $(XV6_PORT) persist
+
+CUTS ?= phases
+xv6-sd-cut-test: xv6-sd-sim
+	python3 scripts/xv6_sd_sim.py $(XV6SD_MODEL)/Vsoc_top --port $(XV6_PORT) cut --cuts $(CUTS)
+
+xv6-sd-run: xv6-sd-sim
+	@test -f $(XV6SD_IMAGE) || python3 os/xv6/mksdimg.py os/xv6/build/fs.img $(XV6SD_IMAGE)
+	$(XV6SD_MODEL)/Vsoc_top +ddr_image=$(XV6_IMAGE) +sd_image=$(XV6SD_IMAGE) +pty +cycles=0xffffffffffff
+
 # two harts (guide 42): HARTS=2, coherent write-through caches (rv32i_coh), the shared CLINT, the
 # bus lock for atomics. One model; the DDR2 image is chosen when it starts (+ddr_image=):
 #   make smp-test       fw/smptest.c: coherence, atomics, IPIs, per-hart timers, code, speedup
@@ -300,4 +330,5 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test gdb-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run
+.PHONY: fw sim run test gdb-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run \
+        sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run

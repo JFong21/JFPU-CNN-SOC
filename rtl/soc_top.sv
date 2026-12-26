@@ -22,6 +22,11 @@
 // atomics, and share the peripherals through wb_arb. The timer is a shared rv32i_clint at
 // 0x1F00_0000 (one mtime, an msip and an mtimecmp per hart: inter-processor interrupts), in
 // place of the one inside the core. The UART's interrupt goes to hart 0 only.
+//
+// SD = 1 (guide 44, BIG = 0): a microSD card controller in slot 9 (0x1900_0000, sd/rtl/sd_spi.sv),
+// SPI mode, on the sd_* pins. In simulation (SD_MODEL = 1) the card itself is here too,
+// sd/model/sd_card.sv, holding the raw image +sd_image=<file> (or SD_IMAGE), which outlives the
+// simulation; a board top sets SD_MODEL = 0 and takes the pins to the card slot.
 module soc_top
     import soc_pkg::*;
 #(
@@ -66,7 +71,10 @@ module soc_top
     parameter int    DDR_SIM_AW      = 0,          // simulation: DDR2 model words 2^N x 16 B (0: 4 MB cached, 1 MB not)
     parameter        DDR_IMAGE       = "",         // simulation: the DDR2 model's CPU image ...
     parameter int    DDR_IMAGE_BYTE  = 32'h0010_0000, // ... at this DDR2 byte (fw/link_ddr.ld)
-    parameter int    HARTS           = 1           // 2: two coherent harts (guide 42; needs the caches, DC_WB = 0)
+    parameter int    HARTS           = 1,          // 2: two coherent harts (guide 42; needs the caches, DC_WB = 0)
+    parameter bit    SD              = 1'b0,       // microSD controller in slot 9 (guide 44; BIG = 0)
+    parameter bit    SD_MODEL        = 1'b1,       // SD: 1 = the card model here (simulation); 0 = the pins (board top)
+    parameter        SD_IMAGE        = ""          // simulation: the card's image file (+sd_image= overrides)
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -128,6 +136,14 @@ module soc_top
     output logic        drop_pwm,
     output logic        strobe,
     output logic        siren,
+    // microSD card, SD only: SPI mode (DAT3 = CS, CMD = MOSI, DAT0 = MISO); sd_pwr_n high = card
+    // power off (the Nexys A7's SD_RESET), sd_cd_n low = a card in the slot
+    output logic        sd_sck,
+    output logic        sd_cs_n,
+    output logic        sd_mosi,
+    input  logic        sd_miso,
+    output logic        sd_pwr_n,
+    input  logic        sd_cd_n,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -385,6 +401,7 @@ module soc_top
         .KWS_TW          (KWS_TW),
         .KWS_MEL         (KWS_MEL),
         .GFX             (GFX),
+        .SD              (SD),
         .COLS            (COLS),
         .WMEM            (WMEM),
         .CLK_HZ          (CLK_HZ),
@@ -403,6 +420,7 @@ module soc_top
         .cam_siod_oe, .cam_siod_i, .vga_r, .vga_g, .vga_b, .vga_hs, .vga_vs, .vga_sof,
         .pdm_clk, .pdm_dat, .servo, .stp_step, .stp_dir, .stp_en_n, .stp_home,
         .lep_sck, .lep_cs_n, .lep_miso, .mav_rxd, .mav_txd, .drop_safe, .drop_pwm, .strobe, .siren,
+        .sd_sck, .sd_cs_n, .sd_mosi, .sd_miso (sd_miso_i), .sd_pwr_n, .sd_cd_n (sd_cd_n_i),
         .scratch_we (scratch_we), .console_we (console_we), .scratch (scratch),
         .console_data (console_data), .accel_busy (accel_busy),
         .ddr_link_rst_n, .ddr_calib, .ddr_c_valid (acc_c_valid), .ddr_c_ready (acc_c_ready),
@@ -410,6 +428,22 @@ module soc_top
         .ddr_c_wdata (acc_c_wdata), .ddr_c_wbe (acc_c_wbe), .ddr_r_valid (acc_r_valid),
         .ddr_r_data, .cache_ev
     );
+
+    // ---- microSD: the pins, or (simulation) the card model on them -----------------------------
+    logic sd_miso_i, sd_cd_n_i;
+    if (SD && SD_MODEL) begin : g_sd_model
+`ifndef SYNTHESIS
+        sd_card #(.CLK_HZ (CLK_HZ), .IMAGE (SD_IMAGE)) u_card (
+            .clk (clk), .pwr_n (sd_pwr_n), .sck (sd_sck), .cs_n (sd_cs_n), .mosi (sd_mosi),
+            .miso (sd_miso_i), .cd_n (sd_cd_n_i)
+        );
+`else
+        $error("soc_top: SD_MODEL = 1 is simulation only; the board top sets 0");
+`endif
+    end else begin : g_sd_pins
+        assign sd_miso_i = sd_miso;
+        assign sd_cd_n_i = sd_cd_n;
+    end
 
     // ---- DDR2 ------------------------------------------------------------------------------
     logic         ddr_link_rst_n, ddr_calib, ddr_c_valid, ddr_c_ready, ddr_c_we, ddr_r_valid;

@@ -1,0 +1,24 @@
+# sd_spi: the microSD controller's wire protocol (SPI mode 0, command frames, CRC7, CRC16)
+#   prove   every property in sd_spi_formal.sv, any length of run
+#   cover   the first SCK edge of a command and its first whole byte (SCK at its fastest, 25 MHz)
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 90
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL sd_pkg.sv sd_spi.sv sd_spi_formal.sv --top sd_spi_formal
+prep -top sd_spi_formal
+
+[files]
+../../sd/rtl/sd_pkg.sv
+../../sd/rtl/sd_spi.sv
+sd_spi_formal.sv

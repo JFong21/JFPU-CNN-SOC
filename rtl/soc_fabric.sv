@@ -25,6 +25,7 @@ module soc_fabric
     parameter        KWS_MEL     = "",      // KWS: kws/mem/kws_mel.hex (SND_COEF: the front end's FIR)
     parameter bit    GFX         = 0,       // the graphics build (BIG = KWS = 0): gfx_unit in slot 8,
                                             // drawing into DDR2 and driving the VGA pins (guide 39)
+    parameter bit    SD          = 0,       // the microSD controller in slot 9 (BIG = 0; sd/rtl/sd_spi.sv, guide 44)
     parameter int    COLS        = 8,       // accelerator array columns
     parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 22)
     parameter int    CLK_HZ      = 100_000_000,
@@ -101,6 +102,13 @@ module soc_fabric
     output logic        drop_pwm,
     output logic        strobe,
     output logic        siren,
+    // microSD card, SD only (sd_spi.sv): SPI mode
+    output logic        sd_sck,
+    output logic        sd_cs_n,
+    output logic        sd_mosi,
+    input  logic        sd_miso,
+    output logic        sd_pwr_n,
+    input  logic        sd_cd_n,
     // testbench hooks
     output logic        scratch_we,
     output logic        console_we,
@@ -129,11 +137,14 @@ module soc_fabric
     logic [15:0]  acc_c_wbe, gfx_c_wbe;
     logic [31:0]         s_dat [N_SLAVES];
 
+    if (SD && BIG) begin : g_bad_sd
+        $error("soc_fabric: SD uses slot 9, which the detector build (BIG) gives to sar_io");
+    end
     if (GFX && (BIG || KWS || WMEM)) begin : g_bad_gfx
         $error("soc_fabric: GFX is a build of its own (BIG = KWS = WMEM = 0): slot 8, VGA and DDR2 are its");
     end
 
-    soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS)) u_bus (
+    soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS), .SD(SD && !BIG)) u_bus (
         .clk     (clk),
         .rst_n   (rst_n),
         .m_cyc   (cyc),
@@ -302,12 +313,28 @@ module soc_fabric
             .mic_v (vd_v), .mic_ch (vd_ch), .mic_y (vd_y)
         );
     end else begin : g_no_sar
-        // slot 9 is the default slave here too
-        assign s_ack[S_SAR] = 1'b0;
-        assign s_dat[S_SAR] = '0;
-        assign sar_irq      = 1'b0;
         assign {lep_sck, lep_cs_n, mav_txd} = 3'b111;
         assign {drop_pwm, strobe, siren}    = 3'b000;
+        if (SD) begin : g_sd
+            // the microSD card controller (sd/rtl/sd_spi.sv, guide 44); its interrupt shares
+            // irq_ext like the MAVLink UART's does in the detector build
+            sd_spi #(.CLK_HZ (CLK_HZ)) u_sd (
+                .clk (clk), .rst_n (rst_n),
+                .stb (s_stb[S_SAR]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+                .ack (s_ack[S_SAR]), .dat_r (s_dat[S_SAR]), .irq (sar_irq),
+                .sd_sck, .sd_cs_n, .sd_mosi, .sd_miso, .sd_pwr_n, .sd_cd_n
+            );
+        end else begin : g_no_sd
+            // slot 9 is the default slave here too
+            assign s_ack[S_SAR] = 1'b0;
+            assign s_dat[S_SAR] = '0;
+            assign sar_irq      = 1'b0;
+        end
+    end
+    if (!SD || BIG) begin : g_sd_pins
+        // no card controller: the card unpowered, every pin low
+        assign {sd_sck, sd_cs_n, sd_mosi} = 3'b000;
+        assign sd_pwr_n = 1'b1;
     end
 
     accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS), .WMEM(WMEM), .ZSKIP(BIG)) u_accel (
