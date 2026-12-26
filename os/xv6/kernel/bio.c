@@ -88,6 +88,16 @@ bget(uint dev, uint blockno)
   panic("bget: no buffers");
 }
 
+// the disk: the microSD card when sdinit() found one (sd.c), else the RAM disk
+static void
+diskrw(struct buf *b, int write)
+{
+  if(sdactive())
+    sdrw(b, write);
+  else
+    ramdiskrw(b, write);
+}
+
 // Return a locked buf with the contents of the indicated block.
 struct buf*
 bread(uint dev, uint blockno)
@@ -96,7 +106,7 @@ bread(uint dev, uint blockno)
 
   b = bget(dev, blockno);
   if(!b->valid) {
-    ramdiskrw(b, 0);
+    diskrw(b, 0);
     b->valid = 1;
   }
   return b;
@@ -108,7 +118,7 @@ bwrite(struct buf *b)
 {
   if(!holdingsleep(&b->lock))
     panic("bwrite");
-  ramdiskrw(b, 1);
+  diskrw(b, 1);
 }
 
 // Release a locked buffer.

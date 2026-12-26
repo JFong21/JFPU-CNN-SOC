@@ -38,6 +38,7 @@ OBJS = \
   $B/$K/sysfile.o \
   $B/$K/kernelvec.o \
   $B/$K/ramdisk.o \
+  $B/$K/sd.o \
   $B/$K/fsimg.o
 
 TOOLPREFIX ?= riscv64-unknown-elf-

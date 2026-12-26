@@ -1,14 +1,17 @@
 # soc_fabric, all three builds: every bus request is acked when the address map says (the next
 # cycle, or the second for a read of a big memory in the detector build), by exactly one responder
 # (BIG includes the sound tracker in slot 8, with the beamformer's tables; kws is the MNIST build
-# with the keyword spotter's kws_io in slot 8, 2 mic channels, its feature engine stubbed)
+# with the keyword spotter's kws_io in slot 8, 2 mic channels, its feature engine stubbed; sd is the
+# MNIST build with the microSD controller sd_spi in slot 9)
 [tasks]
 prove small
 prove_big prove big
 prove_kws prove kws
+prove_sd prove sd
 cover small
 cover_big cover big
 cover_kws cover kws
+cover_sd cover sd
 
 [options]
 prove: mode prove
@@ -21,6 +24,7 @@ smtbmc yices
 
 [script]
 small: read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv pe_array_pipe.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv bf_pkg.sv pdm_rx.sv cic_decim.sv fir_dc.sv beamformer.sv servo_pwm.sv stepper_ctl.sv snd_track.sv lepton_vospi.sv thermal_stats.sv drop_guard.sv beacon.sv vd_core_stub.sv sar_io.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=0
+sd:    read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv pe_array_pipe.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv bf_pkg.sv pdm_rx.sv cic_decim.sv fir_dc.sv beamformer.sv servo_pwm.sv stepper_ctl.sv snd_track.sv lepton_vospi.sv thermal_stats.sv drop_guard.sv beacon.sv vd_core_stub.sv sar_io.sv sd_pkg.sv sd_spi.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=0 -G SD=1
 big:   read_slang -j 1 -D FORMAL -D SYNTHESIS soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv pe_array_pipe.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv bf_pkg.sv pdm_rx.sv cic_decim.sv fir_dc.sv beamformer.sv servo_pwm.sv stepper_ctl.sv snd_track.sv lepton_vospi.sv thermal_stats.sv drop_guard.sv beacon.sv vd_core_stub.sv sar_io.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=1
 kws:   read_slang -j 1 -D FORMAL -D SYNTHESIS -D BF_NMIC_OVERRIDE=2 soc_pkg.sv tdp_ram.sv soc_bus.sv gpio.sv image_rom.sv uart.sv pe.sv pe_array.sv pe_array_pipe.sv requant.sv act_buf.sv accel_engine.sv accel_top.sv video_eth.sv cam_dvp.sv vga_overlay.sv video_sys.sv bf_pkg.sv pdm_rx.sv cic_decim.sv fir_dc.sv beamformer.sv servo_pwm.sv stepper_ctl.sv snd_track.sv lepton_vospi.sv thermal_stats.sv drop_guard.sv beacon.sv vd_core_stub.sv sar_io.sv sp_pkg.sv kws_pkg.sv kws_engine_stub.sv kws_io.sv soc_fabric.sv fabric_formal.sv --top fabric_formal -G BIG=0 -G KWS=1
 prep -top fabric_formal
@@ -66,5 +70,7 @@ vd_core_stub.sv
 ../../kws/rtl/kws_pkg.sv
 kws_engine_stub.sv
 ../../kws/rtl/kws_io.sv
+../../sd/rtl/sd_pkg.sv
+../../sd/rtl/sd_spi.sv
 ../../rtl/soc_fabric.sv
 fabric_formal.sv
