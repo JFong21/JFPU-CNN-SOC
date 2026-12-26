@@ -11,7 +11,8 @@
 //   'S'                         -> "#sum XXXXXXXX ok|bad\n"   DDR2's image checksum (fw/mkllmsum.py's)
 //   'L' len(u32 LE) + len bytes -> "#load XXXXXXXX ok|bad\n"  stored at DDR2 byte 0; the checksum
 //                                  of those bytes, and whether the whole model is now good
-//                                  len: a multiple of 4, at most the image (else "#err len\n")
+//                                  len: a multiple of 4, at most the image (else "#err len\n",
+//                                  after the bytes that follow it are thrown away)
 //   'G' flags(u8) n(u16 LE) seed(u32 LE) prompt '\0'
 //                               -> the prompt's continuation, n characters, as it is written,
 //                                  then 0x04 and "#stats chars C cycles T per_char P slides S\n"
@@ -19,6 +20,8 @@
 //                                  (the core's nn.mac, ~10x slower). Any byte sent while it writes
 //                                  stops it (the byte is dropped). Without a good model:
 //                                  "#err nomodel\n" and nothing else
+//   A command whose bytes stop for more than 50 ms is dropped: "#err timeout\n" (a lost byte in a
+//   load: the model is then not good, and the PC sends it again)
 // The prompt may be any length (the last 255 bytes are kept); characters outside the model's
 // 65 are read as '\n' (llm_index). Text longer than the 128-character context slides it
 // (llm_story, fw/llm_model.h): the PC reference, llm/model/llm_ref.c "story", prints the same.
@@ -39,13 +42,38 @@ static int model_ok;
 static uint32_t chars, t_first, t_last;
 static int stopped;
 
+// Every byte of a command must follow the one before within GAP_CYCLES (50 ms; the PC sends a
+// command in one write). A longer gap means bytes were lost on the line, or the PC program was
+// stopped half way: the command is dropped with "#err timeout" and the board waits for the next
+// one, instead of reading the next command's bytes as this one's (which only the CPU reset
+// button would end).
+#define GAP_CYCLES (CLK_HZ / 20)
+static int getc_to(void) {
+    uint32_t t0 = CYCLES;
+    while (!(UART_STATUS & UART_RX_VALID))
+        if (CYCLES - t0 > GAP_CYCLES) return -1;
+    return (uint8_t)UART_DATA;
+}
+
 static uint8_t getc_(void) {
     while (!(UART_STATUS & UART_RX_VALID)) ;
     return (uint8_t)UART_DATA;
 }
 
+// Throw away whatever the PC is still sending (the rest of a rejected command), until a gap
+static void drain_rx(void) {
+    while (getc_to() >= 0) ;
+    UART_STATUS = UART_RX_OVERRUN;
+}
+
+
 static void puts_u(const char *s) {
     while (*s) uart_putc((uint8_t)*s++);
+}
+
+static void err_timeout(void) {
+    drain_rx();
+    puts_u("#err timeout\n");
 }
 
 static void puthex_u(uint32_t v) {
@@ -89,15 +117,26 @@ static void cmd_sum(void) {
 // back, so the matrix engine (which reads DDR2 itself, not through the cache) sees them
 static void cmd_load(void) {
     uint32_t len = 0;
-    for (int i = 0; i < 4; i++) len |= (uint32_t)getc_() << (8 * i);
+    for (int i = 0; i < 4; i++) {
+        int c = getc_to();
+        if (c < 0) { err_timeout(); return; }
+        len |= (uint32_t)c << (8 * i);
+    }
     if ((len & 3) || len > LLM_IMAGE_BYTES) {
+        drain_rx();                         // the image that follows is not commands
         puts_u("#err len\n");
         return;
     }
     LEDS = 4;
     volatile uint8_t *p = (volatile uint8_t *)DDR;
-    for (uint32_t i = 0; i < len; i++) p[i] = getc_();
+    uint32_t i = 0;
+    for (int c; i < len && (c = getc_to()) >= 0; i++) p[i] = (uint8_t)c;
     __asm__ volatile ("fence.i" ::: "memory");
+    if (i < len) {                          // bytes lost: whatever was stored is not the model
+        check_model();
+        err_timeout();
+        return;
+    }
     uint32_t s = ddr_sum(len / 4);
     check_model();
     puts_u("#load ");
@@ -122,13 +161,18 @@ static int emit(char c) {
 }
 
 static void cmd_generate(void) {
-    uint32_t flags = getc_();
-    uint32_t n = getc_();
-    n |= (uint32_t)getc_() << 8;
-    uint32_t seed = 0;
-    for (int i = 0; i < 4; i++) seed |= (uint32_t)getc_() << (8 * i);
+    uint8_t h[7];                           // flags, n (2), seed (4)
+    for (int i = 0; i < 7; i++) {
+        int c = getc_to();
+        if (c < 0) { err_timeout(); return; }
+        h[i] = (uint8_t)c;
+    }
+    uint32_t flags = h[0];
+    uint32_t n = h[1] | (uint32_t)h[2] << 8;
+    uint32_t seed = h[3] | (uint32_t)h[4] << 8 | (uint32_t)h[5] << 16 | (uint32_t)h[6] << 24;
     int len = 0;
-    for (uint8_t c; (c = getc_()) != 0; ) {
+    for (int c; (c = getc_to()) != 0; ) {
+        if (c < 0) { err_timeout(); return; }
         if (len == PROMPT_MAX) {            // keep the last PROMPT_MAX bytes
             for (int i = 1; i < PROMPT_MAX; i++) prompt[i - 1] = prompt[i];
             len--;

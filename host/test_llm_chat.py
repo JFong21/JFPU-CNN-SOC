@@ -4,7 +4,7 @@ The fake board answers 'S', 'L' and 'G' as the firmware does (with a fixed story
 firmware's text is checked by make llm-chat-test), so these check the PC side alone:
 the vocabulary and checksum agree with the firmware's headers, prompts are cleaned, a load sends
 the whole image and checks the board's checksum, a story arrives character by character and its
-stats line is read, a stop request goes out, and "#err" replies raise.
+stats line is read, a stop request goes out (Ctrl-C too), and "#err" replies raise.
 """
 import os
 import re
@@ -161,3 +161,38 @@ def test_prompt_is_cut_to_the_firmware_buffer(image):
     b = llm_chat.Board(fb, out=open(os.devnull, 'w'))
     b.generate('A' * 400 + 'B', 1, 1)
     assert fb.writes[0][8:] == b'A' * 254 + b'B\0'
+
+
+def test_ctrl_c_sends_the_stop_byte(image):
+    """Ctrl-C while the board writes: the stop byte goes out and the story ends normally (no
+    KeyboardInterrupt out of generate, wherever in the loop the signal lands)."""
+    import signal
+    fb = FakeBoard(mem=image)
+    fb.good = image
+    b = llm_chat.Board(fb, out=open(os.devnull, 'w'))
+    got = []
+
+    def emit(ch):
+        got.append(ch)
+        if len(got) == 3:
+            signal.raise_signal(signal.SIGINT)
+    text, st = b.generate('KING:\n', 100, 3, emit=emit)
+    assert st['stopped'] and 3 <= st['chars'] <= 5 and fb.writes[-1] == b'x'
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+def test_load_timeout_explains(image):
+    """The board dropped a load whose bytes stopped coming ("#err timeout")."""
+    fb = FakeBoard()
+    fb.good = image
+    real = fb.step
+
+    def short():
+        if fb.inp[:1] == b'L' and len(fb.inp) >= 5 + len(image):
+            del fb.inp[:]
+            fb.out += b'#err timeout\n'
+        real()
+    fb.step = short
+    b = llm_chat.Board(fb, out=open(os.devnull, 'w'))
+    with pytest.raises(RuntimeError, match='dropped the load'):
+        b.load(image, progress=False)

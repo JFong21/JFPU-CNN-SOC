@@ -19,6 +19,7 @@ The model knows 65 characters (no digits but 3, no quotes or brackets); others a
 import argparse
 import os
 import random
+import signal
 import struct
 import sys
 import time
@@ -115,7 +116,11 @@ class Board:
                 done = min(i + step, len(data))
                 print(f'\rloading the model into DDR2: {done * 100 // len(data):3d}%', end='', file=self.out)
                 self.out.flush()
-        f = self.line('#load', timeout=timeout or 60 + len(data) / 20000).split()
+        try:
+            f = self.line('#load', timeout=timeout or 60 + len(data) / 20000).split()
+        except RuntimeError as e:               # "#err timeout": the board got fewer bytes
+            raise RuntimeError(f'{e}: bytes were lost on the line, so the board dropped the load; '
+                               'run this again (it sends the model again)') from None
         if progress:
             print(f' ({time.time() - t0:.1f} s)', file=self.out)
         if int(f[1], 16) != checksum(data):
@@ -130,23 +135,25 @@ class Board:
         p = prompt.encode('ascii')[-PROMPT_MAX:]
         self.port.write(b'G' + struct.pack('<BHI', flags, n, seed & 0xFFFFFFFF) + p + b'\0')
         text, sent_stop = bytearray(), False
+        # Ctrl-C: a flag the loop turns into the stop byte. A KeyboardInterrupt could land anywhere
+        # in the loop (on Windows never inside the serial read), end the program and leave the
+        # board writing on its own.
+        ctrl_c = []
+        try:
+            old_int = signal.signal(signal.SIGINT, lambda *_: ctrl_c.append(1))
+        except ValueError:                      # not the main thread: no Ctrl-C handling
+            old_int = None
         old, self.port.timeout = self.port.timeout, 0.1
         last = time.time()
         try:
             while True:
-                try:
-                    b = self.port.read(1)
-                except KeyboardInterrupt:           # Ctrl-C: ask the board to stop, keep reading
-                    b = b''
-                    if not sent_stop:
-                        self.port.write(b'x')
-                        sent_stop = True
+                if not sent_stop and (ctrl_c or (stop and stop())):
+                    self.port.write(b'x')
+                    sent_stop = True
+                b = self.port.read(1)
                 if not b:
                     if time.time() - last > 60:
                         raise TimeoutError('the board stopped sending')
-                    if stop and not sent_stop and stop():
-                        self.port.write(b'x')
-                        sent_stop = True
                     continue
                 last = time.time()
                 if b == EOT:
@@ -156,11 +163,10 @@ class Board:
                 text += b
                 if emit:
                     emit(b.decode('latin-1'))
-                if stop and not sent_stop and stop():
-                    self.port.write(b'x')
-                    sent_stop = True
         finally:
             self.port.timeout = old
+            if old_int is not None:
+                signal.signal(signal.SIGINT, old_int)
         f = self.line('#stats').split()
         stats = {f[i]: int(f[i + 1]) for i in range(1, len(f) - 1, 2) if f[i + 1].isdigit()}
         stats['stopped'] = f[-1] == 'stopped'
@@ -224,7 +230,8 @@ def main():
     a.chars = max(1, min(a.chars, 65535))
 
     board = Board(open_board(a))
-    board.drain()
+    board.port.write(b'x')      # a board still writing a story (an earlier run that was killed) stops;
+    board.drain()               # an idle one ignores the byte
     ensure_model(board, a)
     rng = random.Random()
 
