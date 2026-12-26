@@ -110,6 +110,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              $(if $(filter $(FP_PROGS),$(PROG)),-GF_EXT=1) \
              $(if $(filter gfx,$(PROG)),-GGFX=1 -CFLAGS -DDDR_CLK) \
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
+             $(if $(filter llm,$(PROG)),$(LLM_PARAMS)) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
 # programs built for the F extension (guide 43) get a core with the FPU (F_EXT=1)
@@ -121,6 +122,12 @@ KWS_PARAMS = -GKWS=1 +define+BF_NMIC_OVERRIDE=2 -GSND_COEF='"$(ROOT)/beamformer/
              -GKWS_HANN='"$(ROOT)/spectro/mem/sp_hann.hex"' -GKWS_TW='"$(ROOT)/spectro/mem/sp_twiddle.hex"' \
              -GKWS_MEL='"$(ROOT)/kws/mem/kws_mel.hex"'
 
+# the language model (PROG=llm, guide 46): the matrix engine in slot 8, the caches (the core reads
+# the embeddings out of DDR2 through them; the software-only run, its weights too), the model image
+# preloaded in DDR2
+LLM_PARAMS = -GLLM=1 -GLLM_INIT='"$(ROOT)/mem/llm/model.hex"' -GICACHE_SETS=256 -GDCACHE_SETS=256 -GMEM_WORDS=16384 -CFLAGS -DDDR_CLK
+RUN_ARGS_llm := +cycles=400000000
+
 # the sound tracker's filter and delay tables (detector build only)
 SND_PARAMS = -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' -GSND_DELAY='"$(ROOT)/beamformer/mem/delay_tab.hex"'
 
@@ -131,7 +138,7 @@ fw:
 
 # one model per program, since the firmware is baked in through a parameter
 FW_DEPS = $(if $(IS_DDR),fw/hex/ddrboot.hex fw/hex/$(PROG).ddr.hex,fw/hex/$(PROG).hex)
-$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex
+$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex $(if $(filter llm,$(PROG)),mem/llm/model.hex)
 	@mkdir -p $(MODEL)
 	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(MODEL).log 2>&1 || (tail -40 $(MODEL).log; false)
 
