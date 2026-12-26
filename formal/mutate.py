@@ -168,6 +168,22 @@ MUTANTS = {
     "arb_orphans_off_by_one": ("ddr/ddr_arb.sv",
         "b_orphans <= b_out - (PW+1)'(r_valid && own_b);", "b_orphans <= b_out;",
         "ddr_arb/ddr_arb.sby:prove"),
+    # the language model's matrix engine (guide 46): llm/rtl, named from rtl/
+    "mve_inflight_le": ("../llm/rtl/mve.sv",
+        "assign rd_issue = st == S_MV && !i_done && inflight < FW'(MAXF) && ddr_c_ready;",
+        "assign rd_issue = st == S_MV && !i_done && inflight <= FW'(MAXF) && ddr_c_ready;",
+        "mve/mve.sby:prove"),
+    "mve_row_stride_from_beat": ("../llm/rtl/mve.sv",
+        "                            i_addr     <= i_row_addr + AW'(stride_q >> 4);",
+        "                            i_addr     <= i_addr + AW'(stride_q >> 4);",
+        "mve/mve.sby:prove"),
+    "mve_end_early": ("../llm/rtl/mve.sv",
+        "if (y_we && w_row == rows_q - 1) st <= S_IDLE;", "if (y_we && w_row == rows_q - 2) st <= S_IDLE;",
+        "mve/mve.sby:prove"),
+    "mve_store_drops_held": ("../llm/rtl/mve.sv",
+        "                S_ST_WR: begin          // write the gathered word, then merge the byte in hand\n                    cyc_last <= cyc_last + 1;\n                    if (ddr_c_ready) begin",
+        "                S_ST_WR: begin          // write the gathered word, then merge the byte in hand\n                    cyc_last <= cyc_last + 1;\n                    if (1'b1) begin",
+        "mve/mve.sby:prove"),
     # the microSD controller (guide 44): sd/rtl, named from rtl/
     "sd_crc7_poly": ("../sd/rtl/sd_pkg.sv",
         "if (fb) c = c ^ 7'h09;", "if (fb) c = c ^ 7'h11;",
@@ -228,7 +244,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*"))

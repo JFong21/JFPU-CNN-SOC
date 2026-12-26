@@ -26,6 +26,10 @@
 #                               DC_WB=1 pick the caches (16-byte lines; DC_WB=0 write-through)
 #   make nn-test                the MNIST CNN in software on the core's neural-network instructions
 #                               (fw/swnn.c, guide 38), and again with them emulated in C (swnn_soft)
+#   make llm-test               the tiny language model (guide 46): the SoC writes Shakespeare-like text
+#                               on the UART, its matrix engine doing the products out of DDR2; the
+#                               text must equal the PC reference's (llm/model/llm_ref.c) character for
+#                               character; then software only, and tokens per second for both
 #   make fp-test                the F extension (guide 43): fw/fpbench.c soft-float vs the core's FPU
 #                               (identical results, cycle counts), and FreeRTOS saving FP registers
 #   make gfx-test               the 3D graphics demo (fw/gfx.c, guide 39): 3 frames of a spinning torus
@@ -176,6 +180,13 @@ test: fw
 nn-test: fw
 	$(MAKE) run PROG=swnn
 	$(MAKE) run PROG=swnn_soft
+
+# the tiny language model (guide 46): the SoC generates text over its UART on the matrix engine,
+# character for character the PC reference's and the Python integer model's; then the same start
+# with every product on the core (software only), and the tokens per second of both
+llm-test: fw
+	$(MAKE) sim PROG=llm
+	python3 llm/dv/llm_soc_test.py $(call mdir,$(SIM_DIR),llm)/Vsoc_top mem/llm/model.hex
 
 # the F extension (guide 43): one float workload soft-float and on the FPU. The FPU build without
 # fused multiply-adds must print the soft build's checksums bit for bit (IEEE 754 leaves one right

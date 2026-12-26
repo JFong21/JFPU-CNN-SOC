@@ -42,6 +42,7 @@ so in the coverage column.
 | `jpeg` | stand-alone JPEG video streamer: OV7670 camera or a test picture, baseline JPEG encoder in RTL (colour conversion, 4:2:0, DCT, quantization, Huffman), RTP/JPEG over the netstack UDP/IP stack; no CPU | jpeg/ (separate top jpeg/board/nexys_a7_jpeg_top.sv) |
 | `sd` | microSD card storage: the MNIST-size SoC with sd_spi in slot 9 (SPI-mode SD controller, 512-byte buffer, CRC7/CRC16 in hardware, polled or irq) and xv6 using the card as its disk | BIG=0, SD=1 (SD_MODEL=1 puts the spec-written card model sd/model/sd_card.sv on the pins in simulation); PROG: xv6 via fw/ddrboot.c; make xv6-sd-test |
 | `nic` | Ethernet for xv6: the MNIST-size SoC with the CPU-driven Ethernet controller nic in slot 8 (10/100 RMII MAC from netstack, 8 receive + 4 transmit 2 KB buffers inside the controller, receive/transmit interrupt) and xv6 with ARP, IPv4, ICMP, UDP and socket calls | BIG=0, NIC=1; PROG: xv6 via fw/ddrboot.c; make xv6-net-test (Linux on a TAP device at the other end of the RMII wire) |
+| `llm` | tiny language model: the MNIST-size SoC with the CPU caches and the matrix-vector engine mve in slot 8 (int8 matrices streamed out of DDR2, 16 products a clock, per-row requantize + ReLU in hardware, STORE for the attention cache); fw/llm.c runs a 4-layer character transformer in integer fixed point | BIG=0, LLM=1, ICACHE_SETS=DCACHE_SETS=256, MEM_WORDS=16384; PROG=llm (fw/llm.c, mem/llm/model.hex preloaded in the DDR2 model); make llm-test |
 
 ## How to read the tables
 
@@ -61,7 +62,7 @@ so in the coverage column.
 
 ## Summary
 
-224 scenarios: 20 closed, 194 covered, 10 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+233 scenarios: 20 closed, 202 covered, 11 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -82,6 +83,7 @@ so in the coverage column.
 | [SD](#sd) microSD card storage (SD build) and xv6 on the card | 10 | 9 | 0 | 1 | 0 |
 | [NIC](#nic) Ethernet controller driven by the CPU (NIC build) and networking in xv6 | 10 | 9 | 0 | 1 | 0 |
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
+| [LLM](#llm) Tiny language model on the matrix-vector engine (LLM build) | 9 | 8 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -119,6 +121,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | NIC-09 | on the board: Vivado timing and resources, the Nexys A7 LAN8720 PHY, a real PC on the cable | gap | not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (open-source estimate in nic/README.md) |
 | SYS-09 | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | closed | bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack |
 | SYS-08 | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | gap | simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
+| LLM-09 | on the board: a board top for the LLM build, the model loaded into DDR2 over the UART, timing at 100 MHz, text on a terminal | gap | simulation only: no board top or DDR2 model loader yet; Vivado and the board need Joseph's PC (open-source estimate in guide 46) |
 
 ## CORE
 
@@ -543,6 +546,31 @@ What only shows when several features run on one chip at once, or across a reset
 | SYS-07 | flow | boot flows: golden self-test on cold boot for every firmware (detect, sar), result on LED15/14 | det_soc, cam_soc, track_soc, sar_soc boots | LEDs 0x8000 after boot; layer checksums equal golden | `soc:det:boot` | `dv/det_soc::test_system`<br>`dv/sar_soc::test_sar_payload`<br>`dv/cam_soc::test_counter_commands` | covered |
 | SYS-09 | system | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | cam_soc drives every detect.c path: commands, Ethernet frames with people, camera mode, buttons, warm reset | the testbench's low-water mark of x2 (every register-file write of sp) is at or above _end in fw/hex/detect.end (written by fw/Makefile with the image), checked at the end of every cam_soc test; the link reserves STACK_MIN for it | _a check, not a bin: the low-water mark is compared with _end_ | `dv/cam_soc::test_counter_commands`<br>`dv/cam_soc::test_counter_crossing`<br>`dv/cam_soc::test_camera_zone`<br>`dv/cam_soc::test_warm_reset` | closed (bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack) |
 | SYS-08 | system | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | Vivado build and the board | WNS/WHS >= 0; bring-up checklists | _lab_ |  | gap: simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
+
+## LLM
+
+**Tiny language model on the matrix-vector engine (LLM build)** (builds: llm)
+
+A 0.82M-parameter character-level transformer (4 layers, 4 heads, trained here on Tiny
+Shakespeare) writes text on the SoC. llm/rtl/mve.sv streams each int8 matrix out of DDR2 at
+up to one 16-byte word a clock, multiplies it by the int8 vector in its X buffer and
+requantizes each row's sum with its multiplier; the core does norms, attention softmax, the
+key/value cache and sampling in integer fixed point (fw/llm_model.h). The same C compiled for
+the PC (llm/model/llm_ref.c) and the Python integer model (llm/model/llmint.py) are the
+references. No functional bins of its own: the engine's model checks, the proof and the
+character-for-character text compare measure it.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| LLM-01 | feature | MATVEC: random shapes (16-640 columns, 1-300 rows, any stride including 0, X and Y offsets), all -128 x -128 over 4096 columns, under random DDR2 refusals with 48, 3 and 1 reads in flight | seeded random ops on a random DDR2 image; MIG model refusing 0-30% of commands | every Y word read after each op = the Python model's sum at that point; no command withdrawn before the bridge takes it (testbench) | _model + testbench protocol check_ | `py/llm/dv/test_mve.py::test_matvec_random`<br>`py/llm/dv/test_mve.py::test_matvec_extremes`<br>`py/llm/dv/test_mve.py::test_matvec_stall`<br>`py/llm/dv/test_mve.py::test_matvec_one_in_flight` | covered |
+| LLM-02 | feature | STORE: byte scatter with strides 0, 1, 2, 3, 16, 17, 128 and random; neighbouring bytes merged into one write; the attention cache pattern (keys as rows, values as columns, then q.K and p.V^T right behind the writes) | 30 random stores; 20 positions of the firmware's per-token sequence | DDR2 bytes = the model's; Y words = the model's | _model_ | `py/llm/dv/test_mve.py::test_store_random`<br>`py/llm/dv/test_mve.py::test_kv_cache_pattern` | covered |
+| LLM-03 | feature | requantize in the engine: random multipliers, shifts 1-31, A up to 32768, ReLU on/off, M buffer offsets to its top; 16-column rows finishing one a clock; MAXABS; SCALE off gives raw sums again | random requantized ops; 600 back-to-back 16-column rows | Y = fw/llm_model.h llm_requant in 32-bit arithmetic (Python model), MAXABS = the largest \|Y\| | _model_ | `py/llm/dv/test_mve.py::test_requant_random`<br>`py/llm/dv/test_mve.py::test_requant_back_to_back_rows` | covered |
+| LLM-04 | error | bad configurations (alignment, zero or oversized shapes, Y/X/M overrun, K = 0, A > 32768) start nothing and set ERR, the next good GO clears it; an engine reset with reads in flight: the next op waits for their answers and is right | each rule broken once; reset 60 clocks into a 300-row MATVEC | ERR per GO, Y untouched; the op after the reset = the model | _model_ | `py/llm/dv/test_mve.py::test_bad_config`<br>`py/llm/dv/test_mve.py::test_requant_bad_config`<br>`py/llm/dv/test_mve.py::test_reset_mid_matvec` | covered |
+| LLM-05 | proof | the engine's DDR2 rules and bookkeeping for any run: commands held until taken, at most MAXF reads in flight, a MATVEC reads exactly its words in order and writes Y[YOFF..YOFF+ROWS-1] once each in order, ends right after the last with nothing in flight; a bad GO starts nothing | free CPU writes and GOs, a free bridge (any ready, any answer delay, any data) | k-induction (formal/mve/mve.sby prove); covers of a requantized MATVEC and a merging STORE; 4 mutants caught (formal/mutate.py mve_*) | _proof_ | `formal/mve/mve.sby:prove`<br>`formal/mve/mve.sby:cover` | covered |
+| LLM-06 | perf | streaming rate and counters: a 512 x 128 MATVEC runs at >= 0.6 DDR2 words a clock (the DDR2's own limit is 0.81); CYCLES, WAIT, TOTAL, BEATS and the registers read back | one 512 x 128 MATVEC | BEATS = 4096, CYCLES >= the DDR2 bound, words/clock > 0.6 (measured 0.74) | _measurement_ | `py/llm/dv/test_mve.py::test_registers_and_counters` | covered |
+| LLM-07 | system | the whole SoC writes text: fw/llm.c on the LLM build fills its 128-character context, every product on the engine, the text off the UART pins; then the same start with every product on the core (nn.mac, software only) | make llm-test (+sw=0, then +sw=0x1001) | UART text = llm_ref (fw/llm_model.h on the PC) = llmint.py, character for character; the software-only text = its start; ERR never set; cycles per token printed for both | _bit-exact references_ | `make/llm-test` | covered |
+| LLM-08 | flow | what quantization costs: the integer model the SoC runs against the float model on held-out Shakespeare | 200 windows of 128 characters from the last 10% of Tiny Shakespeare | bits per character: float 2.212, int8 weights 2.212, integer (SoC) 2.211; the same top character 98.5% of the time | _dataset evaluation_ | `py/llm/model/llmint.py` | covered |
+| LLM-09 | system | on the board: a board top for the LLM build, the model loaded into DDR2 over the UART, timing at 100 MHz, text on a terminal | a board top and a DDR2 loader (not written yet), Vivado, the board | WNS/WHS >= 0; the same text as the simulation | _lab_ |  | gap: simulation only: no board top or DDR2 model loader yet; Vivado and the board need Joseph's PC (open-source estimate in guide 46) |
 
 ## Test reference forms
 
