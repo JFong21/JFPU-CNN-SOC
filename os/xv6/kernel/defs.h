@@ -7,6 +7,8 @@ struct proc;
 struct spinlock;
 struct sleeplock;
 struct stat;
+struct sock;
+struct netstat;
 struct superblock;
 
 // bio.c
@@ -182,3 +184,24 @@ int             copyinstr(pagetable_t, char *, uint64, uint64);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x)/sizeof((x)[0]))
+
+// nic.c
+extern int      nic_present;
+int             nicinit(void);
+uint32          nic_ctrl_masked(void);
+void            nicintr(void);
+void            nicpoll(void);
+int             nic_transmit(uchar *, int);
+void            nic_stats(struct netstat *);
+
+// net.c
+void            netinit(void);
+void            net_rx(uchar *, int);
+void            net_tick(void);
+void            net_stats(struct netstat *);
+struct sock*    sock_alloc(int);
+void            sock_close(struct sock *);
+int             sock_bind(struct sock *, int);
+int             sock_settimeout(struct sock *, int);
+int             sock_recv(struct sock *, uint64, int, uint64);
+int             sock_send(struct sock *, uint64, int, uint32, int);

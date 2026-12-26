@@ -26,6 +26,8 @@ module soc_fabric
     parameter bit    GFX         = 0,       // the graphics build (BIG = KWS = 0): gfx_unit in slot 8,
                                             // drawing into DDR2 and driving the VGA pins (guide 39)
     parameter bit    SD          = 0,       // the microSD controller in slot 9 (BIG = 0; sd/rtl/sd_spi.sv, guide 44)
+    parameter bit    NIC         = 0,       // the CPU's Ethernet controller in slot 8 (BIG = KWS = GFX = 0;
+                                            // nic/rtl/nic.sv, guide 45) on the RMII pins
     parameter int    COLS        = 8,       // accelerator array columns
     parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 22)
     parameter int    CLK_HZ      = 100_000_000,
@@ -54,8 +56,9 @@ module soc_fabric
     input  logic        uart_rxd,
     output logic        uart_txd,
     output logic        irq_ext,        // the core's external interrupt: the console UART's irq OR
-                                        // the MAVLink UART's (sar_io, BIG); the handler asks each
-    // Ethernet, BIG only
+                                        // the MAVLink UART's (sar_io, BIG) or the SD card's (SD) OR the
+                                        // Ethernet controller's (NIC); the handler asks each
+    // Ethernet, BIG or NIC
     input  logic        eth_clk,
     input  logic        rmii_crs_dv,
     input  logic [1:0]  rmii_rxd,
@@ -140,11 +143,15 @@ module soc_fabric
     if (SD && BIG) begin : g_bad_sd
         $error("soc_fabric: SD uses slot 9, which the detector build (BIG) gives to sar_io");
     end
+    if (NIC && (BIG || KWS || GFX)) begin : g_bad_nic
+        $error("soc_fabric: NIC uses slot 8 and the RMII pins: not with BIG, KWS or GFX");
+    end
     if (GFX && (BIG || KWS || WMEM)) begin : g_bad_gfx
         $error("soc_fabric: GFX is a build of its own (BIG = KWS = WMEM = 0): slot 8, VGA and DDR2 are its");
     end
 
-    soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS), .SD(SD && !BIG)) u_bus (
+    soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS), .SD(SD && !BIG),
+              .NIC(NIC && !BIG && !KWS && !GFX)) u_bus (
         .clk     (clk),
         .rst_n   (rst_n),
         .m_cyc   (cyc),
@@ -184,8 +191,8 @@ module soc_fabric
         .cache_ev   (cache_ev)
     );
 
-    logic uart_irq, sar_irq;
-    assign irq_ext = uart_irq | sar_irq;    // straight from flops in both: no PLIC (docs/learn/25)
+    logic uart_irq, sar_irq, nic_irq;
+    assign irq_ext = uart_irq | sar_irq | nic_irq;  // straight from flops in all: no PLIC (docs/learn/25)
 
     uart #(.DIV(UART_DIV)) u_uart (
         .clk   (clk),
@@ -221,12 +228,14 @@ module soc_fabric
             .ack   (s_ack[S_ROM]),
             .dat_r (s_dat[S_ROM])
         );
-        assign rmii_tx_en = 1'b0;
-        assign rmii_txd   = 2'd0;
-        assign phy_rst_n  = 1'b0;
-        assign mdc        = 1'b0;
-        assign mdio_o     = 1'b0;
-        assign mdio_oe    = 1'b0;
+        if (!NIC) begin : g_no_eth         // the Ethernet build drives these from slot 8 (g_nic below)
+            assign rmii_tx_en = 1'b0;
+            assign rmii_txd   = 2'd0;
+            assign phy_rst_n  = 1'b0;
+            assign mdc        = 1'b0;
+            assign mdio_o     = 1'b0;
+            assign mdio_oe    = 1'b0;
+        end
         assign {cam_xclk, cam_sioc, cam_siod_oe, cam_rst_n, cam_pwdn} = 5'b0_1_0_0_1;
         if (!GFX) begin : g_no_vga         // the graphics build drives VGA from slot 8 (g_gfx below)
             assign {vga_r, vga_g, vga_b, vga_hs, vga_vs, vga_sof} = {12'd0, 1'b1, 1'b1, 1'b0};
@@ -290,6 +299,20 @@ module soc_fabric
         assign servo        = 1'b0;
         assign {stp_step, stp_dir, stp_en_n} = 3'b001;
         assign {mic_v, mic_ch, mic_y} = '0;
+    end else if (NIC) begin : g_nic
+        // the CPU's Ethernet controller (nic/rtl/nic.sv, guide 45): packet buffers in its own
+        // window, the MAC on the RMII pins (eth_clk), its interrupt on irq_ext
+        nic u_nic (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]), .irq (nic_irq),
+            .eth_clk, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
+            .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i
+        );
+        assign pdm_clk      = 1'b0;
+        assign servo        = 1'b0;
+        assign {stp_step, stp_dir, stp_en_n} = 3'b001;
+        assign {mic_v, mic_ch, mic_y} = '0;
     end else begin : g_no_snd
         // slot 8 is the default slave here (soc_bus), so nothing in it is ever selected
         assign s_ack[S_SND] = 1'b0;
@@ -298,6 +321,10 @@ module soc_fabric
         assign servo        = 1'b0;
         assign {stp_step, stp_dir, stp_en_n} = 3'b001;
         assign {mic_v, mic_ch, mic_y} = '0;
+    end
+
+    if (!(NIC && !BIG && !KWS && !GFX)) begin : g_no_nic_irq
+        assign nic_irq = 1'b0;
     end
 
     if (BIG) begin : g_sar

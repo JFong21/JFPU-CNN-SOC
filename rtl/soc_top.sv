@@ -27,6 +27,11 @@
 // SPI mode, on the sd_* pins. In simulation (SD_MODEL = 1) the card itself is here too,
 // sd/model/sd_card.sv, holding the raw image +sd_image=<file> (or SD_IMAGE), which outlives the
 // simulation; a board top sets SD_MODEL = 0 and takes the pins to the card slot.
+//
+// NIC = 1 (guide 45, BIG = KWS = GFX = 0): an Ethernet controller the CPU drives, in slot 8
+// (0x1800_0000, nic/rtl/nic.sv): packet buffers in its 64 KB window, a 10/100 MAC on the RMII
+// pins (eth_clk, unrelated to clk as far as it knows), its interrupt on irq_ext. xv6's driver
+// is os/xv6/kernel/nic.c; in simulation sim/tb_soc.cpp +tap=NAME puts a Linux TAP device on the pins.
 module soc_top
     import soc_pkg::*;
 #(
@@ -75,7 +80,8 @@ module soc_top
     parameter bit    SD              = 1'b0,       // microSD controller in slot 9 (guide 44; BIG = 0)
     parameter bit    SD_MODEL        = 1'b1,       // SD: 1 = the card model here (simulation); 0 = the pins (board top)
     parameter        SD_IMAGE        = "",         // simulation: the card's image file (+sd_image= overrides)
-    parameter bit    SD_SDHC         = 1'b1        // simulation: 1 = a high-capacity card model, 0 = standard (byte addresses)
+    parameter bit    SD_SDHC         = 1'b1,       // simulation: 1 = a high-capacity card model, 0 = standard (byte addresses)
+    parameter bit    NIC             = 1'b0        // the CPU's Ethernet controller in slot 8 (guide 45; BIG = KWS = GFX = 0)
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -91,7 +97,7 @@ module soc_top
     output logic [7:0]  an_n,
     input  logic        uart_rxd,
     output logic        uart_txd,
-    // Ethernet, BIG only
+    // Ethernet, BIG (video_eth) or NIC (nic): RMII on eth_clk, the PHY's 50 MHz reference
     input  logic        eth_clk,
     input  logic        rmii_crs_dv,
     input  logic [1:0]  rmii_rxd,
@@ -403,6 +409,7 @@ module soc_top
         .KWS_MEL         (KWS_MEL),
         .GFX             (GFX),
         .SD              (SD),
+        .NIC             (NIC),
         .COLS            (COLS),
         .WMEM            (WMEM),
         .CLK_HZ          (CLK_HZ),

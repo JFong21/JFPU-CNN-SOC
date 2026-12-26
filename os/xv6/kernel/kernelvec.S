@@ -77,12 +77,31 @@ timervec:
         # scratch[0,4,8,12] : register save area.
         # scratch[16] : address of CLINT's MTIMECMP register.
         # scratch[20] : desired interval between interrupts.
+        # scratch[24] : flags for devintr(): bit 0 tick, bit 1 Ethernet.
+        # scratch[28] : address of the Ethernet controller's CTRL register.
+        # scratch[32] : CTRL with the controller's interrupts masked.
+        #
+        # Two causes come here: the timer and the machine external interrupt,
+        # which on this SoC is the Ethernet controller's line (nic.c). For
+        # the external one, mask it at the controller (it is level-triggered
+        # and would fire again at once), flag it, and let supervisor mode
+        # deal with it like the tick.
 
         csrrw a0, mscratch, a0
         sw a1, 0(a0)
         sw a2, 4(a0)
         sw a3, 8(a0)
         sw a4, 12(a0)
+
+        csrr a1, mcause
+        li a2, 0x8000000b             # machine external interrupt
+        bne a1, a2, 1f
+        lw a1, 28(a0)
+        lw a2, 32(a0)
+        sw a2, 0(a1)                  # mask the controller's interrupt
+        li a2, 2
+        j 2f
+1:
 
         # schedule the next timer interrupt
         # by adding interval to mtimecmp.
@@ -97,11 +116,17 @@ timervec:
         sw a3, 0(a1)
         sw a4, 4(a1)
         sw a2, 0(a1)
+        li a2, 1
+2:
+        # say why in the flags word (an atomic OR: devintr() swaps it to 0
+        # from supervisor mode, on this hart, at any moment) ...
+        addi a3, a0, 24
+        amoor.w zero, a2, (a3)
 
-        # arrange for a supervisor software interrupt
+        # ... and arrange for a supervisor software interrupt
         # after this handler returns.
         li a1, 2
-        csrw sip, a1
+        csrs sip, a1
 
         lw a4, 12(a0)
         lw a3, 8(a0)

@@ -17,6 +17,15 @@
 // Prints the firmware's console output, ends when firmware writes SCRATCH
 // (1 = pass, anything else = fail) or on timeout. Exit code 0 only on pass.
 // SVAs in wb_checker / accel_top stop the run with an error if they fire.
+// +tap=NAME puts a Linux TAP device (which must exist: `ip tuntap add NAME mode tap`) on the RMII
+// pins instead (the Ethernet build, NIC=1, guide 45): every frame Linux sends out of NAME goes to
+// the SoC, FCS added, and every frame the SoC sends with a good FCS goes to Linux. So Linux's
+// own ping, nc or Python sockets talk to the program in the model (scripts/xv6_net_sim.py).
+// Frames of EtherType 0x88B5 (IEEE "local experimental") are for the testbench, not the SoC:
+// their payload is a tag and a frame, for the frames Linux can't send through a TAP device:
+//   RAW! frame    exactly these bytes, FCS added, no padding to 60 (runts)
+//   BAD! frame    padded to 60 as usual, with a broken FCS
+//   CUT! n frame  the frame with its FCS, cut off after n (u16) bytes: carrier lost mid-frame
 // +jtag=PORT puts the SoC's JTAG pins on an OpenOCD remote_bitbang port (127.0.0.1:PORT), so
 // OpenOCD + GDB can debug the running firmware (guide 36, dv/scripts/gdb_soc_test.sh). The run
 // then goes on until OpenOCD quits (or +cycles), whatever the firmware writes to SCRATCH.
@@ -40,6 +49,9 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
+#include <net/if.h>
+#include <linux/if_tun.h>
 #include "Vsoc_top.h"
 #include "verilated.h"
 #include "jtag_bitbang.hpp"      // ip/riscv-core/tb
@@ -206,10 +218,11 @@ struct EthModel {
     void reply(const std::string &s) {
         if (have_ctl) sendto(fd, s.data(), s.size(), 0, (sockaddr *)&ctl, sizeof ctl);
     }
-    void queue_frame(std::vector<uint8_t> f, bool bad) {
-        while (f.size() < 60) f.push_back(0);
+    void queue_frame(std::vector<uint8_t> f, bool bad, bool pad = true, size_t cut = 0) {
+        while (pad && f.size() < 60) f.push_back(0);
         uint32_t c = crc32(f.data(), f.size()) ^ (bad ? 1u : 0u);
         for (int i = 0; i < 4; i++) f.push_back((uint8_t)(c >> (8 * i)));
+        if (cut && cut < f.size()) f.resize(cut);
         std::vector<uint8_t> w(7, 0x55);
         w.push_back(0xD5);
         w.insert(w.end(), f.begin(), f.end());
@@ -233,8 +246,37 @@ struct EthModel {
         f.insert(f.end(), p, p + n);
         queue_frame(f, false);
     }
+    // +tap=NAME: a Linux TAP device on the pins
+    int tap = -1;
+    uint64_t tap_rx = 0, tap_tx = 0;
+    void open_tap(const char *name) {
+        tap = ::open("/dev/net/tun", O_RDWR | O_NONBLOCK);
+        ifreq ifr{};
+        ifr.ifr_flags = IFF_TAP | IFF_NO_PI;
+        strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+        if (tap < 0 || ioctl(tap, TUNSETIFF, &ifr) < 0) { perror("tap"); exit(2); }
+        printf("ETH tap: %s\n", name);
+        fflush(stdout);
+    }
+    void tap_poll() {
+        if (!rxq.empty() || (++poll & 1023)) return;
+        uint8_t buf[4096];
+        ssize_t n = read(tap, buf, sizeof buf);
+        if (n < 14) return;
+        tap_rx++;
+        if (buf[12] == 0x88 && buf[13] == 0xB5 && n >= 18) {
+            std::string tag((const char *)buf + 14, 4);
+            if (tag == "RAW!") queue_frame(std::vector<uint8_t>(buf + 18, buf + n), false, false);
+            else if (tag == "BAD!") queue_frame(std::vector<uint8_t>(buf + 18, buf + n), true);
+            else if (tag == "CUT!" && n >= 20)
+                queue_frame(std::vector<uint8_t>(buf + 20, buf + n), false, true, (size_t)(buf[18] << 8 | buf[19]));
+            return;
+        }
+        queue_frame(std::vector<uint8_t>(buf, buf + n), false);
+    }
     // only while nothing is queued, so a burst of datagrams goes out back to back in order
     void rx_poll() {
+        if (tap >= 0) { tap_poll(); return; }
         if (fd < 0 || !rxq.empty() || (++poll & 1023)) return;
         uint8_t buf[2048];
         sockaddr_in from{};
@@ -268,6 +310,11 @@ struct EthModel {
         uint32_t c = crc32(f.data(), f.size());
         uint32_t got = b[b.size() - 4] | b[b.size() - 3] << 8 | b[b.size() - 2] << 16 | (uint32_t)b[b.size() - 1] << 24;
         if (c != got) { printf("ETH TX bad FCS\n"); reply("ERR!fcs"); return; }
+        if (tap >= 0) {
+            tap_tx++;
+            if (write(tap, f.data(), f.size()) < 0) perror("tap write");
+            return;
+        }
         // IPv4 UDP to the PC, at its MAC: deliver the payload to that port on this machine
         static const uint8_t pc_mac[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66};
         if (std::equal(pc_mac, pc_mac + 6, f.begin()) &&
@@ -377,6 +424,7 @@ int main(int argc, char **argv) {
         if (!strncmp(argv[i], "+pdm=", 5))    { if (!pdm.open(argv[i] + 5)) return 2; pdm_on = true; }
         if (!strncmp(argv[i], "+tcp=", 5))    tcp_port = atoi(argv[i] + 5);
         if (!strncmp(argv[i], "+udp=", 5))    eth.open(atoi(argv[i] + 5));
+        if (!strncmp(argv[i], "+tap=", 5))    eth.open_tap(argv[i] + 5);
         if (!strncmp(argv[i], "+cycles=", 8)) { max_cycles = strtoull(argv[i] + 8, nullptr, 0); max_set = true; }
         if (!strncmp(argv[i], "+sw=", 4))     sw = strtoul(argv[i] + 4, nullptr, 0);
         if (!strcmp(argv[i], "+trace"))       trace = true;
@@ -432,7 +480,7 @@ int main(int argc, char **argv) {
         top->btn = eth.btn_hold > 0 ? (eth.btn_hold--, eth.btn) : 0;
         if (eth.sw >= 0) { top->sw = eth.sw; eth.sw = -1; }
         top->eth_clk = !(cyc & 1);             // 50 MHz, rising with every other clk edge
-        if (eth.fd < 0) {             // no host: a few preamble-only dibits (no SFD, so no frame), then idle
+        if (eth.fd < 0 && eth.tap < 0) {             // no host: a few preamble-only dibits (no SFD, so no frame), then idle
             top->rmii_crs_dv = cyc >= 100 && cyc < 120;
             top->rmii_rxd = (cyc >= 100 && cyc < 120) ? ((cyc & 2) ? 1 : 2) : 0;
         }
@@ -457,7 +505,7 @@ int main(int argc, char **argv) {
             top->jtag_tck = jtag.tck; top->jtag_tms = jtag.tms; top->jtag_tdi = jtag.tdi;
             if (jtag.quit) { result = 1; break; }
         }
-        if (eth.fd >= 0) {
+        if (eth.fd >= 0 || eth.tap >= 0) {
             // RMII inputs change between eth_clk rising edges
             if (cyc & 1) {
                 uint8_t d = 0;

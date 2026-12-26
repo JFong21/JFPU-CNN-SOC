@@ -40,6 +40,10 @@
 #                               (SD_SDHC=0: the same on a standard-capacity card)
 #   make xv6-sd-cut-test        power cuts in the middle of a file write; xv6's log recovers (CUTS=all: every one)
 #   make xv6-sd-run             xv6 on the microSD build on a pseudo-terminal, card image os/xv6/build/sd.img
+#   make xv6-net-test           xv6 on the Ethernet build (NIC=1, guide 45) with a Linux TAP device on the
+#                               RMII pins: Linux pings xv6, UDP both ways, hostile frames (needs root)
+#   make xv6-net-run            the same model on a pseudo-terminal, TAP device xv6tap0 at 192.168.7.1
+#   make nic-test               the Ethernet controller's block tests (nic/dv, cocotb)
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
 #                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
 ROOT    := $(abspath .)
@@ -263,6 +267,28 @@ xv6-sd-run: xv6-sd-sim
 	@test -f $(XV6SD_IMAGE) || python3 os/xv6/mksdimg.py os/xv6/build/fs.img $(XV6SD_IMAGE)
 	$(XV6SD_MODEL)/Vsoc_top +ddr_image=$(XV6_IMAGE) +sd_image=$(XV6SD_IMAGE) +pty +cycles=0xffffffffffff
 
+# xv6 on the network (guide 45): the CPU's Ethernet controller in slot 8 (NIC=1) and a Linux TAP
+# device on its RMII pins (sim/tb_soc.cpp +tap=). The same kernel image as xv6-test: it finds the
+# controller by its ID register. Root (or CAP_NET_ADMIN) makes the TAP device: scripts/xv6_net_sim.py.
+XV6NET_MODEL = $(SIM_DIR)/xv6net
+NET_TAP     ?= xv6tap0
+
+$(XV6NET_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
+	@mkdir -p $(XV6NET_MODEL)
+	verilator $(VFLAGS) $(XV6_PARAMS) -GNIC=1 -Mdir $(XV6NET_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(XV6NET_MODEL).log 2>&1 || (tail -40 $(XV6NET_MODEL).log; false)
+
+xv6-net-sim: fw xv6 $(XV6NET_MODEL)/Vsoc_top
+
+xv6-net-test: xv6-net-sim
+	python3 scripts/xv6_net_sim.py $(XV6NET_MODEL)/Vsoc_top --port $(XV6_PORT) --tap $(NET_TAP)
+
+xv6-net-run: xv6-net-sim
+	python3 scripts/xv6_net_sim.py $(XV6NET_MODEL)/Vsoc_top --port $(XV6_PORT) --tap $(NET_TAP) --setup-only
+	$(XV6NET_MODEL)/Vsoc_top +ddr_image=$(XV6_IMAGE) +tap=$(NET_TAP) +pty +cycles=0xffffffffffff
+
+nic-test:
+	$(MAKE) -C nic/dv
+
 # two harts (guide 42): HARTS=2, coherent write-through caches (rv32i_coh), the shared CLINT, the
 # bus lock for atomics. One model; the DDR2 image is chosen when it starts (+ddr_image=):
 #   make smp-test       fw/smptest.c: coherence, atomics, IPIs, per-hart timers, code, speedup
@@ -334,4 +360,4 @@ clean:
 	$(MAKE) -C dv clean
 
 .PHONY: fw sim run test gdb-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run \
-        sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run
+        sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run xv6-net-sim xv6-net-test xv6-net-run nic-test
