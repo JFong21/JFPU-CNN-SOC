@@ -173,7 +173,7 @@ digits** from MNIST's training set (50.4).
 
 | command | reply | what |
 |---|---|---|
-| `T` label, 784 pixels, checksum | `t` slot, prediction, digits taught | run conv1/conv2 on the accelerator, store the 400 features in the next free slot |
+| `T` label, 784 pixels, checksum | `t` slot, prediction, digits kept (guide 51: past 33 the oldest is replaced) | run conv1/conv2 on the accelerator, store the 400 features in the next free slot |
 | `L` epochs, flags | `l` cycles, right, steps, checksum | train; flags: CPU alone, no rehearsal |
 | `W` | `w` 8,040 bytes | dump the master weights and biases |
 | `X` | `x` | forget: the shipped weights back, all slots freed |
@@ -338,11 +338,11 @@ Vivado has not been run on it.
 
 ## 50.10 What is not done
 
-- Vivado and the board: no LEARN board top yet, and Vivado timing is unchecked (testplan ODL-11).
-  `host/draw_digit.py` has the teach keys (0-9 teach the last drawing, L learns, X forgets), but
-  they have only been checked against the code, not on a board.
-- The learned weights live in the engine's RAMs and are gone at reset. Saving them (to the SD card of
-  guide 44, say) would be the next step.
+- Vivado and the board: unchecked (testplan ODL-11). Guide 51 adds the board top
+  (`board/nexys_a7_learn_top.sv`), simulates it on its pins, and leaves the steps for the PC.
+- The learned weights live in the engine's RAMs and are gone at reset. Guide 51 keeps them on the
+  PC (`W` out, `U` back in, with the taught digits); saving them on the board itself (the SD card of
+  guide 44, say) is still to do.
 - Only the last layer. Training conv2 too would need the backward pass through pooling and a
   convolution, and storing activations: a much bigger engine.
 - No held-out check before keeping new weights (50.8).
@@ -361,7 +361,7 @@ make learn-test                    # one person's handwriting over the UART (~3 
 learn/ml/get_data.sh
 python3 learn/ml/eval_writers.py --quick
 
-# on a board with the learning build (not tried yet: there is no board top)
+# on a board with the learning build (guide 51; not tried on a board yet)
 python3 host/learn_digits.py --port COM5 writer 42564
 python3 host/draw_digit.py         # draw, press the digit's key to teach it, L to learn
 ```
