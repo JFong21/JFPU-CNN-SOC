@@ -2205,9 +2205,9 @@ sections:
     kind: proof
     title: "the engine's DDR2 rules and bookkeeping for any run: commands held until taken, at most MAXF reads in flight, a MATVEC reads exactly its words in order and writes Y[YOFF..YOFF+ROWS-1] once each in order, ends right after the last with nothing in flight; a bad GO starts nothing"
     stimulus: "free CPU writes and GOs, a free bridge (any ready, any answer delay, any data)"
-    check: "k-induction (formal/mve/mve.sby prove); covers of a requantized MATVEC and a merging STORE; 4 mutants caught (formal/mutate.py mve_*)"
+    check: "k-induction (formal/mve/mve.sby prove); covers of a requantized MATVEC and a merging STORE; 4 mutants caught (formal/mutate.py mve_*); the bus rules with the engine in slot 8 (formal/bus/fabric.sby prove_llm, cover_llm)"
     no_bins: "proof"
-    tests: [formal/mve/mve.sby:prove, formal/mve/mve.sby:cover]
+    tests: [formal/mve/mve.sby:prove, formal/mve/mve.sby:cover, formal/bus/fabric.sby:prove_llm, formal/bus/fabric.sby:cover_llm]
     status: covered
   - id: LLM-06
     kind: perf
@@ -2229,7 +2229,7 @@ sections:
     kind: flow
     title: "what quantization costs: the integer model the SoC runs against the float model on held-out Shakespeare"
     stimulus: "200 windows of 128 characters from the last 10% of Tiny Shakespeare"
-    check: "bits per character: float 2.212, int8 weights 2.212, integer (SoC) 2.211; the same top character 98.5% of the time"
+    check: "bits per character: float 2.212, int8 weights 2.212, integer (SoC) 2.211; the same top character 98.5% of the time (llmint.py eval, needs the checkpoint); the integer figure again from the committed image alone, with every 32-bit intermediate's peak inside its limit (llmint.py evalint 200: largest residual 2^20.8 of 2^22 fast path)"
     no_bins: "dataset evaluation"
     tests: [py/llm/model/llmint.py]
     status: covered

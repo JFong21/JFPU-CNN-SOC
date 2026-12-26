@@ -155,6 +155,14 @@ module soc_fabric
     if (LLM && (BIG || KWS || GFX || NIC || WMEM)) begin : g_bad_llm
         $error("soc_fabric: LLM is a build of its own (BIG = KWS = GFX = NIC = WMEM = 0): slot 8 and DDR2 are its");
     end
+`ifndef SYNTHESIS
+    // the simulation flow builds with -Wno-fatal, which makes Verilator's elaboration $error above
+    // a warning: stop the run here instead of simulating a SoC with the wrong slave in slot 8
+    initial if ((SD && BIG) || (NIC && (BIG || KWS || GFX)) || (GFX && (BIG || KWS || WMEM))
+                || (LLM && (BIG || KWS || GFX || NIC || WMEM)))
+        $fatal(1, "soc_fabric: these builds can't be combined (BIG %0d KWS %0d GFX %0d NIC %0d LLM %0d WMEM %0d SD %0d)",
+               BIG, KWS, GFX, NIC, LLM, WMEM, SD);
+`endif
 
     soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS), .SD(SD && !BIG),
               .NIC(NIC && !BIG && !KWS && !GFX), .LLM(LLM && !BIG && !KWS && !GFX && !NIC)) u_bus (
