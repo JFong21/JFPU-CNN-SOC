@@ -15,7 +15,7 @@ extern char trampoline[], uservec[], userret[];
 void kernelvec();
 
 extern int devintr();
-extern uint32 timer_scratch[NCPU][9];   // start.c: [6] is why timervec interrupted
+extern uint32 timer_scratch[NCPU][10];  // start.c: [6] tick, [9] Ethernet, set by timervec
 
 void
 trapinit(void)
@@ -188,20 +188,29 @@ devintr()
   if(scause == 0x80000001UL){
     // acknowledge the software interrupt by clearing the SSIP bit in sip,
     // before taking the flags: timervec sets a flag, then SSIP, so a flag
-    // set after this either is taken below or raises SSIP again
+    // set after this either is taken below or raises SSIP again. Each flag
+    // is cleared before its work runs, so a cause that comes again between
+    // the read and the clear is covered by that work. Only this hart (in
+    // machine mode, interrupting us) writes these words: plain loads and
+    // stores are enough.
     w_sip(r_sip() & ~2);
-    uint32 why = __atomic_exchange_n(&timer_scratch[cpuid()][6], 0, __ATOMIC_SEQ_CST);
+    volatile uint32 *flags = timer_scratch[cpuid()];
+    int tick = flags[6] != 0, eth = flags[9] != 0;
+    if(tick)
+      flags[6] = 0;
+    if(eth)
+      flags[9] = 0;
 
-    if(why & 2)
+    if(eth)
       nicintr();
-    if((why & 1) && cpuid() == 0){
+    if(tick && cpuid() == 0){
       clockintr();
       uartintr();
       nicpoll();
       net_tick();
     }
 
-    return (why & 1) ? 2 : 1;
+    return tick ? 2 : 1;
   } else {
     return 0;
   }

@@ -64,7 +64,7 @@ study/timing/nic/run_nic.sh            # size and timing estimate (needs study/t
 
 - Block tests: 9/9 at bus clocks of 10.3, 7.7 and 23 ns against the 20 ns RMII clock.
 - Formal: proof PASS (k-induction), bmc 60 PASS, all 8 covers reached (both rings fill and lap);
-  5/5 mutants caught. `formal/bus/fabric.sby:prove_nic` / `cover_nic` PASS.
+  6/6 mutants caught (the review added the receive RAM's write port to the proof). `formal/bus/fabric.sby:prove_nic` / `cover_nic` PASS.
 - `make xv6-net-test`: 18/18 steps. Linux ping 5/5, 1472-byte pings with DF, xv6 ping Linux,
   UDP both ways, about half of a burst of 20 echoed (10 and 9 in two runs: the rest arrived back to back while the 8 receive buffers
   were full, and were counted in RXNOBUF), all
@@ -80,4 +80,4 @@ study/timing/nic/run_nic.sh            # size and timing estimate (needs study/t
 ## Not done
 
 Vivado, the board, a board top that runs xv6; TCP, DHCP, IP fragments; reading the PHY's link
-state over MDIO.
+state over MDIO. Two harts with the NIC: boots, but the first send freezes xv6 (guide 45, open).

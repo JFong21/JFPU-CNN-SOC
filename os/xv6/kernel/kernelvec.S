@@ -77,9 +77,10 @@ timervec:
         # scratch[0,4,8,12] : register save area.
         # scratch[16] : address of CLINT's MTIMECMP register.
         # scratch[20] : desired interval between interrupts.
-        # scratch[24] : flags for devintr(): bit 0 tick, bit 1 Ethernet.
+        # scratch[24] : flag for devintr(): a timer tick happened.
         # scratch[28] : address of the Ethernet controller's CTRL register.
         # scratch[32] : CTRL with the controller's interrupts masked.
+        # scratch[36] : flag for devintr(): the Ethernet controller interrupted.
         #
         # Two causes come here: the timer and the machine external interrupt,
         # which on this SoC is the Ethernet controller's line (nic.c). For
@@ -99,7 +100,7 @@ timervec:
         lw a1, 28(a0)
         lw a2, 32(a0)
         sw a2, 0(a1)                  # mask the controller's interrupt
-        li a2, 2
+        addi a3, a0, 36               # its flag
         j 2f
 1:
 
@@ -116,12 +117,16 @@ timervec:
         sw a3, 0(a1)
         sw a4, 4(a1)
         sw a2, 0(a1)
-        li a2, 1
+        addi a3, a0, 24               # the tick's flag
 2:
-        # say why in the flags word (an atomic OR: devintr() swaps it to 0
-        # from supervisor mode, on this hart, at any moment) ...
-        addi a3, a0, 24
-        amoor.w zero, a2, (a3)
+        # say why: one word per cause, set with a plain store. devintr() on
+        # this hart reads a word and, if it is set, clears it before it acts,
+        # so a cause that comes again in between is covered by that action
+        # (or raises the software interrupt again). Only this hart touches its
+        # words, so no atomic is needed. (An atomic swap from supervisor mode
+        # on these words hung the two-hart SoC: see guide 45.5.) ...
+        li a2, 1
+        sw a2, 0(a3)
 
         # ... and arrange for a supervisor software interrupt
         # after this handler returns.

@@ -228,6 +228,7 @@ def main():
     ap.add_argument("--setup-only", action="store_true")
     ap.add_argument("--quick", action="store_true", help="skip the flood and fuzz steps")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("plusargs", nargs="*", help="more +args for the model (+sd_image=... for an SD=1 build)")
     a = ap.parse_args()
 
     if os.geteuid() != 0:
@@ -242,7 +243,7 @@ def main():
     log = open(a.log, "w") if a.log else None
     image = os.path.join(ROOT, "os", "xv6", "build", "xv6.ddr.hex")
     sim = subprocess.Popen([a.sim, f"+ddr_image={image}", f"+tap={a.tap}", f"+tcp={a.port}", "+uart_div=16",
-                            "+cycles=0xffffffffffff"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                            "+cycles=0xffffffffffff"] + a.plusargs, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     lines = [sim.stdout.readline() for _ in range(2)]
     if not any(ln.startswith("UART tcp:") for ln in lines):
         print("".join(lines))

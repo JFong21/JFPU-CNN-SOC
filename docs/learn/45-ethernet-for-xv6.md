@@ -138,17 +138,32 @@ problem for the timer: the timer interrupts machine mode, and a tiny machine-mod
 
 The Ethernet interrupt takes the same road. (`start.c` turns the machine external interrupt on
 only if the controller's ID register reads "NIC1": in other builds other devices could share
-the line.)
+the line. Even in the Ethernet build the console UART shares it, and the UART's receive
+interrupt is on after reset: a key pressed during boot held the line high, so `timervec`
+masked the controller, returned, and was interrupted again forever, before the kernel printed
+a word. The review found this; `start.c` now turns the UART's interrupts off in machine mode
+before it enables the line.)
 
 1. `timervec` checks `mcause`. For the external interrupt it writes the controller's CTRL with
    the interrupt enables cleared (the line is level-triggered and would fire again at once),
-   sets bit 1 in a per-hart flags word with an atomic OR (`amoor.w`), and raises the
-   supervisor software interrupt. For the timer it does the old work and sets bit 0.
-2. `devintr()` (supervisor mode) clears the software-interrupt bit **first**, then swaps the
-   flags word to 0. In that order, a flag set after the clear raises the software interrupt
-   again, so none is lost.
-3. Bit 1 calls `nicintr()`, which takes frames out of the ring and turns the interrupt back on
-   when the ring is empty. Bit 0 does the tick (and now also `net_tick()` for timeouts).
+   sets this hart's Ethernet flag word to 1, and raises the supervisor software interrupt.
+   For the timer it does the old work and sets the hart's tick flag word.
+2. `devintr()` (supervisor mode) clears the software-interrupt bit **first**, then reads each
+   flag word and, if it is set, clears it **before** doing that cause's work. In that order,
+   a flag set after the clear raises the software interrupt again, and a cause that comes
+   again between the read and the clear is covered by the work about to run, so none is lost.
+   Only the same hart writes its flag words (machine mode interrupts supervisor mode, never
+   runs beside it), so plain loads and stores are enough.
+3. The Ethernet flag calls `nicintr()`, which takes frames out of the ring and turns the
+   interrupt back on when the ring is empty. The tick flag does the tick (and now also
+   `net_tick()` for timeouts).
+
+The first version kept both causes as bits of one word, set with `amoor.w` in machine mode and
+taken with an atomic swap in `devintr()`. That booted on one hart but hung the two-hart SoC
+(guide 42) before the shell, NIC or not: an atomic from supervisor mode on that word never
+finished. An atomic on another cache line in the same place was fine, and so were plain loads
+and stores on that word. The review replaced the atomics; why the core's atomic hangs there is
+an open question for the core (guide 42's lock path), not for this driver.
 
 **Receive livelock.** If every frame raises an interrupt, a flood can keep the CPU in the
 handler forever: the classic receive livelock. `nicintr()` takes at most one ring's worth
@@ -170,7 +185,8 @@ other end of a cable can send anything:
 | UDP | length within the IP packet, checksum (if not zero), a socket bound to the port | else counted; no socket: ICMP "port unreachable" back |
 
 Sockets are small: `socket(type)` (UDP or ICMP echo), `bind(fd, port)`,
-`sendto(fd, buf, n, ip, port)`, `recvfrom(fd, buf, n, &ip, &port)`, `settimeout(fd, ticks)`.
+`sendto(fd, buf, n, ip, port)`, `recvfrom(fd, buf, n, from)` (`from[0]` = ip, `from[1]` = port),
+`settimeout(fd, ms)` (0 = wait forever, at most about 35 minutes).
 A socket is a file descriptor (`FD_SOCK`), so `close()` works. Each socket queues up to 16
 received datagrams, each in a page from `kalloc()`; past that, datagrams are dropped and
 counted. `netstat` prints all 26 counters.
@@ -222,10 +238,13 @@ simulation is about 57 µs of board time.
   any length and any clock ratio: every Gray pointer is the Gray code of its binary pointer;
   the pointer copies sit in order around each ring and never span more than the ring
   (an **invariant chain**: copy of read pointer <= read pointer <= copy of write pointer <=
-  write pointer); the buffer being filled is free; TXSEND never overwrites a queued frame's
-  length; the MAC only sends a queued frame. Covers show both rings filling and lapping.
-  `formal/mutate.py` injects 5 bugs (ignore "full" on either side, a binary pointer across the
-  crossing, send from an empty ring, pop an empty ring); the proof catches all 5.
+  write pointer); the buffer being filled is free, and every write the receive RAM's own port
+  sees goes into that buffer; TXSEND never overwrites a queued frame's length; the MAC only
+  sends a queued frame. Covers show both rings filling and lapping.
+  `formal/mutate.py` injects 6 bugs (ignore "full" on either side, a binary pointer across the
+  crossing, send from an empty ring, pop an empty ring, a RAM write enable that ignores
+  whether the frame is being kept); the proof catches all 6. (The review added the RAM-port
+  check: the harness first checked only `rx_on`, so a write enable without it still proved.)
   `bus/fabric.sby:prove_nic` checks the SoC bus still acks every slot correctly with the NIC
   in slot 8.
 - **System test**: 45.7.
@@ -253,6 +272,11 @@ Two lessons from the proof:
   (192.168.7.2/24, MAC 02:4a:46:50:00:02 in `net.h`). No IP fragments, no routing beyond the
   local network.
 - The MDIO pins are bit-banged registers; the driver doesn't read the PHY's link state.
+- **Not with two harts.** `HARTS=2 NIC=1` builds and boots xv6 to the shell, but the first
+  network send (`udpsend`, `ping`) freezes the whole kernel. The same kernel runs the two-hart
+  shell test and the one-hart network test, so the suspect is the core's atomics on two harts
+  (see 45.5), not yet found. The microSD build with the NIC (`SD=1 NIC=1`) passes the network
+  test (`xv6_net_sim.py --quick +sd_image=...`, 13/13).
 
 ## Try it
 
