@@ -7,6 +7,9 @@ llm/dv/tb/llm_board_tb.sv's UART at 1 Mbaud, through the MMCM, the reset synchro
 MIG's user interface (the ui_clk crossing). Checked:
   - the banner says the model is good, and 'S' gives the image's checksum
   - a 4 KiB load (the image's own first bytes) is stored and checksummed, the model still good
+  - a load whose bytes stop half way ("#err timeout" after 50 ms) and one longer than the image
+    ("#err len", the bytes after it thrown away, not read as commands): the board answers the
+    next command, the model still good
   - the CPU reset button: DDR2 keeps the model (the banner after it says so)
   - a greedy story and a sampled one, character for character the PC reference's
   - the 7-segment display shows the characters per second the stats line means
@@ -70,6 +73,9 @@ def test_board_chat():
     wait(0x0a)                                  # the banner
     send(b'S'); wait(0x0a)
     send(b'L' + (4096).to_bytes(4, 'little') + data[:4096]); wait(0x0a)
+    send(b'L' + (4096).to_bytes(4, 'little') + data[:100]); wait(0x0a)      # the line went quiet
+    send(b'L' + (len(data) + 4).to_bytes(4, 'little') + b'SGLS' * 16); wait(0x0a)
+    send(b'S'); wait(0x0a)
     script.append('R'); wait(0x0a)              # CPU reset: the banner again
     send(gen_cmd(1, 16, 1, 'ROMEO:\n')); wait(0x04); wait(0x0a)
     send(gen_cmd(0, 24, 5, 'KING RICHARD III:\n')); wait(0x04); wait(0x0a)
@@ -84,8 +90,11 @@ def test_board_chat():
     assert lines[0] == 'llmchat: model ok', txt
     assert lines[1] == '#sum %08x ok' % llm_chat.checksum(data), txt
     assert lines[2] == '#load %08x ok' % llm_chat.checksum(data[:4096]), txt
-    assert lines[3] == 'llmchat: model ok', txt
-    rest = '\n'.join(lines[4:])
+    assert lines[3] == '#err timeout', txt
+    assert lines[4] == '#err len', txt
+    assert lines[5] == lines[1], txt
+    assert lines[6] == 'llmchat: model ok', txt
+    rest = '\n'.join(lines[7:])
     g1, rest = rest.split('\x04', 1)
     st1, rest = rest.split('\n', 1)
     g2, rest = rest.split('\x04', 1)

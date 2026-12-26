@@ -73,6 +73,14 @@ firmware knows what a good model looks like without being told. The PC computes 
 what it sent: if the board's `#load` checksum differs, bytes were lost on the line and the PC
 says so instead of letting the model write nonsense.
 
+A lost byte must not leave the board stuck, though. Without help the firmware would sit in the
+load waiting for the one byte that never came, then read the PC's next command as model data;
+only the CPU reset button would end it. So every byte of a command must arrive within 50 ms of
+the one before (the PC sends a command in one go): a longer gap drops the command with
+`#err timeout`, and the board waits for the next one. A load length the board refuses
+(`#err len`) is answered only after the bytes behind it stop, so the image is thrown away rather
+than read as commands. `llm/dv/test_llm_board.py` sends both.
+
 Can the CPU keep up? Nothing on the line can slow the PC down (no flow control), so the
 firmware must take every byte within its 10 us. That is 1,000 clocks at 100 MHz; storing a
 byte through the data cache costs a few clocks, and a miss that evicts a dirty line about 80.
