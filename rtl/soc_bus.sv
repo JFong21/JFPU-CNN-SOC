@@ -25,7 +25,8 @@ module soc_bus
     parameter bit KWS = 0,      // keyword-spotting build (small): slot 8 is kws_io, a 4 KB window
     parameter bit GFX = 0,      // graphics build (small): slot 8 is gfx_unit, a 4 KB window
     parameter bit SD  = 0,      // microSD build (small): slot 9 is sd_spi, a 4 KB window
-    parameter bit NIC = 0       // Ethernet build (small): slot 8 is nic, a 64 KB window
+    parameter bit NIC = 0,      // Ethernet build (small): slot 8 is nic, a 64 KB window
+    parameter bit LLM = 0       // language-model build (small): slot 8 is mve, a 64 KB window
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -51,6 +52,7 @@ module soc_bus
         if (BIG)                return WIN_BITS_BIG[i];
         if ((KWS || GFX) && i == S_SND) return WIN_BITS_KWS;
         if (NIC && i == S_SND)          return WIN_BITS_NIC;
+        if (LLM && i == S_SND)          return WIN_BITS_LLM;
         if (SD && i == S_SAR)           return WIN_BITS_SD;
         return WIN_BITS[i];
     endfunction
@@ -58,7 +60,7 @@ module soc_bus
     always_comb begin
         for (int i = 0; i < N_SLAVES; i++)
             hit[i] = (m_adr[27:24] == 4'(i)) && ((m_adr[23:0] >> win_bits(i)) == 24'd0)
-                     && (BIG || (i != S_SND && i != S_SAR) || ((KWS || GFX || NIC) && i == S_SND) || (SD && i == S_SAR));
+                     && (BIG || (i != S_SND && i != S_SAR) || ((KWS || GFX || NIC || LLM) && i == S_SND) || (SD && i == S_SAR));
     end
 
     assign s_stb = {N_SLAVES{req}} & hit;
