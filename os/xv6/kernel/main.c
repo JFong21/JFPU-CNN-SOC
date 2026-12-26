@@ -27,6 +27,8 @@ main()
     fileinit();      // file table
     if(sdinit() < 0) // the microSD card, if this SoC build has its controller ...
       ramdiskinit(); // ... else the file system image linked into the kernel
+    netinit();       // sockets, ARP table
+    nicinit();       // the Ethernet controller, if this SoC build has one (nic.c)
     userinit();      // first user process
     __sync_synchronize();
     started = 1;

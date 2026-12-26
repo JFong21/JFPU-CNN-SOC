@@ -1,0 +1,25 @@
+   raw    est lvl  start block -> end block   (end pin, start register)
+  7.08   6.12   8               nic -> lutrams_xc5v_map   RAM32M.WE    FDCE:(D)tx_rpg_1[2]
+  7.05   6.10   9               nic -> nic                FDCE.D       FDCE:(D)tx_rpg_1[2]
+  5.85   5.06   6              port -> nic                FDCE.D       port:adr[2]
+  5.50   4.76   4    brams_xc6v_map -> rmii_tx            FDPE.D       RAMB36E1:t_word[24]
+  5.09   4.40   6           rmii_tx -> ff_map             FDPE.D       FDCE:(D)$procmux$721.Y[0]
+  4.75   4.11   5           rmii_tx -> rmii_tx            FDCE.CE      FDCE:(D)$procmux$721.Y[0]
+  4.75   4.11   6           rmii_rx -> nic                FDCE.D       FDCE:(D)u_rx.n[0]
+  4.74   4.10   4               nic -> rmii_tx            FDCE.D       FDCE:tx_rp[0]
+  4.48   3.88   3           rmii_tx -> brams_xc6v_map     RAMB36E1.ADDRBWRADDR FDCE:(D)$procmux$721.Y[0]
+  4.12   3.56   5           rmii_rx -> rmii_rx            FDPE.D       FDCE:u_rx.sh[0]
+  4.04   3.49   4            ff_map -> brams_xc6v_map     RAMB36E1.ADDRBWRADDR FDPE:(D)$techmap14851$auto$ff.cc:337:slice$5437.D
+  3.75   3.24   4            ff_map -> rmii_tx            FDCE.CE      FDCE:(D)$techmap14847$auto$ff.cc:337:slice$5441.D
+  3.72   3.22   2           rmii_rx -> lutrams_xc5v_map   RAM32M.DIA   FDCE:(D)u_rx.n[3]
+  3.54   3.06   4            ff_map -> nic                FDCE.D       FDPE:(D)$techmap14851$auto$ff.cc:337:slice$5437.D
+  3.04   2.63   1               nic -> rmii_rx            FDCE.CLR     FDCE:(D)erst_q[0]
+  3.04   2.63   1               nic -> ff_map             FDPE.PRE     FDCE:(D)erst_q[0]
+  2.98   2.58   3           rmii_rx -> ff_map             FDPE.D       FDRE:u_rx.dv_i
+  2.87   2.48   3              port -> brams_xc6v_map     RAMB36E1.WEA port:stb
+  2.33   2.02   1           rmii_rx -> brams_xc6v_map     RAMB36E1.WEA FDCE:(D)u_rx.n[0]
+  2.15   1.86   1            ff_map -> rmii_rx            FDPE.D       FDCE:(D)$techmap14845$auto$ff.cc:337:slice$5479.D
+  1.73   1.50   1              port -> lutrams_xc5v_map   RAM32M.DIA   port:dat_w[4]
+  1.58   1.37   0               nic -> brams_xc6v_map     RAMB36E1.ADDRBWRADDR FDCE:tx_rp[0]
+  1.19   1.03   0           rmii_tx -> nic                FDCE.CE      FDCE:t_done
+  1.11   0.96   1              port -> rmii_rx            FDRE.D       port:rmii_crs_dv

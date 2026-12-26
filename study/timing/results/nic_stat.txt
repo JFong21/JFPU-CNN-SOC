@@ -1,0 +1,30 @@
+
+3. Printing statistics.
+
+=== nic ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     1342 wires
+     4136 wire bits
+       98 public wires
+      566 public wire bits
+       20 ports
+      118 port bits
+     1455 cells
+        2   BUFG
+       62   CARRY4
+      443   FDCE
+       66   FDPE
+        3   FDRE
+       77   IBUF
+       35   INV
+      105   LUT2
+       79   LUT3
+      133   LUT4
+      296   LUT5
+      102   LUT6
+       41   OBUF
+        5   RAM32M
+        6   RAMB36E1
+

@@ -36,7 +36,8 @@ module fabric_formal
 #(
     parameter bit BIG = 0,
     parameter bit KWS = 0,
-    parameter bit SD  = 0
+    parameter bit SD  = 0,
+    parameter bit NIC = 0
 )(
     input logic        clk,
     input logic        rst_n,
@@ -61,7 +62,7 @@ module fabric_formal
     logic ack;
     logic [31:0] dat_r;
 
-    soc_fabric #(.BIG(BIG), .KWS(KWS), .SD(SD), .COLS(BIG ? 16 : 8), .SND_COEF("fir_coef.hex"), .SND_DELAY("delay_tab.hex"), .DEBOUNCE_CYCLES(4), .REFRESH_CYCLES(4), .UART_DIV(4)) dut (
+    soc_fabric #(.BIG(BIG), .KWS(KWS), .SD(SD), .NIC(NIC), .COLS(BIG ? 16 : 8), .SND_COEF("fir_coef.hex"), .SND_DELAY("delay_tab.hex"), .DEBOUNCE_CYCLES(4), .REFRESH_CYCLES(4), .UART_DIV(4)) dut (
         .clk(clk), .rst_n(rst_n), .cyc(cyc), .stb(stb), .we(we), .adr(adr), .dat_w(dat_w),
         .sel(sel), .ack(ack), .dat_r(dat_r),
         .leds(), .sw(sw), .btn(btn), .seg_n(), .an_n(), .uart_rxd(uart_rxd), .uart_txd(),
@@ -150,9 +151,10 @@ module fabric_formal
 
     // one read and one write to each window, to show none of this is vacuous
     // (slot 8, the sound tracker, and slot 9, the SAR payload I/O, exist only in the detector build;
-    // slot 8 is the keyword spotter in the KWS build, slot 9 the microSD controller in the SD build)
+    // slot 8 is the keyword spotter in the KWS build or the Ethernet controller in the NIC build,
+    // slot 9 the microSD controller in the SD build)
     for (genvar i = 0; i < N_SLAVES; i++) begin : g_c
-        if (BIG || (i != S_SND && i != S_SAR) || (KWS && i == S_SND) || (SD && i == S_SAR)) begin : g_on
+        if (BIG || (i != S_SND && i != S_SAR) || (KWS && i == S_SND) || (NIC && i == S_SND) || (SD && i == S_SAR)) begin : g_on
             always @(*) c_rd: cover(rst_n && !init && dut.s_ack[i] && !we);
         end
     end

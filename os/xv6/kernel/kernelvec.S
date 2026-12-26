@@ -77,12 +77,32 @@ timervec:
         # scratch[0,4,8,12] : register save area.
         # scratch[16] : address of CLINT's MTIMECMP register.
         # scratch[20] : desired interval between interrupts.
+        # scratch[24] : flag for devintr(): a timer tick happened.
+        # scratch[28] : address of the Ethernet controller's CTRL register.
+        # scratch[32] : CTRL with the controller's interrupts masked.
+        # scratch[36] : flag for devintr(): the Ethernet controller interrupted.
+        #
+        # Two causes come here: the timer and the machine external interrupt,
+        # which on this SoC is the Ethernet controller's line (nic.c). For
+        # the external one, mask it at the controller (it is level-triggered
+        # and would fire again at once), flag it, and let supervisor mode
+        # deal with it like the tick.
 
         csrrw a0, mscratch, a0
         sw a1, 0(a0)
         sw a2, 4(a0)
         sw a3, 8(a0)
         sw a4, 12(a0)
+
+        csrr a1, mcause
+        li a2, 0x8000000b             # machine external interrupt
+        bne a1, a2, 1f
+        lw a1, 28(a0)
+        lw a2, 32(a0)
+        sw a2, 0(a1)                  # mask the controller's interrupt
+        addi a3, a0, 36               # its flag
+        j 2f
+1:
 
         # schedule the next timer interrupt
         # by adding interval to mtimecmp.
@@ -97,11 +117,21 @@ timervec:
         sw a3, 0(a1)
         sw a4, 4(a1)
         sw a2, 0(a1)
+        addi a3, a0, 24               # the tick's flag
+2:
+        # say why: one word per cause, set with a plain store. devintr() on
+        # this hart reads a word and, if it is set, clears it before it acts,
+        # so a cause that comes again in between is covered by that action
+        # (or raises the software interrupt again). Only this hart touches its
+        # words, so no atomic is needed. (An atomic swap from supervisor mode
+        # on these words hung the two-hart SoC: see guide 45.5.) ...
+        li a2, 1
+        sw a2, 0(a3)
 
-        # arrange for a supervisor software interrupt
+        # ... and arrange for a supervisor software interrupt
         # after this handler returns.
         li a1, 2
-        csrw sip, a1
+        csrs sip, a1
 
         lw a4, 12(a0)
         lw a3, 8(a0)
