@@ -88,6 +88,10 @@ train on nothing but the 30 rehearsal digits, and slowly pull the layer back tow
 else's handwriting. So `restore` does `X` (forget), `U` (the layer), then teaches the saved
 digits again with `T`. Teaching only works out a digit's features and stores them; it doesn't
 train, so the layer stays exactly as saved, and the next L carries on where you left off.
+(One small difference once more than 33 digits have been taught: the board's ring has the newest
+digit in the oldest one's slot, while `restore` puts them back oldest first from slot 30. The same
+digits are kept and the same one is replaced next, but L visits them in another order, so its
+result can differ in the last bits from what the board would have learned without the power cycle.)
 
 The file is written to a temporary name and then renamed, so a crash while saving leaves the old
 file, not half of a new one.
@@ -96,7 +100,7 @@ file, not half of a new one.
 
 | you want to | do |
 |---|---|
-| keep what it learned | nothing: `draw_digit.py` saves after every L (or press S). `learn_digits.py save mine.npz` saves the layer alone |
+| keep what it learned | nothing: `draw_digit.py` saves after every L (or press S). `learn_digits.py save mine.npz` saves the layer alone. If the file already existed when the window opened, L doesn't overwrite it until you have pressed R (load it) or S (overwrite it), so the first L after a power cycle can't wipe out what you saved last time |
 | bring it back after a power cycle | R in `draw_digit.py`, or `learn_digits.py restore mine.npz` |
 | start again from the shipped network | X in `draw_digit.py`, `learn_digits.py forget`, the board's BTNC, or the CPU reset button. The file on the PC is kept until the next save; delete it to forget for good |
 | have two people's handwriting | `draw_digit.py --profile alice.npz` and `--profile bob.npz` |
@@ -144,7 +148,7 @@ learning build) the keys below come alive:
 |---|---|
 | draw | lifting the pen sends the drawing (`I`), the big number is the board's guess |
 | 0-9 | "that was a 5": teaches the last drawing (`T`); says what the board read it as |
-| L | learns (`L`): first classifies every digit you taught, then trains, then classifies them again and says *n right before, m after*; redraws the guess for your last drawing; saves the profile |
+| L | learns (`L`): first classifies every digit you taught, then trains, then classifies them again and says *n right before, m after*; redraws the guess for your last drawing; saves the profile (once the window owns the file: see 51.2) |
 | S | saves the profile now |
 | R | restores the profile (X, U, the digits again) |
 | X | forgets (back to the shipped weights); the profile file stays |
@@ -193,9 +197,11 @@ estimate (about 3 minutes; results in `study/timing/results/learn_top_stat_flat.
 About a quarter of the logic and under half the block RAM. The paths over 10 ns, estimated
 Vivado post-synthesis delay (raw x 0.865):
 
-- **10.35 ns, the MNIST accelerator's requantize stage** (a configuration register's shift amount
-  into `sh3`). The same RTL and the same estimate as guide 47's language model build (10.4 ns);
-  Vivado met timing on it in the detector build. The estimator is pessimistic here.
+- **10.35 ns, the MNIST accelerator's requantize stage** (from the CPU's bus write data
+  `h_dat_w` into `sh3`). The same RTL and the same estimate as guide 47's language model build
+  (10.4 ns), which hasn't been through Vivado either. The last Vivado runs that met 100 MHz
+  (the detector build, guide 17, WNS +0.09 ns) came before the debug module, the branch predictor
+  and the wait-state changes, so they don't vouch for this path as it is now.
 - **10.28 and 10.23 ns, CPU bus writes**: they start at a debug-module flip-flop (the halt
   logic, `rv32i_dm.sv` line 143) that gates the core's `go`, run through the bus address and write
   data (`h_adr`, `h_dat_w`, fanouts of 100 to 365), and end at the timer's compare register and at
@@ -207,8 +213,15 @@ Vivado post-synthesis delay (raw x 0.865):
 - Everything else is 9.9 ns or less: the CPU's memory into decode (9.9) and the core's own paths
   of guides 34 and 37. The learning engine's own worst is 8.6 ns (guide 50).
 
-Nothing clearly misses 100 MHz, so no RTL changed for this guide. This is an estimate from
-synthesis only; the real answer is Vivado's placed and routed timing report.
+So the estimate says **100 MHz is not shown to close**: three paths are 0.2 to 0.35 ns over, which is
+inside the estimator's noise (about 1 ns between Yosys runs, and depth.py's calibration is a fit
+to a few Vivado paths) but on the wrong side of it. No RTL changed for this guide, because
+an estimate this close can't say which path Vivado will actually report. Vivado's placed and
+routed timing report is the real answer. If it shows WNS below 0, build at 50 MHz instead
+(`-clk_mhz 50`: an MMCM makes the clock, the UART divider and button debounce follow it, and the
+firmware's 100 ms and 20 ms UART timeouts become 200 ms and 40 ms, which the PC tools allow;
+the board test passes with the top at `CLK_MHZ = 50`, given 1 ms after reset for the MMCM to lock
+before the first byte), and then register whatever path Vivado names.
 
 ## 51.8 On the board (the steps for the PC)
 
@@ -217,6 +230,7 @@ cd JFPU-CNN-SOC
 git pull
 vivado -mode batch -source scripts/build.tcl -tclargs -top nexys_a7_learn_top -prog learn
 #   -> build/learn/nexys_a7_learn.bit, timing in build/learn/timing_summary.txt
+#   WNS below 0 there? the estimate (51.7) was 0.35 ns over: build again with -clk_mhz 50 added
 vivado -mode batch -source scripts/program.tcl -tclargs build/learn/nexys_a7_learn.bit
 pip install pyserial numpy pillow
 python host/draw_digit.py --port COM6
