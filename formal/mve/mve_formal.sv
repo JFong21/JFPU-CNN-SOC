@@ -99,11 +99,12 @@ module mve_formal (
         assert (!dut.l3 || dut.v3);
         if (!mv) begin
             assert (out_n == 0);
-            assert (!(dut.v1 || dut.v2 || dut.v3 || dut.v4 || dut.v5 || dut.v6));
+            assert (!(dut.v1 || dut.v2 || dut.v3 || dut.v4 || dut.v5 || dut.v6 || dut.v7));
         end
         // registers don't change while busy, so an op's configuration stays the one GO checked
-        if (busy && dut.st != 3'd1) assert (dut.op_ok);
-        if (busy && dut.st != 3'd1) assert (dut.op_q == (dut.st != 3'd2));
+        if (dut.st != 3'd0 && dut.st != 3'd1) assert (dut.op_ok);
+        if (dut.st != 3'd0 && dut.st != 3'd1) assert (dut.op_q == (dut.st != 3'd2));
+        if (dut.go_q) assert (dut.st == 3'd0);
         if (mv) begin
             assert (e_beat < nb && dut.k_beat < nb);
             assert (e_row <= rows && (e_row < rows || e_beat == 0));
@@ -118,7 +119,7 @@ module mve_formal (
             // rows finished in the pipeline never run ahead of the reads
             assert (dut.k_row <= e_row);
             assert (dut.k_row * nb + dut.k_beat + out_n == e_row * nb + e_beat);
-            assert (dut.k_row - dut.w_row == 32'(dut.l1) + 32'(dut.l2) + 32'(dut.l3) + 32'(dut.v4) + 32'(dut.v5) + 32'(dut.v6));
+            assert (dut.k_row - dut.w_row == 32'(dut.l1) + 32'(dut.l2) + 32'(dut.l3) + 32'(dut.v4) + 32'(dut.v5) + 32'(dut.v6) + 32'(dut.v7));
         end
     end
 
@@ -130,7 +131,8 @@ module mve_formal (
             assert (out_n == 0);
         end
         // a bad GO: ERR, nothing starts
-        if ($past(dut.go) && !$past(dut.op_ok)) assert (!busy && dut.err_q);
+        if ($past(dut.go)) assert (dut.go_q && busy && dut.op_ok_q == $past(dut.op_ok));
+        if ($past(dut.go_q) && !$past(dut.op_ok_q)) assert (!busy && dut.err_q);
     end
 
     // ---- covers

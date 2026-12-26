@@ -99,18 +99,20 @@ module mve #(
     logic        scale_q, relu_q;
     logic [31:0] maxabs;
     logic [31:0] cyc_last, wait_last, cyc_total, beats_total;
-    logic        go;
+    logic        go, go_q, op_ok_q;
 
     typedef enum logic [2:0] {S_IDLE, S_DRAIN, S_MV, S_ST_RD, S_ST_MERGE, S_ST_WR, S_ST_LAST} st_t;
     st_t st;
-    assign busy = st != S_IDLE;
+    assign busy = st != S_IDLE || go_q;     // go_q: the GO's configuration check, one clock
 
     logic in_x, in_y, in_m;
     assign in_x = adr[15:12] == 4'h2;
     assign in_y = adr[15:14] == 2'b01;
     assign in_m = adr[15:14] == 2'b10;
 
-    // a GO's configuration is checked here (op_ok) and the op doesn't start if it fails
+    // a GO's configuration is checked here (op_ok, registered: its 32-bit compares are a long path)
+    // and the op doesn't start if it fails. The registers can't change between GO and the check:
+    // busy is already 1 in the clock in between.
     logic op_ok;
     always_comb begin
         if (!op_q)
@@ -204,7 +206,7 @@ module mve #(
         end
     end
     assign dat_r = rd_y_q ? y_q : reg_q;
-    assign go = stb && we && adr[15:12] == 0 && adr[5:2] == 4'h0 && dat_w[0] && st == S_IDLE;
+    assign go = stb && we && adr[15:12] == 0 && adr[5:2] == 4'h0 && dat_w[0] && st == S_IDLE && !go_q;
 
     // ---- reads in flight (reset with the bridge, not with the engine) -------------------------
     logic [FW-1:0] inflight;
@@ -233,7 +235,7 @@ module mve #(
     logic [7:0]    st_byte;
 
     // ---- MATVEC: consume side (a pipeline, no backpressure): beats 1-3, row sums 3, requantize
-    // 4-7 ------------------------------------------------------------------------------------
+    // 4-8 -----------------------------------------------------------------------------------
     logic [BW-1:0] k_beat;
     logic [31:0]   k_row;               // rows whose last beat has arrived
     logic          v1, v2, v3, f1, f2, f3, l1, l2, l3;
@@ -243,8 +245,8 @@ module mve #(
     logic signed [31:0] acc, acc_n;
     logic [31:0]   w_row;               // rows written to Y
     logic [31:0]   c2;                  // rows whose last beat has passed stage 2 (M read address)
-    logic          v4, v5, v6;
-    logic signed [31:0] a4, a5, a6, h6, c4, yo;
+    logic          v4, v5, v6, v7;
+    logic signed [31:0] a4, a5, a6, h6, c4, yo, y7, rnd;
     logic signed [63:0] p5;
     logic [31:0]   yabs;
     logic          take;
@@ -274,15 +276,17 @@ module mve #(
         p5 <= $signed(a4 <<< 7) * $signed(c4 <<< 1);
         a6 <= a5;
         h6 <= p5[63:32];
+        rnd <= 32'sd1 <<< (k_q - 1'b1);                         // k_q holds still during an op
+        y7 <= yo;                                               // round, shift, ReLU: one stage
     end
     always_comb begin
-        yo = scale_q ? (h6 + (32'sd1 <<< (k_q - 1'b1))) >>> k_q : a6;
+        yo = scale_q ? (h6 + rnd) >>> k_q : a6;
         if (relu_q && yo < 0) yo = '0;
-        yabs = yo < 0 ? 32'(-yo) : 32'(yo);
+        yabs = y7 < 0 ? 32'(-y7) : 32'(y7);
     end
-    assign y_we  = v6;
+    assign y_we  = v7;
     assign y_wa  = YA'(yoff_q + w_row);
-    assign y_wd  = yo;
+    assign y_wd  = y7;
 
     // ---- STORE -----------------------------------------------------------------------------------
     assign st_byte = x_q[8*((xoff_q[3:0] + st_i[3:0]) & 4'hF) +: 8];
@@ -297,20 +301,22 @@ module mve #(
     // ---- control -------------------------------------------------------------------------------
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            st <= S_IDLE; err_q <= 1'b0;
+            st <= S_IDLE; err_q <= 1'b0; go_q <= 1'b0; op_ok_q <= 1'b0;
             i_beat <= '0; i_row <= '0; i_addr <= '0; i_row_addr <= '0; i_done <= 1'b0;
             k_beat <= '0; k_row <= '0; w_row <= '0; acc <= '0; c2 <= '0; maxabs <= '0;
-            {v1, v2, v3, f1, f2, f3, l1, l2, l3, v4, v5, v6} <= '0;
+            {v1, v2, v3, f1, f2, f3, l1, l2, l3, v4, v5, v6, v7} <= '0;
             st_i <= '0; st_addr <= '0; pend <= 1'b0; pend_word <= '0; pend_data <= '0; pend_be <= '0;
             cyc_last <= '0; wait_last <= '0; cyc_total <= '0; beats_total <= '0;
         end else begin
+            go_q    <= go;
+            op_ok_q <= op_ok;
             // the consume pipeline's flags
             v1 <= take;
             f1 <= take && k_beat == 0;
             l1 <= take && k_beat == nb - 1'b1;
             {v2, f2, l2} <= {v1, f1, l1};
             {v3, f3, l3} <= {v2, f2, l2};
-            {v4, v5, v6} <= {v3 && l3, v4, v5};
+            {v4, v5, v6, v7} <= {v3 && l3, v4, v5, v6};
             if (v3) acc <= acc_n;
             if (v2 && l2) c2 <= c2 + 1;
             if (y_we) begin
@@ -323,13 +329,13 @@ module mve #(
                     k_row  <= k_row + 1;
                 end else k_beat <= k_beat + 1'b1;
             end
-            if (busy) cyc_total <= cyc_total + 1;
+            if (st != S_IDLE) cyc_total <= cyc_total + 1;
             if (ddr_c_valid && ddr_c_ready) beats_total <= beats_total + 1;
 
             case (st)
-                S_IDLE: if (go) begin
-                    err_q <= !op_ok;
-                    if (op_ok) begin
+                S_IDLE: if (go_q) begin
+                    err_q <= !op_ok_q;
+                    if (op_ok_q) begin
                         st <= S_DRAIN;
                         cyc_last <= '0;
                         wait_last <= '0;
