@@ -1,0 +1,11 @@
+   raw    est lvl  start block -> end block   (end pin, start register)
+  8.13   7.03   8               mve -> mve                FDCE.CE      FDCE:(D)$techmap27699$auto$ff.cc:337:slice$6796.D
+  7.14   6.18   2          DSP-comb -> mve                FDRE.D       DSP-comb:$346.genblk1.genblk1.genblk1.genblk1.genblk1.genblk
+  7.13   6.17   6               mve -> cells_map          SRL16E.D     FDCE:(D)f2
+  4.84   4.19   3               mve -> brams_xc6v_map     RAMB36E1.ADDRARDADDR FDCE:(D)$techmap27700$auto$ff.cc:337:slice$6795.D
+  4.63   4.00   4            ff_map -> ff_map             FDRE.D       FDRE:p2[1][97]
+  4.19   3.62   5              port -> brams_xc6v_map     RAMB36E1.WEBWE port:stb
+  4.13   3.57   1    brams_xc6v_map -> mve                DSP48E1.B    RAMB36E1:$techmap5337\mmem.0.1.DO_B[6]
+  4.02   3.48   0          DSP-comb -> ff_map             FDRE.D       DSP-comb:$techmap2504$238.Y[0]
+  4.00   3.46   4              port -> mve                FDCE.D       port:adr[3]
+  1.62   1.40   1               mve -> ff_map             FDRE.D       FDCE:(D)$techmap27700$auto$ff.cc:337:slice$6795.D

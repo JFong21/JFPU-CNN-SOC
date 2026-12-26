@@ -32,6 +32,11 @@
 // (0x1800_0000, nic/rtl/nic.sv): packet buffers in its 64 KB window, a 10/100 MAC on the RMII
 // pins (eth_clk, unrelated to clk as far as it knows), its interrupt on irq_ext. xv6's driver
 // is os/xv6/kernel/nic.c; in simulation sim/tb_soc.cpp +tap=NAME puts a Linux TAP device on the pins.
+//
+// LLM = 1 (guide 46, BIG = KWS = GFX = NIC = WMEM = 0): the language model's matrix-vector engine
+// in slot 8 (0x1800_0000, llm/rtl/mve.sv), streaming int8 matrices out of DDR2 on the
+// accelerator's side of ddr_arb. The CPU reads the model's floats through its caches (so the
+// build has them); in simulation the DDR2 model starts out holding LLM_INIT (mem/llm/model.hex).
 module soc_top
     import soc_pkg::*;
 #(
@@ -81,7 +86,9 @@ module soc_top
     parameter bit    SD_MODEL        = 1'b1,       // SD: 1 = the card model here (simulation); 0 = the pins (board top)
     parameter        SD_IMAGE        = "",         // simulation: the card's image file (+sd_image= overrides)
     parameter bit    SD_SDHC         = 1'b1,       // simulation: 1 = a high-capacity card model, 0 = standard (byte addresses)
-    parameter bit    NIC             = 1'b0        // the CPU's Ethernet controller in slot 8 (guide 45; BIG = KWS = GFX = 0)
+    parameter bit    NIC             = 1'b0,       // the CPU's Ethernet controller in slot 8 (guide 45; BIG = KWS = GFX = 0)
+    parameter bit    LLM             = 1'b0,       // the language model's matrix engine in slot 8 + DDR2 (guide 46)
+    parameter        LLM_INIT        = ""          // simulation, LLM: the DDR2 model's image (mem/llm/model.hex)
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -183,7 +190,7 @@ module soc_top
     logic [3:0]  sel;
 
     localparam bit CACHED = ICACHE_SETS > 0 || DCACHE_SETS > 0;
-    localparam bit DDR    = WMEM || CACHED || GFX;
+    localparam bit DDR    = WMEM || CACHED || GFX || LLM;
     localparam bit SMP    = HARTS > 1;
     initial if (SMP && (HARTS != 2 || !CACHED || DC_WB))
         $fatal(1, "soc_top: HARTS = 2 needs the caches and DC_WB = 0");
@@ -410,6 +417,7 @@ module soc_top
         .GFX             (GFX),
         .SD              (SD),
         .NIC             (NIC),
+        .LLM             (LLM),
         .COLS            (COLS),
         .WMEM            (WMEM),
         .CLK_HZ          (CLK_HZ),
@@ -458,7 +466,8 @@ module soc_top
     logic [22:0]  ddr_c_addr;
     logic [127:0] ddr_c_wdata, ddr_r_data;
     logic [15:0]  ddr_c_wbe;
-    // the accelerator's side of ddr_arb (its weight cache, WMEM, or the graphics unit, GFX)
+    // the accelerator's side of ddr_arb (its weight cache, WMEM, the graphics unit, GFX, or the
+    // matrix engine, LLM)
     logic         acc_c_valid, acc_c_ready, acc_c_we, acc_r_valid;
     logic [22:0]  acc_c_addr;
     logic [127:0] acc_c_wdata;
@@ -508,7 +517,7 @@ module soc_top
             // power-on reset of the model's own (the MIG doesn't see the SoC's reset either)
             logic [3:0] por = '0;
             always_ff @(posedge ui_clk) if (!(&por)) por <= por + 4'd1;
-            mig_ui_model #(.INIT (WMEM ? WEIGHT_INIT : ""), .INIT2 (DDR_IMAGE),
+            mig_ui_model #(.INIT (WMEM ? WEIGHT_INIT : LLM ? LLM_INIT : ""), .INIT2 (DDR_IMAGE),
                            .INIT2_WORD (DDR_IMAGE_BYTE / 16), .MEM_AW (DDR_SIM_AW != 0 ? DDR_SIM_AW : CACHED ? 18 : 16)) u_mig (
                 .ui_clk (ui_clk), .sys_rst_n (&por),
                 .ui_clk_sync_rst (m_ui_rst), .init_calib_complete (m_calib),

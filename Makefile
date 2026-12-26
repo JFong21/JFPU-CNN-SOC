@@ -26,6 +26,10 @@
 #                               DC_WB=1 pick the caches (16-byte lines; DC_WB=0 write-through)
 #   make nn-test                the MNIST CNN in software on the core's neural-network instructions
 #                               (fw/swnn.c, guide 38), and again with them emulated in C (swnn_soft)
+#   make llm-test               the tiny language model (guide 46): the SoC writes Shakespeare-like text
+#                               on the UART, its matrix engine doing the products out of DDR2; the
+#                               text must equal the PC reference's (llm/model/llm_ref.c) character for
+#                               character; then software only, and tokens per second for both
 #   make fp-test                the F extension (guide 43): fw/fpbench.c soft-float vs the core's FPU
 #                               (identical results, cycle counts), and FreeRTOS saving FP registers
 #   make gfx-test               the 3D graphics demo (fw/gfx.c, guide 39): 3 frames of a spinning torus
@@ -110,6 +114,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              $(if $(filter $(FP_PROGS),$(PROG)),-GF_EXT=1) \
              $(if $(filter gfx,$(PROG)),-GGFX=1 -CFLAGS -DDDR_CLK) \
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
+             $(if $(filter llm,$(PROG)),$(LLM_PARAMS)) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
 # programs built for the F extension (guide 43) get a core with the FPU (F_EXT=1)
@@ -121,6 +126,12 @@ KWS_PARAMS = -GKWS=1 +define+BF_NMIC_OVERRIDE=2 -GSND_COEF='"$(ROOT)/beamformer/
              -GKWS_HANN='"$(ROOT)/spectro/mem/sp_hann.hex"' -GKWS_TW='"$(ROOT)/spectro/mem/sp_twiddle.hex"' \
              -GKWS_MEL='"$(ROOT)/kws/mem/kws_mel.hex"'
 
+# the language model (PROG=llm, guide 46): the matrix engine in slot 8, the caches (the core reads
+# the embeddings out of DDR2 through them; the software-only run, its weights too), the model image
+# preloaded in DDR2
+LLM_PARAMS = -GLLM=1 -GLLM_INIT='"$(ROOT)/mem/llm/model.hex"' -GICACHE_SETS=256 -GDCACHE_SETS=256 -GMEM_WORDS=16384 -CFLAGS -DDDR_CLK
+RUN_ARGS_llm := +cycles=400000000
+
 # the sound tracker's filter and delay tables (detector build only)
 SND_PARAMS = -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' -GSND_DELAY='"$(ROOT)/beamformer/mem/delay_tab.hex"'
 
@@ -131,7 +142,7 @@ fw:
 
 # one model per program, since the firmware is baked in through a parameter
 FW_DEPS = $(if $(IS_DDR),fw/hex/ddrboot.hex fw/hex/$(PROG).ddr.hex,fw/hex/$(PROG).hex)
-$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex
+$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex $(if $(filter llm,$(PROG)),mem/llm/model.hex)
 	@mkdir -p $(MODEL)
 	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(MODEL).log 2>&1 || (tail -40 $(MODEL).log; false)
 
@@ -169,6 +180,13 @@ test: fw
 nn-test: fw
 	$(MAKE) run PROG=swnn
 	$(MAKE) run PROG=swnn_soft
+
+# the tiny language model (guide 46): the SoC generates text over its UART on the matrix engine,
+# character for character the PC reference's and the Python integer model's; then the same start
+# with every product on the core (software only), and the tokens per second of both
+llm-test: fw
+	$(MAKE) sim PROG=llm
+	python3 llm/dv/llm_soc_test.py $(call mdir,$(SIM_DIR),llm)/Vsoc_top mem/llm/model.hex
 
 # the F extension (guide 43): one float workload soft-float and on the FPU. The FPU build without
 # fused multiply-adds must print the soft build's checksums bit for bit (IEEE 754 leaves one right
