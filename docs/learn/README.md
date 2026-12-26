@@ -59,6 +59,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 45 | [xv6 on the network: an Ethernet controller and a small IP stack](45-ethernet-for-xv6.md) | what a NIC does and leaves to software, buffers inside the controller instead of DMA (an unsnooped cache), receive and transmit rings, full vs empty with one extra pointer bit, two unrelated clocks and Gray-coded pointers, an interrupt without a PLIC (machine-mode handoff), receive livelock and polling, ARP/IPv4/ICMP/UDP and what each layer checks, a TAP device as the other end of the wire, hostile frames, a proof whose receive side had been optimised away |
 | 46 | [A tiny language model: a transformer writing Shakespeare on the SoC](46-tiny-language-model.md) | what a transformer computes (embeddings, attention, the KV cache, feed-forward, RMSNorm, sampling), training a 0.8M-parameter character model, why batch-1 generation is limited by DDR2 bandwidth and not multipliers (16 lanes vs a systolic array), a matrix-vector engine with requantize in hardware, every number an integer and still no quality loss, the KV cache laid out as two more matrix-vector products, Amdahl's law in cycles per character, text on the UART identical to a PC character for character |
 | 47 | [The language model on the board: from a simulation to a chat program](47-language-model-on-the-board.md) | a board top with the DDR2 controller and a second clock domain, loading 897 KiB into DDR2 over the USB-UART and checking it arrived, a write-back cache hiding data from an accelerator (and fence.i as the fix), a protocol a person and a program can both read, sliding the context to write stories longer than the model can see, testing at three levels (fake board, whole SoC with empty DDR2, board top on its pins) before Vivado |
+| 48 | [Two instructions a cycle: a dual-issue CPU](48-dual-issue.md) | lanes and what a pair has to share, which instructions may go together and why (RAW, one bus, one redirect), a fetch queue so the RAM address never waits for ID, precise traps with two lanes (which lane trapped), proving pairing order with the spec's next pc, an equivalence proof that the old core didn't change, reading critical paths and the two patterns that kept coming back, cycles vs clock: 1.23x fewer cycles for roughly the same run time |
 
 ## Runnable examples (numpy only)
 
@@ -96,6 +97,7 @@ is the detector build's real worst timing path, used in guide 11.
 | **HWC** | channel-last layout: all channels of a pixel next to each other in memory | 38 |
 | **im2col** | rewriting a convolution as a matrix multiply | 3 |
 | **IoU** | intersection over union: overlap of two boxes, 0..1 | 9 |
+| **IPC** | instructions per cycle: how many instructions finish each clock on average (1/CPI) | 48 |
 | **K** | the reduction length, C_in × KH × KW, the MACs per output | 1, 3 |
 | **MAC** | multiply-accumulate, `acc += a * b` | 1 |
 | **MMCM** | the FPGA's clock synthesizer | 6, 11 |
@@ -103,6 +105,7 @@ is the detector build's real worst timing path, used in guide 11.
 | **mutex** | a lock that only one task can hold at a time, so shared things (a console) are used one at a time | 33 |
 | **NMS** | non-max suppression: removing duplicate boxes | 9 |
 | **output-stationary** | a dataflow where each PE keeps its output sum while inputs stream past | 3, 16 |
+| **superscalar / dual issue** | a CPU that starts more than one instruction per cycle; in order = never letting a younger one overtake | 48 |
 | **weight-stationary** | a dataflow where each PE holds one weight and partial sums flow through the array | 16 |
 | **PE** | processing element, one MAC cell of the array | 3, 4 |
 | **pblock** | a placement region constraint in Vivado | 11 |

@@ -66,6 +66,11 @@ endif
 ifneq ($(UART_DIV),16)
 SIM_DIR := $(SIM_DIR)_div$(UART_DIV)
 endif
+# ISSUE=2: the dual-issue CPU (guide 48). It has no debug module, so the model is built DEBUG=0
+ISSUE ?= 1
+ifeq ($(ISSUE),2)
+SIM_DIR := $(SIM_DIR)_dual
+endif
 VFLAGS  := --cc --exe --build -j 0 --top-module soc_top --assert -Wno-fatal -Wno-lint -Wno-style \
            -Wno-MULTIDRIVEN -O3 -CFLAGS -O1 -I$(ROOT)/beamformer/rtl -I$(ROOT)/spectro/rtl -I$(ROOT)/kws/rtl \
            -CFLAGS -I$(ROOT)/$(CORE)/tb $(ROOT)/sd/model/sd_img.c
@@ -119,6 +124,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              $(if $(filter gfx,$(PROG)),-GGFX=1 -CFLAGS -DDDR_CLK) \
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
              $(if $(filter llm llmchat,$(PROG)),$(LLM_PARAMS)) \
+             $(if $(filter 2,$(ISSUE)),-GISSUE=2 -GDEBUG=0) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
 # programs built for the F extension (guide 43) get a core with the FPU (F_EXT=1)
@@ -211,6 +217,23 @@ llm-board-test: fw
 # the F extension (guide 43): one float workload soft-float and on the FPU. The FPU build without
 # fused multiply-adds must print the soft build's checksums bit for bit (IEEE 754 leaves one right
 # answer); then the fused build, and FreeRTOS saving the FP registers across task switches
+# dual-issue CPU (guide 48): each program prints the same on both cores; only the cycle counts
+# (and CoreMark's timing lines) may differ
+DUAL_PROGS ?= count systest irqdemo memtest swnn coremark
+DUAL_NORM = sed -E '/[Cc]ycles|[Tt]icks|[Tt]ime|[Ss]ec|total/s/[0-9]+(\.[0-9]+)?/N/g'
+dual-test: fw
+	@mkdir -p sim/dual-test
+	@for p in $(DUAL_PROGS); do \
+		for i in 1 2; do \
+			$(MAKE) -s run PROG=$$p ISSUE=$$i > sim/dual-test/$$p.$$i.out 2>&1 \
+				|| { tail -20 sim/dual-test/$$p.$$i.out; echo "dual-test: $$p failed (ISSUE=$$i)"; exit 1; }; \
+			$(DUAL_NORM) sim/dual-test/$$p.$$i.out > sim/dual-test/$$p.$$i.n; \
+		done; \
+		diff sim/dual-test/$$p.1.n sim/dual-test/$$p.2.n \
+			|| { echo "dual-test: $$p output differs"; exit 1; }; \
+		echo "dual-test: $$p same output, cycles $$(grep -o 'after [0-9]*' sim/dual-test/$$p.1.out | cut -c7-) -> $$(grep -o 'after [0-9]*' sim/dual-test/$$p.2.out | cut -c7-)"; \
+	done
+
 fp-test: fw
 	@mkdir -p $(SIM_DIR)
 	$(MAKE) run PROG=fpbench_soft > $(SIM_DIR)/fpbench_soft.out || { cat $(SIM_DIR)/fpbench_soft.out; false; }

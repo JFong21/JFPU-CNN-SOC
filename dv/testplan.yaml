@@ -498,6 +498,15 @@ sections:
     tests: [make/fp-test]
     status: covered
 
+  - id: CORE-42
+    kind: feature
+    title: "Dual-issue CPU (ISSUE=2, guide 48): two instructions issued and retired a cycle, in order, with the same program results as the single-issue CPU"
+    stimulus: "make dual-test runs count, systest, irqdemo, memtest, swnn and CoreMark on the SoC model with ISSUE=1 and ISSUE=2; the core repo runs its firmware tests, the dv dual-regress (random streams with interrupts) and formal/dual.sby"
+    check: "every program prints the same on both CPUs apart from cycle counts and passes; fewer cycles on the dual CPU; the core's own proofs cover the pairing rules and precise traps"
+    no_bins: "pass/fail (output compared between the two CPUs)"
+    tests: [make/dual-test]
+    status: covered
+
 # ==================================================================================================
 - id: BASE
   title: "Base SoC: MNIST build (BIG=0)"
