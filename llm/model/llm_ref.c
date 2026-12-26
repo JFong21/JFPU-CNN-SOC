@@ -4,6 +4,9 @@
 //
 //   cc -O2 -I../../fw llm_ref.c -o llm_ref
 //   llm_ref <model.hex> [n_chars (0: until the context is full)] [greedy (1)]
+//   llm_ref <model.hex> <n_chars> <greedy> <seed> <prompt> story
+//       the board chat program's story (fw/llmchat.c): llm_story, which slides the context
+//       when it fills, so n_chars may be any length; the prompt and seed as the PC sent them
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +30,7 @@ static void st(uint32_t base, uint32_t stride, int n, int xoff) {
     for (int i = 0; i < n; i++) img[base + (uint32_t)i * stride] = (uint8_t)xbuf[xoff + i];
 }
 static void emit(char c) { putchar(c); }
+static int emit_story(char c) { putchar(c); return 0; }
 
 static llm_state S;
 
@@ -49,10 +53,14 @@ int main(int argc, char **argv) {
     fclose(f);
     int n = argc > 2 ? atoi(argv[2]) : 0;
     int greedy = argc > 3 ? atoi(argv[3]) : 0;
-    const char *prompt = "JULIET:\n";
+    uint32_t seed = argc > 4 ? (uint32_t)strtoul(argv[4], 0, 0) : 20261226u;
+    const char *prompt = argc > 5 ? argv[5] : "JULIET:\n";
     llm_backend b = {put_x, mv, st, img, LLM_KV};
     fputs(prompt, stdout);
-    llm_generate(&b, &S, prompt, n ? n : LLM_CTX, greedy, 20261226u, emit);
+    if (argc > 6 && !strcmp(argv[6], "story"))
+        llm_story(&b, &S, prompt, n, greedy, seed, emit_story);
+    else
+        llm_generate(&b, &S, prompt, n ? n : LLM_CTX, greedy, seed, emit);
     putchar('\n');
     return 0;
 }

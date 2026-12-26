@@ -247,9 +247,9 @@ and the full-SoC text test again, and the text did not change.
 
 The rest of the LLM build is the small MNIST SoC plus 256-set caches (guide 37 measured about
 +3k LUTs for them) and the DDR2 controller, far from the board's limits. This is an estimate
-from synthesis only: neither Vivado's placed timing nor the board has been run. The board also
-needs a top level with the caches and a way to load 1 MB into DDR2 (the UART loader of guide 37
-is a starting point). That is LLM-09, an open gap.
+from synthesis only: neither Vivado's placed timing nor the board has been run. Guide 47 adds
+the board top, a loader that sends the model into DDR2 over the UART, and a PC chat program,
+with the whole board build's estimate; Vivado and the board are LLM-09, still open.
 
 ## 46.10 Try it
 

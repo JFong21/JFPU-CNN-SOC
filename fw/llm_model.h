@@ -330,3 +330,40 @@ static void llm_generate(const llm_backend *b, llm_state *s, const char *prompt,
         emit(LLM_CHARS[tok]);
     }
 }
+
+
+// A story longer than the context (the board's chat program, fw/llmchat.c, and llm_ref's story
+// mode): the same as llm_generate while everything fits; when the context is full, the last
+// LLM_SLIDE characters (prompt or generated alike) are fed again from position 0 and writing
+// goes on from there, so the text can run as long as asked. A prompt longer than the context
+// slides the same way. emit(ch) returning non-zero stops the story (the board: a byte arrived
+// on the UART). Returns the characters written.
+#define LLM_SLIDE (LLM_CTX / 2)
+static int llm_story(const llm_backend *b, llm_state *s, const char *prompt, int n, int greedy,
+                     uint32_t seed, int (*emit)(char)) {
+    char win[LLM_CTX + 1];                  // the characters behind positions 0..pos (the last: tok's)
+    int pos = 0, done = 0;
+    s->rng = seed ? seed : 1;
+    win[0] = prompt[0] ? prompt[0] : '\n';
+    int tok = llm_index(win[0]);
+    for (const char *p = prompt[0] ? prompt + 1 : prompt; ; ) {
+        int more = *p != 0;                 // a prompt character still to feed, else generate
+        if (!more && done >= n) break;
+        if (pos == LLM_CTX) {               // full: slide the window
+            for (int j = 0; j < LLM_SLIDE; j++) win[j] = win[LLM_CTX + 1 - LLM_SLIDE + j];
+            for (pos = 0; pos < LLM_SLIDE - 1; pos++) llm_forward(b, s, llm_index(win[pos]), pos);
+            tok = llm_index(win[pos]);
+        }
+        llm_forward(b, s, tok, pos++);
+        if (more) {
+            tok = llm_index(*p);
+            win[pos] = *p++;
+        } else {
+            tok = llm_sample(s, greedy);
+            win[pos] = LLM_CHARS[tok];
+            done++;
+            if (emit(LLM_CHARS[tok])) break;
+        }
+    }
+    return done;
+}

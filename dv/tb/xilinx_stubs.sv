@@ -76,7 +76,9 @@ module IOBUF (input logic I, input logic T, output logic O, inout wire IO);
 endmodule
 
 // The MIG (scripts/mig/mig_ddr2.tcl) as the board tops see it: the DDR2 pins left alone and
-// mig_ui_model behind the user interface, its ui_clk half of sys_clk_i
+// mig_ui_model behind the user interface, its ui_clk half of sys_clk_i. +define+MIG_INIT="file"
+// starts the DDR2 model with that image (the language model's board test: loading all of it
+// over a 1 Mbaud UART would take ~900 M clocks); +define+MIG_AW=n models 2^n 16-byte words
 module mig_ddr2 (
     inout  wire  [15:0] ddr2_dq,
     inout  wire  [1:0]  ddr2_dqs_p, ddr2_dqs_n,
@@ -114,7 +116,13 @@ module mig_ddr2 (
     always_ff @(posedge sys_clk_i) uc <= !uc;
     assign ui_clk = uc;
     assign app_rd_data_end = app_rd_data_valid;
-    mig_ui_model u_model (
+`ifndef MIG_INIT
+ `define MIG_INIT ""
+`endif
+`ifndef MIG_AW
+ `define MIG_AW 16
+`endif
+    mig_ui_model #(.INIT (`MIG_INIT), .MEM_AW (`MIG_AW)) u_model (
         .ui_clk, .sys_rst_n (sys_rst), .ui_clk_sync_rst, .init_calib_complete,
         .app_addr, .app_cmd, .app_en, .app_rdy, .app_wdf_data, .app_wdf_mask, .app_wdf_wren,
         .app_wdf_end, .app_wdf_rdy, .app_rd_data, .app_rd_data_valid,

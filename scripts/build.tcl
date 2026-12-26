@@ -15,6 +15,10 @@
 # The 3D graphics demo (guide 39): -top nexys_a7_gfx_top -prog gfx. The MNIST-size SoC with the
 # graphics unit in slot 8, the VGA port, and its framebuffers in DDR2 behind the MIG (generated as
 # for -wmem 1); the top's own MEM_WORDS is 8192 (fw/gfx.c links for 32 KiB).
+# The tiny language model (guides 46-47): -top nexys_a7_llm_top -prog llmchat. The MNIST-size SoC
+# with the matrix-vector engine in slot 8, 4 KiB + 4 KiB CPU caches, 64 KiB of on-chip memory (the
+# top's own MEM_WORDS), and the model in DDR2 behind the MIG (generated as for -wmem 1). DDR2
+# starts empty: after programming, python host/llm_chat.py loads the model and asks for prompts.
 # The detector top's microphones: -mics ring (default: circular array, 72 beams, for the
 # 360-degree stepper pan head) or -mics line (straight array, 37 beams, for the servo).
 #
@@ -77,7 +81,9 @@ set det_top [expr {$top eq "nexys_a7_det_top"}]
 if {$wmem eq ""} { set wmem [expr {$det_top && $prog eq "detect"}] }
 if {$wmem && !$det_top} { error "-wmem 1 needs -top nexys_a7_det_top" }
 set gfx_top [expr {$top eq "nexys_a7_gfx_top"}]
-if {$wmem || $gfx_top} {
+set llm_top [expr {$top eq "nexys_a7_llm_top"}]
+if {$llm_top && $prog ne "llmchat"} { error "-top nexys_a7_llm_top runs the chat program: add -prog llmchat" }
+if {$wmem || $gfx_top || $llm_top} {
     set ::mig_part $part
     source $root/scripts/mig/mig_ddr2.tcl
 }
@@ -91,9 +97,10 @@ set xdcs [list $root/constraints/nexys_a7.xdc]
 set kws_top [expr {$top eq "nexys_a7_kws_top"}]
 if {$kws_top} { lappend xdcs $root/constraints/nexys_a7_kws.xdc }
 if {$gfx_top} { lappend xdcs $root/constraints/nexys_a7_gfx.xdc $root/constraints/nexys_a7_ddr.xdc }
+if {$llm_top} { lappend xdcs $root/constraints/nexys_a7_ddr.xdc }
 # JTAG debug on Pmod JA (the detector top uses JA for its microphones and builds without it)
-if {$top eq "nexys_a7_top" || $kws_top || $gfx_top} { lappend xdcs $root/constraints/nexys_a7_jtag.xdc }
-if {$top ne "nexys_a7_top" && !$kws_top && !$gfx_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
+if {$top eq "nexys_a7_top" || $kws_top || $gfx_top || $llm_top} { lappend xdcs $root/constraints/nexys_a7_jtag.xdc }
+if {$top ne "nexys_a7_top" && !$kws_top && !$gfx_top && !$llm_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
 # DDR2: the clock crossing into the MIG's ui_clk, or the idle pins when there's no MIG
 if {$det_top} { lappend xdcs $root/constraints/[expr {$wmem ? "nexys_a7_ddr.xdc" : "nexys_a7_ddr_idle.xdc"}] }
 if {$synth_xdc} { read_xdc $xdcs }
@@ -107,7 +114,7 @@ if {$kws_top} {
                            -generic "KWS_TW=\"$root/spectro/mem/sp_twiddle.hex\"" \
                            -generic "KWS_MEL=\"$root/kws/mem/kws_mel.hex\""]
     set defines [list -verilog_define BF_NMIC_OVERRIDE=2]
-} elseif {$top ne "nexys_a7_top" && !$gfx_top} {
+} elseif {$top ne "nexys_a7_top" && !$gfx_top && !$llm_top} {
     set ring [expr {$mics eq "ring"}]
     set dtab [expr {$ring ? "delay_tab_ring.hex" : "delay_tab.hex"}]
     set snd_generics [list -generic "SND_COEF=\"$root/beamformer/mem/fir_coef.hex\"" \
