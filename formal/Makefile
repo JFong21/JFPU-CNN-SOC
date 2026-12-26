@@ -68,6 +68,12 @@ TASKS := \
 	uart/uart.sby:loopback \
 	sd/sd_spi.sby:prove \
 	sd/sd_spi.sby:cover \
+	sbu/sbu.sby:lock \
+	sbu/sbu.sby:lock_prod \
+	sbu/sbu.sby:engine \
+	sbu/sbu.sby:cover_lock \
+	sbu/sbu.sby:cover_lock_prod \
+	sbu/sbu.sby:cover_engine \
 	nic/nic.sby:prove \
 	nic/nic.sby:bmc \
 	nic/nic.sby:cover \
@@ -106,4 +112,4 @@ $(DIRS):
 	@python3 run.py $(filter $@/%,$(TASKS))
 
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi nic/nic systolic/gemm_*/ results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic systolic/gemm_*/ results.txt

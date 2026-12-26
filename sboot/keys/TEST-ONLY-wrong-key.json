@@ -1,0 +1,17 @@
+{
+  "warning": "TEST KEY - NOT SECRET. Its private half is in a public repository, so anyone can sign images with it. Never build a board you rely on with this key's hash.",
+  "test_key": true,
+  "levels": [
+    {
+      "lms": 5,
+      "lmots": 4,
+      "name": "LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8"
+    }
+  ],
+  "seed": "39d9ad460920313da8deedae6f8b79f2e0a08e9e6d9b6ac5f62069056ba8aadf",
+  "I": "fe37652a89aed78e610b4e9d04209dec",
+  "next_index": 0,
+  "public_key": "000000010000000500000004fe37652a89aed78e610b4e9d04209dec0b39367f199bd1b080f82254f5ba88ee09ac34f972b6209ea8f1d892f5a3b135",
+  "keyhash": "1895ee65d4d3716742da2fdeca73ddbb7921f6f9c6c37ded7437593a19caae96",
+  "capacity": 32
+}

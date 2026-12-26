@@ -53,6 +53,8 @@ gfx/rtl/gfx_tbuf.sv
 gfx/rtl/gfx_unit.sv
 sd/rtl/sd_pkg.sv
 sd/rtl/sd_spi.sv
+sboot/rtl/sha256_core.sv
+sboot/rtl/sbu.sv
 nic/rtl/nic_pkg.sv
 nic/rtl/nic_ram.sv
 netstack/rtl/net_pkg.sv

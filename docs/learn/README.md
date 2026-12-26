@@ -60,6 +60,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 46 | [A tiny language model: a transformer writing Shakespeare on the SoC](46-tiny-language-model.md) | what a transformer computes (embeddings, attention, the KV cache, feed-forward, RMSNorm, sampling), training a 0.8M-parameter character model, why batch-1 generation is limited by DDR2 bandwidth and not multipliers (16 lanes vs a systolic array), a matrix-vector engine with requantize in hardware, every number an integer and still no quality loss, the KV cache laid out as two more matrix-vector products, Amdahl's law in cycles per character, text on the UART identical to a PC character for character |
 | 47 | [The language model on the board: from a simulation to a chat program](47-language-model-on-the-board.md) | a board top with the DDR2 controller and a second clock domain, loading 897 KiB into DDR2 over the USB-UART and checking it arrived, a write-back cache hiding data from an accelerator (and fence.i as the fix), a protocol a person and a program can both read, sliding the context to write stories longer than the model can see, testing at three levels (fake board, whole SoC with empty DDR2, board top on its pins) before Vivado |
 | 48 | [Two instructions a cycle: a dual-issue CPU](48-dual-issue.md) | lanes and what a pair has to share, which instructions may go together and why (RAW, one bus, one redirect), a fetch queue so the RAM address never waits for ID, precise traps with two lanes (which lane trapped), proving pairing order with the spec's next pc, an equivalence proof that the old core didn't change, reading critical paths and the two patterns that kept coming back, cycles vs clock: 1.23x fewer cycles for roughly the same run time |
+| 49 | [Only signed programs: secure boot with a hash engine](49-secure-boot.md) | hashes and signatures, why LMS (a signature made only of SHA-256: Winternitz chains, Merkle trees, trees of trees, and why each one-time key may sign once), checking against RFC and NIST vectors, a SHA-256 engine at one round a clock with a chain mode for the signature's inner loop, a boot ROM that trusts nothing in writable memory, a lock that holds until reset and keeps JTAG shut, 36-57x faster than software, proofs with a ROM that k-induction forgot, an honest list of what it does not protect against (start with the bitstream) |
 
 ## Runnable examples (numpy only)
 
@@ -94,6 +95,7 @@ is the detector build's real worst timing path, used in guide 11.
 | **folding** | running a big layer on a small array by looping over tiles | 3 |
 | **forwarding** | sending a result straight to a later instruction before it reaches the register file | 5 |
 | **induction (k-)** | a formal proof that a property holds forever: k good cycles always lead to a good next one | 15 |
+| **LMS / HSS** | hash-based signatures (RFC 8554): one-time Winternitz keys under a Merkle tree; HSS stacks trees. Stateful: never sign twice with one leaf | 49 |
 | **HWC** | channel-last layout: all channels of a pixel next to each other in memory | 38 |
 | **im2col** | rewriting a convolution as a matrix multiply | 3 |
 | **IoU** | intersection over union: overlap of two boxes, 0..1 | 9 |
@@ -105,6 +107,7 @@ is the detector build's real worst timing path, used in guide 11.
 | **mutex** | a lock that only one task can hold at a time, so shared things (a console) are used one at a time | 33 |
 | **NMS** | non-max suppression: removing duplicate boxes | 9 |
 | **output-stationary** | a dataflow where each PE keeps its output sum while inputs stream past | 3, 16 |
+| **secure boot** | the first code the CPU runs starts only programs signed with a trusted key | 49 |
 | **superscalar / dual issue** | a CPU that starts more than one instruction per cycle; in order = never letting a younger one overtake | 48 |
 | **weight-stationary** | a dataflow where each PE holds one weight and partial sums flow through the array | 16 |
 | **PE** | processing element, one MAC cell of the array | 3, 4 |

@@ -1,0 +1,43 @@
+# sbu: the secure boot unit (guide 49)
+#   lock     the boot lock and the read-only key hash, any length of run (k-induction)
+#   lock_prod  the same on a production board (DBG_OK = 0): the debugger never opens
+#   engine   SHA-256 rounds against the textbook formula, block load and final add, M held while
+#            in use, chain steps' message layout and count (k-induction)
+#   cover    a lock with debug allowed (a verified lock on a production board), a write after locking, two chain steps, a finished block
+[tasks]
+lock
+lock_prod prod
+engine
+cover_lock cover lock
+cover_lock_prod cover prod
+cover_engine cover engine
+
+[options]
+lock: mode prove
+lock: depth 8
+prod: mode prove
+prod: depth 8
+engine: mode prove
+engine: depth 4
+cover: mode cover
+cover_lock: depth 8
+cover_lock_prod: depth 8
+cover_engine: depth 80
+
+[engines]
+smtbmc yices
+
+[script]
+prod: read_slang -j 1 -D FORMAL -D LOCK -D NODBG sha256_core.sv sbu.sv sbu_formal.sv --top sbu_formal
+lock: read_slang -j 1 -D FORMAL -D LOCK sha256_core.sv sbu.sv sbu_formal.sv --top sbu_formal
+engine: read_slang -j 1 -D FORMAL -D ENGINE sha256_core.sv sbu.sv sbu_formal.sv --top sbu_formal
+prep -top sbu_formal
+# the K tables become ROMs; as memories their contents would only be fixed at step 0, so
+# k-induction could pick any K. As logic they are constants in every step.
+memory_map -rom-only
+opt -fast
+
+[files]
+../../sboot/rtl/sha256_core.sv
+../../sboot/rtl/sbu.sv
+sbu_formal.sv
