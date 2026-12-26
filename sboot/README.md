@@ -8,7 +8,7 @@ The beginner's guide, including what this does **not** protect against, is
 | path | what |
 |---|---|
 | `rtl/sha256_core.sv` | SHA-256 compression, one round a clock (65 clocks a block) |
-| `rtl/sbu.sv` | the secure boot unit, slot 10 (0x1A00_0000): engine, LMS chain mode, KEYHASH and MIN_SVN parameters, BOOT/SVN/MEASURE frozen by LOCKED, `dbg_en` for the JTAG gate |
+| `rtl/sbu.sv` | the secure boot unit, slot 10 (0x1A00_0000): engine, LMS chain mode, KEYHASH, MIN_SVN and DBG_OK parameters, BOOT/SVN/MEASURE frozen by LOCKED, `dbg_en` for the JTAG gate |
 | `host/hsslms.py` | LMS/HSS in Python (sign + verify), the reference everything is checked against |
 | `host/sbsign.py` | keys, signing, `pubhash` (the KEYHASH value), and a PC copy of the ROM's checks |
 | `host/sb_load.py` | sends a signed image to the ROM over the UART |
@@ -34,7 +34,8 @@ Register map (word offsets in the 4 KB window):
 | 0x0E0-0x0FC | H, byte-swapped | digest in memory byte order |
 | 0x100-0x11C | KEYHASH | read-only, memory byte order |
 | 0x120 | MIN_SVN | read-only |
-| 0x140 | BOOT | bit 0 VERIFIED, bit 1 DBG_EN, bit 31 LOCKED; writable until LOCKED |
+| 0x124 | CONFIG | read-only: bit 0 DBG_OK (this board lets a debug-signed image open JTAG; 0 on production boards) |
+| 0x140 | BOOT | bit 0 VERIFIED, bit 1 DBG_EN (only with VERIFIED, and only if DBG_OK), bit 31 LOCKED; writable until LOCKED |
 | 0x144 | SVN | the started image's version; writable until LOCKED |
 | 0x160-0x17C | MEASURE | the started image's digest Q; writable until LOCKED |
 

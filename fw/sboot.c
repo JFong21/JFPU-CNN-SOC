@@ -13,6 +13,8 @@
 //   3. Good: record what it starts (MEASURE = the signature's message digest Q, SVN), set
 //      VERIFIED, DBG_EN if the image allows JTAG debug, and LOCKED, all in one write, so nothing
 //      the image does can change them until the next reset. fence.i, jump to the entry point.
+//      DBG_EN only takes on a board built to allow it (CONFIG.DBG_OK, enforced by the hardware):
+//      a debug-signed image runs anywhere the key is trusted, so production boards keep JTAG shut.
 //
 // It trusts nothing in the writable data memory: there are no tables, every constant is an
 // immediate in the code (instruction memory, which only the debugger could write, and the debugger
@@ -31,6 +33,7 @@
 #define SBU       0x1A000000u
 #define SB_KEYHASH(k) REG(SBU + 0x100 + 4 * (k))
 #define SB_MIN_SVN    REG(SBU + 0x120)
+#define SB_CONFIG     REG(SBU + 0x124)  // bit 0: this board lets a debug-signed image open JTAG
 #define SB_BOOT       REG(SBU + 0x140)
 #define SB_SVN        REG(SBU + 0x144)
 #define SB_MEASURE(k) REG(SBU + 0x160 + 4 * (k))
@@ -162,7 +165,8 @@ void main(void) {
     say_dec(t1 - t0);
     say(" cycles, svn ");
     say_dec(bi.svn);
-    if (bi.flags & FLAG_DEBUG) say(", JTAG debug allowed");
+    if (bi.flags & FLAG_DEBUG)
+        say((SB_CONFIG & 1u) ? ", JTAG debug allowed" : ", debug flag ignored (this board keeps JTAG shut)");
     say(", starting at 0x");
     say_hex(bi.entry);
     say("\n");

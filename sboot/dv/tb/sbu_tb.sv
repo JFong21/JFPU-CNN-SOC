@@ -9,12 +9,13 @@
 module sbu_tb;
     parameter logic [255:0] KEYHASH = 256'h000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f;
     parameter logic [31:0]  MIN_SVN = 32'd3;
+    parameter bit           DBG_OK  = 1'b1;   // test_sbu.py builds 0 too (a production board)
     logic clk = 0, rst_n = 0, stb = 0, we = 0, ack, dbg_en;
     logic [31:0] adr = 0, dat_w = 0, dat_r;
     logic [3:0]  sel = 4'hF;
     always #5 clk = ~clk;
 
-    sbu #(.KEYHASH(KEYHASH), .MIN_SVN(MIN_SVN)) dut (
+    sbu #(.KEYHASH(KEYHASH), .MIN_SVN(MIN_SVN), .DBG_OK(DBG_OK)) dut (
         .clk, .rst_n, .stb, .we, .adr, .dat_w, .sel, .ack, .dat_r, .dbg_en);
 
     // one access, the way the core makes them: stb for one cycle, wait for the ack

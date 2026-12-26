@@ -1,5 +1,5 @@
 image,image_bytes,signed_bytes,verify_cycles_engine,verify_cycles_software
 sbhello,880,3920,843428,47831562
-sbtest,11872,14912,903839,47509414
+sbtest,11872,14912,903834,47509414
 ddrcoremark,14416,17456,888661,45347597
 ddrmnist,93520,96560,1462097,52699467

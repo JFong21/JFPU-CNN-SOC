@@ -28,16 +28,21 @@
 //                   built (the KEYHASH parameter: the stand-in for one-time-programmable fuses).
 //                   Memory order: word k holds digest bytes 4k..4k+3, byte 4k in [7:0]
 //   0x120 MIN_SVN   read only: the lowest security version the boot ROM accepts
+//   0x124 CONFIG    read only: bit 0 DBG_OK, this board may open JTAG for a debug-signed image
+//                   (the DBG_OK parameter, another fuse stand-in). A signature is not tied to one
+//                   board, so a debug-signed image boots on every board with the same KEYHASH;
+//                   boards built with DBG_OK = 0 run it with the debugger still shut out
 //   0x140 BOOT      bit 0 VERIFIED, bit 1 DBG_EN, bit 31 LOCKED
 //   0x144 SVN       the security version of the image that booted
 //   0x160-0x17C     MEASURE: the boot ROM's record of what it started (memory order, like KEYHASH)
 // BOOT, SVN and MEASURE can be written until LOCKED is set, and never after it until reset. The boot
-// ROM sets them and LOCKED before it jumps to the image. DBG_EN only sets along with VERIFIED.
-// dbg_en (JTAG debug allowed, soc_top) = LOCKED && VERIFIED && DBG_EN.
+// ROM sets them and LOCKED before it jumps to the image. DBG_EN only sets along with VERIFIED, and
+// never when DBG_OK = 0. dbg_en (JTAG debug allowed, soc_top) = LOCKED && VERIFIED && DBG_EN && DBG_OK.
 // formal/sbu proves the lock's rules, the engine's round, and the chain's message layout.
 module sbu #(
     parameter logic [255:0] KEYHASH = '0,   // byte 0 of the digest in [255:248]
-    parameter logic [31:0]  MIN_SVN = 32'd0
+    parameter logic [31:0]  MIN_SVN = 32'd0,
+    parameter bit           DBG_OK  = 1'b0    // 1: a debug-signed image may open JTAG (development boards)
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -157,7 +162,7 @@ module sbu #(
         end else if (wr_ok) begin
             if (a == 10'h050) begin                            // 0x140 BOOT
                 verified <= dat_w[0];
-                dbg      <= dat_w[1] && dat_w[0];
+                dbg      <= dat_w[1] && dat_w[0] && DBG_OK;
                 locked   <= dat_w[31];
             end
             if (a == 10'h051) svn <= dat_w;                    // 0x144 SVN
@@ -165,7 +170,7 @@ module sbu #(
                 measure[255 - 32 * a[2:0] -: 32] <= dat_sw;
         end
     end
-    assign dbg_en = locked && verified && dbg;
+    assign dbg_en = locked && verified && dbg && DBG_OK;
 
     // ---- reads: registered, acked the next cycle
     logic [31:0] m_w, h_w, kh_w, me_w, m_sw, h_sw, kh_sw, me_sw;
@@ -194,6 +199,7 @@ module sbu #(
                     10'h002: rd = {30'd0, mbusy, core_busy || go_q || mbusy};
                     10'h003: rd = {24'd0, chain_n};
                     10'h048: rd = MIN_SVN;                                 // 0x120
+                    10'h049: rd = {31'd0, DBG_OK};                         // 0x124 CONFIG
                     10'h050: rd = {locked, 29'd0, dbg, verified};          // 0x140
                     10'h051: rd = svn;
                     default: rd = 32'd0;

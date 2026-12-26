@@ -109,7 +109,7 @@ RFC vectors and on more than 800 altered signatures, at every buffer alignment.
           ^                      ^   |
           |    chain mode: I q i j tmp + padding, built in hardware
           |                      |   v
- KEYHASH (parameter, read-only)  MIN_SVN (parameter)
+ KEYHASH (parameter, read-only)  MIN_SVN, DBG_OK (parameters)
  BOOT  = VERIFIED | DBG_EN | LOCKED     --> dbg_en --> JTAG gate
  SVN, MEASURE                    (frozen once LOCKED, until reset)
 ```
@@ -127,14 +127,15 @@ In chain mode the CPU writes the first message and a count N once. The unit buil
 message itself (j + 1, the last digest as tmp, the padding and the length) and runs N blocks
 back to back. The CPU reads the end of the chain.
 
-**KEYHASH and MIN_SVN are parameters**: fixed when the bitstream is built. On a real chip they
+**KEYHASH, MIN_SVN and DBG_OK are parameters**: fixed when the bitstream is built. On a real chip they
 would be one-time-programmable fuses; this design doesn't touch the FPGA's eFuses on purpose (see
 49.7).
 
 **The lock.** BOOT, SVN and MEASURE can be written only while BOOT.LOCKED is 0. The ROM writes
 VERIFIED, DBG_EN (if the image allows debug) and LOCKED in a single store. From then on, every
-write to them is ignored until reset. `dbg_en = locked && verified && debug`, so the debugger can
-only be let in by a ROM that has finished and found a good image. MEASURE holds a fingerprint
+write to them is ignored until reset. `dbg_en = locked && verified && debug && DBG_OK`, so the
+debugger can only be let in by a ROM that has finished and found a good image, and only on a board
+built to allow it. MEASURE holds a fingerprint
 of what was started (the message digest the signature covered), which a program can later report
 (a building block for *attestation*, not done here).
 
@@ -145,6 +146,14 @@ In the SECURE build the JTAG pins reach the core's debug module only while `dbg_
 after a refused image, and after a signed image without the debug flag, a debugger reads IDCODE 0
 and can't halt the CPU. When the debugger asks for a system reset (ndmreset), the lock goes back
 to 0 with everything else, the gate closes, and the ROM checks the image again before it can open.
+
+**Debug images run on every board.** A signature says who wrote an image, not which board it is
+for: a debug-signed image is a file like any other, and it boots on every board whose KEYHASH
+trusts the key. If the debug flag alone opened JTAG, one leaked debug image would open every
+board. So the board decides too: `SB_DBG_OK` (soc_top, the secure boot unit's DBG_OK, read back in
+CONFIG at 0x124) is 1 only on development boards. With the default 0 a debug-signed image still
+boots, but DBG_EN never sets and the gate stays shut (the ROM says "debug flag ignored"). Real
+chips do the same with a debug-disable fuse or a per-device debug certificate.
 
 ## 49.4 The boot ROM
 
@@ -211,15 +220,17 @@ make big images almost free; it isn't done.
 
 - **lock**: once LOCKED, BOOT/SVN/MEASURE never change until reset; `dbg_en` only with VERIFIED
   and LOCKED; KEYHASH and MIN_SVN read back as their parameters; every access is acked.
+- **lock_prod**: the same on a production board (DBG_OK = 0), plus: DBG_EN never sets and `dbg_en`
+  is never 1, whatever the CPU writes.
 - **engine**: every round equals the FIPS 180-4 formula on the previous registers, the message
   schedule shifts and extends correctly, a block loads exactly what was in M, the final add is
   right, M doesn't change while the engine still needs it, and a chain runs exactly N steps, each
   with the message layout and padding of RFC 8554.
 
 The proofs say the hardware does SHA-256 *rounds* correctly; they don't say anything about
-SHA-256 being secure, and they don't cover the ROM's C code (the differential test does). Six
-deliberate bugs (a lock that reopens, debug without verify, one wrong K constant, a wrong
-schedule word, wrong padding length, M writable while busy) are each caught
+SHA-256 being secure, and they don't cover the ROM's C code (the differential test does). Seven
+deliberate bugs (a lock that reopens, debug without verify, debug on a production board, one wrong
+K constant, a wrong schedule word, wrong padding length, M writable while busy) are each caught
 (`python3 formal/mutate.py 3 sb_lock_reopens ...`).
 
 One lesson from getting there: Yosys turns a `case` table like K into a ROM, and a k-induction
@@ -239,7 +250,7 @@ Be precise about this; secure boot is easy to oversell.
 - a cut-off or padded transfer;
 - going back to an older signed program below MIN_SVN;
 - a debugger stopping or reading the CPU while the ROM checks, or at any time while a program
-  without the debug flag runs;
+  without the debug flag runs, or at any time at all on a board built with SB_DBG_OK = 0;
 - a signed program changing what the ROM recorded (lock, version, measurement).
 
 **It does not protect against:**
@@ -253,13 +264,21 @@ Be precise about this; secure boot is easy to oversell.
 - **Rollback for real.** MIN_SVN is a bitstream parameter. A real device keeps a counter in
   one-time-programmable fuses and raises it with each security fix; here, an attacker who can load
   an old bitstream gets the old MIN_SVN too.
-- **A debug-signed image is a skeleton key until power off.** With the debug flag, the debugger
-  can write the instruction memory, which holds the ROM, and block RAM keeps it across a reset
-  button or an ndmreset. A changed ROM could then accept anything. Only sign debug images for
-  development boards, and reload the bitstream after debugging.
+- **On a development board, a debug-signed image is a skeleton key until power off.** On a board
+  built with SB_DBG_OK = 1, the debugger can write the instruction memory, which holds the ROM,
+  and block RAM keeps it across a reset button or an ndmreset. A changed ROM could then accept
+  anything. Any debug-signed image will do, and anyone who has the file can boot it: signatures
+  aren't tied to a board. So build production boards with SB_DBG_OK = 0 (the default), and reload
+  the bitstream after debugging a development board.
 - **Bugs in signed programs.** The ROM checks *who* wrote the program, not that it is safe. A
   signed program with a buffer overflow on the UART can be taken over after boot.
-- **DDR2 after the check.** The program runs from DDR2 through the caches. Someone with a probe
+- **Data the program reads from outside its image.** The signature covers the image and nothing
+  else in DDR2 or on other media: model weights, a file system, anything received. A signed
+  program must treat all of that as untrusted input.
+- **DDR2 after the check.** No other on-chip block writes DDR2 while the ROM runs: the engines
+  that can (graphics, the matrix engine, the weight cache) reset with the CPU, and writes queued
+  before a reset reach DDR2 ahead of the ROM's own reads, which use the same in-order queue.
+  The program runs from DDR2 through the caches. Someone with a probe
   on the DDR2 bus could change it after it was checked (time-of-check to time-of-use). Real chips
   copy into on-chip memory or encrypt external memory.
 - **Side channels and faults**: power analysis, glitching the clock or supply to skip the check.
@@ -268,7 +287,10 @@ Be precise about this; secure boot is easy to oversell.
 - **A stolen or reused private key.** The test key in the repository is public and marked
   TEST-ONLY: anyone can sign with it. A real key would be generated offline, never committed,
   ideally in a hardware security module because of LMS's state, and its `next_index` must never
-  go backwards.
+  go backwards: restoring an old backup of the key file, or signing from two copies, reuses
+  one-time keys and lets anyone who sees both signatures forge. `sbsign.py` refuses a chosen
+  `--index` or `--seed` for anything but a key marked as a test key (`make sb-test` reuses test
+  one-time keys freely, which is harmless only because that key is public anyway).
 
 ## 49.8 Size and clock
 
