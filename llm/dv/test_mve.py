@@ -176,6 +176,9 @@ def run(name, cmds, ddr, stall=0, maxf=48, dump=None):
     for f in os.listdir(out):
         os.remove(os.path.join(out, f))
     if dump:
+        # BUSY drops when the last write is handed to the bridge; it reaches the MIG model a few
+        # clocks later across the clock crossing (later reads of the engine come after it in order)
+        cmds.lines.append("C 100")
         cmds.lines.append("D %x %d" % dump)
     cmds.lines.append("Q")
     cf = os.path.join(out, "cmd.txt")

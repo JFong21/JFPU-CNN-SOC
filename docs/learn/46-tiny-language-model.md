@@ -180,8 +180,8 @@ product on the core (switch SW0) for 16 characters: the same text, slower.
 
 | at 100 MHz, trained model | cycles per character | characters per second |
 |---|---|---|
-| matrix engine, whole context (positions 8-127) | 519,313 | **193** |
-| matrix engine, first 16 characters | 382,172 | 262 |
+| matrix engine, whole context (positions 8-127) | 519,463 | **193** |
+| matrix engine, first 16 characters | 382,327 | 262 |
 | software only (core + nn.mac), first 16 characters | 3,701,504 | 27 |
 
 The engine makes it 9.7x faster on the same characters. Later characters are slower because
@@ -201,14 +201,37 @@ attention grows with the context. No errors were reported (ERR never set), and t
 - **System:** `make llm-test` (LLM-07 in `docs/testplan.md`), and the quality numbers above
   (LLM-08).
 
-## 46.9 Does it fit the Nexys A7?
+## 46.9 Does it fit the Nexys A7, at 100 MHz?
 
-The open-source estimate (`study/timing/llm/run_mve.sh`, method in guide 31) is in
-`study/timing/results/mve_stat.txt` and `mve_paths.txt`, and summarised in 46.10. The rest of the
-LLM build is the small MNIST SoC plus 256-set caches (guide 37, about +3k LUTs) and the DDR2
-controller. Neither Vivado timing nor the board has been run: the board also needs a top-level
-with the caches and a way to load 1 MB into DDR2 over the UART (the loader of guide 37 is a
-starting point). That is LLM-09, an open gap.
+`study/timing/llm/run_mve.sh` puts the engine alone through Yosys and the path estimate of
+guide 31 (results in `study/timing/results/mve_stat.txt` and `mve_paths.txt`):
+
+| | engine (`mve`) | Nexys A7 (XC7A100T) |
+|---|---|---|
+| LUTs (Yosys, ~20% high) | ~1,800 + 32 shift registers | 63,400 |
+| flip-flops | 1,330 | 126,800 |
+| DSP48 | 21 | 240 |
+| block RAM (36 Kb) | 7 (X 1, Y 1, M 4, +1) | 135 |
+| worst path, estimated | **7.0 ns** | 10 ns at 100 MHz |
+
+The first version estimated **14.0 ns**. Two paths were too long, and both are worth knowing:
+
+- The **configuration check** at GO compared six 32-bit registers against limits and each
+  other (`xoff <= 4096 - cols` and so on) and steered the state machine in the same clock. Now
+  `op_ok` is registered and the decision is taken one clock after GO. That is only safe if the
+  registers can't change in the clock in between, so BUSY is already 1 in it (`go_q`).
+- The **last requantize step** did the rounding add, a variable arithmetic shift, ReLU, an
+  absolute value and the MAXABS compare in one clock. One more pipeline stage (`y7`) splits it.
+  A MATVEC takes one more clock in total, nothing else changes.
+
+Both changes went through the block tests, the proof (its pipeline identity gained one term)
+and the full-SoC text test again, and the text did not change.
+
+The rest of the LLM build is the small MNIST SoC plus 256-set caches (guide 37 measured about
++3k LUTs for them) and the DDR2 controller, far from the board's limits. This is an estimate
+from synthesis only: neither Vivado's placed timing nor the board has been run. The board also
+needs a top level with the caches and a way to load 1 MB into DDR2 (the UART loader of guide 37
+is a starting point). That is LLM-09, an open gap.
 
 ## 46.10 Try it
 
