@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm llmchat
+PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm llmchat sboot sboot_sw
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -108,7 +108,7 @@ $(BUILD)/gdbdemo.elf: CFLAGS := $(subst -Os,-Og -g,$(CFLAGS))
 # (link_ddr.ld), finished by mkddrimg.py into hex/<prog>.ddr.hex (one 128-bit word per line, the
 # DDR2 model's image) and build/<prog>.img (for host/load_ddr.py). ddrboot, the on-chip boot
 # loader that starts them, is an ordinary program
-DDR_PROGS := ddrmnist ddrcoremark smptest
+DDR_PROGS := ddrmnist ddrcoremark smptest sbhello sbtest
 $(BUILD)/ddr_%.bin: ../mem/%.hex hex2bin.py
 	@mkdir -p $(BUILD)
 	python3 hex2bin.py $< $@
@@ -173,6 +173,37 @@ $(BUILD)/llmchat.elf: llmchat.c llm_hw.h llm_model.h llm_params.h llm_exp2.h llm
 	@$(RISCV)size $@ | tail -1
 llm_sum.h: ../mem/llm/model.hex mkllmsum.py
 	python3 mkllmsum.py $< $@
+
+# the secure boot ROM (guide 49): sboot with the secure boot unit's SHA-256 engine, sboot_sw the
+# same source with SHA-256 in software (-DSB_SW), for the boot-time comparison. link_sboot.ld
+# fails the link if any constant table or initialised variable lands in the data memory, and
+# switches must not become tables. 3 KB of stack: the LMS chain ends (67 x 32 bytes at most)
+SB_CFLAGS = $(subst -march=rv32im_zicsr,-march=rv32im_zicsr_zifencei,$(CFLAGS)) -fno-jump-tables -fno-tree-switch-conversion
+SB_DEPS   = sboot.c sb_hash.h hss_verify.h soc.h link_sboot.ld $(CORE)/sw/crt0.S
+$(BUILD)/sboot.elf: $(SB_DEPS)
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(SB_CFLAGS) -T link_sboot.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		-Wl,--defsym=STACK_MIN=3072 $(CORE)/sw/crt0.S sboot.c -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+$(BUILD)/sboot_sw.elf: $(SB_DEPS)
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(SB_CFLAGS) -DSB_SW -T link_sboot.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		-Wl,--defsym=STACK_MIN=3072 $(CORE)/sw/crt0.S sboot.c -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+# programs for it to start: sbhello reports the boot and checks the lock, sbtest runs the ROM's
+# verifier on the engine against RFC 8554's test cases (DDR2 programs, signed by make sb-test)
+$(BUILD)/sbhello.elf: sbhello.c soc.h link_ddr.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CFLAGS) -T link_ddr.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		$(CORE)/sw/crt0.S sbhello.c -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+$(BUILD)/sbtest.elf: sbtest.c sb_hash.h hss_verify.h sb_rfc_vectors.h soc.h link_ddr.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CFLAGS) -T link_ddr.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		$(CORE)/sw/crt0.S sbtest.c -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+sb_rfc_vectors.h: ../sboot/vectors/rfc8554_appendix_f.txt ../sboot/host/mkvectors.py
+	python3 ../sboot/host/mkvectors.py $< $@
 
 # ddrboot runs fence.i, which needs zifencei in -march
 $(BUILD)/ddrboot.elf: CFLAGS := $(subst -march=rv32im_zicsr,-march=rv32im_zicsr_zifencei,$(CFLAGS))

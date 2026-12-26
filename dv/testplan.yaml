@@ -151,6 +151,10 @@ builds:
     what: "tiny language model: the MNIST-size SoC with the CPU caches and the matrix-vector engine mve in slot 8 (int8 matrices streamed out of DDR2, 16 products a clock, per-row requantize + ReLU in hardware, STORE for the attention cache); fw/llm.c runs a 4-layer character transformer in integer fixed point"
     select: "BIG=0, LLM=1, ICACHE_SETS=DCACHE_SETS=256, MEM_WORDS=16384; PROG=llm (fw/llm.c, mem/llm/model.hex preloaded in the DDR2 model); make llm-test"
 
+  sboot:
+    what: "secure boot: the cached one-hart SoC with the secure boot unit sbu in slot 10 (SHA-256 engine, LMS chain mode, KEYHASH/MIN_SVN parameters standing in for fuses, a boot lock that holds until reset) and fw/sboot.c, a boot ROM that starts a DDR2 program only if its LMS/HSS signature (RFC 8554) verifies under the trusted key; JTAG held off until a signed image allows it"
+    select: "SECURE=1 (one hart, ICACHE_SETS=DCACHE_SETS=256, SB_KEYHASH = the TEST key's hash, SB_MIN_SVN); PROG=sboot (fw/sboot.c) or sboot_sw (software SHA-256); make sb-test"
+
 sections:
 
 # ==================================================================================================
@@ -2275,3 +2279,84 @@ sections:
     no_bins: "unit tests"
     tests: [py/host/test_llm_chat.py]
     status: covered
+
+# ==================================================================================================
+- id: SB
+  title: "Secure boot (SECURE build): hash engine, signature check in the boot ROM, boot lock"
+  builds: [sboot]
+  about: |
+    sboot/rtl/sbu.sv: a SHA-256 engine (sha256_core.sv, one round a clock) with a chain mode for
+    LMS's Winternitz chains, the trusted key's hash and the minimum security version as
+    parameters, and BOOT/SVN/MEASURE registers that freeze when LOCKED is written. fw/sboot.c
+    checks the DDR2 image's signature block (sboot/host/sbsign.py) and starts it only if the
+    public key hashes to KEYHASH, the HSS signature verifies and its version is at least
+    MIN_SVN; otherwise it waits for a signed image on the UART. JTAG reaches the debug module only
+    after a signed image with the debug flag. No functional bins of its own: the algorithms are
+    checked against published vectors, the RTL by exact comparison and proofs, the system by
+    good and altered images on the whole SoC.
+  scenarios:
+  - id: SB-01
+    kind: feature
+    title: "LMS/HSS reference and signer: RFC 8554 test cases and NIST ACVP LMS vectors; altered signatures fail"
+    stimulus: "RFC 8554 Appendix F test cases 1 and 2; ACVP keyGen/sigGen/sigVer; every field of the RFC signatures altered; an HSS key of our own signing and verifying"
+    check: "public keys and signatures byte-exact; ACVP sigVer verdicts match; every alteration fails"
+    no_bins: "published vectors"
+    tests: [py/sboot/host/test_vectors.py::test_rfc_tc1_verifies, py/sboot/host/test_vectors.py::test_rfc_tc2_keygen_and_sign, py/sboot/host/test_vectors.py::test_rfc_altered_fail, py/sboot/host/test_vectors.py::test_acvp_sigver, py/sboot/host/test_vectors.py::test_acvp_keygen, py/sboot/host/test_vectors.py::test_own_hss_roundtrip]
+    status: covered
+  - id: SB-02
+    kind: feature
+    title: "SHA-256 engine: FIPS 180-4 examples and ACVP SHA2-256 vectors; one block per 65 clocks; a second block queued"
+    stimulus: "empty, abc, 448/896-bit and a million 'a'; 128 ACVP AFT messages; back-to-back blocks"
+    check: "digests exact; block rate measured; M writes ignored while held"
+    no_bins: "published vectors + exact checks"
+    tests: [py/sboot/dv/test_sbu.py::test_sha_fips_examples, py/sboot/dv/test_sbu.py::test_sha_acvp, py/sboot/dv/test_sbu.py::test_block_rate, py/sboot/dv/test_sbu.py::test_mbusy_ignores_writes, py/sboot/dv/test_sbu.py::test_windows_and_ids, make/sboot:lint]
+    status: covered
+  - id: SB-03
+    kind: feature
+    title: "chain mode: a Winternitz chain of N steps in hardware, message layout and padding as RFC 8554 4.5"
+    stimulus: "random I, q, i, j, tmp and N 0..255"
+    check: "end of chain equals the Python reference; cycles per step"
+    no_bins: "exact checks"
+    tests: [py/sboot/dv/test_sbu.py::test_chain_mode, py/sboot/dv/test_sbu.py::test_chain_rate]
+    status: covered
+  - id: SB-04
+    kind: feature
+    title: "boot lock: BOOT, SVN, MEASURE frozen once LOCKED, until reset; debug only if verified; KEYHASH/MIN_SVN read-only"
+    stimulus: "writes before and after LOCKED, partial byte lanes, reset"
+    check: "values after lock unchanged; dbg_en = locked && verified && debug"
+    no_bins: "exact checks + proof SB-07"
+    tests: [py/sboot/dv/test_sbu.py::test_lock]
+    status: covered
+  - id: SB-05
+    kind: feature
+    title: "the boot ROM's verifier in C against the Python reference: RFC vectors, 800+ altered signatures, unaligned buffers, sanitizers"
+    stimulus: "hss_verify.h compiled for the PC with ASan/UBSan; random field alterations; buffer alignments 0..3"
+    check: "same verdict as Python on every input; no sanitizer report"
+    no_bins: "differential test"
+    tests: [py/sboot/dv/test_hss_c.py::test_rfc_cases, py/sboot/dv/test_hss_c.py::test_against_python_reference]
+    status: covered
+  - id: SB-06
+    kind: system
+    title: "whole SoC: signed images boot (DDR2 and UART), altered/wrong-key/cut-off/rollback images refused with the right reason, JTAG closed until a debug-signed image, boot time with and without the engine"
+    stimulus: "sbhello, sbtest (RFC vectors on the engine), ddrcoremark, ddrmnist signed with the TEST key; 9 bad images; UART loads; remote_bitbang JTAG during and after boot and across ndmreset; the software-SHA ROM"
+    check: "programs run; MEASURE = Q; refusal reasons; IDCODE 0 until allowed; cycles written to sboot/results/boot_times.csv"
+    no_bins: "pass/fail per check (31 + 4 timing)"
+    tests: [make/sb-test]
+    status: covered
+  - id: SB-07
+    kind: proof
+    title: "k-induction: the lock's rules for any length of run; SHA rounds against the textbook formula, block load, final add, M held while in use, chain message layout and step count"
+    stimulus: "SymbiYosys, unconstrained bus"
+    check: "proofs pass, covers reached, 6 bug mutants caught (formal/mutate.py sb_*)"
+    no_bins: "formal"
+    tests: [formal/sbu/sbu.sby:lock, formal/sbu/sbu.sby:engine, formal/sbu/sbu.sby:cover_lock, formal/sbu/sbu.sby:cover_engine]
+    status: covered
+  - id: SB-08
+    kind: system
+    title: "on the board: Vivado timing and resources, a signed image loaded over the USB-UART"
+    stimulus: "a board top with SECURE=1"
+    check: "WNS >= 0; a signed image boots, an altered one is refused"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built: no Vivado or board in the cloud container, and no SECURE board top yet (Yosys estimate for sbu: ~3.1k LUT (Yosys counts ~20% high), ~1.9k FF, worst path ~9.8 ns est of 10)"
