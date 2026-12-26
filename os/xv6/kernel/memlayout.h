@@ -4,6 +4,7 @@
 //
 // 00000000 -- on-chip memory: fw/ddrboot.c, which starts the image below
 // 17000000 -- UART (the board's USB serial port)
+// 19000000 -- microSD card controller (the SD = 1 build, sd.c)
 // 1F000000 -- CLINT, inside the core
 // 80000000 -- DDR2, through the CPU's caches
 // 80100000 -- ddrboot's image header, then entry.S, the kernel text and
@@ -14,6 +15,10 @@
 // the SoC's UART: a data register and a status register, no interrupt
 // controller (the clock tick polls it, uart.c).
 #define UART0 0x17000000L
+
+// the microSD card controller (SD = 1 builds; elsewhere nothing answers: sd.c
+// checks its ID register and the RAM disk is used instead).
+#define SD0 0x19000000L
 
 // core local interruptor (CLINT), which contains the timer.
 #define CLINT 0x1F000000L

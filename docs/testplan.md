@@ -40,6 +40,7 @@ so in the coverage column.
 | `kws` | keyword spotter: the MNIST-size SoC with kws_io in slot 8 (the board's PDM mic, FFT, 24 log bands every 21 ms) and an int8 CNN for ten words on the unchanged 8x8 accelerator | BIG=0, KWS=1; board/nexys_a7_kws_top.sv; PROG=kws (fw/kws.c, mem/kws); front end built with BF_NMIC_OVERRIDE=2 |
 | `gfx` | 3D graphics: the MNIST-size SoC with gfx_unit in slot 8 (triangle setup, 32x32 tile rasterizer with depth test and Gouraud shading, 320x240 RGB565 double-buffered framebuffer in DDR2, 640x480 VGA scanout); the CPU does the geometry | BIG=0, GFX=1; board/nexys_a7_gfx_top.sv; PROG=gfx (fw/gfx.c, MEM_WORDS=8192) |
 | `jpeg` | stand-alone JPEG video streamer: OV7670 camera or a test picture, baseline JPEG encoder in RTL (colour conversion, 4:2:0, DCT, quantization, Huffman), RTP/JPEG over the netstack UDP/IP stack; no CPU | jpeg/ (separate top jpeg/board/nexys_a7_jpeg_top.sv) |
+| `sd` | microSD card storage: the MNIST-size SoC with sd_spi in slot 9 (SPI-mode SD controller, 512-byte buffer, CRC7/CRC16 in hardware, polled or irq) and xv6 using the card as its disk | BIG=0, SD=1 (SD_MODEL=1 puts the spec-written card model sd/model/sd_card.sv on the pins in simulation); PROG: xv6 via fw/ddrboot.c; make xv6-sd-test |
 
 ## How to read the tables
 
@@ -59,7 +60,7 @@ so in the coverage column.
 
 ## Summary
 
-204 scenarios: 20 closed, 176 covered, 8 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+214 scenarios: 20 closed, 185 covered, 9 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -77,6 +78,7 @@ so in the coverage column.
 | [KWS](#kws) Keyword spotter (KWS build) | 10 | 9 | 0 | 1 | 0 |
 | [GFX](#gfx) 3D graphics unit (GFX build) | 8 | 7 | 0 | 1 | 0 |
 | [JPG](#jpg) JPEG video streamer (jpeg/) | 8 | 7 | 0 | 1 | 0 |
+| [SD](#sd) microSD card storage (SD build) and xv6 on the card | 10 | 9 | 0 | 1 | 0 |
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
 
 ## Gaps
@@ -111,6 +113,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | KWS-10 | on the board: timing at 100 MHz, resource use, the real microphone and real voices in a real room | gap | not built or run yet: Joseph's PC wasn't available for Vivado when this was written |
 | GFX-08 | on the board: timing at 100 MHz, resource use, the MIG on this top, a real monitor | gap | not built or run yet (Yosys estimate: worst path 8.4 ns, ~5.3k LUT, 14 RAMB36, 8 DSP for the unit) |
 | JPG-08 | on the board: Vivado timing and resources, a real OV7670, a PC player over the cable | gap | not built or run yet: no Vivado or board in the cloud container (Yosys estimate: ~5.5k LUT, 25 DSP, 11 RAMB36 + 11 RAMB18, worst path ~13 ns of 20) |
+| SD-10 | on the board: Vivado timing and resources, a real microSD card in the Nexys A7 slot | gap | not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (Yosys estimate for sd_spi: ~700 LUT, ~500 FF, buffer in LUTRAM, worst path ~5.7 ns est of 10) |
 | SYS-09 | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | closed | bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack |
 | SYS-08 | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | gap | simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
 
@@ -464,6 +467,34 @@ functional bins of its own: the model checks and line/branch/toggle coverage
 | JPG-06 | system | camera path: the OV7670 set up over SCCB (29 register writes), DVP pixels sampled, QVGA frames streamed; a stop command ends the stream | dv/tb/ov7670_model.sv for SCCB, a clocked DVP pixel driver from a 640x480 picture; JS q 75 src 3, then JX | frames exact and close to the camera's picture (PSNR); nothing sent after the stop | _bit-exact model_ | `py/jpeg/dv/test_board.py::test_camera_and_stop` | covered |
 | JPG-07 | error | control port rules: not 'J', wrong port, unknown and short commands ignored; port 0 = the sender's port; out-of-range Q and source keep the old values; a subscription runs out unless renewed; the 7-segment views | junk datagrams, JS with port 0 / q 0 / src 0 and q 120 / src 7, a 400k-clock timeout, SW12:11 moved | stream to the right port with Q 50 and the switches' source, silence between the timeout and the renewal | _code coverage_ | `py/jpeg/dv/test_board.py::test_control_rules` | covered |
 | JPG-08 | system | on the board: Vivado timing and resources, a real OV7670, a PC player over the cable | jpeg/scripts/build.tcl in Vivado, the board with the camera on JC/JD, ffplay / jpeg_view.py on a PC | WNS/WHS >= 0; the camera's picture plays on the PC | _lab_ |  | gap: not built or run yet: no Vivado or board in the cloud container (Yosys estimate: ~5.5k LUT, 25 DSP, 11 RAMB36 + 11 RAMB18, worst path ~13 ns of 20) |
+
+## SD
+
+**microSD card storage (SD build) and xv6 on the card** (builds: sd)
+
+sd/rtl/sd_spi.sv talks to a microSD card in SPI mode: a byte transceiver (mode 0, SCK from
+CLKDIV, 400 kHz at start-up, 25 MHz after), a command sequencer that adds the CRC7, waits up
+to 8 bytes for the response, moves one 512-byte block through its buffer with CRC16 both ways,
+waits out the card's busy, and ends every error with a status bit. The card model
+sd/model/sd_card.sv was written from the SD Physical Layer Simplified Specification
+(start-up, CSD/CID, CRC checks, NCR, busy, error tokens), keeps its blocks in a file so they
+survive a reset or a power cut, can inject every fault, and counts host protocol violations
+(always 0 in every test). os/xv6/kernel/sd.c makes xv6 boot from the card's partition.
+No functional bins of its own: the tests check exact values and line/branch/toggle coverage
+(`make -C sd cov`, 100% with waivers) measures the RTL.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| SD-01 | feature | registers: reset values, byte lanes, every register bit, ID; the slowest and fastest SCK | reads after reset; partial-lane writes; walking values in DLEN/TIMEOUT/ARG; CLKDIV 0, 1, 124, 255 | read-back exact; SCK period = 2 x (div + 1) clocks; the card counts no violations | _exact checks + code coverage_ | `py/sd/dv/test_sd.py::test_registers`<br>`py/sd/dv/test_sd.py::test_byte_lanes_and_values`<br>`py/sd/dv/test_sd.py::test_clock_divider`<br>`make/sd:lint` | covered |
+| SD-02 | flow | card start-up per the spec: power, 74+ clocks with CS high, CMD0, CMD8, ACMD41 loop, CMD58, CMD59; SDHC and standard-capacity cards; a host without HCS; a command too early | INIT command + the start-up sequence on SDHC and SDSC models; ACMD41 without HCS on SDHC; CMD0 before the clocks | R1/R7/R3 values, OCR CCS bit, CSD/CID CRC7; the card ignores the early command and logs a violation | _exact checks + code coverage_ | `py/sd/dv/test_sd.py::test_init_sdhc`<br>`py/sd/dv/test_sd.py::test_init_sdsc`<br>`py/sd/dv/test_sd.py::test_hcs_missing`<br>`py/sd/dv/test_sd.py::test_command_before_clocks` | covered |
+| SD-03 | feature | single-block read and write (CMD17/CMD24), random data and addresses, CRC16 both ways, card image block by block | random blocks at random addresses on both card kinds | read data = written data = the card's image; CRC register = CRC16 in Python | _exact checks + code coverage_ | `py/sd/dv/test_sd.py::test_rw_random`<br>`py/sd/dv/test_sd.py::test_image_file` | covered |
+| SD-04 | error | read faults: data CRC error, error token, no start token, no response, command CRC error, illegal command, out of range | card model fault injection, one fault per command | the right STATUS error bit and nothing else; the next command works | _exact checks + code coverage_ | `py/sd/dv/test_sd.py::test_read_crc_error`<br>`py/sd/dv/test_sd.py::test_read_error_token`<br>`py/sd/dv/test_sd.py::test_read_no_token`<br>`py/sd/dv/test_sd.py::test_no_response`<br>`py/sd/dv/test_sd.py::test_command_crc_error`<br>`py/sd/dv/test_sd.py::test_illegal_command` | covered |
+| SD-05 | error | write faults: block garbled on the wire (card answers CRC error, keeps the old data), write error, long busy and busy timeout | a flipped bit in the written block, write-error data response, busy held for 200 us / past TIMEOUT | E_WCRC / E_WERR / E_BTO; old block unchanged after a CRC error; busy measured in clocks | _exact checks + code coverage_ | `py/sd/dv/test_sd.py::test_write_crc_error`<br>`py/sd/dv/test_sd.py::test_write_crc_error_keeps_old`<br>`py/sd/dv/test_sd.py::test_write_error`<br>`py/sd/dv/test_sd.py::test_busy` | covered |
+| SD-06 | error | abort mid-transfer, power cycle, card removed, interrupt | CTRL abort during a block, power off and on, card-detect high, IE with DONE | abort waits for the byte on the wire, then CS goes high and E_ABORT; pins low with power off; E_NOCARD; irq = IE and DONE every clock | _exact checks + code coverage_ | `py/sd/dv/test_sd.py::test_abort`<br>`py/sd/dv/test_sd.py::test_power_cycle`<br>`py/sd/dv/test_sd.py::test_no_card`<br>`py/sd/dv/test_sd.py::test_interrupt`<br>`py/sd/dv/test_sd.py::test_power_cut`<br>`make/sd:cov` | covered |
+| SD-07 | feature | formal: SPI mode 0 timing, command frames with the CRC7, data CRC16 and lengths, byte counters bounded, ack/irq/done rules; every run length; the SD build's fabric acks slot 9 like every other slave | free bus writes and a free MISO (any card behaviour) | k-induction proof; 8 hand-made RTL bugs in formal/mutate.py each caught | _formal_ | `formal/sd/sd_spi.sby:prove`<br>`formal/sd/sd_spi.sby:cover`<br>`formal/bus/fabric.sby:prove_sd`<br>`formal/bus/fabric.sby:cover_sd` | covered |
+| SD-08 | system | xv6 on the card: boots from the MBR partition, files survive a reset, the driver retries a lost response, a bad read CRC and a garbled write | make xv6-sd-test: boot 1 runs the shell tests and writes files; boot 2 on the same card image reads and deletes them; boot 3 with card faults injected | shell output; host fsck (os/xv6/fsck.py) of the card image clean after every boot; the driver's retry count; no card protocol violations | _system test_ | `make/xv6-sd-test` | covered |
+| SD-09 | error | power cut in the middle of a file write: xv6's log recovers the file system | make xv6-sd-cut-test: the card loses power while programming a chosen write (log blocks, log header, home blocks); then a clean boot | fsck clean after recovery; the file is absent, empty or whole, never partly written; 'log: recovering' when the header was committed | _system test_ | `make/xv6-sd-cut-test` | covered |
+| SD-10 | system | on the board: Vivado timing and resources, a real microSD card in the Nexys A7 slot | a board top with SD=1 (constraints/nexys_a7_sd.xdc), xv6 or a card test program | WNS/WHS >= 0; a real card starts up, files survive a power cycle | _lab_ |  | gap: not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (Yosys estimate for sd_spi: ~700 LUT, ~500 FF, buffer in LUTRAM, worst path ~5.7 ns est of 10) |
 
 ## SYS
 

@@ -15,7 +15,9 @@ package soc_pkg;
     localparam int S_SND   = 8;    // detector build: the sound tracker (snd_track.sv); keyword-spotting
                                    // build (KWS): kws_io; graphics build (GFX): the 3D graphics unit
                                    // (gfx/rtl/gfx_unit.sv); elsewhere the default slave
-    localparam int S_SAR   = 9;    // detector build only (sar_io.sv): thermal camera, MAVLink, payload
+    localparam int S_SAR   = 9;    // detector build (sar_io.sv): thermal camera, MAVLink, payload;
+                                   // microSD build (SD, BIG = 0): the card controller (sd/rtl/sd_spi.sv,
+                                   // 4 KB window, guide 44); elsewhere the default slave
     // log2 of each slave's window; anything above it inside the 16 MB slot is unmapped
     localparam int WIN_BITS [N_SLAVES] = '{12, 12, 13, 13, 13, 17, 8, 8, 8, 8};
     // the detector build (BIG): 64 KB act buffers, 512 KB weights (8x16), 2 KB bias, video/Ethernet,
@@ -24,5 +26,6 @@ package soc_pkg;
     // the keyword-spotting build (small, KWS): slot 8 is kws_io's 4 KB (registers + feature RAM);
     // the graphics build (small, GFX): slot 8 is gfx_unit's 4 KB of registers
     localparam int WIN_BITS_KWS = 12;
+    localparam int WIN_BITS_SD  = 12;     // the microSD build (small, SD): slot 9 is sd_spi's 4 KB
     localparam logic [31:0] DEFAULT_RDATA = 32'hDEAD_BEEF;
 endpackage

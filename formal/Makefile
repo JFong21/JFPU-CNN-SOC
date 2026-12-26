@@ -4,7 +4,7 @@
 #   make -C formal             every proof and cover below, then a summary
 #   make -C formal pe_array    one directory's tasks
 #   make -C formal clean
-#   python3 formal/mutate.py   inject 39 known bugs into a copy of the RTL, check each proof catches its own
+#   python3 formal/mutate.py   inject 48 known bugs into a copy of the RTL, check each proof catches its own
 #
 # Each directory has <name>.sby (the tasks) and <name>_formal.sv (the harness).
 # A task passes when sby prints DONE (PASS). The slow ones are marked; the rest take seconds.
@@ -41,9 +41,11 @@ TASKS := \
 	bus/fabric.sby:prove \
 	bus/fabric.sby:prove_big \
 	bus/fabric.sby:prove_kws \
+	bus/fabric.sby:prove_sd \
 	bus/fabric.sby:cover \
 	bus/fabric.sby:cover_big \
 	bus/fabric.sby:cover_kws \
+	bus/fabric.sby:cover_sd \
 	servo/servo.sby:prove \
 	drop/drop.sby:prove \
 	drop/drop.sby:cover \
@@ -58,6 +60,8 @@ TASKS := \
 	uart/uart.sby:bmc \
 	uart/uart.sby:cover \
 	uart/uart.sby:loopback \
+	sd/sd_spi.sby:prove \
+	sd/sd_spi.sby:cover \
 	systolic/gemm.sby:os_333 \
 	systolic/gemm.sby:cover_os_333 \
 	systolic/gemm.sby:pipe_333 \
@@ -93,4 +97,4 @@ $(DIRS):
 	@python3 run.py $(filter $@/%,$(TASKS))
 
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart systolic/gemm_*/ results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi systolic/gemm_*/ results.txt

@@ -168,6 +168,35 @@ MUTANTS = {
     "arb_orphans_off_by_one": ("ddr/ddr_arb.sv",
         "b_orphans <= b_out - (PW+1)'(r_valid && own_b);", "b_orphans <= b_out;",
         "ddr_arb/ddr_arb.sby:prove"),
+    # the microSD controller (guide 44): sd/rtl, named from rtl/
+    "sd_crc7_poly": ("../sd/rtl/sd_pkg.sv",
+        "if (fb) c = c ^ 7'h09;", "if (fb) c = c ^ 7'h11;",
+        "sd/sd_spi.sby:prove"),
+    "sd_mosi_on_rise": ("../sd/rtl/sd_spi.sv",
+        "if (sck_q) begin                       // the falling edge: the bit ends",
+        "if (!sck_q) begin",
+        "sd/sd_spi.sby:prove"),
+    "sd_arg_live": ("../sd/rtl/sd_spi.sv",
+        "3'd2:    xb_tx = c_arg[23:16];", "3'd2:    xb_tx = arg[23:16];",
+        "sd/sd_spi.sby:prove"),
+    "sd_wcrc_short": ("../sd/rtl/sd_spi.sv",
+        "if (st == S_WDATA)                   crc16 <= crc16_byte(crc16, xb_tx);",
+        "if (st == S_WDATA && cnt != dlast)   crc16 <= crc16_byte(crc16, xb_tx);",
+        "sd/sd_spi.sby:prove"),
+    "sd_wlen_short": ("../sd/rtl/sd_spi.sv",
+        "                    S_WDATA: begin\n                        if (cnt == dlast) begin",
+        "                    S_WDATA: begin\n                        if (cnt == dlast - 10'd1) begin",
+        "sd/sd_spi.sby:prove"),
+    "sd_ncr_forever": ("../sd/rtl/sd_spi.sv",
+        "if (cnt == 10'(NCR_MAX - 1)) begin", "if (cnt == 10'(NCR_MAX + 7)) begin",
+        "sd/sd_spi.sby:prove"),
+    "sd_abort_midbyte": ("../sd/rtl/sd_spi.sv",
+        "assign abort   = busy && ((abort_pend && !xb_busy)", "assign abort   = busy && ((abort_pend)",
+        "sd/sd_spi.sby:prove"),
+    "sd_rcrc_ignored": ("../sd/rtl/sd_spi.sv",
+        "if ({crc_rx[7:0], xb_rx} != crc16) err[E_DCRC - 8] <= 1'b1;",
+        "if ({crc_rx[7:0], xb_rx} != crc16 && xb_rx[0]) err[E_DCRC - 8] <= 1'b1;",
+        "sd/sd_spi.sby:prove"),
 }
 
 
@@ -180,7 +209,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro"):
+    for blk in ("kws", "spectro", "sd"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*"))

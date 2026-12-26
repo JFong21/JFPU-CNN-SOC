@@ -56,6 +56,11 @@ initlog(int dev, struct superblock *sb)
 {
   if (sizeof(struct logheader) >= BSIZE)
     panic("initlog: too big logheader");
+  // this SoC port: on the microSD card (sd.c) a block is two 512-byte sectors,
+  // written one after the other; the commit is atomic only if the header
+  // fits in the first one
+  if (sizeof(struct logheader) > 512)
+    panic("initlog: logheader spans two card sectors");
 
   initlock(&log.lock, "log");
   log.start = sb->logstart;
@@ -117,6 +122,8 @@ static void
 recover_from_log(void)
 {
   read_head();
+  if(log.lh.n > 0)  // this SoC port: say so (a power cut on the microSD card, guide 44)
+    printf("log: recovering %d committed blocks\n", log.lh.n);
   install_trans(1); // if committed, copy from log to disk
   log.lh.n = 0;
   write_head(); // clear the log

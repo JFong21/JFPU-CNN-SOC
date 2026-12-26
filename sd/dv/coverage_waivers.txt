@@ -1,0 +1,8 @@
+# sd_spi line/branch/toggle points the block tests can't reach, and why (dv/scripts/cov_report.py format)
+sd_spi.sv:* v_toggle ^adr\[(1[2-9]|2[0-9]|3[01])\]$  # above the 4 KB slot: soc_bus decodes it (lint: unused)
+sd_spi.sv:* v_toggle ^off\[[01]\]$                    # byte offset inside a word: word registers only (lint: unused)
+sd_spi.sv:* v_toggle ^tcnt\[([6-9]|1[0-9]|2[0-3])\]$  # timeouts over 64 x 1024 clocks (0.6 ms): the 0.5 s default would take 50M clocks a test
+sd_spi.sv:* v_toggle ^(cnt|dlast)\[9\]$               # byte counters stop at 511 (blocks are at most 512 bytes)
+sd_spi.sv:* v_toggle ^adr\[[01]\]$                  # byte address inside a word: the bus only makes word accesses (sel picks the bytes)
+sd_spi.sv:* v_line ^case$                            # `default: ;` of the sequencer case: every state number in use has its own arm
+sd_spi.sv:470-482 v_line ^elsif$                    # data_phase(): Verilator drops the line counter of an else-if inside a task (same artifact as bf_display digit()); test_illegal_command, test_rw_random (out of range) and test_byte_lanes_and_values check E_R1 is set and the data phase skipped
