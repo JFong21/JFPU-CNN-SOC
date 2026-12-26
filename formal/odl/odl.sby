@@ -1,0 +1,24 @@
+# odl: the on-device learning engine's bus contract, sequencing and bookkeeping (odl_formal.sv)
+#   prove   every assertion, any length of run (k-induction), 2 sample slots
+#   cover   a TRAIN that finishes; a FWD that finishes; a write dropped while busy
+# (NIN = 4 features, so a training step is 87 clocks instead of 879)
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 100
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL -D ODL_ALTOPS odl.sv odl_formal.sv --top odl_formal
+prep -top odl_formal
+
+[files]
+../../learn/rtl/odl.sv
+odl_formal.sv

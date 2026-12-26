@@ -43,6 +43,7 @@ so in the coverage column.
 | `sd` | microSD card storage: the MNIST-size SoC with sd_spi in slot 9 (SPI-mode SD controller, 512-byte buffer, CRC7/CRC16 in hardware, polled or irq) and xv6 using the card as its disk | BIG=0, SD=1 (SD_MODEL=1 puts the spec-written card model sd/model/sd_card.sv on the pins in simulation); PROG: xv6 via fw/ddrboot.c; make xv6-sd-test |
 | `nic` | Ethernet for xv6: the MNIST-size SoC with the CPU-driven Ethernet controller nic in slot 8 (10/100 RMII MAC from netstack, 8 receive + 4 transmit 2 KB buffers inside the controller, receive/transmit interrupt) and xv6 with ARP, IPv4, ICMP, UDP and socket calls | BIG=0, NIC=1; PROG: xv6 via fw/ddrboot.c; make xv6-net-test (Linux on a TAP device at the other end of the RMII wire) |
 | `llm` | tiny language model: the MNIST-size SoC with the CPU caches and the matrix-vector engine mve in slot 8 (int8 matrices streamed out of DDR2, 16 products a clock, per-row requantize + ReLU in hardware, STORE for the attention cache); fw/llm.c runs a 4-layer character transformer in integer fixed point | BIG=0, LLM=1, ICACHE_SETS=DCACHE_SETS=256, MEM_WORDS=16384; PROG=llm (fw/llm.c, mem/llm/model.hex preloaded in the DDR2 model); make llm-test |
+| `learn` | on-device learning: the MNIST-size SoC with the learning engine odl in slot 8 (64 sample slots of 400 features, int16 master weights of the last layer in one RAM per class, 10 multiply lanes, a softmax sequencer with a 2^-x table and one divider); the accelerator still runs conv1/conv2, the engine runs fc and trains it (forward, softmax, cross-entropy gradient, SGD update) so the chip adapts to one person's handwriting; fw/odl_sw.h does the same step on the CPU for comparison | BIG=0, LEARN=1, MEM_WORDS=8192, IMAGE_WORDS=25480 (mem/learn/images.hex: the 100 test images + 30 rehearsal digits); PROG=learn (fw/learn.c); make learn-test |
 | `sboot` | secure boot: the cached one-hart SoC with the secure boot unit sbu in slot 10 (SHA-256 engine, LMS chain mode, KEYHASH/MIN_SVN parameters standing in for fuses, a boot lock that holds until reset) and fw/sboot.c, a boot ROM that starts a DDR2 program only if its LMS/HSS signature (RFC 8554) verifies under the trusted key; JTAG held off until a signed image allows it | SECURE=1 (one hart, ICACHE_SETS=DCACHE_SETS=256, SB_KEYHASH = the TEST key's hash, SB_MIN_SVN); PROG=sboot (fw/sboot.c) or sboot_sw (software SHA-256); make sb-test |
 
 ## How to read the tables
@@ -63,7 +64,7 @@ so in the coverage column.
 
 ## Summary
 
-245 scenarios: 20 closed, 213 covered, 12 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+256 scenarios: 20 closed, 223 covered, 13 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -86,6 +87,7 @@ so in the coverage column.
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
 | [LLM](#llm) Tiny language model on the matrix-vector engine (LLM build) | 12 | 11 | 0 | 1 | 0 |
 | [SB](#sb) Secure boot (SECURE build): hash engine, signature check in the boot ROM, boot lock | 8 | 7 | 0 | 1 | 0 |
+| [ODL](#odl) On-device learning (LEARN build): the last layer trained on the chip | 11 | 10 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -125,6 +127,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | SYS-08 | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | gap | simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
 | LLM-09 | on the board: nexys_a7_llm_top through Vivado at 100 MHz, programmed, the model loaded into DDR2 by host/llm_chat.py, a story on the PC's terminal | gap | the board top, the loader and the PC program are written and simulated (LLM-10, LLM-11); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 47) |
 | SB-08 | on the board: Vivado timing and resources, a signed image loaded over the USB-UART | gap | not built: no Vivado or board in the cloud container, and no SECURE board top yet (Yosys estimate for sbu: ~3.1k LUT (Yosys counts ~20% high), ~1.9k FF, worst path ~9.8 ns est of 10) |
+| ODL-11 | on the board: a LEARN board top through Vivado at 100 MHz; digits drawn with host/draw_digit.py taught and learned | gap | not built: no Vivado or board in the cloud container, and no LEARN board top yet (open-source estimate in guide 50) |
 
 ## CORE
 
@@ -603,6 +606,33 @@ good and altered images on the whole SoC.
 | SB-06 | system | whole SoC: signed images boot (DDR2 and UART), altered/wrong-key/cut-off/rollback images refused with the right reason, JTAG closed until a debug-signed image (and always on a production board), boot time with and without the engine | sbhello, sbtest (RFC vectors on the engine), ddrcoremark, ddrmnist signed with the TEST key; 9 bad images; UART loads; remote_bitbang JTAG during and after boot and across ndmreset, and on the SB_DBG_OK=0 model; the software-SHA ROM | programs run; MEASURE = Q; refusal reasons; IDCODE 0 until allowed; cycles written to sboot/results/boot_times.csv | _pass/fail per check (34 + 4 timing)_ | `make/sb-test` | covered |
 | SB-07 | proof | k-induction: the lock's rules for any length of run; SHA rounds against the textbook formula, block load, final add, M held while in use, chain message layout and step count | SymbiYosys, unconstrained bus | proofs pass, covers reached, 7 bug mutants caught (formal/mutate.py sb_*) | _formal_ | `formal/sbu/sbu.sby:lock`<br>`formal/sbu/sbu.sby:lock_prod`<br>`formal/sbu/sbu.sby:engine`<br>`formal/sbu/sbu.sby:cover_lock`<br>`formal/sbu/sbu.sby:cover_lock_prod`<br>`formal/sbu/sbu.sby:cover_engine` | covered |
 | SB-08 | system | on the board: Vivado timing and resources, a signed image loaded over the USB-UART | a board top with SECURE=1 | WNS >= 0; a signed image boots, an altered one is refused | _lab_ |  | gap: not built: no Vivado or board in the cloud container, and no SECURE board top yet (Yosys estimate for sbu: ~3.1k LUT (Yosys counts ~20% high), ~1.9k FF, worst path ~9.8 ns est of 10) |
+
+## ODL
+
+**On-device learning (LEARN build): the last layer trained on the chip** (builds: learn)
+
+learn/rtl/odl.sv trains the digit network's fc layer (400 int8 features -> 10 scores) in
+integers: int16 master weights (w8 << 7), a base-2 softmax in Q15 (a 256-entry 2^-x table and
+one 2^34 / sum division), g = p - onehot(label), W -= (gs x + 64) >> 7. The spec of its
+arithmetic is learn/model/odl_ref.py; the engine, fw/odl_sw.h (the CPU alone) and the
+reference agree bit for bit. fw/learn.c keeps 30 rehearsal digits in slots 0..29 and the
+person's digits after them, and speaks fw/infer.c's UART protocol plus teach/learn/dump/forget.
+No functional bins of its own: the arithmetic is checked by exact comparison with the
+reference, the control by proofs, the system by the whole SoC against the reference.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| ODL-01 | feature | forward pass and softmax: with the shipped weights (w8 << 7) the engine's scores are the accelerator's fc scores exactly, its probabilities the reference's; the 2^-x table entry for entry | the 10 golden images' pool2 features, FWD on each | SCORE = golden/golden.npz scores; PROB, PRED = odl_ref; CYCLES = 476; biases untouched; EXP2 in odl.sv = odl_ref.EXP2 | _bit-exact reference_ | `py/learn/dv/test_odl.py::test_forward_matches_accelerator`<br>`py/learn/dv/test_odl.py::test_exp2_table` | covered |
+| ODL-02 | feature | training steps: real features with the shipped rates and two wrong labels, 3 epochs; random weights, biases, features and rates that saturate W, B and gs, push u past 16.0, flatten p (KM = 0), round with LRS/BLRS = 0 and 31; the last step's PRED/SCORE/PROB | TRAIN commands over 6-10 slots, 2-3 epochs | all 4000 weights and 10 biases = odl_ref after training; RIGHT (last epoch), STEPS, CYCLES = 879 x steps | _bit-exact reference_ | `py/learn/dv/test_odl.py::test_train_real`<br>`py/learn/dv/test_odl.py::test_train_random_corners` | covered |
+| ODL-03 | feature | command sequencing: slots wrapping past the last (62, 63, 0, 1, 2), two commands back to back over different slot ranges and epochs, an 8-slot engine | TRAIN commands | weights, biases, RIGHT, STEPS, CYCLES = odl_ref | _bit-exact reference_ | `py/learn/dv/test_odl.py::test_slots_wrap_and_chunks` | covered |
+| ODL-04 | error | registers, RAMs (byte and half-word writes), labels and biases read back; while BUSY every CPU write (registers, labels, biases, weights, samples) is dropped and CTRL ignored; COUNT or EPOCHS = 0 finishes at once with 0 steps; a reset mid-command leaves it idle and working | bus scripts | read-backs; the run's result = odl_ref as if the writes never happened | _exact checks_ | `py/learn/dv/test_odl.py::test_registers`<br>`py/learn/dv/test_odl.py::test_rams`<br>`py/learn/dv/test_odl.py::test_busy_and_empty_commands`<br>`py/learn/dv/test_odl.py::test_reset_mid_command` | covered |
+| ODL-05 | feature | the CPU-only training step (fw/odl_sw.h) compiled for the PC: real features and 15 random corner cases | learn/dv/odl_host.c with gcc -fsanitize=address,undefined | every step's prediction and probabilities, the final weights and biases = odl_ref; no sanitizer report | _bit-exact reference_ | `py/learn/dv/test_odl_c.py::test_real`<br>`py/learn/dv/test_odl_c.py::test_random_corners` | covered |
+| ODL-06 | proof | the engine for any run: acks exactly the cycle after each request; nothing the CPU writes while BUSY takes; the phases in order with fixed lengths (CYCLES = (2 NIN + 79) x steps + the clocks into the step); steps = (EPOCHS - left) x COUNT + position, the slot and label follow; DONE with STEPS = COUNT x EPOCHS; weights written back only in the update pass two features behind the read; biases change only in a TRAIN's softmax phase; the bus rules with the engine in slot 8 | free CPU reads, writes and commands (NIN = 4, 2 slots) | formal/odl/odl.sby prove (k-induction; products stood in by XORs, ODL_ALTOPS) and cover (a TRAIN and a FWD to DONE, a dropped write); formal/bus/fabric.sby prove_learn, cover_learn | _proof_ | `formal/odl/odl.sby:prove`<br>`formal/odl/odl.sby:cover`<br>`formal/bus/fabric.sby:prove_learn`<br>`formal/bus/fabric.sby:cover_learn` | covered |
+| ODL-07 | system | the whole SoC's self-test: the shipped layer copied out of the accelerator's buffers; the engine's scores = the accelerator's fc scores on all 100 ROM images; 80 training steps on the engine (30 rehearsal + 10 ROM digits, 2 epochs), the probe images' scores after; the same on the CPU from the same start | make run PROG=learn (SW15) | layer checksums, RIGHT and probe scores = fw/learn_params.h (odl_ref); the CPU's layer = the engine's; SIM PASS | _bit-exact reference_ | `make/run` | covered |
+| ODL-08 | system | teaching the chip one person's handwriting over the UART: a QMNIST writer MNIST never saw, 2 digits of each class taught, 10 epochs with rehearsal, then their other digits and the 100 ROM images again; forget; the same learned on the CPU; error replies (label 10, nothing taught, bad checksum, the 34th digit) | make learn-test: host/learn_digits.py's LearnBoard over the model's TCP UART | every score before and after = odl_ref; the 'W' dump = odl_ref's layer; the CPU's checksum = the engine's; E6, E7, E1, E5; accuracy printed (writer 42564: 80.9% -> 85.3%, ROM 100 -> 100) | _bit-exact reference_ | `make/learn-test` | covered |
+| ODL-09 | perf | speed: one training step on the engine against the same arithmetic on the RV32IM core | the self-test's 80 steps and learn-test's 500 | engine 879 cycles a step (8.8 us at 100 MHz); CPU 134,649 (-Os, the firmware's build) / 117,554 (-O2): 153x / 134x | _measurement_ | `make/learn-test` | covered |
+| ODL-10 | flow | does it help, and what does it forget: all 488 QMNIST extra-test writers each teach 1, 2 or 5 digits per class, with and without rehearsal; their other digits and MNIST's 10,000 test images after | python3 learn/ml/eval_writers.py (needs learn/ml/get_data.sh) | learn/EVAL.md: hard writers (< 95%) 91.8% -> 93.7% with 2 per digit (95.6% with 5), MNIST 98.38% -> 97.87% (worst writer's run 95.89%) | _dataset evaluation_ | `py/learn/ml/eval_writers.py` | covered |
+| ODL-11 | system | on the board: a LEARN board top through Vivado at 100 MHz; digits drawn with host/draw_digit.py taught and learned | a board top with LEARN=1, Vivado, the board | WNS >= 0; draw_digit's teach keys and 'L' work; the board's 'W' dump = odl_ref on the same digits | _lab_ |  | gap: not built: no Vivado or board in the cloud container, and no LEARN board top yet (open-source estimate in guide 50) |
 
 ## Test reference forms
 

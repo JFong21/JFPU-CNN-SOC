@@ -50,6 +50,8 @@ TASKS := \
 	bus/fabric.sby:cover_nic \
 	bus/fabric.sby:prove_llm \
 	bus/fabric.sby:cover_llm \
+	bus/fabric.sby:prove_learn \
+	bus/fabric.sby:cover_learn \
 	servo/servo.sby:prove \
 	drop/drop.sby:prove \
 	drop/drop.sby:cover \
@@ -61,6 +63,8 @@ TASKS := \
 	ddr_arb/ddr_arb.sby:cover \
 	mve/mve.sby:prove \
 	mve/mve.sby:cover \
+	odl/odl.sby:prove \
+	odl/odl.sby:cover \
 	stepper/stepper.sby:cover \
 	uart/uart.sby:prove \
 	uart/uart.sby:bmc \
@@ -112,4 +116,4 @@ $(DIRS):
 	@python3 run.py $(filter $@/%,$(TASKS))
 
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic systolic/gemm_*/ results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve odl/odl stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic systolic/gemm_*/ results.txt
