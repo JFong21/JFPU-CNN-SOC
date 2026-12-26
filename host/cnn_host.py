@@ -43,10 +43,14 @@ class Board:
         return b
 
     def ping(self):
+        """Returns the firmware's name: 'CNN1' (fw/infer.c) or 'ODL1' (fw/learn.c, the learning
+        build, which also takes everything here; host/learn_digits.py has its extra commands)."""
         self.s.write(b'P')
         r = self.read(5)
-        if r != b'pCNN1':
+        if r not in (b'pCNN1', b'pODL1'):
             raise RuntimeError(f'unexpected ping reply {r!r}')
+        self.kind = r[1:].decode()
+        return self.kind
 
     def classify(self, pixels):
         """pixels: 784 uint8 (raw MNIST 0..255). Returns (pred, scores[10], cycles, layer_cycles[3])."""

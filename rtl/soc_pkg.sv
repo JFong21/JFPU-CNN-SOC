@@ -17,7 +17,8 @@ package soc_pkg;
                                    // (gfx/rtl/gfx_unit.sv); Ethernet build (NIC, BIG = 0): the CPU's
                                    // Ethernet controller (nic/rtl/nic.sv, 64 KB, guide 45); language-model
                                    // build (LLM): the matrix-vector engine (llm/rtl/mve.sv, 64 KB,
-                                   // guide 46); elsewhere the default slave
+                                   // guide 46); learning build (LEARN): the on-device learning
+                                   // engine (learn/rtl/odl.sv, 64 KB, guide 50); elsewhere the default slave
     localparam int S_SAR   = 9;    // detector build (sar_io.sv): thermal camera, MAVLink, payload;
                                    // microSD build (SD, BIG = 0): the card controller (sd/rtl/sd_spi.sv,
                                    // 4 KB window, guide 44); elsewhere the default slave
@@ -33,6 +34,7 @@ package soc_pkg;
     localparam int WIN_BITS_KWS = 12;
     localparam int WIN_BITS_NIC = 16;     // the Ethernet build (small, NIC): slot 8 is nic's 64 KB
     localparam int WIN_BITS_LLM = 16;     // the language-model build (small, LLM): slot 8 is mve's 64 KB
+    localparam int WIN_BITS_LEARN = 16;   // the learning build (small, LEARN): slot 8 is odl's 64 KB
     localparam int WIN_BITS_SD  = 12;     // the microSD build (small, SD): slot 9 is sd_spi's 4 KB
     localparam logic [31:0] DEFAULT_RDATA = 32'hDEAD_BEEF;
 endpackage

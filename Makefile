@@ -34,6 +34,10 @@
 #                               PC program's protocol code loads the model over the UART, then a story
 #                               longer than the context must equal llm_ref's (~15 min)
 #   make llm-board-test         the same program on board/nexys_a7_llm_top.sv (Xilinx parts stubbed)
+#   make learn-test             the learning build (guide 50): the self-test (engine scores == the
+#                               accelerator's, engine training == reference == the CPU's), then over
+#                               the UART one QMNIST writer's digits taught and learned; accuracy on
+#                               that writer and on MNIST before and after, weights == reference
 #   make fp-test                the F extension (guide 43): fw/fpbench.c soft-float vs the core's FPU
 #                               (identical results, cycle counts), and FreeRTOS saving FP registers
 #   make gfx-test               the 3D graphics demo (fw/gfx.c, guide 39): 3 frames of a spinning torus
@@ -86,6 +90,8 @@ RUN_ARGS_irqdemo := +uart_loop
 RUN_ARGS_rtos    := +uart_loop +cycles=100000000
 # the detector (fw/detect.c) has its own memory images and the BIG configuration
 MEMDIR = $(if $(filter detect,$(PROG)),mem/det,$(if $(filter kws,$(PROG)),mem/kws,mem))
+# the learning build (PROG=learn) has 30 more images in its ROM: mem/learn/images.hex
+IMGDIR = $(if $(filter learn,$(PROG)),mem/learn,$(MEMDIR))
 # the detector's weights live in DDR2 (WMEM=1, guide 22) unless WMEM=0 asks for the block RAM build
 WMEM ?= 1
 DET_WMEM = $(if $(filter detect,$(PROG)),$(WMEM),0)
@@ -112,7 +118,7 @@ RUN_ARGS_gfx         := +sw=3
 mdir = $(1)/$(2)$(if $(and $(filter detect,$(2)),$(filter 1,$(WMEM))),_ddr)$(if $(filter $(DDR_PROGS),$(2)),$(CACHE_TAG))
 MODEL = $(call mdir,$(SIM_DIR),$(PROG))
 SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROOT)/$(MEMDIR)/bias.hex"' \
-             -GIMAGE_INIT='"$(ROOT)/$(MEMDIR)/images.hex"' \
+             -GIMAGE_INIT='"$(ROOT)/$(IMGDIR)/images.hex"' \
              $(if $(IS_DDR),-GFW_HEX='"$(ROOT)/fw/hex/ddrboot.hex"' -GDDR_IMAGE='"$(if $(DDR_LOAD),,$(ROOT)/fw/hex/$(PROG).ddr.hex)"' \
                  -GICACHE_SETS=$(ICACHE_SETS) -GDCACHE_SETS=$(DCACHE_SETS) -GDC_WB=$(DC_WB) -CFLAGS -DDDR_CLK, \
                  -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"') \
@@ -124,6 +130,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              $(if $(filter gfx,$(PROG)),-GGFX=1 -CFLAGS -DDDR_CLK) \
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
              $(if $(filter llm llmchat,$(PROG)),$(LLM_PARAMS)) \
+             $(if $(filter learn,$(PROG)),$(LEARN_PARAMS)) \
              $(if $(filter 2,$(ISSUE)),-GISSUE=2 -GDEBUG=0) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
@@ -145,6 +152,11 @@ RUN_ARGS_llm := +cycles=400000000
 # programming, and the PC loads the model over the UART (host/llm_chat.py; make llm-chat-test)
 RUN_ARGS_llmchat := +tcp=5556 +cycles=4000000000
 
+# the learning build (PROG=learn, guide 50): the on-device learning engine in slot 8, 32 KiB of
+# memory (the CPU's copy of the layer), 130 images in the ROM. SW15: the self-test first
+LEARN_PARAMS = -GLEARN=1 -GMEM_WORDS=8192 -GIMAGE_WORDS=25480
+RUN_ARGS_learn := +sw=0x8000 +cycles=200000000
+
 # the sound tracker's filter and delay tables (detector build only)
 SND_PARAMS = -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' -GSND_DELAY='"$(ROOT)/beamformer/mem/delay_tab.hex"'
 
@@ -155,7 +167,7 @@ fw:
 
 # one model per program, since the firmware is baked in through a parameter
 FW_DEPS = $(if $(IS_DDR),fw/hex/ddrboot.hex fw/hex/$(PROG).ddr.hex,fw/hex/$(PROG).hex)
-$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex $(if $(filter llm llmchat,$(PROG)),mem/llm/model.hex)
+$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex $(IMGDIR)/images.hex $(if $(filter llm llmchat,$(PROG)),mem/llm/model.hex)
 	@mkdir -p $(MODEL)
 	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(MODEL).log 2>&1 || (tail -40 $(MODEL).log; false)
 
@@ -193,6 +205,12 @@ test: fw
 nn-test: fw
 	$(MAKE) run PROG=swnn
 	$(MAKE) run PROG=swnn_soft
+
+# the learning build (guide 50): the self-test, then one QMNIST writer taught over the UART by
+# host/learn_digits.py's own code (learn/dv/learn_soc_test.py, ~4 min)
+learn-test: fw
+	$(MAKE) sim PROG=learn
+	python3 learn/dv/learn_soc_test.py $(call mdir,$(SIM_DIR),learn)/Vsoc_top
 
 # the tiny language model (guide 46): the SoC generates text over its UART on the matrix engine,
 # character for character the PC reference's and the Python integer model's; then the same start
@@ -470,5 +488,5 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test sb-sim sb-test gdb-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
+.PHONY: fw sim run test sb-sim sb-test gdb-test learn-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
         sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run xv6-net-sim xv6-net-test xv6-net-run nic-test
