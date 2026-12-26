@@ -19,6 +19,10 @@
 # with the matrix-vector engine in slot 8, 4 KiB + 4 KiB CPU caches, 64 KiB of on-chip memory (the
 # top's own MEM_WORDS), and the model in DDR2 behind the MIG (generated as for -wmem 1). DDR2
 # starts empty: after programming, python host/llm_chat.py loads the model and asks for prompts.
+# The learning build (guides 50-51): -top nexys_a7_learn_top -prog learn. The MNIST-size SoC with
+# the on-device learning engine in slot 8, 32 KiB of CPU memory, and the 130-image ROM of
+# mem/learn/images.hex (picked automatically; the weights and biases are mem/'s). No DDR2. After
+# programming: python host/draw_digit.py (draw, teach with 0-9, L learns, S/R save and restore).
 # The detector top's microphones: -mics ring (default: circular array, 72 beams, for the
 # 360-degree stepper pan head) or -mics line (straight array, 37 beams, for the servo).
 #
@@ -65,7 +69,12 @@ set outdir $root/build/$prog$tag
 file mkdir $outdir
 
 set fw_hex $root/fw/hex/$prog.hex
-foreach f [list $fw_hex $root/$mem/weights.hex $root/$mem/bias.hex $root/$mem/images.hex] {
+set learn_top [expr {$top eq "nexys_a7_learn_top"}]
+if {$learn_top && $prog ne "learn"} { error "-top nexys_a7_learn_top runs the learning program: add -prog learn" }
+if {!$learn_top && $prog eq "learn"} { error "-prog learn needs -top nexys_a7_learn_top (the engine and the 130-image ROM)" }
+# the learning build's image ROM has the 30 rehearsal digits after the 100 test images
+set img_hex [expr {$learn_top ? "$root/mem/learn/images.hex" : "$root/$mem/images.hex"}]
+foreach f [list $fw_hex $root/$mem/weights.hex $root/$mem/bias.hex $img_hex] {
     if {![file exists $f]} { error "missing $f - run make fw / make export first" }
 }
 
@@ -99,8 +108,8 @@ if {$kws_top} { lappend xdcs $root/constraints/nexys_a7_kws.xdc }
 if {$gfx_top} { lappend xdcs $root/constraints/nexys_a7_gfx.xdc $root/constraints/nexys_a7_ddr.xdc }
 if {$llm_top} { lappend xdcs $root/constraints/nexys_a7_ddr.xdc }
 # JTAG debug on Pmod JA (the detector top uses JA for its microphones and builds without it)
-if {$top eq "nexys_a7_top" || $kws_top || $gfx_top || $llm_top} { lappend xdcs $root/constraints/nexys_a7_jtag.xdc }
-if {$top ne "nexys_a7_top" && !$kws_top && !$gfx_top && !$llm_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
+if {$top eq "nexys_a7_top" || $kws_top || $gfx_top || $llm_top || $learn_top} { lappend xdcs $root/constraints/nexys_a7_jtag.xdc }
+if {$top ne "nexys_a7_top" && !$kws_top && !$gfx_top && !$llm_top && !$learn_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
 # DDR2: the clock crossing into the MIG's ui_clk, or the idle pins when there's no MIG
 if {$det_top} { lappend xdcs $root/constraints/[expr {$wmem ? "nexys_a7_ddr.xdc" : "nexys_a7_ddr_idle.xdc"}] }
 if {$synth_xdc} { read_xdc $xdcs }
@@ -114,7 +123,7 @@ if {$kws_top} {
                            -generic "KWS_TW=\"$root/spectro/mem/sp_twiddle.hex\"" \
                            -generic "KWS_MEL=\"$root/kws/mem/kws_mel.hex\""]
     set defines [list -verilog_define BF_NMIC_OVERRIDE=2]
-} elseif {$top ne "nexys_a7_top" && !$gfx_top && !$llm_top} {
+} elseif {$top ne "nexys_a7_top" && !$gfx_top && !$llm_top && !$learn_top} {
     set ring [expr {$mics eq "ring"}]
     set dtab [expr {$ring ? "delay_tab_ring.hex" : "delay_tab.hex"}]
     set snd_generics [list -generic "SND_COEF=\"$root/beamformer/mem/fir_coef.hex\"" \
@@ -126,7 +135,7 @@ synth_design -top $top -part $part \
     -generic "FW_HEX=\"$fw_hex\"" \
     -generic "WEIGHT_INIT=\"$root/$mem/weights.hex\"" \
     -generic "BIAS_INIT=\"$root/$mem/bias.hex\"" \
-    -generic "IMAGE_INIT=\"$root/$mem/images.hex\"" \
+    -generic "IMAGE_INIT=\"$img_hex\"" \
     -generic CLK_MHZ=$clk_mhz \
     {*}[expr {$det_top ? [list -generic WMEM=$wmem] : {}}] \
     {*}[expr {$baud ne "" ? [list -generic UART_BAUD=$baud] : {}}] \

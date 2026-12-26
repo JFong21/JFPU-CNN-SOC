@@ -13,9 +13,14 @@ socket, driven by host/learn_digits.py's own LearnBoard (the code a real board t
      and the layer checksum == reference; 'W' dumps every weight and bias: == reference
   4. the writer's other digits and the ROM images again: scores == reference; accuracy before and
      after printed (the writer's should go up, the ROM images' shouldn't fall much)
-  5. 'X' forgets: the shipped scores again; the same 20 taught; 'L' on the CPU alone: the same
+  5. keeping what it learned (guide 51): 'X', then 'U' puts the dumped layer back (the same
+     weights and scores), a 'U' with a wrong checksum changes nothing (E1), and a profile file
+     (layer + the 20 digits) saved and restored through LearnBoard.restore
+  6. 'X' forgets: the shipped scores again; the same 20 taught; 'L' on the CPU alone: the same
      layer bit for bit, and the cycles of both (the speed comparison)
-  6. errors: label 10 (E6), 'L' with nothing taught (E7), a bad checksum (E1), the 34th digit (E5)
+  7. errors: label 10 (E6), 'L' with nothing taught (E7), a bad checksum (E1), a 'T' cut short
+     (E2), a 'T' one byte short followed by more commands (E1, the rest thrown away, not run);
+     the 34th and 35th digits replace the oldest (slots 30, 31; still 33 kept)
 """
 import os
 import socket
@@ -31,7 +36,8 @@ REPO = os.path.dirname(ROOT)
 sys.path.insert(0, os.path.join(REPO, 'host'))
 sys.path.insert(0, os.path.join(ROOT, 'model'))
 sys.path.insert(0, os.path.join(ROOT, 'ml'))
-from learn_digits import LearnBoard  # noqa: E402
+import tempfile  # noqa: E402
+from learn_digits import LearnBoard, layer_bytes, save_profile, load_profile  # noqa: E402
 import odl_ref as R  # noqa: E402
 import data  # noqa: E402
 import learn_export as export  # noqa: E402
@@ -159,6 +165,30 @@ def main():
         m1, bad = accuracy(rimg, MX, rlab, W, B)
         check('ROM test images after: %d/100 right, scores == reference' % m1, bad == 0)
 
+        # keeping it: dump, forget, put back
+        b.forget()
+        ck = b.upload(Wb, Bb)
+        Wu, Bu = b.weights()
+        _, bad = accuracy(rimg[:10], MX[:10], rlab[:10], W, B)
+        check('upload: the layer back (%08x), weights and scores == reference' % ck,
+              (Wu == W).all() and (Bu == B).all() and bad == 0 and ck == st['cksum'])
+        pay = bytearray(layer_bytes(W0, B0))
+        pay[-1] ^= 1
+        b.s.write(b'U' + bytes(pay))
+        r = b.s.read(2)
+        Wu, Bu = b.weights()
+        check('upload with a wrong checksum refused (%r), layer unchanged' % r,
+              r == b'E\x01' and (Wu == W).all() and (Bu == B).all())
+        prof = os.path.join(tempfile.mkdtemp(), 'mine.npz')
+        save_profile(prof, Wb, Bb, wimg[shots], wlab[shots])
+        Wp, Bp, ip, lp = load_profile(prof)
+        b.forget()
+        kept = b.restore(Wp, Bp, ip, lp)
+        Wu, Bu = b.weights()
+        _, bad = accuracy(rimg[10:15], MX[10:15], rlab[10:15], W, B)
+        check('profile saved and restored: %d digits kept, layer and scores == reference' % kept,
+              kept == 20 and (Wu == W).all() and (Bu == B).all() and bad == 0)
+
         b.forget()
         _, bad = accuracy(rimg[:5], MX[:5], rlab[:5], W0, B0)
         check('forget: the shipped scores again', bad == 0)
@@ -183,13 +213,30 @@ def main():
         px = wimg[0].reshape(-1)
         b.s.write(b'T\x03' + px.tobytes() + bytes([(int(px.sum()) + 1) & 0xFF]))
         check('bad checksum refused', b.s.read(2) == b'E\x01')
+        b.s.write(b'T\x03' + px[:100].tobytes())             # then the line goes quiet
+        r = b.s.read(2)
+        check('a digit cut short: timeout (%r), then the board answers' % r, r == b'E\x02' and b.ping() == 'ODL1')
+        # one pixel lost: the checksum byte is read as the last pixel and 'X' as the checksum; the
+        # 'X' after it must be thrown away, not run (it would forget, and answer 'x')
+        b.teach(wimg[0], int(wlab[0]))
+        sent = px[:-1].tobytes() + bytes([int(px.sum()) & 0xFF])
+        assert (sum(sent) & 0xFF) != ord('X')
+        b.s.write(b'T\x03' + sent + b'XX')
+        r = b.s.read(2)
+        b.s.write(b'P')
+        r2 = b.s.read(5)
+        b.s.write(b'L\x01\x00')                                 # still something taught: not forgotten
+        r3 = b.s.read(1)
+        b.s.read(16)
+        check('a digit one byte short: refused (%r), the bytes after it dropped (%r, %r)' % (r, r2, r3),
+              r == b'E\x01' and r2 == b'pODL1' and r3 == b'l')
+        b.forget()
         for n in range(33):
             b.teach(wimg[n % len(wimg)], int(wlab[n % len(wimg)]))
-        try:
-            b.teach(wimg[0], int(wlab[0]))
-            check('34th digit refused', False)
-        except RuntimeError as e:
-            check('34th digit refused (%s)' % e, 'error 5' in str(e))
+        r34 = b.teach(wimg[0], int(wlab[0]))
+        r35 = b.teach(wimg[1], int(wlab[1]))
+        check('34th and 35th digits replace the oldest: %r %r' % (r34, r35),
+              (r34[0], r34[2], r35[0], r35[2]) == (30, 33, 31, 33))
         b.s.write(b'Z')
         b.s.read(1)
         proc.wait(timeout=600)

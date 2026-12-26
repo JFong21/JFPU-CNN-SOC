@@ -38,6 +38,8 @@
 #                               accelerator's, engine training == reference == the CPU's), then over
 #                               the UART one QMNIST writer's digits taught and learned; accuracy on
 #                               that writer and on MNIST before and after, weights == reference
+#   make learn-board-test       the same program on board/nexys_a7_learn_top.sv (board pins only, real UART
+#                               speed and button debounce): learn, reset forgets, upload restores (guide 51)
 #   make fp-test                the F extension (guide 43): fw/fpbench.c soft-float vs the core's FPU
 #                               (identical results, cycle counts), and FreeRTOS saving FP registers
 #   make gfx-test               the 3D graphics demo (fw/gfx.c, guide 39): 3 frames of a spinning torus
@@ -211,6 +213,10 @@ nn-test: fw
 learn-test: fw
 	$(MAKE) sim PROG=learn
 	python3 learn/dv/learn_soc_test.py $(call mdir,$(SIM_DIR),learn)/Vsoc_top
+
+# the learning build's board top (guide 51, ~2 min)
+learn-board-test: fw
+	python3 -m pytest -q -s learn/dv/test_learn_board.py
 
 # the tiny language model (guide 46): the SoC generates text over its UART on the matrix engine,
 # character for character the PC reference's and the Python integer model's; then the same start
@@ -488,5 +494,5 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test sb-sim sb-test gdb-test learn-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
+.PHONY: fw sim run test sb-sim sb-test gdb-test learn-test learn-board-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
         sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run xv6-net-sim xv6-net-test xv6-net-run nic-test
