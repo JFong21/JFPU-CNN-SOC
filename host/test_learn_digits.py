@@ -267,6 +267,7 @@ def app(tmp_path):
     a.board, a.strokes, a.last_px = b, [], None
     a.profile = str(tmp_path / 'mine.npz')
     a.taught = []
+    a.profile_ok = True
     a.pred, a.status = Label(), Label()
     return a, b, fw
 
@@ -276,6 +277,7 @@ def test_app_teach_learn_save_restore(tmp_path):
     for i in range(36):                              # past the board's 33 slots
         a.last_px = digit(100 + i, i % 10)
         a.teach(i % 10)
+        assert ('oldest was dropped' in a.status.text) == (i >= 33), (i, a.status.text)
     assert len(a.taught) == 33 and len(fw.slots) == 33
     assert [y for _, y in a.taught] == [i % 10 for i in range(3, 36)]
     assert 'oldest was dropped' in a.status.text
@@ -303,3 +305,20 @@ def test_app_needs_learning_build(tmp_path):
     a.learn()
     a.restore()
     assert 'learning build' in a.status.text and fw.slots == []
+
+
+def test_app_keeps_earlier_profile(tmp_path):
+    """After a power cycle the first L must not overwrite the learning saved last time."""
+    a, b, fw = app(tmp_path)
+    W0 = fw.W.copy() + 1
+    ld.save_profile(a.profile, W0, fw.B, [digit(1, 1)], [1])
+    a.profile_ok = False                             # what __init__ sets when the file exists
+    a.last_px = digit(2, 2)
+    a.teach(2)
+    a.learn()
+    assert 'Not saved' in a.status.text, a.status.text
+    assert (ld.load_profile(a.profile)[0] == W0).all()
+    a.save()                                         # S: the person chose to overwrite
+    assert (ld.load_profile(a.profile)[0] == fw.W).all()
+    a.learn()
+    assert 'Saved to mine.npz' in a.status.text

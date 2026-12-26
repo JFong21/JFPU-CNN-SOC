@@ -104,6 +104,10 @@ class App:
         self.tk_image = None
         self.connect, self.board, self.strokes, self.last_px = connect, None, [], None
         self.profile = profile
+        # An L saves on its own only once this window owns the file: there was none, or it was
+        # loaded (R) or written (S) here. Otherwise the first L after a power cycle would
+        # overwrite the learning saved last time before R could bring it back.
+        self.profile_ok = not os.path.exists(profile)
         self.taught = []            # (pixels, label) the board keeps, oldest first (as its slots)
         root.title('CNN SoC digit')
         self.canvas = tk.Canvas(root, width=self.SIZE, height=self.SIZE, bg='black',
@@ -169,7 +173,8 @@ class App:
         if isinstance(self.board, LearnBoard):
             hint = '\nLearning build: 0-9 teach this drawing, L learns, X forgets'
             if first and os.path.exists(self.profile):
-                hint += f'\nSaved learning found in {os.path.basename(self.profile)}: R loads it'
+                hint += (f'\nSaved learning found in {os.path.basename(self.profile)}: R loads it '
+                         '(L won\'t overwrite it until you press R or S)')
         self.status.configure(text=f'Top scores  {ranked}\n{cycles} cycles, '
                                    f'{cycles / CLK_HZ * 1e3:.2f} ms at 100 MHz{hint}')
 
@@ -194,8 +199,8 @@ class App:
             return
         r = self.board_call('teach', lambda: b.teach(self.last_px, label))
         if r is not None:
+            full = ' (the oldest was dropped)' if len(self.taught) == MAX_KEPT else ''
             self.taught = (self.taught + [(self.last_px.copy(), label)])[-MAX_KEPT:]
-            full = ' (the oldest was dropped)' if r[2] == MAX_KEPT and len(self.taught) == MAX_KEPT else ''
             self.status.configure(text=f'Taught as {label}: the board read it as {r[1]}. {r[2]} digits '
                                        f'kept{full}.\nL learns them, X forgets everything.')
 
@@ -218,9 +223,12 @@ class App:
             p = self.board_call('learn', lambda: b.classify(self.last_px))
             if p is not None:
                 self.pred.configure(text=str(p[0]))
-        saved = self.save(quiet=True)
-        if saved:
-            msg += f'\nSaved to {os.path.basename(self.profile)}.'
+        name = os.path.basename(self.profile)
+        if not self.profile_ok:
+            msg += (f'\nNot saved: {name} holds learning from before (R loads it instead of this, '
+                    'S overwrites it with this).')
+        elif self.save(quiet=True):
+            msg += f'\nSaved to {name}.'
         self.status.configure(text=msg)
 
     def save(self, quiet=False):
@@ -235,6 +243,7 @@ class App:
         except OSError as err:
             self.status.configure(text=f'save: {err}')
             return False
+        self.profile_ok = True
         if not quiet:
             self.status.configure(text=f'Saved what the board learned and your {len(self.taught)} digits '
                                        f'to {self.profile}')
@@ -253,6 +262,7 @@ class App:
         if n is None:
             return
         self.taught = [(p, int(y)) for p, y in zip(img, lab)]
+        self.profile_ok = True
         msg = f'Restored {os.path.basename(self.profile)}: the learned layer and {n} taught digits.'
         if self.last_px is not None:
             p = self.board_call('restore', lambda: b.classify(self.last_px))
@@ -265,7 +275,7 @@ class App:
         if b is not None and self.board_call('forget', lambda: b.forget() or True):
             self.taught = []
             self.status.configure(text='Forgotten: back to the shipped weights. '
-                                       'The saved file is kept until the next L or S; R loads it.')
+                                       'The saved file is kept until the next save; R loads it.')
 
     def clear(self):
         self.strokes = []
