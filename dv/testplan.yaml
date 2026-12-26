@@ -2389,11 +2389,11 @@ sections:
     status: covered
   - id: ODL-02
     kind: feature
-    title: "training steps: real features with the shipped rates and two wrong labels, 3 epochs; random weights, biases, features and rates that saturate W, B and gs, push u past 16.0, flatten p (KM = 0), round with LRS/BLRS = 0 and 31; the last step's PRED/SCORE/PROB"
-    stimulus: "TRAIN commands over 6-10 slots, 2-3 epochs"
+    title: "training steps: real features with the shipped rates and two wrong labels, 3 epochs; random weights, biases, features and rates that saturate W, B and gs, push u past 16.0, flatten p (KM = 0), round with LRS/BLRS = 0 and 31; a seeded sweep of 12 random layers, rates, slot positions and epochs; tied top scores (the first wins, in PRED and RIGHT); the last step's PRED/SCORE/PROB"
+    stimulus: "TRAIN commands over 1-10 slots, 1-3 epochs"
     check: "all 4000 weights and 10 biases = odl_ref after training; RIGHT (last epoch), STEPS, CYCLES = 879 x steps"
     no_bins: "bit-exact reference"
-    tests: [py/learn/dv/test_odl.py::test_train_real, py/learn/dv/test_odl.py::test_train_random_corners]
+    tests: [py/learn/dv/test_odl.py::test_train_real, py/learn/dv/test_odl.py::test_train_random_corners, py/learn/dv/test_odl.py::test_random_sweep, py/learn/dv/test_odl.py::test_ties]
     status: covered
   - id: ODL-03
     kind: feature
