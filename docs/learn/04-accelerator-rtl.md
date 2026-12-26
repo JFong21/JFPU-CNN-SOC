@@ -75,9 +75,14 @@ numpy outer-product sum.
 ```
 1  acc1 = sign-extend(acc) to 48 bits; m1 = M          (DSP A/B input registers)
 2  prod2 = acc1 * m1                                    (DSP M register)
-3  sh3 = S == 0 ? prod2 : (prod2 + (1 << (S-1))) >>> S  round half up, arithmetic shift
-4  y = clamp(sh3, relu ? 0 : -128, 127)
+3  q3 = (2 * prod2) >>> S                               arithmetic shift, no adder
+4  y = clamp((q3 + 1) >>> 1, relu ? 0 : -128, 127)      the rounding, clamp tested on q3
 ```
+
+Stages 3 and 4 together are `(prod2 + 2^(S-1)) >>> S` (round half up), with no rounding when
+S = 0. They used to be written that way, but an adder followed by a shifter in one clock was
+too slow for 100 MHz; guide 52 shows why shifting first and adding one bit later gives the
+same answer.
 
 There are 8 requant units, one per array row. During DRAIN, cycle f feeds them
 column f's 8 accumulators. `in_valid` travels alongside as `out_valid`.
