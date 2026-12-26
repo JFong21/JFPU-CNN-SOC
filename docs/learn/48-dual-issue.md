@@ -189,7 +189,9 @@ So, seconds. Run time = cycles x clock period:
 With the logic-depth estimate instead (the one calibrated against Vivado), the dual core's
 clock is 0.78-0.87 of the single core's, and the run time comes out between 1.04 and 0.93. So
 somewhere from 4% slower to 9% faster (7% by logic depth, 9% by nextpnr), for 2.2x the LUTs. Only Vivado, and the board, can say
-which end it is.
+which end it is. Both ends sit inside the estimates' own error (guide 31: nextpnr moves about
+10% from one seed to the next, and the logic-depth estimate is within about 4% of Vivado on the
+few paths it was fitted to), so the fair summary is "about the same speed", not "faster".
 
 ## 48.7 Results
 
