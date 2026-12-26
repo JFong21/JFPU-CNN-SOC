@@ -11,6 +11,9 @@
 //                         bit exact against the integer model
 //   priority 1  hog       CRC-32 of the whole image ROM, bit by bit: pure CPU, never blocks
 //   priority 1  regtest_yield, regtest_preempt   every register checked forever (rtos/regtest.S)
+//   priority 1  fregtest_yield, fregtest_preempt   rtos_f only (the F build: RTOS_FPU, and the
+//                         port's configENABLE_FPU): every FP register, frm and fflags checked
+//                         forever (rtos/fregtest.S)
 //   priority 0  idle      the kernel's
 //
 // infer, hog and regtest_preempt never block, so at priority 1 the only thing that moves the
@@ -135,6 +138,9 @@ void freertos_risc_v_application_interrupt_handler(uint32_t mcause) {
 
 // ---- tasks ---------------------------------------------------------------------------------
 static TaskHandle_t h_mon, h_uart, h_beat, h_send, h_infer, h_hog, h_rty, h_rtp;
+#ifdef RTOS_FPU
+static TaskHandle_t h_frp;
+#endif
 #define DONE_INFER  0x1u                // monitor's notification bits
 #define DONE_HOG    0x2u
 #define DONE_UART   0x4u
@@ -147,14 +153,26 @@ static void tell_monitor(uint32_t bit) { if (h_mon) xTaskNotify(h_mon, bit, eSet
 // time slicing does that: a higher priority task waking would come in between, and
 // regtest_yield's own yields don't count (it isn't busy-flagged)
 static volatile uint32_t switches, pre_infer, pre_hog, pre_rtp, slices;
+#ifdef RTOS_FPU
+static volatile uint32_t pre_frp;                       // fregtest_preempt's switches out
+#endif
 static volatile int infer_busy, hog_busy;
 static void *out_busy;                                  // the busy task just switched out, if any
+#ifdef RTOS_FPU
+static TaskHandle_t h_fry;
+static int work(void *tcb) { return tcb == h_infer || tcb == h_hog || tcb == h_rtp || tcb == h_rty ||
+                                    tcb == h_frp || tcb == h_fry; }
+#else
 static int work(void *tcb) { return tcb == h_infer || tcb == h_hog || tcb == h_rtp || tcb == h_rty; }
+#endif
 void rtos_switched_out(void *tcb) {
     out_busy = 0;
     if (tcb == h_infer && infer_busy) { pre_infer++; out_busy = tcb; }
     if (tcb == h_hog && hog_busy)     { pre_hog++;   out_busy = tcb; }
     if (tcb == h_rtp)                 { pre_rtp++;   out_busy = tcb; }
+#ifdef RTOS_FPU
+    if (tcb == h_frp)                 { pre_frp++; }
+#endif
 }
 void rtos_switched_in(void *tcb) {
     switches++;
@@ -258,6 +276,13 @@ typedef struct { volatile uint32_t passes, errors; } regtest_t;
 static regtest_t rt_yield, rt_preempt;
 void regtest_yield(void *);
 void regtest_preempt(void *);
+#ifdef RTOS_FPU
+typedef struct { volatile uint32_t passes, errors, got, want; } fregtest_t;
+static fregtest_t frt_yield, frt_preempt;
+void fregtest_yield(void *);
+void fregtest_preempt(void *);
+#define STK_FREG    (STK_REG + 40)      // + the port's FP context: f0-f31 and fcsr
+#endif
 
 // -- beat: a periodic task, and how late it wakes ------------------------------------------
 static volatile uint32_t beats, beat_late_max;
@@ -356,7 +381,11 @@ static void sender_task(void *arg) {
 }
 
 // ---- the stats table -----------------------------------------------------------------------
+#ifdef RTOS_FPU
+#define MAX_TASKS 12
+#else
 #define MAX_TASKS 10
+#endif
 static TaskStatus_t ts[MAX_TASKS];
 
 static void print_stats(void) {
@@ -443,6 +472,9 @@ static void monitor_task(void *arg) {
     }
     // let the priority 1 tasks run a few more slices so both regtests are seen going
     uint32_t y0 = rt_yield.passes, p0 = rt_preempt.passes;
+#ifdef RTOS_FPU
+    uint32_t fy0 = frt_yield.passes, fp0 = frt_preempt.passes;
+#endif
     vTaskDelay(pdMS_TO_TICKS(5));
     print_stats();
     uint32_t late_max = beat_late_max;              // before the critical section test delays it
@@ -463,6 +495,15 @@ static void monitor_task(void *arg) {
     check(rt_yield.errors == 0 && rt_yield.passes > y0, "regtest_yield passes, no register lost", rt_yield.passes);
     check(rt_preempt.errors == 0 && rt_preempt.passes > p0, "regtest_preempt passes, no register lost", rt_preempt.passes);
     check(pre_rtp > 10, "regtest_preempt preempted mid-check", pre_rtp);
+#ifdef RTOS_FPU
+    check(frt_yield.errors == 0 && frt_yield.passes > fy0, "fregtest_yield passes, no FP register lost", frt_yield.passes);
+    check(frt_preempt.errors == 0 && frt_preempt.passes > fp0, "fregtest_preempt passes, no FP register lost", frt_preempt.passes);
+    if (frt_yield.errors || frt_preempt.errors) {
+        out_s("  fregtest mismatch: yield read "); out_x(frt_yield.got); out_s(" want "); out_x(frt_yield.want);
+        out_s(", preempt read "); out_x(frt_preempt.got); out_s(" want "); out_x(frt_preempt.want); out_c('\n');
+    }
+    check(pre_frp > 10, "fregtest_preempt preempted mid-check", pre_frp);
+#endif
     check(slices > 100, "time slices between busy priority 1 tasks", slices);
     check(rx_lines == PINGS && rx_bad == 0 && rx_dropped == 0, "uart lines back intact", rx_lines);
     check(rx_first == PINGS && rx_lat_max < 3000, "uart interrupt -> task worst latency, cycles", rx_lat_max);
@@ -520,6 +561,10 @@ int main(void) {
     TASK(hog_task, "hog", STK_HOG, PRIO_WORK, NULL, h_hog);
     TASK(regtest_yield, "rt_yld", STK_REG, PRIO_WORK, &rt_yield, h_rty);
     TASK(regtest_preempt, "rt_pre", STK_REG, PRIO_WORK, &rt_preempt, h_rtp);
+#ifdef RTOS_FPU
+    TASK(fregtest_yield, "frt_yld", STK_FREG, PRIO_WORK, &frt_yield, h_fry);
+    TASK(fregtest_preempt, "frt_pre", STK_FREG, PRIO_WORK, &frt_preempt, h_frp);
+#endif
     (void)h_send; (void)h_beat; (void)h_uart; (void)h_rty;
 
     // mtime from 0, so the run-time stats count from here (the CRC above isn't anyone's)

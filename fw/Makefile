@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx
+PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -77,6 +77,30 @@ $(BUILD)/rtos.elf: $(RTOS_SRC) $(wildcard rtos/*.h freertos/include/*.h $(RTOS_P
 		-Wl,--defsym=__freertos_irq_stack_top=_stack_top -Wl,--defsym=STACK_MIN=512 \
 		$(CORE)/sw/crt0.S $(RTOS_SRC) -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1
+# fpbench (guide 43): one float workload, soft-float (rv32im, libgcc) against the core's FPU
+# (rv32imf, hard-float ABI), with each a*b+c rounded twice like the soft build (must match it
+# bit for bit) and with fused multiply-adds. 32 KiB like detect
+FP_CFLAGS = $(subst -march=rv32im_zicsr -mabi=ilp32,-march=rv32imf_zicsr -mabi=ilp32f,$(CFLAGS)) -fno-math-errno
+$(BUILD)/fpbench_soft.elf $(BUILD)/fpbench.elf $(BUILD)/fpbench_fma.elf: fpbench.c soc.h link32.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(FPB_FLAGS) -T link32.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		$(CORE)/sw/crt0.S fpbench.c -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+$(BUILD)/fpbench_soft.elf: FPB_FLAGS = $(CFLAGS) -ffp-contract=off
+$(BUILD)/fpbench.elf:      FPB_FLAGS = $(FP_CFLAGS) -ffp-contract=off
+$(BUILD)/fpbench_fma.elf:  FPB_FLAGS = $(FP_CFLAGS) -ffp-contract=fast -DFP_FUSED
+
+# rtos_f: the same FreeRTOS program on the F build (rv32imf, hard-float ABI) with the port's FPU
+# support (configENABLE_FPU: f0-f31 and fcsr saved per task while FS is Dirty) and two more
+# tasks checking every FP register across switches (rtos/fregtest.S)
+# (64 KiB: link64.ld, MEM_WORDS = 16384; the hard-float build adds the FP context code and stacks)
+$(BUILD)/rtos_f.elf: $(RTOS_SRC) rtos/fregtest.S $(wildcard rtos/*.h freertos/include/*.h $(RTOS_PORT)/*.h $(RTOS_PORT)/*/*/*.h) soc.h irq.h accel.h model_params.h golden_scores.h link64.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(FP_CFLAGS) -DconfigENABLE_FPU=1 -DRTOS_FPU $(RTOS_INC) -T link64.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		-Wl,--defsym=__freertos_irq_stack_top=_stack_top -Wl,--defsym=STACK_MIN=512 \
+		$(CORE)/sw/crt0.S $(RTOS_SRC) rtos/fregtest.S -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+
 # gdbdemo is for the debugger (guide 36): debug info, and -Og so every variable and line is
 # where GDB expects it
 $(BUILD)/gdbdemo.elf: CFLAGS := $(subst -Os,-Og -g,$(CFLAGS))
