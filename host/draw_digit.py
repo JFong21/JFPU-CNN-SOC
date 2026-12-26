@@ -8,6 +8,10 @@ Every time the pen lifts, the drawing goes through the same steps that made MNIS
 (fit a 20x20 box, centre by centre of mass in 28x28) and over the UART to fw/infer.c.
 The board shows the prediction on digit 0 of the 7-segment display and replies with
 the scores, which appear here too. Needs pyserial, numpy and Pillow.
+
+With the learning build (fw/learn.c, guide 50) on the board, three more keys teach it your
+handwriting: 0-9 tells it the last drawing was that digit, L trains on what you taught
+(plus the 30 rehearsal digits in its ROM), X forgets it all (back to the shipped weights).
 """
 import argparse
 import os
@@ -18,6 +22,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cnn_host import Board, CLK_HZ
+from learn_digits import LearnBoard
 
 # In tenths of an MNIST pixel, so 180 + 25 fills the 20 pixel box with a 2.5 pixel stroke.
 # The stroke is redrawn at this width, so a small drawing isn't a fat one after scaling.
@@ -77,7 +82,8 @@ def find_port():
 def open_board(port, baud=1_000_000, timeout=1.0):
     board = Board(port or find_port(), baud, timeout)
     try:
-        board.ping()
+        if board.ping() == 'ODL1':
+            board.__class__ = LearnBoard        # the learning build: teach/learn/forget too
     except (OSError, RuntimeError):
         board.s.close()
         raise
@@ -90,7 +96,7 @@ class App:
     def __init__(self, root, connect):
         import tkinter as tk
         self.tk_image = None
-        self.connect, self.board, self.strokes = connect, None, []
+        self.connect, self.board, self.strokes, self.last_px = connect, None, [], None
         root.title('CNN SoC digit')
         self.canvas = tk.Canvas(root, width=self.SIZE, height=self.SIZE, bg='black',
                                 highlightthickness=0, cursor='crosshair')
@@ -105,6 +111,10 @@ class App:
         self.preview.grid(row=2, column=1, padx=8, sticky='n')
         tk.Button(root, text='Clear (C)', command=self.clear).grid(row=3, column=1, pady=4)
         root.bind('c', lambda e: self.clear())
+        for d in range(10):
+            root.bind(str(d), lambda e, d=d: self.teach(d))
+        root.bind('l', lambda e: self.learn())
+        root.bind('x', lambda e: self.forget())
         self.status = tk.Label(root, text='Draw a digit', anchor='w', justify='left', wraplength=self.SIZE)
         self.status.grid(row=3, column=0, sticky='w', padx=8, pady=4)
         self.show_preview(np.zeros((28, 28), dtype=np.uint8))
@@ -128,6 +138,7 @@ class App:
         if np.ptp(pts, axis=0).max() < MIN_SPAN:
             return
         px = preprocess(self.strokes)
+        self.last_px = px
         self.show_preview(px)
         try:
             if self.board is None:
@@ -145,6 +156,44 @@ class App:
         ranked = '  '.join(f'{i}:{scores[i]}' for i in np.argsort(scores)[::-1][:3])
         self.status.configure(text=f'Top scores  {ranked}\n{cycles} cycles, '
                                    f'{cycles / CLK_HZ * 1e3:.2f} ms at 100 MHz')
+
+    def learning(self):
+        """The board, if it runs the learning build; otherwise says why not."""
+        if isinstance(self.board, LearnBoard):
+            return self.board
+        self.status.configure(text='Teaching needs the learning build (fw/learn.c) on the board.'
+                              if self.board else 'Draw a digit first (that connects to the board).')
+        return None
+
+    def board_call(self, what, fn):
+        try:
+            return fn()
+        except (OSError, RuntimeError) as err:
+            self.status.configure(text=f'{what}: {err}')
+            return None
+
+    def teach(self, label):
+        b = self.learning()
+        if b is None or self.last_px is None:
+            return
+        r = self.board_call('teach', lambda: b.teach(self.last_px, label))
+        if r is not None:
+            self.status.configure(text=f'Taught as {label} ({r[2]} digits taught). '
+                                       'L learns them, X forgets everything.')
+
+    def learn(self):
+        b = self.learning()
+        if b is None:
+            return
+        r = self.board_call('learn', b.learn)
+        if r is not None:
+            self.status.configure(text=f'Learned: {r["steps"]} steps in {r["cycles"]} cycles '
+                                       f'({r["cycles"] / CLK_HZ * 1e3:.1f} ms), {r["right"]} right in the last pass')
+
+    def forget(self):
+        b = self.learning()
+        if b is not None and self.board_call('forget', lambda: b.forget() or True):
+            self.status.configure(text='Forgotten: back to the shipped weights')
 
     def clear(self):
         self.strokes = []

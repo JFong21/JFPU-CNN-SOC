@@ -61,6 +61,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 47 | [The language model on the board: from a simulation to a chat program](47-language-model-on-the-board.md) | a board top with the DDR2 controller and a second clock domain, loading 897 KiB into DDR2 over the USB-UART and checking it arrived, a write-back cache hiding data from an accelerator (and fence.i as the fix), a protocol a person and a program can both read, sliding the context to write stories longer than the model can see, testing at three levels (fake board, whole SoC with empty DDR2, board top on its pins) before Vivado |
 | 48 | [Two instructions a cycle: a dual-issue CPU](48-dual-issue.md) | lanes and what a pair has to share, which instructions may go together and why (RAW, one bus, one redirect), a fetch queue so the RAM address never waits for ID, precise traps with two lanes (which lane trapped), proving pairing order with the spec's next pc, an equivalence proof that the old core didn't change, reading critical paths and the two patterns that kept coming back, cycles vs clock: 1.23x fewer cycles for roughly the same run time |
 | 49 | [Only signed programs: secure boot with a hash engine](49-secure-boot.md) | hashes and signatures, why LMS (a signature made only of SHA-256: Winternitz chains, Merkle trees, trees of trees, and why each one-time key may sign once), checking against RFC and NIST vectors, a SHA-256 engine at one round a clock with a chain mode for the signature's inner loop, a boot ROM that trusts nothing in writable memory, a lock that holds until reset and keeps JTAG shut, 36-57x faster than software, proofs with a ROM that k-induction forgot, an honest list of what it does not protect against (start with the bitstream) |
+| 50 | [Learning on the chip: teaching the digit network your handwriting](50-on-device-learning.md) | training in one page (softmax, cross-entropy, the gradient p - onehot, SGD), why only the last layer learns, int16 master weights so small updates add up, a softmax in base 2 with one division, an exact recipe three implementations match bit for bit, one engine whose 10 multipliers do both the forward pass and the update, catastrophic forgetting and rehearsal, 153x faster than the CPU, an honest study over 488 writers (helps the people it reads worst, forgets a little), a synthesis estimate that found RAMs built from 82,000 flip-flops |
 
 ## Runnable examples (numpy only)
 
@@ -116,6 +117,9 @@ is the detector build's real worst timing path, used in guide 11.
 | **RMII** | the 2-bit, 50 MHz interface between the Ethernet MAC and PHY | 6 |
 | **RTOS** | real-time operating system: a small kernel that switches the CPU between tasks by priority | 33 |
 | **scale** | the float a quantized integer is multiplied by to give its real value | 2 |
+| **SGD** | stochastic gradient descent: after each example, move every weight a little against its gradient | 50 |
+| **softmax / cross-entropy** | scores to probabilities that add up to 1 / the loss -log p(right answer); its gradient is p - onehot | 50 |
+| **catastrophic forgetting** | a network trained only on new examples losing what it knew; rehearsal (mixing old examples in) fights it | 50 |
 | **slack / WNS** | time to spare on a path / the worst one; negative = fails timing | 11 |
 | **slew limit** | a cap on how fast a setpoint may change per step | 18 |
 | **sparsity** | the share of zeros in a tensor; hardware can skip the work they would cost | 30 |

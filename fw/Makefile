@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm llmchat sboot sboot_sw
+PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm llmchat sboot sboot_sw learn
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -151,6 +151,10 @@ $(BUILD)/ddrcoremark.elf: $(CM_DEPS) link_ddr.ld
 # gfx: the 3D graphics demo (guide 39); its torus tables and vertex array take ~13 KiB, so it
 # links for 32 KiB like detect (the GFX build's MEM_WORDS = 8192)
 $(BUILD)/gfx.elf: LDSCRIPT := link32.ld
+# learn (guide 50): the CPU's copy of the layer for training without the engine (fw/odl_sw.h,
+# 8 KB) needs 32 KiB like detect; the LEARN build's MEM_WORDS = 8192
+$(BUILD)/learn.elf: LDSCRIPT := link32.ld
+$(BUILD)/learn.elf: learn.c odl.h odl_sw.h learn_params.h
 $(BUILD)/gfx.elf: gfx3d.h gfx_mesh.h
 
 # llm: the tiny language model (guide 46) on the LLM build: integer fixed point around the matrix
