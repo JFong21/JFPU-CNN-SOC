@@ -88,6 +88,7 @@ module soc_top
     parameter bit    SD_SDHC         = 1'b1,       // simulation: 1 = a high-capacity card model, 0 = standard (byte addresses)
     parameter bit    NIC             = 1'b0,       // the CPU's Ethernet controller in slot 8 (guide 45; BIG = KWS = GFX = 0)
     parameter bit    LLM             = 1'b0,       // the language model's matrix engine in slot 8 + DDR2 (guide 46)
+    parameter int    ISSUE           = 1,          // 2: the dual-issue CPU (guide 48; needs DEBUG = 0, no caches)
     parameter        LLM_INIT        = ""          // simulation, LLM: the DDR2 model's image (mem/llm/model.hex)
 )(
     input  logic        clk,
@@ -234,7 +235,8 @@ module soc_top
         .CACHE_ABITS  (27),
         .TIMER_EN     (!SMP),        // HARTS = 2: the shared rv32i_clint instead
         .HART_ID      (0),
-        .HARTS        (HARTS)
+        .HARTS        (HARTS),
+        .ISSUE        (ISSUE)
     ) u_cpu (
         .clk        (clk),
         .rst_n      (sys_rst_n),

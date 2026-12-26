@@ -129,7 +129,9 @@ int main(void) {
     // csr_read(mip) shows a line that is high but not enabled
     csr_clear(mie, MIE_MSIE);
     MSIP = 1;
-    __asm__ volatile("nop");                        // the store lands at the end of MEM
+    (void)MSIP;                                     // read it back: the store has landed (a
+                                                    // nop isn't enough on the dual-issue CPU, guide 48:
+                                                    // the store and the nop go as a pair)
     check("mip.MSIP", csr_read(mip) & MIE_MSIE, MIE_MSIE);
     MSIP = 0;
     check("no soft irq while masked", soft_hits, 1);

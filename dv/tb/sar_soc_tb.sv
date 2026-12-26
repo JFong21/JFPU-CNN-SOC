@@ -160,15 +160,15 @@ module sar_soc_tb #(
         end else begin
             irq_q <= dut.irq_ext;
             // (the core's CSR unit: a trap taken in EX, and mret leaving it)
-            if (dut.u_cpu.dp.u_csr.trap && dut.u_cpu.dp.u_csr.trap_irq) in_isr <= 1'b1;
-            else if (dut.u_cpu.dp.u_csr.mret) in_isr <= 1'b0;
+            if (dut.u_cpu.g_single.dp.u_csr.trap && dut.u_cpu.g_single.dp.u_csr.trap_irq) in_isr <= 1'b1;
+            else if (dut.u_cpu.g_single.dp.u_csr.mret) in_isr <= 1'b0;
             if (in_isr) isr_cycles <= isr_cycles + 1;
             if (dut.irq_ext && !irq_q) mav_irqs <= mav_irqs + 1;
             if (mav_used > mav_peak) mav_peak <= mav_used;
             // the head byte's age: restarts at each pop, idle while the FIFO is empty
             if (mav_used == 0 || dut.u_fabric.g_sar.u_sar.u_mav.pop_rx) mav_wait <= 0;
             else mav_wait <= mav_wait + 1;
-            if (mav_wait == 0) wait_pc <= dut.u_cpu.dp.pc;
+            if (mav_wait == 0) wait_pc <= dut.u_cpu.g_single.dp.pc;
             if (mav_wait > mav_wait_max) begin
                 mav_wait_max <= mav_wait;
                 mav_wait_pc  <= wait_pc;
