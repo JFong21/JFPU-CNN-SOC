@@ -688,6 +688,8 @@ procdump(void)
     printf("%d %s %s", p->pid, state, p->name);
     printf("\n");
   }
+  if(sdactive())   // the microSD card's counters (guide 44)
+    sdstats();
   // this SoC port: how often each hart has run a process (two harts, guide 42)
   for(int i = 0; i < NCPU; i++)
     printf("cpu%d runs %d\n", i, cpus[i].runs);

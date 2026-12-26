@@ -50,5 +50,8 @@ gfx/rtl/gfx_drain.sv
 gfx/rtl/gfx_scan.sv
 gfx/rtl/gfx_tbuf.sv
 gfx/rtl/gfx_unit.sv
+sd/rtl/sd_pkg.sv
+sd/rtl/sd_spi.sv
+sd/model/sd_card.sv
 rtl/soc_fabric.sv
 rtl/soc_top.sv

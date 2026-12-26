@@ -54,6 +54,12 @@ void            stati(struct inode*, struct stat*);
 int             writei(struct inode*, int, uint64, uint, uint);
 void            itrunc(struct inode*);
 
+// sd.c
+int             sdinit(void);
+int             sdactive(void);
+void            sdrw(struct buf*, int);
+void            sdstats(void);
+
 // ramdisk.c
 void            ramdiskinit(void);
 void            ramdiskrw(struct buf*, int);
