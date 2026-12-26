@@ -1,0 +1,33 @@
+
+3. Printing statistics.
+
+=== odl ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     9382 wires
+    20701 wire bits
+       74 public wires
+     1318 public wire bits
+       10 ports
+      106 port bits
+     7381 cells
+        1   BUFG
+      310   CARRY4
+       24   DSP48E1
+     2439   FDCE
+        2   FDPE
+      422   FDRE
+       72   IBUF
+       69   INV
+      971   LUT2
+      809   LUT3
+      306   LUT4
+      982   LUT5
+      897   LUT6
+       18   MUXF7
+        7   MUXF8
+       34   OBUF
+       10   RAMB18E1
+        8   RAMB36E1
+

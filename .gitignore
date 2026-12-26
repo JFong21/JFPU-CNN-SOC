@@ -21,3 +21,5 @@ sim/dual-test/
 sim/sboot/
 .pytest_cache/
 sboot/coverage.dat
+
+learn/ml/data/

@@ -38,6 +38,11 @@
 // accelerator's side of ddr_arb. The CPU reads the model's floats through its caches (so the
 // build has them); in simulation the DDR2 model starts out holding LLM_INIT (mem/llm/model.hex).
 //
+// LEARN = 1 (guide 50, BIG = KWS = GFX = NIC = LLM = 0): the on-device learning engine in slot 8
+// (0x1800_0000, learn/rtl/odl.sv): trains the digit network's last layer on the chip (forward pass,
+// softmax, gradient, weight update), so the SoC adapts to one person's handwriting. The image ROM
+// holds 130 images (IMAGE_WORDS): the 100 test images, then 30 training images to rehearse.
+//
 // SECURE = 1 (guide 49, one hart, the caches): the secure boot unit in slot 10 (0x1A00_0000,
 // sboot/rtl/sbu.sv): a SHA-256 engine, the trusted key's hash SB_KEYHASH (the stand-in for fuses)
 // and the boot lock. FW_HEX is the secure boot ROM (fw/sboot.c), which starts only programs signed
@@ -53,6 +58,7 @@ module soc_top
     parameter        WEIGHT_INIT = "",
     parameter        BIAS_INIT   = "",
     parameter        IMAGE_INIT  = "",
+    parameter int    IMAGE_WORDS = 19600,      // image ROM words: 100 images (the learning build: 130)
     parameter        SND_COEF    = "",
     parameter        SND_DELAY   = "",
     parameter int    SND_BLOCK_LOG2  = 11,
@@ -99,6 +105,7 @@ module soc_top
     parameter bit    LLM             = 1'b0,       // the language model's matrix engine in slot 8 + DDR2 (guide 46)
     parameter int    ISSUE           = 1,          // 2: the dual-issue CPU (guide 48; needs DEBUG = 0, no caches)
     parameter        LLM_INIT        = "",         // simulation, LLM: the DDR2 model's image (mem/llm/model.hex)
+    parameter bit    LEARN           = 1'b0,       // the on-device learning engine in slot 8 (guide 50; BIG = KWS = GFX = NIC = LLM = 0)
     parameter bit    SECURE          = 1'b0,       // secure boot: the secure boot unit in slot 10, JTAG held off (guide 49)
     parameter logic [255:0] SB_KEYHASH = '0,       // SECURE: SHA-256 of the trusted HSS public key ('0: none, nothing boots)
     parameter logic [31:0]  SB_MIN_SVN = '0,       // SECURE: the lowest security version the boot ROM accepts
@@ -427,6 +434,7 @@ module soc_top
         .WEIGHT_INIT     (WEIGHT_INIT),
         .BIAS_INIT       (BIAS_INIT),
         .IMAGE_INIT      (IMAGE_INIT),
+        .IMAGE_WORDS     (IMAGE_WORDS),
         .SND_COEF        (SND_COEF),
         .SND_DELAY       (SND_DELAY),
         .SND_BLOCK_LOG2  (SND_BLOCK_LOG2),
@@ -446,6 +454,7 @@ module soc_top
         .SD              (SD),
         .NIC             (NIC),
         .LLM             (LLM),
+        .LEARN           (LEARN),
         .SECURE          (SECURE),
         .SB_KEYHASH      (SB_KEYHASH),
         .SB_MIN_SVN      (SB_MIN_SVN),

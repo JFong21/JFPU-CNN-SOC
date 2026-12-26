@@ -8,6 +8,7 @@ module soc_fabric
     parameter        WEIGHT_INIT = "",
     parameter        BIAS_INIT   = "",
     parameter        IMAGE_INIT  = "",
+    parameter int    IMAGE_WORDS = 19600,   // image ROM words (100 images; the learning build 130)
     parameter        SND_COEF    = "",      // beamformer/mem/fir_coef.hex, BIG only
     parameter        SND_DELAY   = "",      // beamformer/mem/delay_tab.hex, BIG only
     parameter int    SND_BLOCK_LOG2 = 11,   // audio block, 2048 samples = 42 ms
@@ -30,6 +31,8 @@ module soc_fabric
                                             // nic/rtl/nic.sv, guide 45) on the RMII pins
     parameter bit    LLM         = 0,       // the language-model build (BIG = KWS = GFX = NIC = WMEM = 0):
                                             // the matrix-vector engine in slot 8 on the DDR2 port (guide 46)
+    parameter bit    LEARN       = 0,       // the learning build (BIG = KWS = GFX = NIC = LLM = 0): the
+                                            // on-device learning engine in slot 8 (guide 50)
     parameter bit    SECURE      = 0,       // the secure boot unit in slot 10 (sboot/rtl/sbu.sv, guide 49)
     parameter logic [255:0] SB_KEYHASH = '0,  // SECURE: SHA-256 of the trusted signing key
     parameter logic [31:0]  SB_MIN_SVN = '0,  // SECURE: the lowest security version the boot ROM accepts
@@ -160,18 +163,21 @@ module soc_fabric
     if (LLM && (BIG || KWS || GFX || NIC || WMEM)) begin : g_bad_llm
         $error("soc_fabric: LLM is a build of its own (BIG = KWS = GFX = NIC = WMEM = 0): slot 8 and DDR2 are its");
     end
+    if (LEARN && (BIG || KWS || GFX || NIC || LLM)) begin : g_bad_learn
+        $error("soc_fabric: LEARN uses slot 8: not with BIG, KWS, GFX, NIC or LLM");
+    end
 `ifndef SYNTHESIS
     // the simulation flow builds with -Wno-fatal, which makes Verilator's elaboration $error above
     // a warning: stop the run here instead of simulating a SoC with the wrong slave in slot 8
     initial if ((SD && BIG) || (NIC && (BIG || KWS || GFX)) || (GFX && (BIG || KWS || WMEM))
-                || (LLM && (BIG || KWS || GFX || NIC || WMEM)))
-        $fatal(1, "soc_fabric: these builds can't be combined (BIG %0d KWS %0d GFX %0d NIC %0d LLM %0d WMEM %0d SD %0d)",
-               BIG, KWS, GFX, NIC, LLM, WMEM, SD);
+                || (LLM && (BIG || KWS || GFX || NIC || WMEM)) || (LEARN && (BIG || KWS || GFX || NIC || LLM)))
+        $fatal(1, "soc_fabric: these builds can't be combined (BIG %0d KWS %0d GFX %0d NIC %0d LLM %0d LEARN %0d WMEM %0d SD %0d)",
+               BIG, KWS, GFX, NIC, LLM, LEARN, WMEM, SD);
 `endif
 
     soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS), .SD(SD && !BIG),
               .NIC(NIC && !BIG && !KWS && !GFX), .LLM(LLM && !BIG && !KWS && !GFX && !NIC),
-              .SB(SECURE)) u_bus (
+              .LEARN(LEARN && !BIG && !KWS && !GFX && !NIC && !LLM), .SB(SECURE)) u_bus (
         .clk     (clk),
         .rst_n   (rst_n),
         .m_cyc   (cyc),
@@ -240,7 +246,7 @@ module soc_fabric
         .cam_siod_oe, .cam_siod_i, .vga_r, .vga_g, .vga_b, .vga_hs, .vga_vs, .vga_sof
         );
     end else begin : g_rom
-        image_rom #(.INIT(IMAGE_INIT)) u_rom (
+        image_rom #(.INIT(IMAGE_INIT), .WORDS(IMAGE_WORDS)) u_rom (
             .clk   (clk),
             .rst_n (rst_n),
             .stb   (s_stb[S_ROM]),
@@ -343,6 +349,18 @@ module soc_fabric
             .ddr_link_rst_n, .ddr_calib, .ddr_c_valid (mve_c_valid), .ddr_c_ready, .ddr_c_we (mve_c_we),
             .ddr_c_addr (mve_c_addr), .ddr_c_wdata (mve_c_wdata), .ddr_c_wbe (mve_c_wbe),
             .ddr_r_valid, .ddr_r_data, .busy (mve_busy)
+        );
+        assign pdm_clk      = 1'b0;
+        assign servo        = 1'b0;
+        assign {stp_step, stp_dir, stp_en_n} = 3'b001;
+        assign {mic_v, mic_ch, mic_y} = '0;
+    end else if (LEARN) begin : g_learn
+        // the on-device learning engine (learn/rtl/odl.sv, guide 50): trains the digit network's
+        // last layer on the chip, from feature vectors the CPU copies out of the accelerator
+        odl u_odl (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]), .busy ()
         );
         assign pdm_clk      = 1'b0;
         assign servo        = 1'b0;
