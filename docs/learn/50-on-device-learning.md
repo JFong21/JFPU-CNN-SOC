@@ -188,17 +188,18 @@ way to get those 20 examples right may be to wreck the 7s that it used to read f
 everybody else. This is called **catastrophic forgetting**. The simplest defence is to mix some
 old examples in with the new ones, *rehearsal*. Here the ROM holds 30 MNIST training digits, 3
 of each class, and every `L` trains on them as well as on what you taught. With 2 of your digits per
-class that is 50 examples, 10 passes, 500 steps: 0.44 ms on the engine at 100 MHz.
+class that is 50 examples, 10 passes, 500 steps: 4.4 ms on the engine at 100 MHz.
 
 ## 50.5 Does it work: the checks
 
 Bottom up, each layer checked against the one below:
 
-1. **Block tests** (`make -C learn test`, cocotb + Verilator, 11 tests). The engine against
+1. **Block tests** (`make -C learn test`, cocotb + Verilator, 13 tests). The engine against
    `odl_ref.py`: the table entry for entry; the scores with the shipped weights equal to the
    accelerator's on real images; training steps on real features with the shipped rates; random
    weights, features and rates chosen to hit every saturation (W, B, `gs`), `u` past 16.0, all
-   probabilities equal, shifts of 0 and 31; every weight and bias compared after every command.
+   probabilities equal, shifts of 0 and 31, a dozen more random layers and rates, tied top scores
+   (the first wins); every weight and bias compared after every command.
    Slots wrapping round, an 8-slot engine, writes while busy, reset in the middle of a step. The
    C trainer compiled for the PC with the address and undefined-behaviour sanitizers, against
    the same reference.
@@ -292,6 +293,11 @@ MNIST before any learning: 98.4%. What this says, plainly:
 
 - **It helps the people who need it.** For the writers the network reads worst, 20 digits cut
   their errors by a quarter and 50 digits by half.
+  Is that only because these writers were picked for the shipped weights' mistakes, so any change
+  to the weights would fix some? No: `eval_writers.py --control` trains the same way on 2 digits a
+  class from *another* writer, and the hard writers' errors go up 13% instead (their own digits:
+  down 28% in that run, which draws the taught digits in a different random order than the table).
+  The gain is their handwriting.
 - **It does little for everyone else.** Writers the network already reads at 98% stay about there.
   With 2 per digit, 110 writers get better, 96 get worse and the rest stay the same. On average over all
   writers the gain is tiny (97.9% -> 98.1%).

@@ -12,6 +12,10 @@ over all writers and over the "hard" ones (the shipped network gets < 95% of the
 
   python3 learn/ml/eval_writers.py            (~5 min on 4 cores; writes learn/EVAL.md)
   python3 learn/ml/eval_writers.py --quick    (hard writers, the shipped setting only)
+  python3 learn/ml/eval_writers.py --control  (hard writers, the shipped setting, then the same
+                                               training on another writer's digits: how much of
+                                               the gain is this writer's handwriting, and how much
+                                               just picking writers the shipped weights get wrong)
 """
 import argparse
 import os
@@ -38,6 +42,7 @@ def taught_order(idx, labels, k, rng):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--control", action="store_true")
     ap.add_argument("--out", default=os.path.join(ROOT, "EVAL.md"))
     a = ap.parse_args()
     t0 = time.time()
@@ -58,6 +63,9 @@ def main():
     hard = [w for w in writers if base[w] < 0.95]
     mnist0 = (R.predict(W0, B0, TX) == tlab).mean()
 
+    if a.control:
+        control(W0, B0, h, RX, rlab, QX, qlab, qwid, writers, hard, pred0)
+        return
     configs = [(2, True)] if a.quick else [(1, True), (2, True), (5, True), (2, False), (5, False)]
     rows = []
     for k, rehearse in configs:
@@ -112,6 +120,32 @@ def main():
     with open(a.out, "w", newline="\n") as f:
         f.write("\n".join(L))
     print("wrote", a.out)
+
+
+def control(W0, B0, h, RX, rlab, QX, qlab, qwid, writers, hard, pred0):
+    """The hard writers are picked because the shipped weights get their digits wrong, so any change
+    to the weights tends to fix some of those errors. Control: train exactly as the chip does, but on
+    2 digits a class from another writer chosen at random, and score the hard writer's same digits."""
+    for mode in ("own", "other"):
+        rng, rng2 = np.random.default_rng(1), np.random.default_rng(7)
+        r = []
+        for w in hard:
+            idx = np.where(qwid == w)[0]
+            sh = taught_order(idx, qlab, 2, rng)
+            rest = np.setdiff1d(idx, sh)
+            if mode == "other":
+                o = w
+                while o == w:
+                    o = writers[rng2.integers(len(writers))]
+                sh = taught_order(np.where(qwid == o)[0], qlab, 2, rng2)
+            W, B = W0.copy(), B0.copy()
+            R.train(W, B, np.concatenate([RX, QX[sh]]), np.concatenate([rlab, qlab[sh]]), h, export.EPOCHS)
+            r.append(((pred0[rest] == qlab[rest]).mean(), (R.predict(W, B, QX[rest]) == qlab[rest]).mean()))
+        r = np.array(r)
+        e0, e1 = 1 - r[:, 0].mean(), 1 - r[:, 1].mean()
+        print("hard writers taught %s digits: %.2f%% -> %.2f%%, errors cut %.0f%%" % (
+            "their own" if mode == "own" else "another writer's", 100 * r[:, 0].mean(), 100 * r[:, 1].mean(),
+            100 * (e0 - e1) / e0), flush=True)
 
 
 if __name__ == "__main__":

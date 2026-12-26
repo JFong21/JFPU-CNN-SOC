@@ -8,7 +8,9 @@ what it read; the checks are here:
   - FWD with the shipped fc weights on the golden images: exactly the accelerator's scores
   - TRAIN against the reference, weights and biases compared word for word after training:
     real features with the shipped rates, then random weights, features and rates that reach
-    every corner (saturating weights and biases, LRS/BLRS = 0, u past 16.0, huge learning rates)
+    every corner (saturating weights and biases, LRS/BLRS = 0, u past 16.0, huge learning rates),
+    and a seeded sweep of 12 more random cases
+  - tied top scores: PRED is the first of them, in FWD and in TRAIN's RIGHT
   - PRED, RIGHT (the last epoch's), STEPS and CYCLES (879 clocks a step, 476 a FWD)
   - writes while BUSY are dropped, CTRL is ignored, COUNT or EPOCHS = 0 finishes at once, the
     slots wrap past the last one
@@ -473,3 +475,49 @@ def test_reset_mid_command():
     o = s.run("reset")
     assert o[0] == 0 and o[1] == 0
     assert o[3] == 1
+
+
+def test_ties():
+    """Equal top scores: the prediction is the first of them (odl_ref's argmax), in FWD and in
+    TRAIN's RIGHT count. Random weights almost never tie, so this needs its own case."""
+    _, _, h = shipped()
+    W = np.zeros((10, 400), dtype=np.int64)
+    X = np.zeros((3, 400), dtype=np.int64)
+    X[:, :8] = 5
+    s = Script()
+    s.load_w(W)
+    s.rates(h)
+    for j in range(3):
+        s.load_x(j, X[j])
+    cases = [[0] * 10, [0, 0, 0, 900, 0, 0, 0, 900, 0, 0], [-5, 7, 7, 7, 7, 7, 7, 7, 7, 7]]
+    for j, b in enumerate(cases):
+        s.load_b(b)
+        s.cmd(C_FWD, j)
+        s.read_out()
+    o = Out(s.run("ties"))
+    for j, b in enumerate(cases):
+        o.polls()
+        r = o.out()
+        pred, score, prob = ref_fwd(W, np.array(b, dtype=np.int64), X[j], h)
+        assert r["pred"] == pred == [0, 3, 1][j], (j, r["pred"], pred)
+        assert r["score"] == score and r["prob"] == prob
+    # TRAIN: two samples labelled 7 on a 3/7 tie; the first is counted wrong (predicted 3)
+    B = np.array(cases[1], dtype=np.int64)
+    train_case("ties_train", W, B, X[:2], np.array([7, 3]), h, 1)
+
+
+def test_random_sweep():
+    """More random layers, features, rates, slot positions and epochs than the corner cases above,
+    every weight and bias against the reference after training."""
+    rnd = random.Random(2026)
+    for c in range(12):
+        h = R.Hyper(rnd.choice([0, 1, rnd.randrange(65536), 65535, 52123]), rnd.randrange(32),
+                    rnd.choice([0, 1, rnd.randrange(65536), 65535, 1855]), rnd.randrange(32),
+                    rnd.choice([0, 1, rnd.randrange(65536), 65535, 2853]), rnd.randrange(32))
+        kw = rnd.choice([{}, dict(wmax=300), dict(wmax=4000, bmax=1 << 20), dict(xmax=4), dict(bmax=8)])
+        W, B, X, Y = rand_case(rnd, rnd.randrange(1, 9), **kw)
+        if rnd.random() < 0.2:
+            X[0][:] = -128
+        if rnd.random() < 0.2:
+            X[-1][:] = 127
+        train_case("sweep%d" % c, W, B, X, Y, h, rnd.randrange(1, 4), slot0=rnd.randrange(NSLOT))
