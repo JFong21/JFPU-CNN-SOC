@@ -52,6 +52,12 @@ gfx/rtl/gfx_tbuf.sv
 gfx/rtl/gfx_unit.sv
 sd/rtl/sd_pkg.sv
 sd/rtl/sd_spi.sv
+nic/rtl/nic_pkg.sv
+nic/rtl/nic_ram.sv
+netstack/rtl/net_pkg.sv
+netstack/rtl/rmii_rx.sv
+netstack/rtl/rmii_tx.sv
+nic/rtl/nic.sv
 sd/model/sd_card.sv
 rtl/soc_fabric.sv
 rtl/soc_top.sv

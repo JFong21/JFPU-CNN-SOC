@@ -145,3 +145,24 @@ memcpy(void *dst, const void *src, uint n)
 {
   return memmove(dst, src, n);
 }
+
+// "a.b.c.d" -> the address as a number (a in the top byte); 0 if it isn't one
+uint
+parseip(const char *s)
+{
+  uint ip = 0;
+  for(int i = 0; i < 4; i++){
+    if(*s < '0' || *s > '9')
+      return 0;
+    uint v = 0;
+    while(*s >= '0' && *s <= '9'){
+      v = v * 10 + (*s++ - '0');
+      if(v > 255)
+        return 0;
+    }
+    ip = ip << 8 | v;
+    if(i < 3 && *s++ != '.')
+      return 0;
+  }
+  return *s == 0 ? ip : 0;
+}

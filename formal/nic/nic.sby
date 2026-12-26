@@ -1,0 +1,34 @@
+# nic: the Ethernet controller's receive and transmit rings across the two clock domains
+#   prove   every property in nic_formal.sv, any length of run (k-induction), any clock relation
+#   cover   a frame received and kept, seen and freed by the CPU; a frame queued and started
+[tasks]
+prove
+bmc
+cover
+
+[options]
+multiclock on
+prove: mode prove
+prove: depth 16
+bmc: mode bmc
+bmc: depth 60
+cover: mode cover
+cover: depth 70
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL net_pkg.sv rmii_stub.sv nic_pkg.sv nic_ram_stub.sv nic.sv nic_formal.sv --top nic_formal
+# the stubs' free wires become free values before prep, or opt folds the undriven (x) values
+# as constants and the receive side is optimised away
+setundef -undriven -anyseq
+prep -top nic_formal
+
+[files]
+../../netstack/rtl/net_pkg.sv
+rmii_stub.sv
+../../nic/rtl/nic_pkg.sv
+nic_ram_stub.sv
+../../nic/rtl/nic.sv
+nic_formal.sv

@@ -39,6 +39,9 @@ OBJS = \
   $B/$K/kernelvec.o \
   $B/$K/ramdisk.o \
   $B/$K/sd.o \
+  $B/$K/nic.o \
+  $B/$K/net.o \
+  $B/$K/sysnet.o \
   $B/$K/fsimg.o
 
 TOOLPREFIX ?= riscv64-unknown-elf-
@@ -120,7 +123,8 @@ $B/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
 .PRECIOUS: $B/$U/%.o
 
 # usertests and grind are left out: they need more memory and time than a simulation has
-UPROGS = cat echo forktest grep init kill ln ls mkdir rm sh stressfs wc zombie
+UPROGS = cat echo forktest grep init kill ln ls mkdir rm sh stressfs wc zombie \
+         ping udpecho udpsend netstat nettest
 UBINS  = $(addprefix $B/$U/_,$(UPROGS))
 
 $B/fs.img: $B/mkfs README $(UBINS)

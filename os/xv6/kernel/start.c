@@ -11,7 +11,7 @@ void timerinit();
 __attribute__ ((aligned (16))) char stack0[4096 * NCPU];
 
 // a scratch area per CPU for machine-mode timer interrupts.
-uint32 timer_scratch[NCPU][6];
+uint32 timer_scratch[NCPU][9];
 
 // assembly code in kernelvec.S for machine-mode timer interrupt.
 extern void timervec();
@@ -90,6 +90,14 @@ timerinit()
   uint32 *scratch = &timer_scratch[id][0];
   scratch[4] = CLINT_MTIMECMP(id);
   scratch[5] = interval;
+  // scratch[6] : why timervec raised the software interrupt, for devintr():
+  //              bit 0 timer tick, bit 1 the Ethernet controller.
+  // scratch[7] : address of the Ethernet controller's CTRL register, and
+  // scratch[8] : the value timervec writes there to mask its interrupt
+  //              (nic.c turns it back on once the receive ring is empty).
+  scratch[6] = 0;
+  scratch[7] = NIC0 + 0x04;
+  scratch[8] = nic_ctrl_masked();
   w_mscratch((uint64)scratch);
 
   // set the machine-mode trap handler.
@@ -98,6 +106,14 @@ timerinit()
   // enable machine-mode interrupts.
   w_mstatus(r_mstatus() | MSTATUS_MIE);
 
-  // enable machine-mode timer interrupts.
-  w_mie(r_mie() | MIE_MTIE);
+  // enable machine-mode timer interrupts, and, if this SoC has the Ethernet
+  // controller (its ID register reads "NIC1"), the machine external
+  // interrupt, which is then its line (hart 0's only; it stays low until
+  // nicinit() turns on the controller's receive interrupt). In other builds
+  // other devices may share the line, and timervec would mask the wrong
+  // register, so it stays off.
+  if(*(volatile uint32 *)NIC0 == 0x4E494331)
+    w_mie(r_mie() | MIE_MTIE | MIE_MEIE);
+  else
+    w_mie(r_mie() | MIE_MTIE);
 }

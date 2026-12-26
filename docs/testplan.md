@@ -41,6 +41,7 @@ so in the coverage column.
 | `gfx` | 3D graphics: the MNIST-size SoC with gfx_unit in slot 8 (triangle setup, 32x32 tile rasterizer with depth test and Gouraud shading, 320x240 RGB565 double-buffered framebuffer in DDR2, 640x480 VGA scanout); the CPU does the geometry | BIG=0, GFX=1; board/nexys_a7_gfx_top.sv; PROG=gfx (fw/gfx.c, MEM_WORDS=8192) |
 | `jpeg` | stand-alone JPEG video streamer: OV7670 camera or a test picture, baseline JPEG encoder in RTL (colour conversion, 4:2:0, DCT, quantization, Huffman), RTP/JPEG over the netstack UDP/IP stack; no CPU | jpeg/ (separate top jpeg/board/nexys_a7_jpeg_top.sv) |
 | `sd` | microSD card storage: the MNIST-size SoC with sd_spi in slot 9 (SPI-mode SD controller, 512-byte buffer, CRC7/CRC16 in hardware, polled or irq) and xv6 using the card as its disk | BIG=0, SD=1 (SD_MODEL=1 puts the spec-written card model sd/model/sd_card.sv on the pins in simulation); PROG: xv6 via fw/ddrboot.c; make xv6-sd-test |
+| `nic` | Ethernet for xv6: the MNIST-size SoC with the CPU-driven Ethernet controller nic in slot 8 (10/100 RMII MAC from netstack, 8 receive + 4 transmit 2 KB buffers inside the controller, receive/transmit interrupt) and xv6 with ARP, IPv4, ICMP, UDP and socket calls | BIG=0, NIC=1; PROG: xv6 via fw/ddrboot.c; make xv6-net-test (Linux on a TAP device at the other end of the RMII wire) |
 
 ## How to read the tables
 
@@ -60,7 +61,7 @@ so in the coverage column.
 
 ## Summary
 
-214 scenarios: 20 closed, 185 covered, 9 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+223 scenarios: 20 closed, 193 covered, 10 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -79,6 +80,7 @@ so in the coverage column.
 | [GFX](#gfx) 3D graphics unit (GFX build) | 8 | 7 | 0 | 1 | 0 |
 | [JPG](#jpg) JPEG video streamer (jpeg/) | 8 | 7 | 0 | 1 | 0 |
 | [SD](#sd) microSD card storage (SD build) and xv6 on the card | 10 | 9 | 0 | 1 | 0 |
+| [NIC](#nic) Ethernet controller driven by the CPU (NIC build) and networking in xv6 | 9 | 8 | 0 | 1 | 0 |
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
 
 ## Gaps
@@ -114,6 +116,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | GFX-08 | on the board: timing at 100 MHz, resource use, the MIG on this top, a real monitor | gap | not built or run yet (Yosys estimate: worst path 8.4 ns, ~5.3k LUT, 14 RAMB36, 8 DSP for the unit) |
 | JPG-08 | on the board: Vivado timing and resources, a real OV7670, a PC player over the cable | gap | not built or run yet: no Vivado or board in the cloud container (Yosys estimate: ~5.5k LUT, 25 DSP, 11 RAMB36 + 11 RAMB18, worst path ~13 ns of 20) |
 | SD-10 | on the board: Vivado timing and resources, a real microSD card in the Nexys A7 slot | gap | not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (Yosys estimate for sd_spi: ~700 LUT, ~500 FF, buffer in LUTRAM, worst path ~5.7 ns est of 10) |
+| NIC-09 | on the board: Vivado timing and resources, the Nexys A7 LAN8720 PHY, a real PC on the cable | gap | not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (open-source estimate in nic/README.md) |
 | SYS-09 | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | closed | bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack |
 | SYS-08 | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | gap | simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
 
@@ -495,6 +498,32 @@ No functional bins of its own: the tests check exact values and line/branch/togg
 | SD-08 | system | xv6 on the card: boots from the MBR partition, files survive a reset, the driver retries a lost response, a bad read CRC and a garbled write | make xv6-sd-test: boot 1 runs the shell tests and writes files; boot 2 on the same card image reads and deletes them; boot 3 with card faults injected | shell output; host fsck (os/xv6/fsck.py) of the card image clean after every boot; the driver's retry count; no card protocol violations | _system test_ | `make/xv6-sd-test` | covered |
 | SD-09 | error | power cut in the middle of a file write: xv6's log recovers the file system | make xv6-sd-cut-test: the card loses power while programming a chosen write (log blocks, log header, home blocks); then a clean boot | fsck clean after recovery; the file is absent, empty or whole, never partly written; 'log: recovering' when the header was committed | _system test_ | `make/xv6-sd-cut-test` | covered |
 | SD-10 | system | on the board: Vivado timing and resources, a real microSD card in the Nexys A7 slot | a board top with SD=1 (constraints/nexys_a7_sd.xdc), xv6 or a card test program | WNS/WHS >= 0; a real card starts up, files survive a power cycle | _lab_ |  | gap: not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (Yosys estimate for sd_spi: ~700 LUT, ~500 FF, buffer in LUTRAM, worst path ~5.7 ns est of 10) |
+
+## NIC
+
+**Ethernet controller driven by the CPU (NIC build) and networking in xv6** (builds: nic)
+
+nic/rtl/nic.sv puts netstack's RMII MAC halves (preamble, CRC, padding, gap) behind a bus slave
+with packet buffers inside it: 8 receive buffers the MAC fills and the CPU reads and gives back,
+4 transmit buffers the CPU fills and queues. The bus clock and the 50 MHz RMII clock are
+unrelated; the rings cross with Gray-coded pointers. The MAC keeps a frame only if its FCS is
+good, its length is 64..1522 and its destination is this MAC, broadcast, or (when enabled)
+multicast; everything else is counted. xv6 (kernel/nic.c, net.c, sysnet.c) adds a driver,
+ARP, IPv4, ICMP echo, UDP and datagram sockets. No functional bins of its own: the block tests
+check exact values against a Python model and the PHY monitor, the proofs cover every clock
+ratio, and the system test runs real Linux tools against xv6.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| NIC-01 | feature | registers: ID, reset values, CTRL/MAC read-back, counters cleared by a write, MDIO pins | reads after reset; walking writes to CTRL, MAC0/1, MDIO; counter writes | exact read-back; reserved bits read 0 | _exact checks_ | `py/nic/dv/test_nic.py::test_regs`<br>`make/nic-test` | covered |
+| NIC-02 | feature | receive: every frame size 64..1522 (runt-free), byte order in the buffer, length without FCS, broadcast/multicast flags; unicast/broadcast/multicast/promiscuous filter | frames of each size from the PHY driver; frames to other MACs, broadcast, multicast with and without ALLMULTI, PROMISC | buffer bytes = sent bytes; RXLEN = length - 4; kept or counted in RXFILT exactly as the filter says | _exact checks_ | `py/nic/dv/test_nic.py::test_rx_sizes`<br>`py/nic/dv/test_nic.py::test_rx_filter` | covered |
+| NIC-03 | error | receive faults: bad FCS, runts, oversized frames, frames cut short, receive off; the ring full (no buffer) | 9 kinds of bad frame; RXEN clear; 12 frames into 8 buffers without a pop, then the ring lapped | nothing kept, the right counter (RXBAD, RXNOBUF) counts each; the 8 kept frames intact after the overflow; pointers wrap | _exact checks_ | `py/nic/dv/test_nic.py::test_rx_bad`<br>`py/nic/dv/test_nic.py::test_rx_ring`<br>`py/nic/dv/test_nic.py::test_rx_disabled` | covered |
+| NIC-04 | feature | transmit: a 1518-byte frame, 4 queued back to back, TXSEND refused when full or for a bad length (0, > 1518, upper bits), short frames padded, TXDONE | TXSEND sequences; the PHY monitor checks every frame on the wire | wire bytes + FCS + padding exact; TXERR set, nothing queued, on every refusal; TXOK count | _exact checks_ | `py/nic/dv/test_nic.py::test_tx` | covered |
+| NIC-05 | concurrency | interrupts and random traffic both ways at once, with bus clocks faster and slower than the RMII clock | RXIE/TXIE with W1C; random frames in and out with random CPU delays (the ring fills); CLK_PS 10300, 7700, 23000 | irq = (RXIE and a frame waiting) or (TXIE and TXDONE); every kept frame matches the model; no frame lost except counted RXNOBUF | _exact checks_ | `py/nic/dv/test_nic.py::test_irq`<br>`py/nic/dv/test_nic.py::test_random` | covered |
+| NIC-06 | proof | formal: the two rings across unrelated clocks: Gray pointers, the MAC never writes a buffer the CPU holds or gets a lap ahead, TXSEND never overwrites a queued length, the MAC sends only queued frames; the NIC build's fabric acks slot 8 like every other slave | free bus, free receive MAC outputs (no protocol), free clock ratio (sby multiclock) | k-induction proof; covers fill and lap both rings; 5 hand-made RTL bugs in formal/mutate.py each caught | _formal_ | `formal/nic/nic.sby:prove`<br>`formal/nic/nic.sby:bmc`<br>`formal/nic/nic.sby:cover`<br>`formal/bus/fabric.sby:prove_nic`<br>`formal/bus/fabric.sby:cover_nic` | covered |
+| NIC-07 | system | xv6 talks to Linux over the wire: ARP both ways, Linux ping (also 1472 bytes, no fragmenting), xv6 ping, UDP both ways, a UDP echo server under a burst | make xv6-net-test: the SoC model's RMII pins bridged to a Linux TAP device; ping, Python sockets on Linux; ping, udpsend, udpecho, nettest in xv6 | replies and payloads exact; xv6's netstat counters | _system test_ | `make/xv6-net-test` | covered |
+| NIC-08 | error | hostile traffic: bad IP/UDP/ICMP checksums and lengths, fragments, bad ARP, wrong EtherType, bad FCS, runts, cut frames, a ping flood, junk broadcasts, random fuzz | make xv6-net-test: 28 crafted frames (scapy, plus control frames that make the bridge send a runt, a bad FCS, a cut frame), ping -f, 300 broadcasts, 300 fuzz frames | each frame dropped and counted in the right xv6/NIC counter; nothing reaches the UDP server; the shell, UDP and ping still work after; no panic | _system test_ | `make/xv6-net-test` | covered |
+| NIC-09 | system | on the board: Vivado timing and resources, the Nexys A7 LAN8720 PHY, a real PC on the cable | a board top with NIC=1 running xv6 | WNS/WHS >= 0; ping and UDP from a PC | _lab_ |  | gap: not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (open-source estimate in nic/README.md) |
 
 ## SYS
 
