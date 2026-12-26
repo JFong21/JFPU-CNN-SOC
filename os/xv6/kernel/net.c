@@ -529,7 +529,7 @@ sock_bind(struct sock *s, int port)
 int
 sock_settimeout(struct sock *s, int ms)
 {
-  if(ms < 0)
+  if(ms < 0 || ms > 0x7FFFFFFF / 1000)   // ms * 1000 must not overflow (about 35 minutes)
     return -1;
   s->timeout = ms == 0 ? 0 : (ms * 1000 + TICK_US - 1) / TICK_US;
   return 0;

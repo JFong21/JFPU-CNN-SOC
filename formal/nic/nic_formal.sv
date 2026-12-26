@@ -81,7 +81,7 @@ module nic_formal (
 
     // The invariants, as wires. They are checked at every edge of either clock (on the values
     // just before it): every state change happens at one of those edges (or in reset).
-    logic i_txgo, i_erst, i_rx_gray, i_tx_gray, i_rx_chain, i_tx_chain, i_rx_free, i_tx_push, i_tx_send, i_rx_cnt;
+    logic i_txgo, i_erst, i_rx_gray, i_tx_gray, i_rx_chain, i_tx_chain, i_rx_free, i_rx_wr, i_tx_push, i_tx_send, i_rx_cnt;
     always @(*) begin
         // the eth_clk reset synchronizer shifts ones in: 00, 01, 11. Until it reads 11 the MAC
         // side is held in reset, and so its pointers' copies on the bus side are still 0
@@ -99,6 +99,9 @@ module nic_formal (
         // the buffer the MAC is filling is free even as the MAC sees the ring (its copy of the
         // read pointer lags), and so, by the chain, not one the CPU holds
         i_rx_free = (!dut.rx_on || d4(wp, re2) < 8'(RXS));
+        // ... and every byte the MAC writes into the receive RAM goes into that buffer (the RAM's
+        // own ports, so a write enable or address that ignores rx_on / rx_wp is caught too)
+        i_rx_wr = (!dut.u_rxram.w_en || (d4(wp, re2) < 8'(RXS) && dut.u_rxram.w_addr[11:9] == wp[2:0]));
         // TXSEND only into a free buffer; the MAC only sends a frame it has seen queued (and so,
         // by the chain, one that really is)
         i_tx_push = (!dut.tx_push || d3(twp, trp) < 8'(TXS));
@@ -114,6 +117,7 @@ module nic_formal (
         a_rx_chain: assert (i_rx_chain);
         a_tx_chain: assert (i_tx_chain);
         a_rx_free: assert (i_rx_free);
+        a_rx_wr: assert (i_rx_wr);
         a_tx_push: assert (i_tx_push);
         a_tx_send: assert (i_tx_send);
         a_rx_cnt: assert (i_rx_cnt);

@@ -50,6 +50,7 @@ main(void)
   check(sendto(1, big, 10, pc, 9) < 0, "sendto on the console");
 
   check(settimeout(fd, -5) < 0, "negative timeout");
+  check(settimeout(fd, 0x7FFFFFFF) < 0, "a timeout too long to count in ticks");
   check(settimeout(fd, 30) == 0, "timeout");
   uint from[2];
   int t0 = uptime();
