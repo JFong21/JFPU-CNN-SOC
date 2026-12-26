@@ -277,6 +277,38 @@ uart-sim:
 	$(MAKE) sim PROG=infer
 	python3 scripts/uart_sim.py $(SIM_DIR)/infer/Vsoc_top $(UART_N)
 
+# secure boot (guide 49): the SECURE build, whose on-chip memory holds the secure boot ROM
+# (fw/sboot.c) and whose secure boot unit trusts the TEST key in sboot/keys/ (never a real board's
+# key: its private half is in this repository). One model per ROM, the DDR2 image chosen when it
+# starts (+ddr_image=): sboot uses the SHA-256 engine, sboot_sw the same ROM in software.
+# SB_MIN_SVN: the lowest security version the models accept (the rollback test signs one below).
+#   make sb-test     signs images, then boots good, altered, wrong-key, cut-off and old ones, over
+#                    the UART too, checks the lock and the JTAG gate, and prints boot times
+SB_KEY      := sboot/keys/TEST-ONLY-key.json
+SB_KEYHASH   = $(shell python3 -c "import json; print(json.load(open('$(SB_KEY)'))['keyhash'])")
+SB_MIN_SVN  ?= 1
+SB_PARAMS    = -GSECURE=1 -GSB_KEYHASH="256'h$(SB_KEYHASH)" -GSB_MIN_SVN=$(SB_MIN_SVN) \
+               -GICACHE_SETS=256 -GDCACHE_SETS=256 -GDC_WB=1 -CFLAGS -DDDR_CLK \
+               -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
+SB_MODEL     = $(SIM_DIR)/sboot
+SB_MODEL_SW  = $(SIM_DIR)/sboot_sw
+
+# $(call sb_model,rom): one SECURE model with that ROM
+define sb_model
+	@mkdir -p $(@D)
+	verilator $(VFLAGS) $(SB_PARAMS) -GFW_HEX='"$(ROOT)/fw/hex/$(1).hex"' -Mdir $(@D) -F $(CORE)/rv32i_core.f \
+		$(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(@D).log 2>&1 || (tail -40 $(@D).log; false)
+endef
+$(SB_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/sboot.hex $(SB_KEY)
+	$(call sb_model,sboot)
+$(SB_MODEL_SW)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/sboot_sw.hex $(SB_KEY)
+	$(call sb_model,sboot_sw)
+
+sb-sim: fw $(SB_MODEL)/Vsoc_top $(SB_MODEL_SW)/Vsoc_top
+
+sb-test: sb-sim
+	python3 scripts/sboot_sim.py --hw $(SB_MODEL)/Vsoc_top --sw $(SB_MODEL_SW)/Vsoc_top --min-svn $(SB_MIN_SVN)
+
 # xv6 (guide 41): the kernel image boots from the DDR2 model through fw/ddrboot.c, on a core with
 # S/U modes, the Sv32 MMU and the A extension. The model reads the image when it starts, so a kernel
 # change needs no Verilator rebuild. 8 MB of DDR2 model (DDR_SIM_AW=19) for xv6's PHYS_MB.
@@ -436,5 +468,5 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test gdb-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
+.PHONY: fw sim run test sb-sim sb-test gdb-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
         sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run xv6-net-sim xv6-net-test xv6-net-run nic-test

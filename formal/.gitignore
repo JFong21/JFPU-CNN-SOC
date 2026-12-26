@@ -19,3 +19,6 @@ vospi/vospi/
 sd/sd_spi/
 nic/nic/
 mve/mve/
+sbu/sbu/
+sbu/sbu_lock/
+sbu/sbu_engine/

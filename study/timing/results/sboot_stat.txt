@@ -1,0 +1,30 @@
+
+3. Printing statistics.
+
+=== sbu ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     3065 wires
+    12414 wire bits
+       48 public wires
+     3980 public wire bits
+       10 ports
+      106 port bits
+     5248 cells
+        1   BUFG
+      119   CARRY4
+      482   FDCE
+      136   FDPE
+     1312   FDRE
+       72   IBUF
+       11   INV
+        2   LUT1
+      386   LUT2
+      143   LUT3
+      230   LUT4
+     1128   LUT5
+     1183   LUT6
+        9   MUXF7
+       34   OBUF
+

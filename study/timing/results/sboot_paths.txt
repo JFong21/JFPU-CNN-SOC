@@ -1,0 +1,7 @@
+   raw    est lvl  start block -> end block   (end pin, start register)
+ 11.32   9.79   9       sha256_core -> sha256_core        FDRE.D       FDCE:(D)u.u_core.rounds
+  7.88   6.82   9              port -> sbu                FDCE.D       port:adr[3]
+  6.90   5.97   7               sbu -> sha256_core        FDCE.D       FDCE:(D)$techmap141956$auto$ff.cc:337:slice$2935.D
+  6.27   5.42   3       sha256_core -> sbu                FDCE.D       FDCE:(D)u.u_core.rounds
+  4.78   4.13   5               sbu -> sbu                FDCE.CE      FDCE:(D)$techmap141956$auto$ff.cc:337:slice$2935.D
+  3.17   2.74   2              port -> sha256_core        FDPE.PRE     port:rst_n

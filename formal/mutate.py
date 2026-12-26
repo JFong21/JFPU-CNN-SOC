@@ -232,6 +232,26 @@ MUTANTS = {
     "nic_pop_when_empty": ("../nic/rtl/nic.sv",
         "assign rx_pop   = wr_reg && ra == R_RXPOP && rx_rdy;", "assign rx_pop   = wr_reg && ra == R_RXPOP;",
         "nic/nic.sby:prove"),
+    # the secure boot unit (guide 49): sboot/rtl, named from rtl/
+    "sb_lock_reopens": ("../sboot/rtl/sbu.sv",
+        "assign wr_ok = wr && !locked;", "assign wr_ok = wr && !(locked && a == 10'h050);",
+        "sbu/sbu.sby:lock"),
+    "sb_dbg_unverified": ("../sboot/rtl/sbu.sv",
+        "dbg      <= dat_w[1] && dat_w[0];", "dbg      <= dat_w[1];",
+        "sbu/sbu.sby:lock"),
+    "sb_k17_typo": ("../sboot/rtl/sha256_core.sv",
+        "6'd17: k_of = 32'hefbe4786;", "6'd17: k_of = 32'hefbe4787;",
+        "sbu/sbu.sby:engine"),
+    "sb_hkw_wrong_word": ("../sboot/rtl/sha256_core.sv",
+        "hkw <= g + k_next + w[1];", "hkw <= g + k_next + w[2];",
+        "sbu/sbu.sby:engine"),
+    "sb_chain_pad_len": ("../sboot/rtl/sbu.sv",
+        "j_cur, tmp, 8'h80, 32'd0, 32'd440};", "j_cur, tmp, 8'h80, 32'd0, 32'd448};",
+        "sbu/sbu.sby:engine"),
+    "sb_m_write_while_busy": ("../sboot/rtl/sbu.sv",
+        "    always_ff @(posedge clk)\n        if (wr && !mbusy) begin\n            if (a[9:4] == 6'h01)",
+        "    always_ff @(posedge clk)\n        if (wr) begin\n            if (a[9:4] == 6'h01)",
+        "sbu/sbu.sby:engine"),
 }
 
 
@@ -244,10 +264,11 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "sboot"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
-                    ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*"))
+                    ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",
+                                                  "sbu_lock", "sbu_engine"))
     p = os.path.join(tmp, "rtl", f)
     s = open(p).read()
     assert old in s, f"{name}: pattern not found in {f}"
