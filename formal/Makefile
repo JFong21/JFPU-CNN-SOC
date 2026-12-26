@@ -48,6 +48,8 @@ TASKS := \
 	bus/fabric.sby:cover_sd \
 	bus/fabric.sby:prove_nic \
 	bus/fabric.sby:cover_nic \
+	bus/fabric.sby:prove_llm \
+	bus/fabric.sby:cover_llm \
 	servo/servo.sby:prove \
 	drop/drop.sby:prove \
 	drop/drop.sby:cover \

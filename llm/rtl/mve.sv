@@ -43,12 +43,17 @@
 //   0x34 RW SCFG   [4:0] K (1..31), [8] SCALE: MATVEC writes requant(sum) instead of the sum,
 //                  requant(s) = (mulh(s << 7, (A * M[MOFF + r]) << 1) + 2^(K-1)) >>> K (32-bit
 //                  arithmetic, mulh = the high word of the signed 64-bit product: fw/llm_model.h
-//                  llm_requant), [9] RELU: negative results written as 0
+//                  llm_requant), [9] RELU: negative results written as 0. s << 7 wraps once
+//                  |s| reaches 2^24, so a SCALE op is exact only up to COLS = 1024 of int8 x int8
+//                  (the model's widest is 512); without SCALE every COLS is exact
 //   0x38 RW MOFF   M buffer index of row 0's multiplier (SCALE: MOFF + ROWS <= 8192)
 //   0x3C R  MAXABS the largest |Y| the last MATVEC wrote
 //   0x2000-0x2FFF W  X buffer (bytes, any width; reads 0)
 //   0x4000-0x7FFF R  Y buffer, word r = Y[r] (int32)
-//   0x8000-0xBFFF W  M buffer: 8192 int16 multipliers, two a word (low half first; reads 0)
+//   0x8000-0xBFFF W  M buffer: 8192 int16 multipliers, two a word (low half first; reads 0;
+//                    write whole halves: a byte write fills its half from the same lanes)
+// The X and M buffers take CPU writes even while BUSY: firmware must wait for BUSY to drop
+// before it changes what an op reads. The register writes above are dropped while BUSY.
 //
 // DDR2: reads keep at most MAXF in flight (the bridge's and ddr_arb's answer FIFOs hold 64);
 // answers come back in order with no backpressure. Reads still in flight when the engine is

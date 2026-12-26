@@ -132,6 +132,14 @@ The result (`python3 llm/model/llmint.py eval`, 200 held-out windows): float mod
 int8 weights 2.2121, the SoC's integer arithmetic **2.2110 bits per character**, and the
 same top character as the float model 98.5% of the time. Quantization loss: none measurable.
 
+`python3 llm/model/llmint.py evalint 200` repeats the integer figure without torch or the
+checkpoint, from the committed image (`mem/llm/model.hex` + `fw/llm_params.h`) and the text
+from `llm/ml/get_data.sh`: 2.2110 again. It also prints the largest value each 32-bit step
+saw. The tightest is the residual stream going into RMSNorm, 2^20.8, where the fast 32-bit
+products are exact up to 2^22; `llm_norm_in` switches to 64-bit products above that rather than
+wrapping silently (the PC reference and the Python model would wrap the same way, so the text
+comparison could not catch it).
+
 One bug worth retelling: the first integer version scored 6.8 bits/char, worse than guessing.
 Every function was "right"; one attention score was missing a `/65536` (Q16 times Q16 is Q32).
 With random weights the text still looked plausible, so the trained model, and a quality
@@ -180,12 +188,22 @@ product on the core (switch SW0) for 16 characters: the same text, slower.
 
 | at 100 MHz, trained model | cycles per character | characters per second |
 |---|---|---|
-| matrix engine, whole context (positions 8-127) | 519,463 | **193** |
-| matrix engine, first 16 characters | 382,327 | 262 |
-| software only (core + nn.mac), first 16 characters | 3,701,504 | 27 |
+| matrix engine, whole context (positions 8-127) | 520,794 | **192** |
+| matrix engine, first 16 characters | 383,621 | 261 |
+| software only (core + nn.mac), first 16 characters | 3,702,196 | 27 |
 
-The engine makes it 9.7x faster on the same characters. Later characters are slower because
-attention grows with the context. No errors were reported (ERR never set), and the engine moved
+The engine makes it 9.7x faster on the same characters (compare 261 with 27, not 192: the
+software-only run stops after 16 characters, where attention is still short). Later characters
+are slower because attention grows with the context.
+
+Two things to know about these numbers. The software-only run is the core as built: its weights
+come through the 4 KB data cache with one miss in flight, so roughly half of its time is
+waiting on DDR2, not computing (an estimate: ~51k line misses a character at ~30-40 clocks
+each); the engine keeps 48 reads in flight.
+And the DDR2 here is the simulation model (`rtl/ddr/mig_ui_model.sv`: 20-clock read latency,
+row misses, refresh every 7.8 us, one burst per ui_clk), which is a little kinder than a real
+MIG on a long read stream (real controllers lose another ~10%). Since the engine is busy only
+~15% of the time, that would cost the board about 2%. No errors were reported (ERR never set), and the engine moved
 7.0 million DDR2 words for 128 characters.
 
 ## 46.8 Checking it
@@ -240,7 +258,8 @@ bash llm/ml/get_data.sh                  # Tiny Shakespeare (public domain), che
 python3 llm/ml/train.py                  # ~25 min on 4 cores -> llm/ml/build/model.pt
 python3 llm/ml/export.py                 # -> mem/llm/model.hex + fw/llm_params.h (committed)
 python3 llm/model/llmint.py gen 200      # the integer model writes 200 characters
-python3 llm/model/llmint.py eval         # float vs int8 vs integer, bits per character
+python3 llm/model/llmint.py eval         # float vs int8 vs integer, bits per character (torch + checkpoint)
+python3 llm/model/llmint.py evalint      # the integer model alone from the committed image, + 32-bit headroom
 make llm-test                            # the SoC writes the same text (~4 min)
 make -C llm test                         # engine block tests
 make -C formal mve/mve.sby:prove

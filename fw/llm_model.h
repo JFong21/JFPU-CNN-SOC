@@ -177,10 +177,18 @@ static llm_rq llm_rq_make(int32_t a, int sh, int moff, int relu) {
 // scale: q comes from h g, and the scale is max|h g| / rms
 static int32_t llm_norm_in(const llm_backend *b, llm_state *s, const int32_t *g) {
     uint64_t ss = 0;
+    // The 32-bit products (one mul, one mulh) are exact for |h| < 2^22 (64.0); the largest residual
+    // seen on held-out text is ~2^20.8 (llmint.py evalint). Past that, 64-bit products give the
+    // same numbers instead of wrapping (good to |h| < 2^27); the branch costs ~1% vs always 64-bit's 2%
     for (int i = 0; i < LLM_D; i++) {
-        int32_t v = s->h[i] >> 8;
-        ss += (uint32_t)(v * v);                                   // h^2 / 2^16
-        s->x[i] = llm_mulh(s->h[i] << 8, g[i] << 14);               // h g / 2^10
+        int32_t h = s->h[i], v = h >> 8;
+        if ((uint32_t)h + (1u << 22) < (1u << 23)) {
+            ss += (uint32_t)(v * v);                               // h^2 / 2^16
+            s->x[i] = llm_mulh(h << 8, g[i] << 14);                 // h g / 2^10 (g < 2^17)
+        } else {
+            ss += (uint64_t)((int64_t)v * v);
+            s->x[i] = (int32_t)(((int64_t)h * g[i]) >> 10);
+        }
     }
     uint32_t rms = llm_isqrt((ss << 16) / LLM_D + LLM_EPS_Q32);   // Q16
     uint32_t r = 0xFFFFFFFFu / rms;                                // 1 / rms, Q16
