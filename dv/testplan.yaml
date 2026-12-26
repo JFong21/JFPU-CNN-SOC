@@ -2235,10 +2235,34 @@ sections:
     status: covered
   - id: LLM-09
     kind: system
-    title: "on the board: a board top for the LLM build, the model loaded into DDR2 over the UART, timing at 100 MHz, text on a terminal"
-    stimulus: "a board top and a DDR2 loader (not written yet), Vivado, the board"
-    check: "WNS/WHS >= 0; the same text as the simulation"
+    title: "on the board: nexys_a7_llm_top through Vivado at 100 MHz, programmed, the model loaded into DDR2 by host/llm_chat.py, a story on the PC's terminal"
+    stimulus: "scripts/build.tcl -top nexys_a7_llm_top -prog llmchat, Vivado, the board (guide 47's steps)"
+    check: "WNS/WHS >= 0; '#load ... ok' after the load; a greedy story = llm_ref story with the same prompt and seed"
     no_bins: "lab"
     tests: []
     status: gap
-    open: "simulation only: no board top or DDR2 model loader yet; Vivado and the board need Joseph's PC (open-source estimate in guide 46)"
+    open: "the board top, the loader and the PC program are written and simulated (LLM-10, LLM-11); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 47)"
+  - id: LLM-10
+    kind: system
+    title: "the board chat program on the whole SoC with DDR2 empty: no model -> refused prompts; a 4 KiB load and a bad length; the whole 897 KiB image over the UART; a story longer than the context (it slides); a story stopped from the PC; greedy software only"
+    stimulus: "make llm-chat-test: fw/llmchat.c, host/llm_chat.py's Board class over the model's TCP UART"
+    check: "'#sum ... bad' and '#err nomodel' before the load, '#err len' for 6 bytes, each '#load' checksum = the PC's, the model ok after the full load; the 200-character story (6 prompt positions + 200: two slides) = llm_ref story character for character; the stopped story says 'stopped' within a few characters and is the reference's start; the software-only greedy text = the reference's"
+    no_bins: "bit-exact references"
+    tests: [make/llm-chat-test]
+    status: covered
+  - id: LLM-11
+    kind: system
+    title: "the board top's pins: nexys_a7_llm_top with the MMCM, reset synchronizer and MIG stubbed (DDR2 preloaded), the UART at 1 Mbaud on UART_TXD_IN/UART_RXD_OUT; the CPU reset button keeps DDR2"
+    stimulus: "make llm-board-test (llm/dv/test_llm_board.py, llm/dv/tb/llm_board_tb.sv): banner, 'S', a 4 KiB load, a load cut short and one too long, CPU_RESETN, a greedy and a sampled story"
+    check: "banner 'model ok' before and after the reset; '#sum' = the image's checksum; the 4 KiB load's checksum = the PC's; '#err timeout' for the cut load, '#err len' for the long one with its bytes not run as commands, the model still ok; both stories = llm_ref story; the 7-segment digits = the stats line's characters per second"
+    no_bins: "bit-exact references"
+    tests: [py/llm/dv/test_llm_board.py::test_board_chat]
+    status: covered
+  - id: LLM-12
+    kind: flow
+    title: "the PC chat program without a board: vocabulary and checksum agree with the firmware's headers, prompts cleaned and cut to 255 bytes, a lossy load caught by its checksum, a dropped load explained, stop requests (Ctrl-C too), '#err' replies"
+    stimulus: "host/test_llm_chat.py against a fake fw/llmchat.c"
+    check: "each pytest assertion"
+    no_bins: "unit tests"
+    tests: [py/host/test_llm_chat.py]
+    status: covered

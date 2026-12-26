@@ -30,6 +30,10 @@
 #                               on the UART, its matrix engine doing the products out of DDR2; the
 #                               text must equal the PC reference's (llm/model/llm_ref.c) character for
 #                               character; then software only, and tokens per second for both
+#   make llm-chat-test          the board chat program (fw/llmchat.c, guide 47) with DDR2 empty: the
+#                               PC program's protocol code loads the model over the UART, then a story
+#                               longer than the context must equal llm_ref's (~15 min)
+#   make llm-board-test         the same program on board/nexys_a7_llm_top.sv (Xilinx parts stubbed)
 #   make fp-test                the F extension (guide 43): fw/fpbench.c soft-float vs the core's FPU
 #                               (identical results, cycle counts), and FreeRTOS saving FP registers
 #   make gfx-test               the 3D graphics demo (fw/gfx.c, guide 39): 3 frames of a spinning torus
@@ -114,7 +118,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              $(if $(filter $(FP_PROGS),$(PROG)),-GF_EXT=1) \
              $(if $(filter gfx,$(PROG)),-GGFX=1 -CFLAGS -DDDR_CLK) \
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
-             $(if $(filter llm,$(PROG)),$(LLM_PARAMS)) \
+             $(if $(filter llm llmchat,$(PROG)),$(LLM_PARAMS)) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
 # programs built for the F extension (guide 43) get a core with the FPU (F_EXT=1)
@@ -129,8 +133,11 @@ KWS_PARAMS = -GKWS=1 +define+BF_NMIC_OVERRIDE=2 -GSND_COEF='"$(ROOT)/beamformer/
 # the language model (PROG=llm, guide 46): the matrix engine in slot 8, the caches (the core reads
 # the embeddings out of DDR2 through them; the software-only run, its weights too), the model image
 # preloaded in DDR2
-LLM_PARAMS = -GLLM=1 -GLLM_INIT='"$(ROOT)/mem/llm/model.hex"' -GICACHE_SETS=256 -GDCACHE_SETS=256 -GMEM_WORDS=16384 -CFLAGS -DDDR_CLK
+LLM_PARAMS = -GLLM=1 -GLLM_INIT='"$(if $(filter llmchat,$(PROG)),,$(ROOT)/mem/llm/model.hex)"' -GICACHE_SETS=256 -GDCACHE_SETS=256 -GMEM_WORDS=16384 -CFLAGS -DDDR_CLK
 RUN_ARGS_llm := +cycles=400000000
+# the board chat program (PROG=llmchat, guide 47): DDR2 starts empty, as on a board after
+# programming, and the PC loads the model over the UART (host/llm_chat.py; make llm-chat-test)
+RUN_ARGS_llmchat := +tcp=5556 +cycles=4000000000
 
 # the sound tracker's filter and delay tables (detector build only)
 SND_PARAMS = -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' -GSND_DELAY='"$(ROOT)/beamformer/mem/delay_tab.hex"'
@@ -142,7 +149,7 @@ fw:
 
 # one model per program, since the firmware is baked in through a parameter
 FW_DEPS = $(if $(IS_DDR),fw/hex/ddrboot.hex fw/hex/$(PROG).ddr.hex,fw/hex/$(PROG).hex)
-$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex $(if $(filter llm,$(PROG)),mem/llm/model.hex)
+$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex $(if $(filter llm llmchat,$(PROG)),mem/llm/model.hex)
 	@mkdir -p $(MODEL)
 	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(MODEL).log 2>&1 || (tail -40 $(MODEL).log; false)
 
@@ -187,6 +194,19 @@ nn-test: fw
 llm-test: fw
 	$(MAKE) sim PROG=llm
 	python3 llm/dv/llm_soc_test.py $(call mdir,$(SIM_DIR),llm)/Vsoc_top mem/llm/model.hex
+
+# the board chat program (guide 47) on the SoC model with DDR2 empty, driven by host/llm_chat.py's
+# own protocol code over TCP: no model -> load the 897 KiB image over the UART -> a story longer
+# than the context (it slides), character for character llm_ref's "story"; stopping one; the
+# software-only path (~15 min)
+llm-chat-test: fw
+	$(MAKE) sim PROG=llmchat
+	python3 llm/dv/llm_chat_test.py $(call mdir,$(SIM_DIR),llmchat)/Vsoc_top mem/llm/model.hex
+
+# the same program on the board top (board/nexys_a7_llm_top.sv: MMCM, reset, the MIG's user
+# interface, the UART pins at 1 Mbaud), Xilinx primitives and the MIG stubbed, DDR2 preloaded
+llm-board-test: fw
+	python3 -m pytest -q llm/dv/test_llm_board.py
 
 # the F extension (guide 43): one float workload soft-float and on the FPU. The FPU build without
 # fused multiply-adds must print the soft build's checksums bit for bit (IEEE 754 leaves one right
@@ -393,5 +413,5 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test gdb-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
+.PHONY: fw sim run test gdb-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
         sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run xv6-net-sim xv6-net-test xv6-net-run nic-test
