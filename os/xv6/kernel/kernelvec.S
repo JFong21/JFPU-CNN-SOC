@@ -123,8 +123,8 @@ timervec:
         # this hart reads a word and, if it is set, clears it before it acts,
         # so a cause that comes again in between is covered by that action
         # (or raises the software interrupt again). Only this hart touches its
-        # words, so no atomic is needed. (An atomic swap from supervisor mode
-        # on these words hung the two-hart SoC: see guide 45.5.) ...
+        # words, so no atomic is needed. (An atomic swap here once hung the
+        # two-hart SoC: a core bug, fixed; see guide 45.5.) ...
         li a2, 1
         sw a2, 0(a3)
 

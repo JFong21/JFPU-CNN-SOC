@@ -161,9 +161,13 @@ before it enables the line.)
 The first version kept both causes as bits of one word, set with `amoor.w` in machine mode and
 taken with an atomic swap in `devintr()`. That booted on one hart but hung the two-hart SoC
 (guide 42) before the shell, NIC or not: an atomic from supervisor mode on that word never
-finished. An atomic on another cache line in the same place was fine, and so were plain loads
-and stores on that word. The review replaced the atomics; why the core's atomic hangs there is
-an open question for the core (guide 42's lock path), not for this driver.
+finished. The review replaced the atomics with the plain words above, which are enough here
+anyway. The cause turned out to be in the core, not in this driver: an atomic in supervisor
+mode takes the bus lock, then looks its page up in the TLB. If the page isn't there, the
+walker fetches it and the atomic goes back to the lookup, where it waited for a lock it already
+held. It sat there forever, and the other hart stopped at its next store. The timer-flags page
+was simply the first page an atomic touched cold. Guide 42.3 has the fix. The plain words stay:
+they are correct and need no lock.
 
 **Receive livelock.** If every frame raises an interrupt, a flood can keep the CPU in the
 handler forever: the classic receive livelock. `nicintr()` takes at most one ring's worth
@@ -272,11 +276,11 @@ Two lessons from the proof:
   (192.168.7.2/24, MAC 02:4a:46:50:00:02 in `net.h`). No IP fragments, no routing beyond the
   local network.
 - The MDIO pins are bit-banged registers; the driver doesn't read the PHY's link state.
-- **Not with two harts.** `HARTS=2 NIC=1` builds and boots xv6 to the shell, but the first
-  network send (`udpsend`, `ping`) freezes the whole kernel. The same kernel runs the two-hart
-  shell test and the one-hart network test, so the suspect is the core's atomics on two harts
-  (see 45.5), not yet found. The microSD build with the NIC (`SD=1 NIC=1`) passes the network
-  test (`xv6_net_sim.py --quick +sd_image=...`, 13/13).
+- **Two harts: the quick steps only.** `make xv6-net-smp-test` (`HARTS=2 NIC=1`) passes the
+  network test without its flood and fuzz steps (13/13, ~5 min). Before the core fix in 45.5
+  the first send froze the kernel: `__atomic_fetch_add(&ip_id, 1)` in `ip_send()` was the first
+  atomic on that page. The microSD build with the NIC (`SD=1 NIC=1`) passes the same steps
+  (`xv6_net_sim.py --quick +sd_image=...`, 13/13).
 
 ## Try it
 

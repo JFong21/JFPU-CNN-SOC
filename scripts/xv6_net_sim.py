@@ -46,6 +46,12 @@ def sh(cmd, check=True):
 
 
 def setup_tap(tap):
+    # another device left with the same address (an earlier run with another --tap) takes the
+    # 192.168.7.0/24 route, even while down: Linux's replies then go there and xv6 waits forever
+    for ln in sh("ip -o -4 addr show", check=False).stdout.splitlines():
+        dev = ln.split()[1]
+        if dev != tap and f" {PC_IP}/" in ln:
+            sys.exit(f"xv6-net: {dev} already has {PC_IP}; remove it (ip link del {dev}) or use --tap {dev}")
     if sh(f"ip link show {tap}", check=False).returncode:
         sh(f"ip tuntap add dev {tap} mode tap")
     sh(f"ip addr flush dev {tap}")
