@@ -101,6 +101,12 @@ extern uint64 sys_unlink(void);
 extern uint64 sys_link(void);
 extern uint64 sys_mkdir(void);
 extern uint64 sys_close(void);
+extern uint64 sys_socket(void);
+extern uint64 sys_bind(void);
+extern uint64 sys_sendto(void);
+extern uint64 sys_recvfrom(void);
+extern uint64 sys_settimeout(void);
+extern uint64 sys_netstat(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -126,6 +132,12 @@ static uint64 (*syscalls[])(void) = {
 [SYS_link]    sys_link,
 [SYS_mkdir]   sys_mkdir,
 [SYS_close]   sys_close,
+[SYS_socket]  sys_socket,
+[SYS_bind]    sys_bind,
+[SYS_sendto]  sys_sendto,
+[SYS_recvfrom] sys_recvfrom,
+[SYS_settimeout] sys_settimeout,
+[SYS_netstat] sys_netstat,
 };
 
 void

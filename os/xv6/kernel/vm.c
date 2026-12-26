@@ -30,6 +30,9 @@ kvmmake(void)
   // microSD controller registers and block buffer (sd.c)
   kvmmap(kpgtbl, SD0, SD0, PGSIZE, PTE_R | PTE_W);
 
+  // Ethernet controller registers and packet buffers (nic.c)
+  kvmmap(kpgtbl, NIC0, NIC0, NIC_SIZE, PTE_R | PTE_W);
+
 
   // map kernel text executable and read-only.
   kvmmap(kpgtbl, KERNBASE, KERNBASE, (uint64)etext-KERNBASE, PTE_R | PTE_X);

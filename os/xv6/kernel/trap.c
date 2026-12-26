@@ -15,6 +15,7 @@ extern char trampoline[], uservec[], userret[];
 void kernelvec();
 
 extern int devintr();
+extern uint32 timer_scratch[NCPU][10];  // start.c: [6] tick, [9] Ethernet, set by timervec
 
 void
 trapinit(void)
@@ -180,21 +181,36 @@ devintr()
   uint64 scause = r_scause();
 
   // rv32: the interrupt bit is bit 31. There's no PLIC on this SoC, so no
-  // supervisor external interrupts: the tick below polls the UART.
+  // supervisor external interrupts: timervec (kernelvec.S) takes the timer
+  // and the machine external interrupt (the Ethernet controller's) in
+  // machine mode, leaves a flag for each in this hart's scratch word and
+  // raises a supervisor software interrupt. The tick also polls the UART.
   if(scause == 0x80000001UL){
-    // software interrupt from a machine-mode timer interrupt,
-    // forwarded by timervec in kernelvec.S.
+    // acknowledge the software interrupt by clearing the SSIP bit in sip,
+    // before taking the flags: timervec sets a flag, then SSIP, so a flag
+    // set after this either is taken below or raises SSIP again. Each flag
+    // is cleared before its work runs, so a cause that comes again between
+    // the read and the clear is covered by that work. Only this hart (in
+    // machine mode, interrupting us) writes these words: plain loads and
+    // stores are enough.
+    w_sip(r_sip() & ~2);
+    volatile uint32 *flags = timer_scratch[cpuid()];
+    int tick = flags[6] != 0, eth = flags[9] != 0;
+    if(tick)
+      flags[6] = 0;
+    if(eth)
+      flags[9] = 0;
 
-    if(cpuid() == 0){
+    if(eth)
+      nicintr();
+    if(tick && cpuid() == 0){
       clockintr();
       uartintr();
+      nicpoll();
+      net_tick();
     }
-    
-    // acknowledge the software interrupt by clearing
-    // the SSIP bit in sip.
-    w_sip(r_sip() & ~2);
 
-    return 2;
+    return tick ? 2 : 1;
   } else {
     return 0;
   }

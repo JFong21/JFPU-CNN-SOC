@@ -20,6 +20,10 @@
 // checks its ID register and the RAM disk is used instead).
 #define SD0 0x19000000L
 
+// the Ethernet controller (nic.c): registers and packet buffers, 64 KB
+#define NIC0 0x18000000L
+#define NIC_SIZE 0x10000
+
 // core local interruptor (CLINT), which contains the timer.
 #define CLINT 0x1F000000L
 #define CLINT_MTIMECMP(hartid) (CLINT + 0x4000 + 8*(hartid))

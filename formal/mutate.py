@@ -197,6 +197,25 @@ MUTANTS = {
         "if ({crc_rx[7:0], xb_rx} != crc16) err[E_DCRC - 8] <= 1'b1;",
         "if ({crc_rx[7:0], xb_rx} != crc16 && xb_rx[0]) err[E_DCRC - 8] <= 1'b1;",
         "sd/sd_spi.sby:prove"),
+    # the CPU's Ethernet controller (guide 45): nic/rtl, named from rtl/
+    "nic_rx_ignores_full": ("../nic/rtl/nic.sv",
+        "rx_on    <= cfg_2[CTRL_RXEN] && !rx_full_e;", "rx_on    <= cfg_2[CTRL_RXEN];",
+        "nic/nic.sby:prove"),
+    "nic_tx_ignores_full": ("../nic/rtl/nic.sv",
+        "assign tx_bad   = tx_full || ", "assign tx_bad   = ",
+        "nic/nic.sby:prove"),
+    "nic_rx_binary_ptr": ("../nic/rtl/nic.sv",
+        "rx_wp_g <= rgray(rx_wp + (RA+1)'(1));", "rx_wp_g <= rx_wp + (RA+1)'(1);",
+        "nic/nic.sby:prove"),
+    "nic_tx_sends_empty": ("../nic/rtl/nic.sv",
+        "assign t_start = !t_go && tx_rp != tx_wp_e;", "assign t_start = !t_go;",
+        "nic/nic.sby:prove"),
+    "nic_rx_write_ignores_on": ("../nic/rtl/nic.sv",
+        ".w_clk (eth_clk), .w_en (rx_on && r_bv),", ".w_clk (eth_clk), .w_en (r_bv),",
+        "nic/nic.sby:prove"),
+    "nic_pop_when_empty": ("../nic/rtl/nic.sv",
+        "assign rx_pop   = wr_reg && ra == R_RXPOP && rx_rdy;", "assign rx_pop   = wr_reg && ra == R_RXPOP;",
+        "nic/nic.sby:prove"),
 }
 
 
@@ -209,7 +228,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*"))
