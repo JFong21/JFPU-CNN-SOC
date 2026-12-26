@@ -49,6 +49,7 @@
 #define RESP0    0x018
 #define RESP1    0x01C
 #define DLEN     0x020
+#define TIMEOUT  0x024
 #define TOKEN    0x028
 #define BUF      0x800
 
@@ -121,7 +122,7 @@ buf_out(uchar *p, int n)           // controller -> memory
   }
 }
 
-// the SD spec's SPI start-up (4.2, 7.2.1): power, >= 1 ms, >= 74 clocks with
+// the SD spec's SPI start-up (4.2, 7.2.1): power, the supply's ramp + 1 ms, >= 74 clocks with
 // CS high, CMD0 (SPI mode), CMD8 (a 2.0 card?), ACMD41 until it is ready,
 // CMD58 (block or byte addresses), CMD59 (CRCs on), then full speed.
 // Returns 0 when the card is ready.
@@ -131,18 +132,23 @@ sdstart(void)
   int i, v2;
 
   if(Reg(CTRL) & CTRL_PWR){
-    // power off for a while: the card forgets any half-done command
+    // power off for a while: the card forgets any half-done command. The
+    // spec (6.4.1.2) wants the supply under 0.5 V for 1 ms; how fast the
+    // board's supply falls is unmeasured, so this waits several ms (a bus
+    // read is at least one clock: 200,000 of them are >= 2 ms at 100 MHz)
     Reg(CTRL) = 0;
-    for(i = 0; i < 20000; i++)
+    for(i = 0; i < 200000; i++)
       (void)Reg(ID);
   }
   Reg(CLKDIV) = 124;               // 400 kHz until it is initialized (CLKDIV's reset value)
   Reg(CTRL) = CTRL_PWR;
   if((Reg(STATUS) & ST_CD) == 0)
     return -1;
-  // INIT is 80 clocks at 400 kHz, 200 us: five of them wait out the supply's
-  // ramp (the spec's 1 ms), the sixth gives the card its 74 clocks
-  for(i = 0; i < 6; i++){
+  // INIT is 80 clocks at 400 kHz, 200 us, so it doubles as a timer. The spec
+  // (6.4.1.1) lets the supply take up to 35 ms to ramp up and then wants 1 ms
+  // more before the 74 clocks; the board's ramp is unmeasured, so wait it all
+  // out: 180 x 200 us = 36 ms, the last INIT giving the card its clocks
+  for(i = 0; i < 180; i++){
     Reg(CMD) = CMD_INIT;
     while((Reg(STATUS) & ST_DONE) == 0)
       ;
@@ -220,6 +226,11 @@ sdinit(void)
   if(Reg(ID) != SD_ID)
     return -1;                     // no controller in this build
   initsleeplock(&sdlock, "sd");
+  // the start-token and busy timeout: the controller's reset value is 0.5 s,
+  // exactly the spec's longest write busy (SDXC, 4.6.2.2), and running out of
+  // it power-cycles the card (sdsector), which would cut a write that was
+  // still programming. Twice that, so only a broken card gets there
+  Reg(TIMEOUT) = 2 * (Reg(TIMEOUT) & 0xffffff);
   if(sdstart() < 0){
     printf("sd: no card (status 0x%x)\n", Reg(STATUS));
     Reg(CTRL) = 0;

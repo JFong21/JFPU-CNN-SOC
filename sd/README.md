@@ -38,7 +38,7 @@ card as its disk (`os/xv6/kernel/sd.c`). The beginner's guide is
 | 0x018 | RESP0 | R1 (and R2's second byte in 15:8) |
 | 0x01C | RESP1 | the 4 bytes after R1 (R3/R7), the first in 31:24 |
 | 0x020 | DLEN | 9:0 block length in bytes (CSD/CID: 16), 0 = 512 |
-| 0x024 | TIMEOUT | data token / busy timeout in units of 1024 clocks (reset ~0.5 s) |
+| 0x024 | TIMEOUT | data token / busy timeout in units of 1024 clocks (reset ~0.5 s, the spec's longest write busy; the xv6 driver doubles it) |
 | 0x028 | TOKEN | last data token or data response |
 | 0x02C | CRC | the last read block: 31:16 CRC16 computed here, 15:0 the card's |
 | 0x800 | BUF | the block, 128 words, little-endian bytes; owned by the controller while BUSY |
@@ -51,7 +51,7 @@ card as its disk (`os/xv6/kernel/sd.c`). The beginner's guide is
 make -C sd test            # block tests (~30 s)
 make -C sd cov cov-report  # line/branch/toggle coverage (100% with waivers)
 make -C sd lint
-make -C formal sd/sd_spi.sby:prove sd/sd_spi.sby:cover
+make -C formal sd          # the k-induction proof and the cover
 make xv6-sd-test           # xv6 boots from a card image three times: files persist, faults retried
 make xv6-sd-cut-test       # power cuts mid-write, recovered by xv6's log (CUTS=all for every write)
 make xv6-sd-run            # interactive: boot from os/xv6/build/sd.img

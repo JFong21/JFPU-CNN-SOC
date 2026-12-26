@@ -74,7 +74,8 @@ module soc_top
     parameter int    HARTS           = 1,          // 2: two coherent harts (guide 42; needs the caches, DC_WB = 0)
     parameter bit    SD              = 1'b0,       // microSD controller in slot 9 (guide 44; BIG = 0)
     parameter bit    SD_MODEL        = 1'b1,       // SD: 1 = the card model here (simulation); 0 = the pins (board top)
-    parameter        SD_IMAGE        = ""          // simulation: the card's image file (+sd_image= overrides)
+    parameter        SD_IMAGE        = "",         // simulation: the card's image file (+sd_image= overrides)
+    parameter bit    SD_SDHC         = 1'b1        // simulation: 1 = a high-capacity card model, 0 = standard (byte addresses)
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -433,7 +434,7 @@ module soc_top
     logic sd_miso_i, sd_cd_n_i;
     if (SD && SD_MODEL) begin : g_sd_model
 `ifndef SYNTHESIS
-        sd_card #(.CLK_HZ (CLK_HZ), .IMAGE (SD_IMAGE)) u_card (
+        sd_card #(.CLK_HZ (CLK_HZ), .IMAGE (SD_IMAGE), .SDHC (SD_SDHC)) u_card (
             .clk (clk), .pwr_n (sd_pwr_n), .sck (sd_sck), .cs_n (sd_cs_n), .mosi (sd_mosi),
             .miso (sd_miso_i), .cd_n (sd_cd_n_i)
         );
