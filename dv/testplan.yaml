@@ -2061,6 +2061,14 @@ sections:
     status: gap
     open: "not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (open-source estimate in nic/README.md)"
 
+  - id: NIC-10
+    kind: concurrency
+    title: "xv6 on two harts with the NIC (HARTS=2 NIC=1): ARP, ping both ways, UDP both ways, the echo server under a burst, the socket API, hostile frames; the first send's atomic on a page not yet in the TLB (the core's bus lock held through a page walk)"
+    stimulus: "make xv6-net-smp-test: the two-hart model with NIC=1, the TAP bridge, xv6_net_sim.py --quick (every step but the ping flood, broadcasts and fuzz)"
+    check: "as NIC-07 and NIC-08 for those steps; no freeze (the old core froze both harts at the first udpsend)"
+    no_bins: "system test"
+    tests: [make/xv6-net-smp-test]
+    status: covered
 # ==================================================================================================
 - id: SYS
   title: "Whole-chip system scenarios across builds"
