@@ -26,6 +26,8 @@
 #                               DC_WB=1 pick the caches (16-byte lines; DC_WB=0 write-through)
 #   make nn-test                the MNIST CNN in software on the core's neural-network instructions
 #                               (fw/swnn.c, guide 38), and again with them emulated in C (swnn_soft)
+#   make fp-test                the F extension (guide 43): fw/fpbench.c soft-float vs the core's FPU
+#                               (identical results, cycle counts), and FreeRTOS saving FP registers
 #   make gfx-test               the 3D graphics demo (fw/gfx.c, guide 39): 3 frames of a spinning torus
 #                               drawn by the graphics unit into DDR2, every VGA frame off the pins
 #                               compared pixel for pixel with gfx/model (gfx/dv/gfx_soc_test.py)
@@ -92,10 +94,16 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
                  -GFW_HEX='"$(ROOT)/fw/hex/$(PROG).hex"') \
              $(if $(filter detect,$(PROG)),-GBIG=1 -GCOLS=16 $(SND_PARAMS)) \
              $(if $(filter 1,$(DET_WMEM)),-GWMEM=1 -CFLAGS -DDDR_CLK) \
-             $(if $(filter detect rtos coremark swnn_soft swnn_rqsoft gfx,$(PROG)),-GMEM_WORDS=8192) \
+             $(if $(filter detect rtos coremark swnn_soft swnn_rqsoft gfx fpbench fpbench_fma fpbench_soft,$(PROG)),-GMEM_WORDS=8192) \
+             $(if $(filter rtos_f,$(PROG)),-GMEM_WORDS=16384) \
+             $(if $(filter $(FP_PROGS),$(PROG)),-GF_EXT=1) \
              $(if $(filter gfx,$(PROG)),-GGFX=1 -CFLAGS -DDDR_CLK) \
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
+
+# programs built for the F extension (guide 43) get a core with the FPU (F_EXT=1)
+FP_PROGS := fpbench fpbench_fma rtos_f
+RUN_ARGS_rtos_f  := +uart_loop +cycles=100000000
 
 # the keyword spotter (PROG=kws): kws_io in slot 8 with the 2-channel mic front end
 KWS_PARAMS = -GKWS=1 +define+BF_NMIC_OVERRIDE=2 -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' \
@@ -150,6 +158,27 @@ test: fw
 nn-test: fw
 	$(MAKE) run PROG=swnn
 	$(MAKE) run PROG=swnn_soft
+
+# the F extension (guide 43): one float workload soft-float and on the FPU. The FPU build without
+# fused multiply-adds must print the soft build's checksums bit for bit (IEEE 754 leaves one right
+# answer); then the fused build, and FreeRTOS saving the FP registers across task switches
+fp-test: fw
+	@mkdir -p $(SIM_DIR)
+	$(MAKE) run PROG=fpbench_soft > $(SIM_DIR)/fpbench_soft.out || { cat $(SIM_DIR)/fpbench_soft.out; false; }
+	@grep "^fp\|SIM" $(SIM_DIR)/fpbench_soft.out
+	$(MAKE) run PROG=fpbench > $(SIM_DIR)/fpbench.out || { cat $(SIM_DIR)/fpbench.out; false; }
+	@grep "^fp\|SIM" $(SIM_DIR)/fpbench.out
+	$(MAKE) run PROG=fpbench_fma
+	@grep "checksum" $(SIM_DIR)/fpbench_soft.out | sed 's/ cycles [0-9]*//' > $(SIM_DIR)/fpbench_soft.ck
+	@grep "checksum" $(SIM_DIR)/fpbench.out | sed 's/ cycles [0-9]*//' > $(SIM_DIR)/fpbench.ck
+	@test -s $(SIM_DIR)/fpbench.ck && diff $(SIM_DIR)/fpbench_soft.ck $(SIM_DIR)/fpbench.ck \
+		&& echo "fp-test: FPU results identical to soft-float, bit for bit" \
+		|| { echo "fp-test: FPU and soft-float results differ"; false; }
+	gcc -O2 -ffp-contract=off -fno-math-errno -DFP_HOST fw/fpbench.c -o $(SIM_DIR)/fpbench_host -lm
+	@$(SIM_DIR)/fpbench_host | grep "checksum" | sed 's/ cycles [0-9]*//' > $(SIM_DIR)/fpbench_host.ck
+	@diff $(SIM_DIR)/fpbench_host.ck $(SIM_DIR)/fpbench.ck && echo "fp-test: and identical to the PC's own floats" \
+		|| { echo "fp-test: FPU and the PC build differ"; false; }
+	$(MAKE) run PROG=rtos_f
 
 # the 3D graphics demo against the model (guide 39): the host build of the firmware's geometry
 # (gfx/model/geom_host.c) -> gfxmodel.py -> the frames the VGA pins must show
