@@ -37,6 +37,15 @@
 // in slot 8 (0x1800_0000, llm/rtl/mve.sv), streaming int8 matrices out of DDR2 on the
 // accelerator's side of ddr_arb. The CPU reads the model's floats through its caches (so the
 // build has them); in simulation the DDR2 model starts out holding LLM_INIT (mem/llm/model.hex).
+//
+// SECURE = 1 (guide 49, one hart, the caches): the secure boot unit in slot 10 (0x1A00_0000,
+// sboot/rtl/sbu.sv): a SHA-256 engine, the trusted key's hash SB_KEYHASH (the stand-in for fuses)
+// and the boot lock. FW_HEX is the secure boot ROM (fw/sboot.c), which starts only programs signed
+// with that key. The debugger is cut off until a signed image that allows it has booted (sbu
+// dbg_en): its JTAG pins read as idle and the debug module is held in reset, so nothing can halt
+// the CPU in the boot ROM, change what it checks, or write the on-chip memories meanwhile.
+// SB_DBG_OK = 0 (the default) keeps it cut off even then: signed images aren't tied to one board,
+// so only boards built with SB_DBG_OK = 1 (development boards) let a debug-signed image open it.
 module soc_top
     import soc_pkg::*;
 #(
@@ -89,7 +98,11 @@ module soc_top
     parameter bit    NIC             = 1'b0,       // the CPU's Ethernet controller in slot 8 (guide 45; BIG = KWS = GFX = 0)
     parameter bit    LLM             = 1'b0,       // the language model's matrix engine in slot 8 + DDR2 (guide 46)
     parameter int    ISSUE           = 1,          // 2: the dual-issue CPU (guide 48; needs DEBUG = 0, no caches)
-    parameter        LLM_INIT        = ""          // simulation, LLM: the DDR2 model's image (mem/llm/model.hex)
+    parameter        LLM_INIT        = "",         // simulation, LLM: the DDR2 model's image (mem/llm/model.hex)
+    parameter bit    SECURE          = 1'b0,       // secure boot: the secure boot unit in slot 10, JTAG held off (guide 49)
+    parameter logic [255:0] SB_KEYHASH = '0,       // SECURE: SHA-256 of the trusted HSS public key ('0: none, nothing boots)
+    parameter logic [31:0]  SB_MIN_SVN = '0,       // SECURE: the lowest security version the boot ROM accepts
+    parameter bit    SB_DBG_OK       = 1'b0        // SECURE: 1 on development boards only: a debug-signed image may open JTAG
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -195,6 +208,19 @@ module soc_top
     localparam bit SMP    = HARTS > 1;
     initial if (SMP && (HARTS != 2 || !CACHED || DC_WB))
         $fatal(1, "soc_top: HARTS = 2 needs the caches and DC_WB = 0");
+    initial if (SECURE && (SMP || !CACHED))
+        $fatal(1, "soc_top: SECURE needs one hart and the caches (its programs run from DDR2)");
+
+    // ---- the debugger's way in, SECURE: closed until the secure boot unit's dbg_en. The JTAG
+    // inputs are forced idle and the debug module (and its JTAG side) held in reset, so it can't
+    // halt the core or reach memory; jtag_tdo reads 0
+    logic sb_dbg_en, dbg_open, j_tck, j_tms, j_tdi, j_tdo, dbg_rst_n;
+    assign dbg_open  = !SECURE || sb_dbg_en;
+    assign j_tck     = jtag_tck && dbg_open;
+    assign j_tms     = jtag_tms && dbg_open;
+    assign j_tdi     = jtag_tdi && dbg_open;
+    assign jtag_tdo  = j_tdo && dbg_open;
+    assign dbg_rst_n = rst_n && dbg_open;
     // the CPU's cache port (rv32i_core m_*), to ddr_arb: hart 0's, or rv32i_coh's for both
     logic         cm_valid, cm_ready, cm_we, cm_rvalid;
     logic [27:0]  cm_addr;
@@ -240,11 +266,11 @@ module soc_top
     ) u_cpu (
         .clk        (clk),
         .rst_n      (sys_rst_n),
-        .dbg_rst_n  (rst_n),
-        .jtag_tck   (jtag_tck),
-        .jtag_tms   (jtag_tms),
-        .jtag_tdi   (jtag_tdi),
-        .jtag_tdo   (jtag_tdo),
+        .dbg_rst_n  (dbg_rst_n),
+        .jtag_tck   (j_tck),
+        .jtag_tms   (j_tms),
+        .jtag_tdi   (j_tdi),
+        .jtag_tdo   (j_tdo),
         .ndmreset_o (ndmreset),
         .irq_ext_i  (irq_ext),       // console UART | MAVLink UART (soc_fabric)
         .wb_cyc_o   (h_cyc[0]),
@@ -420,6 +446,10 @@ module soc_top
         .SD              (SD),
         .NIC             (NIC),
         .LLM             (LLM),
+        .SECURE          (SECURE),
+        .SB_KEYHASH      (SB_KEYHASH),
+        .SB_MIN_SVN      (SB_MIN_SVN),
+        .SB_DBG_OK       (SB_DBG_OK),
         .COLS            (COLS),
         .WMEM            (WMEM),
         .CLK_HZ          (CLK_HZ),
@@ -444,7 +474,7 @@ module soc_top
         .ddr_link_rst_n, .ddr_calib, .ddr_c_valid (acc_c_valid), .ddr_c_ready (acc_c_ready),
         .ddr_c_we (acc_c_we), .ddr_c_addr (acc_c_addr),
         .ddr_c_wdata (acc_c_wdata), .ddr_c_wbe (acc_c_wbe), .ddr_r_valid (acc_r_valid),
-        .ddr_r_data, .cache_ev
+        .ddr_r_data, .cache_ev, .sb_dbg_en
     );
 
     // ---- microSD: the pins, or (simulation) the card model on them -----------------------------

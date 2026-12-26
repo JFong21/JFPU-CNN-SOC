@@ -43,6 +43,7 @@ so in the coverage column.
 | `sd` | microSD card storage: the MNIST-size SoC with sd_spi in slot 9 (SPI-mode SD controller, 512-byte buffer, CRC7/CRC16 in hardware, polled or irq) and xv6 using the card as its disk | BIG=0, SD=1 (SD_MODEL=1 puts the spec-written card model sd/model/sd_card.sv on the pins in simulation); PROG: xv6 via fw/ddrboot.c; make xv6-sd-test |
 | `nic` | Ethernet for xv6: the MNIST-size SoC with the CPU-driven Ethernet controller nic in slot 8 (10/100 RMII MAC from netstack, 8 receive + 4 transmit 2 KB buffers inside the controller, receive/transmit interrupt) and xv6 with ARP, IPv4, ICMP, UDP and socket calls | BIG=0, NIC=1; PROG: xv6 via fw/ddrboot.c; make xv6-net-test (Linux on a TAP device at the other end of the RMII wire) |
 | `llm` | tiny language model: the MNIST-size SoC with the CPU caches and the matrix-vector engine mve in slot 8 (int8 matrices streamed out of DDR2, 16 products a clock, per-row requantize + ReLU in hardware, STORE for the attention cache); fw/llm.c runs a 4-layer character transformer in integer fixed point | BIG=0, LLM=1, ICACHE_SETS=DCACHE_SETS=256, MEM_WORDS=16384; PROG=llm (fw/llm.c, mem/llm/model.hex preloaded in the DDR2 model); make llm-test |
+| `sboot` | secure boot: the cached one-hart SoC with the secure boot unit sbu in slot 10 (SHA-256 engine, LMS chain mode, KEYHASH/MIN_SVN parameters standing in for fuses, a boot lock that holds until reset) and fw/sboot.c, a boot ROM that starts a DDR2 program only if its LMS/HSS signature (RFC 8554) verifies under the trusted key; JTAG held off until a signed image allows it | SECURE=1 (one hart, ICACHE_SETS=DCACHE_SETS=256, SB_KEYHASH = the TEST key's hash, SB_MIN_SVN); PROG=sboot (fw/sboot.c) or sboot_sw (software SHA-256); make sb-test |
 
 ## How to read the tables
 
@@ -62,7 +63,7 @@ so in the coverage column.
 
 ## Summary
 
-237 scenarios: 20 closed, 206 covered, 11 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+245 scenarios: 20 closed, 213 covered, 12 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -84,6 +85,7 @@ so in the coverage column.
 | [NIC](#nic) Ethernet controller driven by the CPU (NIC build) and networking in xv6 | 10 | 9 | 0 | 1 | 0 |
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
 | [LLM](#llm) Tiny language model on the matrix-vector engine (LLM build) | 12 | 11 | 0 | 1 | 0 |
+| [SB](#sb) Secure boot (SECURE build): hash engine, signature check in the boot ROM, boot lock | 8 | 7 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -122,6 +124,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | SYS-09 | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | closed | bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack |
 | SYS-08 | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | gap | simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
 | LLM-09 | on the board: nexys_a7_llm_top through Vivado at 100 MHz, programmed, the model loaded into DDR2 by host/llm_chat.py, a story on the PC's terminal | gap | the board top, the loader and the PC program are written and simulated (LLM-10, LLM-11); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 47) |
+| SB-08 | on the board: Vivado timing and resources, a signed image loaded over the USB-UART | gap | not built: no Vivado or board in the cloud container, and no SECURE board top yet (Yosys estimate for sbu: ~3.1k LUT (Yosys counts ~20% high), ~1.9k FF, worst path ~9.8 ns est of 10) |
 
 ## CORE
 
@@ -575,6 +578,31 @@ character-for-character text compare measure it.
 | LLM-10 | system | the board chat program on the whole SoC with DDR2 empty: no model -> refused prompts; a 4 KiB load and a bad length; the whole 897 KiB image over the UART; a story longer than the context (it slides); a story stopped from the PC; greedy software only | make llm-chat-test: fw/llmchat.c, host/llm_chat.py's Board class over the model's TCP UART | '#sum ... bad' and '#err nomodel' before the load, '#err len' for 6 bytes, each '#load' checksum = the PC's, the model ok after the full load; the 200-character story (6 prompt positions + 200: two slides) = llm_ref story character for character; the stopped story says 'stopped' within a few characters and is the reference's start; the software-only greedy text = the reference's | _bit-exact references_ | `make/llm-chat-test` | covered |
 | LLM-11 | system | the board top's pins: nexys_a7_llm_top with the MMCM, reset synchronizer and MIG stubbed (DDR2 preloaded), the UART at 1 Mbaud on UART_TXD_IN/UART_RXD_OUT; the CPU reset button keeps DDR2 | make llm-board-test (llm/dv/test_llm_board.py, llm/dv/tb/llm_board_tb.sv): banner, 'S', a 4 KiB load, a load cut short and one too long, CPU_RESETN, a greedy and a sampled story | banner 'model ok' before and after the reset; '#sum' = the image's checksum; the 4 KiB load's checksum = the PC's; '#err timeout' for the cut load, '#err len' for the long one with its bytes not run as commands, the model still ok; both stories = llm_ref story; the 7-segment digits = the stats line's characters per second | _bit-exact references_ | `py/llm/dv/test_llm_board.py::test_board_chat` | covered |
 | LLM-12 | flow | the PC chat program without a board: vocabulary and checksum agree with the firmware's headers, prompts cleaned and cut to 255 bytes, a lossy load caught by its checksum, a dropped load explained, stop requests (Ctrl-C too), '#err' replies | host/test_llm_chat.py against a fake fw/llmchat.c | each pytest assertion | _unit tests_ | `py/host/test_llm_chat.py` | covered |
+
+## SB
+
+**Secure boot (SECURE build): hash engine, signature check in the boot ROM, boot lock** (builds: sboot)
+
+sboot/rtl/sbu.sv: a SHA-256 engine (sha256_core.sv, one round a clock) with a chain mode for
+LMS's Winternitz chains, the trusted key's hash and the minimum security version as
+parameters, and BOOT/SVN/MEASURE registers that freeze when LOCKED is written. fw/sboot.c
+checks the DDR2 image's signature block (sboot/host/sbsign.py) and starts it only if the
+public key hashes to KEYHASH, the HSS signature verifies and its version is at least
+MIN_SVN; otherwise it waits for a signed image on the UART. JTAG reaches the debug module only
+after a signed image with the debug flag. No functional bins of its own: the algorithms are
+checked against published vectors, the RTL by exact comparison and proofs, the system by
+good and altered images on the whole SoC.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| SB-01 | feature | LMS/HSS reference and signer: RFC 8554 test cases and NIST ACVP LMS vectors; altered signatures fail | RFC 8554 Appendix F test cases 1 and 2; ACVP keyGen/sigGen/sigVer; every field of the RFC signatures altered; an HSS key of our own signing and verifying | public keys and signatures byte-exact; ACVP sigVer verdicts match; every alteration fails | _published vectors_ | `py/sboot/host/test_vectors.py::test_rfc_tc1_verifies`<br>`py/sboot/host/test_vectors.py::test_rfc_tc2_keygen_and_sign`<br>`py/sboot/host/test_vectors.py::test_rfc_altered_fail`<br>`py/sboot/host/test_vectors.py::test_acvp_sigver`<br>`py/sboot/host/test_vectors.py::test_acvp_keygen`<br>`py/sboot/host/test_vectors.py::test_own_hss_roundtrip` | covered |
+| SB-02 | feature | SHA-256 engine: FIPS 180-4 examples and ACVP SHA2-256 vectors; one block per 65 clocks; a second block queued | empty, abc, 448/896-bit and a million 'a'; 128 ACVP AFT messages; back-to-back blocks | digests exact; block rate measured; M writes ignored while held | _published vectors + exact checks_ | `py/sboot/dv/test_sbu.py::test_sha_fips_examples`<br>`py/sboot/dv/test_sbu.py::test_sha_acvp`<br>`py/sboot/dv/test_sbu.py::test_block_rate`<br>`py/sboot/dv/test_sbu.py::test_mbusy_ignores_writes`<br>`py/sboot/dv/test_sbu.py::test_windows_and_ids`<br>`make/sboot:lint` | covered |
+| SB-03 | feature | chain mode: a Winternitz chain of N steps in hardware, message layout and padding as RFC 8554 4.5 | random I, q, i, j, tmp and N 0..255 | end of chain equals the Python reference; cycles per step | _exact checks_ | `py/sboot/dv/test_sbu.py::test_chain_mode`<br>`py/sboot/dv/test_sbu.py::test_chain_rate` | covered |
+| SB-04 | feature | boot lock: BOOT, SVN, MEASURE frozen once LOCKED, until reset; debug only if verified and the board allows it (DBG_OK); KEYHASH/MIN_SVN/CONFIG read-only | writes before and after LOCKED, partial byte lanes, reset; DBG_OK = 1 and 0 | values after lock unchanged; dbg_en = locked && verified && debug && DBG_OK | _exact checks + proof SB-07_ | `py/sboot/dv/test_sbu.py::test_lock`<br>`py/sboot/dv/test_sbu.py::test_production_board_keeps_jtag_shut` | covered |
+| SB-05 | feature | the boot ROM's verifier in C against the Python reference: RFC vectors, 800+ altered signatures, unaligned buffers, sanitizers | hss_verify.h compiled for the PC with ASan/UBSan; random field alterations; buffer alignments 0..3 | same verdict as Python on every input; no sanitizer report | _differential test_ | `py/sboot/dv/test_hss_c.py::test_rfc_cases`<br>`py/sboot/dv/test_hss_c.py::test_against_python_reference` | covered |
+| SB-06 | system | whole SoC: signed images boot (DDR2 and UART), altered/wrong-key/cut-off/rollback images refused with the right reason, JTAG closed until a debug-signed image (and always on a production board), boot time with and without the engine | sbhello, sbtest (RFC vectors on the engine), ddrcoremark, ddrmnist signed with the TEST key; 9 bad images; UART loads; remote_bitbang JTAG during and after boot and across ndmreset, and on the SB_DBG_OK=0 model; the software-SHA ROM | programs run; MEASURE = Q; refusal reasons; IDCODE 0 until allowed; cycles written to sboot/results/boot_times.csv | _pass/fail per check (34 + 4 timing)_ | `make/sb-test` | covered |
+| SB-07 | proof | k-induction: the lock's rules for any length of run; SHA rounds against the textbook formula, block load, final add, M held while in use, chain message layout and step count | SymbiYosys, unconstrained bus | proofs pass, covers reached, 7 bug mutants caught (formal/mutate.py sb_*) | _formal_ | `formal/sbu/sbu.sby:lock`<br>`formal/sbu/sbu.sby:lock_prod`<br>`formal/sbu/sbu.sby:engine`<br>`formal/sbu/sbu.sby:cover_lock`<br>`formal/sbu/sbu.sby:cover_lock_prod`<br>`formal/sbu/sbu.sby:cover_engine` | covered |
+| SB-08 | system | on the board: Vivado timing and resources, a signed image loaded over the USB-UART | a board top with SECURE=1 | WNS >= 0; a signed image boots, an altered one is refused | _lab_ |  | gap: not built: no Vivado or board in the cloud container, and no SECURE board top yet (Yosys estimate for sbu: ~3.1k LUT (Yosys counts ~20% high), ~1.9k FF, worst path ~9.8 ns est of 10) |
 
 ## Test reference forms
 

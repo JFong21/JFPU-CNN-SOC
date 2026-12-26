@@ -30,6 +30,10 @@ module soc_fabric
                                             // nic/rtl/nic.sv, guide 45) on the RMII pins
     parameter bit    LLM         = 0,       // the language-model build (BIG = KWS = GFX = NIC = WMEM = 0):
                                             // the matrix-vector engine in slot 8 on the DDR2 port (guide 46)
+    parameter bit    SECURE      = 0,       // the secure boot unit in slot 10 (sboot/rtl/sbu.sv, guide 49)
+    parameter logic [255:0] SB_KEYHASH = '0,  // SECURE: SHA-256 of the trusted signing key
+    parameter logic [31:0]  SB_MIN_SVN = '0,  // SECURE: the lowest security version the boot ROM accepts
+    parameter bit    SB_DBG_OK   = 0,       // SECURE: a debug-signed image may open JTAG on this board
     parameter int    COLS        = 8,       // accelerator array columns
     parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 22)
     parameter int    CLK_HZ      = 100_000_000,
@@ -131,7 +135,8 @@ module soc_fabric
     output logic [15:0] ddr_c_wbe,
     input  logic        ddr_r_valid,
     input  logic [127:0] ddr_r_data,
-    input  logic [4:0]  cache_ev            // the CPU's cache events, counted in GPIO 0x40-0x50
+    input  logic [4:0]  cache_ev,           // the CPU's cache events, counted in GPIO 0x40-0x50
+    output logic        sb_dbg_en           // SECURE: a signed image allows JTAG debug (sbu dbg_en)
 );
 
     logic [N_SLAVES-1:0] s_stb, s_ack;
@@ -165,7 +170,8 @@ module soc_fabric
 `endif
 
     soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS), .SD(SD && !BIG),
-              .NIC(NIC && !BIG && !KWS && !GFX), .LLM(LLM && !BIG && !KWS && !GFX && !NIC)) u_bus (
+              .NIC(NIC && !BIG && !KWS && !GFX), .LLM(LLM && !BIG && !KWS && !GFX && !NIC),
+              .SB(SECURE)) u_bus (
         .clk     (clk),
         .rst_n   (rst_n),
         .m_cyc   (cyc),
@@ -391,6 +397,19 @@ module soc_fabric
         // no card controller: the card unpowered, every pin low
         assign {sd_sck, sd_cs_n, sd_mosi} = 3'b000;
         assign sd_pwr_n = 1'b1;
+    end
+
+    // ---- slot 10: the secure boot unit (SECURE, guide 49), else the default slave
+    if (SECURE) begin : g_sb
+        sbu #(.KEYHASH (SB_KEYHASH), .MIN_SVN (SB_MIN_SVN), .DBG_OK (SB_DBG_OK)) u_sbu (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_SB]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_SB]), .dat_r (s_dat[S_SB]), .dbg_en (sb_dbg_en)
+        );
+    end else begin : g_no_sb
+        assign s_ack[S_SB] = 1'b0;
+        assign s_dat[S_SB] = '0;
+        assign sb_dbg_en   = 1'b0;
     end
 
     accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS), .WMEM(WMEM), .ZSKIP(BIG)) u_accel (

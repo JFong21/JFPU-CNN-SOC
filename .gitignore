@@ -18,3 +18,6 @@ ml/data/
 .Xil/
 !ml/build/
 sim/dual-test/
+sim/sboot/
+.pytest_cache/
+sboot/coverage.dat
