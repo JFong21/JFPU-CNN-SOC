@@ -22,10 +22,14 @@
 //       epochs 0 = LEARN_EPOCHS; flags bit 0: train on the CPU instead (fw/odl_sw.h, same result,
 //       for the speed comparison), bit 1: without the rehearsal digits
 //   'W'                                      'w' 4000 x int16 weights (class-major) + 10 x int32 biases
+//   'U' 4000 x int16 + 10 x int32 + cksum32  'u' cksum32: a layer saved with 'W' put back (guide 51).
+//       The checksum is layer_cksum() of the layer sent; a wrong one leaves the engine as it was
 //   'X'                                      'x': back to the shipped weights, taught digits dropped
 //   'Z'                                      'z', and ends a simulation run
-// Errors: 'E' code: 1 bad checksum, 2 timeout, 3 overrun, 4 unknown command, 5 no free slot,
-// 6 label > 9, 7 nothing to train on.
+// Errors: 'E' code: 1 bad checksum, 2 timeout, 3 overrun, 4 unknown command, 6 label > 9,
+// 7 nothing to train on. (5, no free slot, is gone: once 33 digits are kept, a new one replaces
+// the oldest.) After 1, 2 or 3 the board throws bytes away until the line has been quiet for
+// 20 ms, so the rest of a broken command can't be read as commands.
 //
 // Board: 7-seg digit 7 "C" + images classified over the UART, digits 3-2 digits taught, 0 the
 // last prediction; LEDs 9-0 the prediction one-hot, 12 UART mode. BTNU: all 100 ROM test images
@@ -50,7 +54,8 @@ static const layer_desc_t L_FC    = FC_DESC;
 
 static uint32_t layer_cycles[3];
 static int32_t  scores[N_CLASSES];
-static uint32_t n_user;
+static uint32_t n_user;                     // digits kept (at most MAX_USER)
+static uint32_t next_user;                  // the user slot the next taught digit goes into
 static osw_layer_t sw;                      // the CPU's copy, for training without the engine
 static int8_t xbuf[ODL_IN];
 
@@ -122,6 +127,7 @@ static void restore(void) {
         sw.b[k] = b * 128;
     }
     n_user = 0;
+    next_user = 0;
 }
 
 static void set_rates(void) {
@@ -141,6 +147,18 @@ static uint32_t layer_cksum(void) {
             h = ((h << 5) | (h >> 27)) ^ v;
         }
     for (int k = 0; k < ODL_OUT; k++) h = ((h << 5) | (h >> 27)) ^ ODL_BIAS(k);
+    return h;
+}
+
+// the same checksum over the CPU's copy (an uploaded layer, before it goes into the engine)
+static uint32_t sw_cksum(void) {
+    uint32_t h = 0;
+    for (int k = 0; k < ODL_OUT; k++)
+        for (int i = 0; i < ODL_IN; i += 2) {
+            uint32_t v = ((uint32_t)sw.w[k][i] & 0xFFFF) | ((uint32_t)sw.w[k][i + 1] << 16);
+            h = ((h << 5) | (h >> 27)) ^ v;
+        }
+    for (int k = 0; k < ODL_OUT; k++) h = ((h << 5) | (h >> 27)) ^ (uint32_t)sw.b[k];
     return h;
 }
 
@@ -200,9 +218,45 @@ static int uart_getc_timeout(uint32_t *c) {
     return 0;
 }
 
+#define UART_QUIET   2000000u           // 20 ms: the end of a broken command
+
 static void uart_error(uint8_t code) {
+    if (code <= 3) {                    // a broken payload: drop whatever is still arriving
+        uint32_t t0 = CYCLES;
+        while (CYCLES - t0 < UART_QUIET)
+            if (UART_STATUS & UART_RX_VALID) { (void)UART_DATA; t0 = CYCLES; }
+        UART_STATUS = UART_RX_OVERRUN;
+    }
     uart_putc('E');
     uart_putc(code);
+}
+
+// 'U': a layer into the CPU's copy, checked, then into the engine; 0 or an error code
+static int uart_layer(uint32_t *ck) {
+    uint32_t c, v = 0, want = 0;
+    UART_STATUS = UART_RX_OVERRUN;
+    for (int k = 0; k < ODL_OUT; k++)
+        for (int i = 0; i < ODL_IN; i++) {
+            if (uart_getc_timeout(&c)) return 2;
+            if (uart_getc_timeout(&v)) return 2;
+            sw.w[k][i] = (int16_t)(c | (v << 8));
+        }
+    for (int k = 0; k < ODL_OUT + 1; k++) {
+        uint32_t w = 0;
+        for (int j = 0; j < 4; j++) {
+            if (uart_getc_timeout(&c)) return 2;
+            w |= c << (8 * j);
+        }
+        if (k < ODL_OUT) sw.b[k] = (int32_t)w; else want = w;
+    }
+    if (UART_STATUS & UART_RX_OVERRUN) { UART_STATUS = UART_RX_OVERRUN; return 3; }
+    *ck = sw_cksum();
+    if (*ck != want) return 1;
+    for (int k = 0; k < ODL_OUT; k++) {
+        for (int i = 0; i < ODL_IN; i++) ODL_W(k, i) = (uint32_t)(int32_t)sw.w[k][i];
+        ODL_BIAS(k) = (uint32_t)sw.b[k];
+    }
+    return 0;
 }
 
 // 784 pixels + sum8 into act buf 0 (>> 1, like the ROM); 0 or an error code
@@ -249,12 +303,12 @@ static int uart_poll(void) {
         if (uart_getc_timeout(&a)) { uart_error(2); return 1; }
         if ((e = uart_image())) { uart_error((uint8_t)e); return 1; }
         if (a > 9) { uart_error(6); return 1; }
-        if (n_user >= MAX_USER) { uart_error(5); return 1; }
-        uint32_t slot = SLOT_USER0 + n_user;
+        uint32_t slot = SLOT_USER0 + next_user;      // when all are kept, the oldest one goes
         features(slot);
         ODL_LABEL(slot) = a;
         odl_run(ODL_FWD, slot, 1, 1);
-        n_user++;
+        next_user = next_user + 1 == MAX_USER ? 0 : next_user + 1;
+        if (n_user < MAX_USER) n_user++;
         uart_putc('t');
         uart_putc((uint8_t)slot);
         uart_putc((uint8_t)ODL_PRED);
@@ -275,6 +329,11 @@ static int uart_poll(void) {
         for (int k = 0; k < ODL_OUT; k++)
             for (int i = 0; i < ODL_IN; i++) { uint32_t v = ODL_W(k, i); uart_putc((uint8_t)v); uart_putc((uint8_t)(v >> 8)); }
         for (int k = 0; k < ODL_OUT; k++) uart_put32(ODL_BIAS(k));
+    } else if (cmd == 'U') {
+        uint32_t ck;
+        if ((e = uart_layer(&ck))) { uart_error((uint8_t)e); return 1; }
+        uart_putc('u');
+        uart_put32(ck);
     } else if (cmd == 'X') {
         restore();
         uart_putc('x');

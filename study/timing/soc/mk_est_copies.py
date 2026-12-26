@@ -1,5 +1,5 @@
 # mk_est_copies.py <soc repo> <outdir> [top]: estimation-only copies of two files Yosys can't take
-# as is. top: det (default, -> det_top_est.sv) or llm (board/nexys_a7_llm_top.sv -> llm_top_est.sv)
+# as is. top: det (default, -> det_top_est.sv), llm or learn (board/nexys_a7_<top>_top.sv -> <top>_top_est.sv)
 import re, sys
 R, O = sys.argv[1], sys.argv[2]
 top = sys.argv[3] if len(sys.argv) > 3 else "det"

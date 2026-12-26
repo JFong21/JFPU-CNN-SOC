@@ -153,7 +153,7 @@ builds:
 
   learn:
     what: "on-device learning: the MNIST-size SoC with the learning engine odl in slot 8 (64 sample slots of 400 features, int16 master weights of the last layer in one RAM per class, 10 multiply lanes, a softmax sequencer with a 2^-x table and one divider); the accelerator still runs conv1/conv2, the engine runs fc and trains it (forward, softmax, cross-entropy gradient, SGD update) so the chip adapts to one person's handwriting; fw/odl_sw.h does the same step on the CPU for comparison"
-    select: "BIG=0, LEARN=1, MEM_WORDS=8192, IMAGE_WORDS=25480 (mem/learn/images.hex: the 100 test images + 30 rehearsal digits); PROG=learn (fw/learn.c); make learn-test"
+    select: "BIG=0, LEARN=1, MEM_WORDS=8192, IMAGE_WORDS=25480 (mem/learn/images.hex: the 100 test images + 30 rehearsal digits); PROG=learn (fw/learn.c); make learn-test; board top board/nexys_a7_learn_top.sv (make learn-board-test)"
 
   sboot:
     what: "secure boot: the cached one-hart SoC with the secure boot unit sbu in slot 10 (SHA-256 engine, LMS chain mode, KEYHASH/MIN_SVN parameters standing in for fuses, a boot lock that holds until reset) and fw/sboot.c, a boot ROM that starts a DDR2 program only if its LMS/HSS signature (RFC 8554) verifies under the trusted key; JTAG held off until a signed image allows it"
@@ -2437,9 +2437,9 @@ sections:
     status: covered
   - id: ODL-08
     kind: system
-    title: "teaching the chip one person's handwriting over the UART: a QMNIST writer MNIST never saw, 2 digits of each class taught, 10 epochs with rehearsal, then their other digits and the 100 ROM images again; forget; the same learned on the CPU; error replies (label 10, nothing taught, bad checksum, the 34th digit)"
+    title: "teaching the chip one person's handwriting over the UART: a QMNIST writer MNIST never saw, 2 digits of each class taught, 10 epochs with rehearsal, then their other digits and the 100 ROM images again; forget; the same learned on the CPU; error replies (label 10, nothing taught, bad checksum)"
     stimulus: "make learn-test: host/learn_digits.py's LearnBoard over the model's TCP UART"
-    check: "every score before and after = odl_ref; the 'W' dump = odl_ref's layer; the CPU's checksum = the engine's; E6, E7, E1, E5; accuracy printed (writer 42564: 80.9% -> 85.3%, ROM 100 -> 100)"
+    check: "every score before and after = odl_ref; the 'W' dump = odl_ref's layer; the CPU's checksum = the engine's; E6, E7, E1; accuracy printed (writer 42564: 80.9% -> 85.3%, ROM 100 -> 100)"
     no_bins: "bit-exact reference"
     tests: [make/learn-test]
     status: covered
@@ -2461,10 +2461,34 @@ sections:
     status: covered
   - id: ODL-11
     kind: system
-    title: "on the board: a LEARN board top through Vivado at 100 MHz; digits drawn with host/draw_digit.py taught and learned"
-    stimulus: "a board top with LEARN=1, Vivado, the board"
-    check: "WNS >= 0; draw_digit's teach keys and 'L' work; the board's 'W' dump = odl_ref on the same digits"
+    title: "on the board: nexys_a7_learn_top through Vivado at 100 MHz; digits drawn with host/draw_digit.py taught and learned, saved, the board power-cycled, restored"
+    stimulus: "scripts/build.tcl -top nexys_a7_learn_top -prog learn, Vivado, the board (guide 51's steps)"
+    check: "WNS >= 0; draw_digit's teach keys and 'L' work, 'before/after' on your digits goes up; after a power cycle R brings the guesses back"
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built: no Vivado or board in the cloud container, and no LEARN board top yet (open-source estimate in guide 50)"
+    open: "the board top, firmware and PC tools are written and simulated (ODL-12..14); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 51)"
+  - id: ODL-12
+    kind: system
+    title: "the learning build's board top pins: nexys_a7_learn_top with the firmware, weights and 130-image ROM the Vivado build gets, the UART at 1 Mbaud, the real 10 ms button debounce; the CPU reset forgets, 'U' restores, BTNC forgets, BTNU, display and LEDs"
+    stimulus: "make learn-board-test (learn/dv/test_learn_board.py, learn/dv/tb/learn_board_tb.sv): ping after the rehearsal digits, a writer's digit the shipped layer reads wrong, 1 digit of each class taught, 'L', CPU_RESETN, 'U' with the trained layer, BTNC, a digit taught, BTNU"
+    check: "scores before/after = odl_ref (the digit read right after 'L'), teach slots 30..39 and guesses = odl_ref, 'L' steps/right/checksum = odl_ref; after the reset the shipped scores, after 'U' the trained ones and 'u' + the layer's checksum, after BTNC the shipped ones and the next digit in slot 30; 7-segment 'C' 003 01 + the last guess, LEDs one-hot + LED12; after BTNU 'A' and odl_ref's count of the 100 ROM images"
+    no_bins: "bit-exact reference"
+    tests: [py/learn/dv/test_learn_board.py::test_board_learning]
+    status: covered
+  - id: ODL-13
+    kind: system
+    title: "keeping what was learned and recovering from a broken line, on the whole SoC over the UART: 'U' puts a dumped layer back, a 'U' with a wrong checksum changes nothing, a profile file (layer + taught digits) saved and restored, a digit cut short, a digit one byte short followed by more commands, the 34th and 35th digits"
+    stimulus: "make learn-test: LearnBoard.upload / restore, save_profile / load_profile, raw bytes"
+    check: "after 'U' every weight and bias and the scores = odl_ref, 'u' + layer checksum; E1 and the layer unchanged; restore keeps 20 digits, layer = odl_ref; E2 then a ping answered; E1 and the bytes after it thrown away (no 'x', the taught digit still there); slots 30 and 31 reused, 33 kept"
+    no_bins: "bit-exact reference"
+    tests: [make/learn-test]
+    status: covered
+  - id: ODL-14
+    kind: flow
+    title: "the PC side of the learning build without a board: the layer checksum = the firmware's, profile files (round trip, damaged, other version, bad label, newest 33 digits), upload checks the board's checksum, restore = forget + upload + teach, the CLI save/restore, draw_digit's teach/learn/save/restore/forget"
+    stimulus: "host/test_learn_digits.py against a fake fw/learn.c (pytest)"
+    check: "each pytest assertion"
+    no_bins: "unit tests"
+    tests: [py/host/test_learn_digits.py]
+    status: covered
