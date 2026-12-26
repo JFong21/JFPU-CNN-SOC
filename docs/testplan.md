@@ -61,7 +61,7 @@ so in the coverage column.
 
 ## Summary
 
-223 scenarios: 20 closed, 193 covered, 10 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+224 scenarios: 20 closed, 194 covered, 10 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -80,7 +80,7 @@ so in the coverage column.
 | [GFX](#gfx) 3D graphics unit (GFX build) | 8 | 7 | 0 | 1 | 0 |
 | [JPG](#jpg) JPEG video streamer (jpeg/) | 8 | 7 | 0 | 1 | 0 |
 | [SD](#sd) microSD card storage (SD build) and xv6 on the card | 10 | 9 | 0 | 1 | 0 |
-| [NIC](#nic) Ethernet controller driven by the CPU (NIC build) and networking in xv6 | 9 | 8 | 0 | 1 | 0 |
+| [NIC](#nic) Ethernet controller driven by the CPU (NIC build) and networking in xv6 | 10 | 9 | 0 | 1 | 0 |
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
 
 ## Gaps
@@ -524,6 +524,7 @@ ratio, and the system test runs real Linux tools against xv6.
 | NIC-07 | system | xv6 talks to Linux over the wire: ARP both ways, Linux ping (also 1472 bytes, no fragmenting), xv6 ping, UDP both ways, a UDP echo server under a burst | make xv6-net-test: the SoC model's RMII pins bridged to a Linux TAP device; ping, Python sockets on Linux; ping, udpsend, udpecho, nettest in xv6 | replies and payloads exact; xv6's netstat counters | _system test_ | `make/xv6-net-test` | covered |
 | NIC-08 | error | hostile traffic: bad IP/UDP/ICMP checksums and lengths, fragments, bad ARP, wrong EtherType, bad FCS, runts, cut frames, a ping flood, junk broadcasts, random fuzz | make xv6-net-test: 28 crafted frames (scapy, plus control frames that make the bridge send a runt, a bad FCS, a cut frame), ping -f, 300 broadcasts, 300 fuzz frames | each frame dropped and counted in the right xv6/NIC counter; nothing reaches the UDP server; the shell, UDP and ping still work after; no panic | _system test_ | `make/xv6-net-test` | covered |
 | NIC-09 | system | on the board: Vivado timing and resources, the Nexys A7 LAN8720 PHY, a real PC on the cable | a board top with NIC=1 running xv6 | WNS/WHS >= 0; ping and UDP from a PC | _lab_ |  | gap: not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (open-source estimate in nic/README.md) |
+| NIC-10 | concurrency | xv6 on two harts with the NIC (HARTS=2 NIC=1): ARP, ping both ways, UDP both ways, the echo server under a burst, the socket API, hostile frames; the first send's atomic on a page not yet in the TLB (the core's bus lock held through a page walk) | make xv6-net-smp-test: the two-hart model with NIC=1, the TAP bridge, xv6_net_sim.py --quick (every step but the ping flood, broadcasts and fuzz) | as NIC-07 and NIC-08 for those steps; no freeze (the old core froze both harts at the first udpsend) | _system test_ | `make/xv6-net-smp-test` | covered |
 
 ## SYS
 

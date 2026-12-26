@@ -96,7 +96,7 @@ able to come between. With two harts, hart 1's write could be taken by `rv32i_co
 The fix here is the simplest one: a **bus lock**. A hart doing an AMO or an `sc` asks
 `rv32i_coh` for the lock. While it holds it, `rv32i_coh` takes no store from any other hart (reads
 still go). The hart does its read, then its write, and lets go once its write has been taken.
-Two details turned out to matter:
+Three details turned out to matter:
 
 1. **Wait two cycles.** A store taken in the very cycle the lock was granted is snooped one
    cycle later. So the hart waits until it has seen the grant two cycles in a row before it reads
@@ -107,6 +107,17 @@ Two details turned out to matter:
    The spinlock test hung. Now the lock state machine drops the request for at least one cycle
    after every atomic, and `rv32i_coh` won't grant the lock while another hart has a store
    waiting.
+
+3. **An atomic can miss in the TLB while it holds the lock** (found later, in xv6). In
+   supervisor mode the AMO's address is virtual. It takes the lock, then looks the page up; if
+   the page isn't in the TLB, the walker reads the page table and the AMO goes back to the
+   lookup. The first version only went on from the lookup when the lock state was *asking*, but
+   by then it was already *holding*: the AMO waited forever, kept the lock, and the other hart
+   froze at its next store. Now it goes straight on (the lock was never let go). M-mode
+   firmware like smptest never translates, so it couldn't see this; xv6 hung before its shell
+   (an atomic swap on the timer flags) and on its first network send (an atomic add on the IP
+   id counter). The core repo's `make sys-coh-test` runs riscv-tests and the MMU test on a
+   two-hart core alone, the lock granted by the testbench, and hangs on the old rule.
 
 `lr`/`sc` use the same machinery. `lr` sets a reservation on a word. A snoop of that word (another
 hart wrote it) clears the reservation, so the `sc` fails and the loop retries. The `sc` itself

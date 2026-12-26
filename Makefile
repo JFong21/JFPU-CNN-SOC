@@ -43,6 +43,7 @@
 #   make xv6-net-test           xv6 on the Ethernet build (NIC=1, guide 45) with a Linux TAP device on the
 #                               RMII pins: Linux pings xv6, UDP both ways, hostile frames (needs root)
 #   make xv6-net-run            the same model on a pseudo-terminal, TAP device xv6tap0 at 192.168.7.1
+#   make xv6-net-smp-test       the network test's quick steps on two harts with the NIC (HARTS=2 NIC=1)
 #   make nic-test               the Ethernet controller's block tests (nic/dv, cocotb)
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
 #                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
@@ -286,6 +287,21 @@ xv6-net-run: xv6-net-sim
 	python3 scripts/xv6_net_sim.py $(XV6NET_MODEL)/Vsoc_top --port $(XV6_PORT) --tap $(NET_TAP) --setup-only
 	$(XV6NET_MODEL)/Vsoc_top +ddr_image=$(XV6_IMAGE) +tap=$(NET_TAP) +pty +cycles=0xffffffffffff
 
+# the same kernel on two harts with the NIC (guide 42 + 45): the two-hart model's parameters
+# (SMP_PARAMS, below) plus NIC=1, and the network test without its flood and fuzz steps (those
+# take ~1000x real time and only ask for survival, which the one-hart test covers). The first
+# send's atomic on a page not yet in the TLB froze this build until the core's lock fix
+XV6NETSMP_MODEL = $(SIM_DIR)/xv6net_smp
+
+$(XV6NETSMP_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
+	@mkdir -p $(XV6NETSMP_MODEL)
+	verilator $(VFLAGS) $(SMP_PARAMS) -GNIC=1 -Mdir $(XV6NETSMP_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(XV6NETSMP_MODEL).log 2>&1 || (tail -40 $(XV6NETSMP_MODEL).log; false)
+
+xv6-net-smp-sim: fw xv6 $(XV6NETSMP_MODEL)/Vsoc_top
+
+xv6-net-smp-test: xv6-net-smp-sim
+	python3 scripts/xv6_net_sim.py $(XV6NETSMP_MODEL)/Vsoc_top --port $(XV6_PORT) --tap $(NET_TAP) --quick
+
 nic-test:
 	$(MAKE) -C nic/dv
 
@@ -359,5 +375,5 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test gdb-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run \
+.PHONY: fw sim run test gdb-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
         sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run xv6-net-sim xv6-net-test xv6-net-run nic-test
