@@ -62,7 +62,7 @@ so in the coverage column.
 
 ## Summary
 
-233 scenarios: 20 closed, 202 covered, 11 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+236 scenarios: 20 closed, 205 covered, 11 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -83,7 +83,7 @@ so in the coverage column.
 | [SD](#sd) microSD card storage (SD build) and xv6 on the card | 10 | 9 | 0 | 1 | 0 |
 | [NIC](#nic) Ethernet controller driven by the CPU (NIC build) and networking in xv6 | 10 | 9 | 0 | 1 | 0 |
 | [SYS](#sys) Whole-chip system scenarios across builds | 9 | 7 | 1 | 1 | 0 |
-| [LLM](#llm) Tiny language model on the matrix-vector engine (LLM build) | 9 | 8 | 0 | 1 | 0 |
+| [LLM](#llm) Tiny language model on the matrix-vector engine (LLM build) | 12 | 11 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -121,7 +121,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | NIC-09 | on the board: Vivado timing and resources, the Nexys A7 LAN8720 PHY, a real PC on the cable | gap | not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (open-source estimate in nic/README.md) |
 | SYS-09 | firmware stack stays above .bss on every fw/detect.c path (16 KiB build: main -> overlay -> decode_boxes is the deepest) | closed | bug found by cam_soc: decode_boxes kept 80 candidate boxes (400 B) on the stack, which ran ~200 B into .bss and overwrote the people counter every frame with a person. Fixed in fw/boxes.h (candidates as one-byte cell numbers, bit exact on fw/test_boxes.py), detect.elf now links with STACK_MIN, and cam_soc_tb watches the stack |
 | SYS-08 | hardware-only behaviour: timing closure, real sensors, real PHY, real motors | gap | simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2) |
-| LLM-09 | on the board: a board top for the LLM build, the model loaded into DDR2 over the UART, timing at 100 MHz, text on a terminal | gap | simulation only: no board top or DDR2 model loader yet; Vivado and the board need Joseph's PC (open-source estimate in guide 46) |
+| LLM-09 | on the board: nexys_a7_llm_top through Vivado at 100 MHz, programmed, the model loaded into DDR2 by host/llm_chat.py, a story on the PC's terminal | gap | the board top, the loader and the PC program are written and simulated (LLM-10, LLM-11); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 47) |
 
 ## CORE
 
@@ -570,7 +570,10 @@ character-for-character text compare measure it.
 | LLM-06 | perf | streaming rate and counters: a 512 x 128 MATVEC runs at >= 0.6 DDR2 words a clock (the DDR2's own limit is 0.81); CYCLES, WAIT, TOTAL, BEATS and the registers read back | one 512 x 128 MATVEC | BEATS = 4096, CYCLES >= the DDR2 bound, words/clock > 0.6 (measured 0.74) | _measurement_ | `py/llm/dv/test_mve.py::test_registers_and_counters` | covered |
 | LLM-07 | system | the whole SoC writes text: fw/llm.c on the LLM build fills its 128-character context, every product on the engine, the text off the UART pins; then the same start with every product on the core (nn.mac, software only) | make llm-test (+sw=0, then +sw=0x1001) | UART text = llm_ref (fw/llm_model.h on the PC) = llmint.py, character for character; the software-only text = its start; ERR never set; cycles per token printed for both | _bit-exact references_ | `make/llm-test` | covered |
 | LLM-08 | flow | what quantization costs: the integer model the SoC runs against the float model on held-out Shakespeare | 200 windows of 128 characters from the last 10% of Tiny Shakespeare | bits per character: float 2.212, int8 weights 2.212, integer (SoC) 2.211; the same top character 98.5% of the time (llmint.py eval, needs the checkpoint); the integer figure again from the committed image alone, with every 32-bit intermediate's peak inside its limit (llmint.py evalint 200: largest residual 2^20.8 of 2^22 fast path) | _dataset evaluation_ | `py/llm/model/llmint.py` | covered |
-| LLM-09 | system | on the board: a board top for the LLM build, the model loaded into DDR2 over the UART, timing at 100 MHz, text on a terminal | a board top and a DDR2 loader (not written yet), Vivado, the board | WNS/WHS >= 0; the same text as the simulation | _lab_ |  | gap: simulation only: no board top or DDR2 model loader yet; Vivado and the board need Joseph's PC (open-source estimate in guide 46) |
+| LLM-09 | system | on the board: nexys_a7_llm_top through Vivado at 100 MHz, programmed, the model loaded into DDR2 by host/llm_chat.py, a story on the PC's terminal | scripts/build.tcl -top nexys_a7_llm_top -prog llmchat, Vivado, the board (guide 47's steps) | WNS/WHS >= 0; '#load ... ok' after the load; a greedy story = llm_ref story with the same prompt and seed | _lab_ |  | gap: the board top, the loader and the PC program are written and simulated (LLM-10, LLM-11); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 47) |
+| LLM-10 | system | the board chat program on the whole SoC with DDR2 empty: no model -> refused prompts; a 4 KiB load and a bad length; the whole 897 KiB image over the UART; a story longer than the context (it slides); a story stopped from the PC; greedy software only | make llm-chat-test: fw/llmchat.c, host/llm_chat.py's Board class over the model's TCP UART | '#sum ... bad' and '#err nomodel' before the load, '#err len' for 6 bytes, each '#load' checksum = the PC's, the model ok after the full load; the 200-character story (6 prompt positions + 200: two slides) = llm_ref story character for character; the stopped story says 'stopped' within a few characters and is the reference's start; the software-only greedy text = the reference's | _bit-exact references_ | `make/llm-chat-test` | covered |
+| LLM-11 | system | the board top's pins: nexys_a7_llm_top with the MMCM, reset synchronizer and MIG stubbed (DDR2 preloaded), the UART at 1 Mbaud on UART_TXD_IN/UART_RXD_OUT; the CPU reset button keeps DDR2 | make llm-board-test (llm/dv/test_llm_board.py, llm/dv/tb/llm_board_tb.sv): banner, 'S', a 4 KiB load, CPU_RESETN, a greedy and a sampled story | banner 'model ok' before and after the reset; '#sum' = the image's checksum; the 4 KiB load's checksum = the PC's; both stories = llm_ref story; the 7-segment digits = the stats line's characters per second | _bit-exact references_ | `py/llm/dv/test_llm_board.py::test_board_chat` | covered |
+| LLM-12 | flow | the PC chat program without a board: vocabulary and checksum agree with the firmware's headers, prompts cleaned and cut to 255 bytes, a lossy load caught by its checksum, stop requests, '#err' replies | host/test_llm_chat.py against a fake fw/llmchat.c | each pytest assertion | _unit tests_ | `py/host/test_llm_chat.py` | covered |
 
 ## Test reference forms
 
