@@ -80,4 +80,5 @@ study/timing/nic/run_nic.sh            # size and timing estimate (needs study/t
 ## Not done
 
 Vivado, the board, a board top that runs xv6; TCP, DHCP, IP fragments; reading the PHY's link
-state over MDIO. Two harts with the NIC: boots, but the first send freezes xv6 (guide 45, open).
+state over MDIO. Two harts with the NIC pass the network test's quick steps (`make
+xv6-net-smp-test`); the freeze on the first send was a core bug, fixed (guide 45.5).
