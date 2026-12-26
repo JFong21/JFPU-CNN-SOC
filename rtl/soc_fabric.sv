@@ -28,6 +28,8 @@ module soc_fabric
     parameter bit    SD          = 0,       // the microSD controller in slot 9 (BIG = 0; sd/rtl/sd_spi.sv, guide 44)
     parameter bit    NIC         = 0,       // the CPU's Ethernet controller in slot 8 (BIG = KWS = GFX = 0;
                                             // nic/rtl/nic.sv, guide 45) on the RMII pins
+    parameter bit    LLM         = 0,       // the language-model build (BIG = KWS = GFX = NIC = WMEM = 0):
+                                            // the matrix-vector engine in slot 8 on the DDR2 port (guide 46)
     parameter int    COLS        = 8,       // accelerator array columns
     parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 22)
     parameter int    CLK_HZ      = 100_000_000,
@@ -134,10 +136,10 @@ module soc_fabric
 
     logic [N_SLAVES-1:0] s_stb, s_ack;
     // DDR2 command port, from the accelerator (WMEM) or the graphics unit (GFX)
-    logic         acc_c_valid, acc_c_we, gfx_c_valid, gfx_c_we;
-    logic [22:0]  acc_c_addr, gfx_c_addr;
-    logic [127:0] acc_c_wdata, gfx_c_wdata;
-    logic [15:0]  acc_c_wbe, gfx_c_wbe;
+    logic         acc_c_valid, acc_c_we, gfx_c_valid, gfx_c_we, mve_c_valid, mve_c_we, mve_busy;
+    logic [22:0]  acc_c_addr, gfx_c_addr, mve_c_addr;
+    logic [127:0] acc_c_wdata, gfx_c_wdata, mve_c_wdata;
+    logic [15:0]  acc_c_wbe, gfx_c_wbe, mve_c_wbe;
     logic [31:0]         s_dat [N_SLAVES];
 
     if (SD && BIG) begin : g_bad_sd
@@ -150,8 +152,20 @@ module soc_fabric
         $error("soc_fabric: GFX is a build of its own (BIG = KWS = WMEM = 0): slot 8, VGA and DDR2 are its");
     end
 
+    if (LLM && (BIG || KWS || GFX || NIC || WMEM)) begin : g_bad_llm
+        $error("soc_fabric: LLM is a build of its own (BIG = KWS = GFX = NIC = WMEM = 0): slot 8 and DDR2 are its");
+    end
+`ifndef SYNTHESIS
+    // the simulation flow builds with -Wno-fatal, which makes Verilator's elaboration $error above
+    // a warning: stop the run here instead of simulating a SoC with the wrong slave in slot 8
+    initial if ((SD && BIG) || (NIC && (BIG || KWS || GFX)) || (GFX && (BIG || KWS || WMEM))
+                || (LLM && (BIG || KWS || GFX || NIC || WMEM)))
+        $fatal(1, "soc_fabric: these builds can't be combined (BIG %0d KWS %0d GFX %0d NIC %0d LLM %0d WMEM %0d SD %0d)",
+               BIG, KWS, GFX, NIC, LLM, WMEM, SD);
+`endif
+
     soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS), .SD(SD && !BIG),
-              .NIC(NIC && !BIG && !KWS && !GFX)) u_bus (
+              .NIC(NIC && !BIG && !KWS && !GFX), .LLM(LLM && !BIG && !KWS && !GFX && !NIC)) u_bus (
         .clk     (clk),
         .rst_n   (rst_n),
         .m_cyc   (cyc),
@@ -313,6 +327,21 @@ module soc_fabric
         assign servo        = 1'b0;
         assign {stp_step, stp_dir, stp_en_n} = 3'b001;
         assign {mic_v, mic_ch, mic_y} = '0;
+    end else if (LLM) begin : g_llm
+        // the language model's matrix-vector engine (llm/rtl/mve.sv, guide 46): int8 matrices
+        // streamed out of DDR2 on the port the detector's weight cache has
+        mve u_mve (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]),
+            .ddr_link_rst_n, .ddr_calib, .ddr_c_valid (mve_c_valid), .ddr_c_ready, .ddr_c_we (mve_c_we),
+            .ddr_c_addr (mve_c_addr), .ddr_c_wdata (mve_c_wdata), .ddr_c_wbe (mve_c_wbe),
+            .ddr_r_valid, .ddr_r_data, .busy (mve_busy)
+        );
+        assign pdm_clk      = 1'b0;
+        assign servo        = 1'b0;
+        assign {stp_step, stp_dir, stp_en_n} = 3'b001;
+        assign {mic_v, mic_ch, mic_y} = '0;
     end else begin : g_no_snd
         // slot 8 is the default slave here (soc_bus), so nothing in it is ever selected
         assign s_ack[S_SND] = 1'b0;
@@ -382,15 +411,19 @@ module soc_fabric
         .ddr_r_valid, .ddr_r_data
     );
 
-    // the DDR2 command port: the weight cache's (WMEM) or the graphics unit's (GFX)
+    // the DDR2 command port: the weight cache's (WMEM), the graphics unit's (GFX) or the matrix
+    // engine's (LLM)
     if (!GFX) begin : g_no_gfx_ddr
         assign {gfx_c_valid, gfx_c_we, gfx_c_addr, gfx_c_wdata, gfx_c_wbe} = '0;
     end
-    assign ddr_c_valid = GFX ? gfx_c_valid : acc_c_valid;
-    assign ddr_c_we    = GFX ? gfx_c_we    : acc_c_we;
-    assign ddr_c_addr  = GFX ? gfx_c_addr  : acc_c_addr;
-    assign ddr_c_wdata = GFX ? gfx_c_wdata : acc_c_wdata;
-    assign ddr_c_wbe   = GFX ? gfx_c_wbe   : acc_c_wbe;
+    if (!(LLM && !BIG && !KWS && !GFX && !NIC)) begin : g_no_mve_ddr
+        assign {mve_c_valid, mve_c_we, mve_c_addr, mve_c_wdata, mve_c_wbe, mve_busy} = '0;
+    end
+    assign ddr_c_valid = GFX ? gfx_c_valid : LLM ? mve_c_valid : acc_c_valid;
+    assign ddr_c_we    = GFX ? gfx_c_we    : LLM ? mve_c_we    : acc_c_we;
+    assign ddr_c_addr  = GFX ? gfx_c_addr  : LLM ? mve_c_addr  : acc_c_addr;
+    assign ddr_c_wdata = GFX ? gfx_c_wdata : LLM ? mve_c_wdata : acc_c_wdata;
+    assign ddr_c_wbe   = GFX ? gfx_c_wbe   : LLM ? mve_c_wbe   : acc_c_wbe;
 
 `ifndef SYNTHESIS
     wb_checker u_wb_chk (

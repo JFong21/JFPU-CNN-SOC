@@ -147,6 +147,10 @@ builds:
     what: "Ethernet for xv6: the MNIST-size SoC with the CPU-driven Ethernet controller nic in slot 8 (10/100 RMII MAC from netstack, 8 receive + 4 transmit 2 KB buffers inside the controller, receive/transmit interrupt) and xv6 with ARP, IPv4, ICMP, UDP and socket calls"
     select: "BIG=0, NIC=1; PROG: xv6 via fw/ddrboot.c; make xv6-net-test (Linux on a TAP device at the other end of the RMII wire)"
 
+  llm:
+    what: "tiny language model: the MNIST-size SoC with the CPU caches and the matrix-vector engine mve in slot 8 (int8 matrices streamed out of DDR2, 16 products a clock, per-row requantize + ReLU in hardware, STORE for the attention cache); fw/llm.c runs a 4-layer character transformer in integer fixed point"
+    select: "BIG=0, LLM=1, ICACHE_SETS=DCACHE_SETS=256, MEM_WORDS=16384; PROG=llm (fw/llm.c, mem/llm/model.hex preloaded in the DDR2 model); make llm-test"
+
 sections:
 
 # ==================================================================================================
@@ -2150,3 +2154,91 @@ sections:
     tests: []
     status: gap
     open: "simulation can't close these; Vivado reports and board bring-up are tracked per build in docs/learn/11 and the build notes (not every build has been on hardware: SAR, DDR2)"
+
+# ==================================================================================================
+- id: LLM
+  title: "Tiny language model on the matrix-vector engine (LLM build)"
+  builds: [llm]
+  about: |
+    A 0.82M-parameter character-level transformer (4 layers, 4 heads, trained here on Tiny
+    Shakespeare) writes text on the SoC. llm/rtl/mve.sv streams each int8 matrix out of DDR2 at
+    up to one 16-byte word a clock, multiplies it by the int8 vector in its X buffer and
+    requantizes each row's sum with its multiplier; the core does norms, attention softmax, the
+    key/value cache and sampling in integer fixed point (fw/llm_model.h). The same C compiled for
+    the PC (llm/model/llm_ref.c) and the Python integer model (llm/model/llmint.py) are the
+    references. No functional bins of its own: the engine's model checks, the proof and the
+    character-for-character text compare measure it.
+  scenarios:
+  - id: LLM-01
+    kind: feature
+    title: "MATVEC: random shapes (16-640 columns, 1-300 rows, any stride including 0, X and Y offsets), all -128 x -128 over 4096 columns, under random DDR2 refusals with 48, 3 and 1 reads in flight"
+    stimulus: "seeded random ops on a random DDR2 image; MIG model refusing 0-30% of commands"
+    check: "every Y word read after each op = the Python model's sum at that point; no command withdrawn before the bridge takes it (testbench)"
+    no_bins: "model + testbench protocol check"
+    tests: [py/llm/dv/test_mve.py::test_matvec_random, py/llm/dv/test_mve.py::test_matvec_extremes, py/llm/dv/test_mve.py::test_matvec_stall, py/llm/dv/test_mve.py::test_matvec_one_in_flight]
+    status: covered
+  - id: LLM-02
+    kind: feature
+    title: "STORE: byte scatter with strides 0, 1, 2, 3, 16, 17, 128 and random; neighbouring bytes merged into one write; the attention cache pattern (keys as rows, values as columns, then q.K and p.V^T right behind the writes)"
+    stimulus: "30 random stores; 20 positions of the firmware's per-token sequence"
+    check: "DDR2 bytes = the model's; Y words = the model's"
+    no_bins: "model"
+    tests: [py/llm/dv/test_mve.py::test_store_random, py/llm/dv/test_mve.py::test_kv_cache_pattern]
+    status: covered
+  - id: LLM-03
+    kind: feature
+    title: "requantize in the engine: random multipliers, shifts 1-31, A up to 32768, ReLU on/off, M buffer offsets to its top; 16-column rows finishing one a clock; MAXABS; SCALE off gives raw sums again"
+    stimulus: "random requantized ops; 600 back-to-back 16-column rows"
+    check: "Y = fw/llm_model.h llm_requant in 32-bit arithmetic (Python model), MAXABS = the largest |Y|"
+    no_bins: "model"
+    tests: [py/llm/dv/test_mve.py::test_requant_random, py/llm/dv/test_mve.py::test_requant_back_to_back_rows]
+    status: covered
+  - id: LLM-04
+    kind: error
+    title: "bad configurations (alignment, zero or oversized shapes, Y/X/M overrun, K = 0, A > 32768) start nothing and set ERR, the next good GO clears it; an engine reset with reads in flight: the next op waits for their answers and is right"
+    stimulus: "each rule broken once; reset 60 clocks into a 300-row MATVEC"
+    check: "ERR per GO, Y untouched; the op after the reset = the model"
+    no_bins: "model"
+    tests: [py/llm/dv/test_mve.py::test_bad_config, py/llm/dv/test_mve.py::test_requant_bad_config, py/llm/dv/test_mve.py::test_reset_mid_matvec]
+    status: covered
+  - id: LLM-05
+    kind: proof
+    title: "the engine's DDR2 rules and bookkeeping for any run: commands held until taken, at most MAXF reads in flight, a MATVEC reads exactly its words in order and writes Y[YOFF..YOFF+ROWS-1] once each in order, ends right after the last with nothing in flight; a bad GO starts nothing"
+    stimulus: "free CPU writes and GOs, a free bridge (any ready, any answer delay, any data)"
+    check: "k-induction (formal/mve/mve.sby prove); covers of a requantized MATVEC and a merging STORE; 4 mutants caught (formal/mutate.py mve_*); the bus rules with the engine in slot 8 (formal/bus/fabric.sby prove_llm, cover_llm)"
+    no_bins: "proof"
+    tests: [formal/mve/mve.sby:prove, formal/mve/mve.sby:cover, formal/bus/fabric.sby:prove_llm, formal/bus/fabric.sby:cover_llm]
+    status: covered
+  - id: LLM-06
+    kind: perf
+    title: "streaming rate and counters: a 512 x 128 MATVEC runs at >= 0.6 DDR2 words a clock (the DDR2's own limit is 0.81); CYCLES, WAIT, TOTAL, BEATS and the registers read back"
+    stimulus: "one 512 x 128 MATVEC"
+    check: "BEATS = 4096, CYCLES >= the DDR2 bound, words/clock > 0.6 (measured 0.74)"
+    no_bins: "measurement"
+    tests: [py/llm/dv/test_mve.py::test_registers_and_counters]
+    status: covered
+  - id: LLM-07
+    kind: system
+    title: "the whole SoC writes text: fw/llm.c on the LLM build fills its 128-character context, every product on the engine, the text off the UART pins; then the same start with every product on the core (nn.mac, software only)"
+    stimulus: "make llm-test (+sw=0, then +sw=0x1001)"
+    check: "UART text = llm_ref (fw/llm_model.h on the PC) = llmint.py, character for character; the software-only text = its start; ERR never set; cycles per token printed for both"
+    no_bins: "bit-exact references"
+    tests: [make/llm-test]
+    status: covered
+  - id: LLM-08
+    kind: flow
+    title: "what quantization costs: the integer model the SoC runs against the float model on held-out Shakespeare"
+    stimulus: "200 windows of 128 characters from the last 10% of Tiny Shakespeare"
+    check: "bits per character: float 2.212, int8 weights 2.212, integer (SoC) 2.211; the same top character 98.5% of the time (llmint.py eval, needs the checkpoint); the integer figure again from the committed image alone, with every 32-bit intermediate's peak inside its limit (llmint.py evalint 200: largest residual 2^20.8 of 2^22 fast path)"
+    no_bins: "dataset evaluation"
+    tests: [py/llm/model/llmint.py]
+    status: covered
+  - id: LLM-09
+    kind: system
+    title: "on the board: a board top for the LLM build, the model loaded into DDR2 over the UART, timing at 100 MHz, text on a terminal"
+    stimulus: "a board top and a DDR2 loader (not written yet), Vivado, the board"
+    check: "WNS/WHS >= 0; the same text as the simulation"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "simulation only: no board top or DDR2 model loader yet; Vivado and the board need Joseph's PC (open-source estimate in guide 46)"

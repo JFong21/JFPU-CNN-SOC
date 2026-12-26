@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f
+PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -152,6 +152,15 @@ $(BUILD)/ddrcoremark.elf: $(CM_DEPS) link_ddr.ld
 # links for 32 KiB like detect (the GFX build's MEM_WORDS = 8192)
 $(BUILD)/gfx.elf: LDSCRIPT := link32.ld
 $(BUILD)/gfx.elf: gfx3d.h gfx_mesh.h
+
+# llm: the tiny language model (guide 46) on the LLM build: integer fixed point around the matrix
+# engine's int8 products (the PC reference, llm/model/llm_ref.c, runs the same fw/llm_model.h).
+# The per-row multipliers and the key/value scales take ~30 KiB: 64 KiB (link64.ld, MEM_WORDS = 16384)
+$(BUILD)/llm.elf: llm.c llm_model.h llm_params.h llm_exp2.h soc.h nn.h link64.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CFLAGS) -O2 -T link64.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		-Wl,--defsym=STACK_MIN=2048 $(CORE)/sw/crt0.S llm.c -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
 
 # ddrboot runs fence.i, which needs zifencei in -march
 $(BUILD)/ddrboot.elf: CFLAGS := $(subst -march=rv32im_zicsr,-march=rv32im_zicsr_zifencei,$(CFLAGS))
