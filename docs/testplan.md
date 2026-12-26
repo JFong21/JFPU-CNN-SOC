@@ -62,11 +62,11 @@ so in the coverage column.
 
 ## Summary
 
-236 scenarios: 20 closed, 205 covered, 11 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+237 scenarios: 20 closed, 206 covered, 11 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
-| [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 41 | 41 | 0 | 0 | 0 |
+| [CORE](#core) RV32I core (jfpu_riscv, submodule ip/riscv-core) | 42 | 42 | 0 | 0 | 0 |
 | [BASE](#base) Base SoC: MNIST build (BIG=0) | 34 | 34 | 0 | 0 | 0 |
 | [DET](#det) Person detector build (BIG=1) | 20 | 16 | 4 | 0 | 0 |
 | [CAM](#cam) Smart camera (OV7670 in, VGA overlay out, zone alarm) | 8 | 4 | 4 | 0 | 0 |
@@ -181,6 +181,7 @@ CORE-33..35, with xv6 booting on them.
 | CORE-39 | feature | The F extension's arithmetic (F_EXT=1, rv32i_fpu): every F instruction in all five rounding modes, the five flags, subnormals in and out, canonical NaNs, fused multiply-add with one rounding, fmin/fmax and the compares, saturating conversions | the core's tb_rv32i_fpu (make test): Berkeley SoftFloat 3 beside the unit, fed by TestFloat's generator (level 1, every op and mode) plus corner cases and random operands, with random holds and flushes; riscv-tests rv32uf in the p and v environments (make sys-ftest); tests/asm/fpu.S in the core's firmware suite with F_EXT=1 | every result and flag equal to SoftFloat's (32 million checks) and every latency as documented; the riscv-tests' own checks; formal/fpu.sby proves the exact operations, both conversions and every special case of the arithmetic against an independent spec | _pass/fail per operation (reference model) and per test_ | `make/ip/riscv-core:sys-ftest`<br>`coreformal/f_insn_i0d0` | covered |
 | CORE-40 | feature | Float firmware on the F_EXT=1 SoC: an FFT, a Kalman filter, quaternion attitude and a dense layer give the same bits on the FPU as with libgcc soft-float and on a PC, and the fused build passes the same accuracy checks | make fp-test: fw/fpbench.c built rv32im (soft-float), rv32imf with -ffp-contract=off, rv32imf fused, and for the host | each kernel's own accuracy check (tones in the right FFT bins and a round trip, the Kalman estimate closer than the measurements, the quaternion against the closed form, the layer against a reference); the soft, FPU and host checksums identical; fpbench prints PASS | _pass/fail per kernel (firmware self-check)_ | `make/fp-test` | covered |
 | CORE-41 | feature | FreeRTOS with the FPU (configENABLE_FPU): f0-f31, frm and fflags survive voluntary yields and timer preemption, saved only when mstatus.FS is Dirty | make fp-test runs rtos_f: fw/rtos.c with two extra tasks (fw/rtos/fregtest.S) that fill every f register and frm with their own pattern, raise their own flags, then check them, one yielding and one preempted by the tick, beside the seven integer tasks | no f register, frm or flag mismatch in tens of thousands of checks, with both tasks switched out many times; the usual rtos checks; a build without the kernel's FPU save fails | _pass/fail (firmware self-check)_ | `make/fp-test` | covered |
+| CORE-42 | feature | Dual-issue CPU (ISSUE=2, guide 48): two instructions issued and retired a cycle, in order, with the same program results as the single-issue CPU | make dual-test runs count, systest, irqdemo, memtest, swnn and CoreMark on the SoC model with ISSUE=1 and ISSUE=2; the core repo runs its firmware tests, the dv dual-regress (random streams with interrupts) and formal/dual.sby | every program prints the same on both CPUs apart from cycle counts and passes; fewer cycles on the dual CPU; the core's own proofs cover the pairing rules and precise traps | _pass/fail (output compared between the two CPUs)_ | `make/dual-test` | covered |
 
 ## BASE
 

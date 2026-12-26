@@ -79,9 +79,9 @@ module cam_soc_tb #(
     // the stack's low-water mark: every write of x2 (the core's register file write port)
     initial sp_min = 32'hFFFF_FFFF;
     always @(posedge clk)
-        if (dut.u_cpu.dp.u_regfile.we && dut.u_cpu.dp.u_regfile.rd == 5'd2 &&
-            dut.u_cpu.dp.u_regfile.wd < sp_min && dut.u_cpu.dp.u_regfile.rst_n)
-            sp_min <= dut.u_cpu.dp.u_regfile.wd;
+        if (dut.u_cpu.g_single.dp.u_regfile.we && dut.u_cpu.g_single.dp.u_regfile.rd == 5'd2 &&
+            dut.u_cpu.g_single.dp.u_regfile.wd < sp_min && dut.u_cpu.g_single.dp.u_regfile.rst_n)
+            sp_min <= dut.u_cpu.g_single.dp.u_regfile.wd;
 
     ov7670_model u_ov (
         .sioc (cam_sioc), .siod_oe (cam_siod_oe), .siod_i (cam_siod_i), .siod_drv (), .pan (0), .xclk_on (cam_rst_n),
