@@ -37,6 +37,7 @@
 #   make sd-test                the microSD controller against the card model (sd/, guide 44)
 #   make xv6-sd-test            xv6 with its disk on a microSD card (SD=1): write files, reset (a second
 #                               simulation on the same card image), read them back; host fsck
+#                               (SD_SDHC=0: the same on a standard-capacity card)
 #   make xv6-sd-cut-test        power cuts in the middle of a file write; xv6's log recovers (CUTS=all: every one)
 #   make xv6-sd-run             xv6 on the microSD build on a pseudo-terminal, card image os/xv6/build/sd.img
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
@@ -237,12 +238,14 @@ xv6-run: xv6-sim
 
 # xv6 with its disk on a microSD card (guide 44): the same kernel finds the controller (SD=1) and
 # the card model in soc_top, which holds a raw card image (os/xv6/mksdimg.py: MBR + fs.img)
-XV6SD_MODEL = $(SIM_DIR)/xv6sd
+# SD_SDHC=0: the card model is a standard-capacity card (byte addresses, CMD16, CSD 1.0)
+SD_SDHC    ?= 1
+XV6SD_MODEL = $(SIM_DIR)/xv6sd$(if $(filter 0,$(SD_SDHC)),_sc)
 XV6SD_IMAGE = $(ROOT)/os/xv6/build/sd.img
 
 $(XV6SD_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex sd/model/sd_img.c
 	@mkdir -p $(XV6SD_MODEL)
-	verilator $(VFLAGS) $(XV6_PARAMS) -GSD=1 -Mdir $(XV6SD_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(XV6SD_MODEL).log 2>&1 || (tail -40 $(XV6SD_MODEL).log; false)
+	verilator $(VFLAGS) $(XV6_PARAMS) -GSD=1 -GSD_SDHC=$(SD_SDHC) -Mdir $(XV6SD_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(XV6SD_MODEL).log 2>&1 || (tail -40 $(XV6SD_MODEL).log; false)
 
 sd-test:
 	$(MAKE) -C sd test

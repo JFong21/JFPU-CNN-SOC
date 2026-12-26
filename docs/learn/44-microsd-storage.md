@@ -63,7 +63,9 @@ programs the flash, often for milliseconds.
 
 A card wakes up in SD mode, at most 400 kHz, and needs a precise wake-up:
 
-1. Power on, wait 1 ms, then send **at least 74 clocks** with CS high.
+1. Power on, let the supply ramp up (the spec allows up to 35 ms), wait 1 ms more, then send
+   **at least 74 clocks** with CS high. The driver doesn't know how fast the board's supply
+   ramps, so it waits the whole 36 ms (180 INIT commands of 200 us each).
 2. **CMD0** with CS low: go idle and switch to SPI mode. Its CRC must be right (0x95) because
    CRC checking is still on.
 3. **CMD8** (argument 0x1AA): "I can do 2.7-3.6 V, echo 0xAA". A card that answers is a v2
@@ -166,8 +168,9 @@ has `.` and `..`, every used block is marked in the bitmap and nothing else is, 
 twice, file sizes match their blocks, link counts match the directories, no orphan inodes, the
 log is empty.
 
-Boot to the shell from the card takes 49.9 million cycles against 45.6 million from the RAM
-disk: the card reads 481 sectors, about 9% slower.
+Boot to the shell from the card took 49.9 million cycles against 45.6 million from the RAM
+disk: the card reads 481 sectors, about 9% slower. The driver now also waits out the spec's
+whole 36 ms power-up (above), 3.5 million cycles more at 100 MHz: about 53.4 million.
 
 ## 44.6 How it is checked
 
@@ -192,9 +195,13 @@ writes go first to a log area on disk. When the call is done, xv6 writes the **l
 does it copy the blocks to their real places ("home") and clear the header. At boot, if the
 header has a count, the copy is done again.
 
-The key property is that the commit is one sector. A card writes a whole 512-byte block or
-none of it, and xv6's header (124 bytes) fits in the first sector of its 1024-byte block
-(`log.c` now refuses to build if it ever didn't).
+The key property is that the commit is one sector. xv6's header (124 bytes) fits in the first
+sector of its 1024-byte block (`log.c` now refuses to build if it ever didn't), so the commit
+is atomic as long as the card writes a whole 512-byte block or none of it. That is the
+assumption every simple file system makes of its disk, and the card model (and so this test)
+assumes it too, but the SD specification does not promise it: a real card that loses power
+mid-write can leave that sector, and on some cards other recently written ones, garbled.
+Cards sold as "industrial" or "power-fail safe" add the guarantee; cheap ones may not.
 
 The demo runs `echo the new text > f` in a fresh boot and kills the card during one chosen
 write. That one shell command is several system calls, so several transactions: the first
@@ -225,8 +232,9 @@ never half-written. `make xv6-sd-cut-test CUTS=all` cuts at every one of the 92 
 
 ```
 make -C sd test            # 24 controller tests against the card model (~30 s)
-make -C formal sd/sd_spi.sby:prove
+make -C formal sd          # the proof and the cover
 make xv6-sd-test           # three boots from the same card image (~6 min)
+make xv6-sd-test SD_SDHC=0 # the same on a standard-capacity card model (byte addresses)
 make xv6-sd-cut-test       # power cuts mid-write (~17 min)
 make xv6-sd-run            # boot from os/xv6/build/sd.img and type at the shell (TCP 5555)
 python3 os/xv6/fsck.py os/xv6/build/sd.img --ls /
