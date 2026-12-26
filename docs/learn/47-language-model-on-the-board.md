@@ -169,7 +169,7 @@ PHY's IO resources):
 | flip-flops | 11,168 | 126,800 |
 | DSP48 | 117 (the engine's 21, the rest the MNIST accelerator and the core's multiply and nn units) | 240 |
 | block RAM (36 Kb) | 68.5 (shared by the 64 KiB program memory, the caches, the engine's buffers and the MNIST accelerator) | 135 |
-| worst path, estimated | 10.4 ns (9.8 ns outside the MNIST accelerator) | 10 ns at 100 MHz |
+| worst path, estimated | 10.14 ns after guide 52 (10.4 ns when written) | 10 ns at 100 MHz |
 
 (`study/timing/results/llm_top_stat_flat.txt` and `llm_top_paths.txt`.) Roughly a quarter of
 the logic and half the block RAM: the MIG's few thousand LUTs fit easily.
@@ -178,17 +178,27 @@ The paths, from `paths.txt` (estimated Vivado post-synthesis delay, raw x 0.865)
 
 - **10.4 ns, the MNIST accelerator's requantize stage** (a configuration register's shift amount
   through the round-and-shift into `sh3`). The language model never uses that accelerator; it is
-  in every MNIST-size build. The same RTL went through Vivado in the detector build, which met
-  timing with +0.07 ns of slack on a CPU path, so Vivado placed this one with room to spare:
-  this is the estimator being pessimistic (guide 31 calibrated it on two paths only). Left alone.
+  in every MNIST-size build. **Guide 52 removed it** (now 4.4 ns, results and cycle counts
+  unchanged), and with it a 10.2 ns path into the CPU's timer.
 - **9.8 ns, the instruction cache's block RAM into decode**, and 9.7 ns from the debug module
-  into the CSRs: the core's own paths, the same as in guide 37's and 34's estimates.
-- Paths into the matrix engine and the DDR2 side are 9.1 ns or less.
+  into the CSRs: the core's own paths, the same as in guide 37's and 34's estimates. In guide
+  52's runs the instruction cache path came out at 10.42 ns before and 10.14 ns after with
+  nothing on it changed: guide 31's noise of about 1 ns between Yosys runs. It is now the
+  build's worst estimated path. Cutting it would take another fetch stage in the core.
+- Paths into the matrix engine and the DDR2 side are 9.4 ns or less.
 
-Nothing clearly misses 100 MHz, so nothing in the RTL was changed for this guide.
+(The table's LUT and flip-flop counts are from before guide 52, which moved them by under 20;
+`study/timing/results/llm_top_*.txt` hold the new run.)
+
+Nothing clearly misses 100 MHz. Nothing in the RTL was changed for this guide; guide 52 later
+removed the two paths above 10.2 ns.
 
 This is still an estimate from synthesis only, calibrated against two Vivado runs (guide 31).
-The real answer is Vivado's placed and routed timing report.
+The real answer is Vivado's placed and routed timing report. If its WNS is below 0, add
+`-clk_mhz 50` to the build: the MMCM's SoC output drops to 50 MHz while the MIG keeps its own
+clocks, and the UART divider follows `CLK_MHZ`. Text comes out about half as fast, and the
+firmware's 50 ms byte timeout becomes 100 ms. That setting has not been simulated for this
+build.
 
 ## 47.8 On the board (the steps for the PC)
 

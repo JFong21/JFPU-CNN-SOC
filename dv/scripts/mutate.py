@@ -148,9 +148,9 @@ MUTANTS = [
      "assign row = b_row0 + ((LB'(k) < b_off) ? RW'(1) : RW'(0));",
      "assign row = b_row0 + ((LB'(k) <= b_off) ? RW'(1) : RW'(0));", ['act_buf', 'accel']),
     ('requant_round', 'rtl/accel/requant.sv',
-     "(prod2 + (48'sd1 <<< (s - 5'd1))) >>> s", "(prod2 + (48'sd1 <<< s)) >>> s", ['requant']),
+     "assign q3p1 = q3[8:0] + 9'd1;", "assign q3p1 = q3[8:0] + 9'd0;", ['requant']),
     ('requant_relu', 'rtl/accel/requant.sv',
-     "else if (relu && sh3 < 48'sd0)", "else if (relu && sh3 < -48'sd1)", ['requant']),
+     "else if (relu && q3 <= -49'sd2)", "else if (relu && q3 <= -49'sd4)", ['requant']),
     # the detector build (BIG): stride, padding, read/write latency, banking, the bus read path
     ('big_stride_lane', 'rtl/accel/accel_engine.sv',
      'act_rd_data[8*(cfg_s2 ? 2*i : i) +: 8]', 'act_rd_data[8*i +: 8]', ['accel_big_pipe']),

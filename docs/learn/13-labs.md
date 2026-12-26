@@ -80,7 +80,8 @@ write to `LEDS`: `stb` high for one cycle, `ack` the next.
 
 ## Lab 7: break the accelerator and watch the tests catch it (guide 12)
 
-In `rtl/accel/requant.sv`, change the rounding term `(48'sd1 <<< (s - 5'd1))` to `0` (truncate).
+In `rtl/accel/requant.sv`, take out the rounding: change `assign q3p1 = q3[8:0] + 9'd1;` to
+`+ 9'd0` (truncate instead of round half up; guide 52 explains why that `+ 1` is the rounding).
 
 ```sh
 make -C dv requant
