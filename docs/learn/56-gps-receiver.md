@@ -205,7 +205,10 @@ hardware, the decisions (which PRN, which threshold, when to search again) in fi
 
 All in simulation. Whole chip (`make gps-soc-test`): a 25 s recording with 15 satellites at
 41-50 dB-Hz, 12 tracked; the first fix comes at 21 s (subframes 1-3 take 18 s after the first
-subframe boundary) and the 4 fixes are 0.6-1.6 m from the true antenna position. The Python
+subframe boundary) and the 4 fixes are 0.6-1.6 m from the true antenna position. That is
+the receiver's own noise only: `gpssim.py` adds no ionosphere or troposphere delay, no
+multipath, and its satellites fly exactly the orbits and clocks they broadcast, so on a real
+recording expect several metres more (the firmware doesn't correct the atmosphere yet). The Python
 receiver started from the firmware's own channel starts gets the same 4 fixes to under 1 mm,
 which checks the RTL, the firmware's decoding and its solver in one go. Over simulated
 Ethernet (`make gps-eth-test`) the same chip acquires and tracks all 12 and decodes subframes,

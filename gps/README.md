@@ -18,7 +18,7 @@ Beginner guide: [docs/learn/56-gps-receiver.md](../docs/learn/56-gps-receiver.md
 
 | what | result |
 |---|---|
-| position, 25 s recording, 12 satellites at 41-50 dB-Hz | 4 fixes from 21 s on, 0.6-1.6 m from the true antenna position (whole chip, `make gps-soc-test`) |
+| position, 25 s simulated recording, 15 satellites at 41-50 dB-Hz (12 tracked) | 4 fixes from 21 s on, 0.6-1.6 m from the true antenna position (whole chip, `make gps-soc-test`); noise only: the simulator has no ionosphere, troposphere, multipath or orbit/clock errors, which add several metres on a real recording |
 | firmware vs the Python reference | the same fixes to under 1 mm, from the firmware's own channel starts |
 | RTL vs the bit-exact model | every nav record and measurement latch identical (acquisition, 12 channels, a fade to 27 dB-Hz) |
 | Ethernet input | 15.5 s over simulated RMII with a lost datagram filled: all 12 satellites tracked, subframes decoded, no intake stalls (`make gps-eth-test`; 15.5 s is too short for a fix, the first needs 21 s) |

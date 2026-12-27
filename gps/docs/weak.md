@@ -36,6 +36,8 @@ C/N0 is the signal power over the noise density, in dB-Hz. An open-sky receiver 
   last of subframes 1-3 (6 s each) has been received after the first one that starts after bit
   sync. A receiver with stored ephemerides would fix in about a second.
 - **Position error grows as the code measurements get noisier**: 1.3 m at 48 dB-Hz, 6 m at 35.
+  These are receiver noise only: the simulator has no atmosphere, multipath or orbit/clock
+  errors, which a real recording adds on top.
   The code loop (1 ms early/late, 0.5 Hz, carrier aided) is the noise source; fewer satellites
   (6.2 on average at 35 dB-Hz) also means a worse geometry (GDOP 2.8 instead of 1.6).
 
