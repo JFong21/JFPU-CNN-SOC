@@ -76,7 +76,8 @@ module gps_core
 
     // ---- intake
     logic        half;               // the byte's high nibble is next
-    logic [3:0]  nib;
+    logic [3:0]  nib;                // the sample in front of the channels (a flop)
+    logic        nv, take;           // nib holds a sample; take the next one from the source
     logic        adv, stall;
     logic [47:0] count;
     logic        meas, meas_pend;
@@ -88,11 +89,19 @@ module gps_core
     logic [NCH-1:0] dump_v, near;
     logic [8:0]  rec_n;
 
-    assign nib   = half ? s_data[7:4] : s_data[3:0];
-    assign meas  = (count[31:0] == meas_next);
+    // meas: this sample is the measurement sample. It and the channels' start-sample tests are
+    // flops, worked out a clock ahead from the count the next sample will have (n_p1 if a sample
+    // is taken now), so no 32-bit compare sits in front of adv and its fan-out
+    logic [31:0] n_p1, mn_n;
+    assign n_p1 = count[31:0] + 32'd1;
+    assign mn_n = (stb && we && adr[11:2] == 10'h006) ? dat_w :
+                  (adv && meas) ? meas_next + meas_period : meas_next;
     assign stall = (|(dump_v & near)) || (rec_n > 9'd240) || (meas && meas_pend);
-    assign adv   = run && s_valid && !stall;
-    assign s_ready = adv && half;
+    // the sample goes through a one-nibble register (nib) so the channels' wipe and adders start
+    // from a flop; take refills it as adv empties it, the byte is popped after its high nibble
+    assign adv     = run && nv && !stall;
+    assign take    = run && s_valid && (!nv || adv);
+    assign s_ready = take && half;
 
     logic signed [2:0] si, sq;
     assign si = smag(nib[3], nib[2]);
@@ -100,14 +109,17 @@ module gps_core
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            half <= 1'b0; count <= '0; meas_pend <= 1'b0; meas_n <= '0; capturing <= 1'b0;
-            cap_a <= '0; snap_n <= '0; stalls <= '0;
+            half <= 1'b0; nv <= 1'b0; nib <= '0; count <= '0; meas_pend <= 1'b0; meas_n <= '0; capturing <= 1'b0;
+            cap_a <= '0; snap_n <= '0; stalls <= '0; meas <= 1'b0;
         end else begin
-            if (adv) begin
-                half  <= !half;
-                count <= count + 48'd1;
-            end
-            if (run && s_valid && stall) stalls <= stalls + 32'd1;
+            meas <= ((adv ? n_p1 : count[31:0]) == mn_n);
+            if (adv) count <= count + 48'd1;
+            if (take) begin
+                nib  <= half ? s_data[7:4] : s_data[3:0];
+                half <= !half;
+                nv   <= 1'b1;
+            end else if (adv) nv <= 1'b0;
+            if (run && nv && stall) stalls <= stalls + 32'd1;
             if (adv && meas) begin
                 meas_pend <= 1'b1;
                 meas_n    <= count;
@@ -135,7 +147,7 @@ module gps_core
 
     for (genvar k = 0; k < NCH; k++) begin : g_ch
         gps_chan u_ch (
-            .clk, .rst_n, .adv, .si, .sq, .n_now (count[31:0]), .meas,
+            .clk, .rst_n, .adv, .si, .sq, .n_now (count[31:0]), .n_p1, .meas,
             .start (ch_start[k]), .stop (ch_stop[k]), .cfg_prn (st_prn), .cfg_c (st_c), .cfg_f (st_f),
             .cfg_fcw (st_fcw), .cfg_fcode (st_fcode), .cfg_at (st_at),
             .nx_we (nx_we[k]), .nx_fcw, .nx_fcode,
@@ -201,12 +213,11 @@ module gps_core
             ch_stop  <= '0;
             acq_go   <= 1'b0;
             cap_go   <= 1'b0;
-            if (adv && meas) meas_next <= meas_next + meas_period;
+            meas_next <= mn_n;
             if (stb && we) begin
                 casez (adr[11:2])
                     10'h001: run <= dat_w[0];
                     10'h005: meas_period <= dat_w;
-                    10'h006: meas_next <= dat_w;
                     10'h00A: ifw <= dat_w;
                     10'h00B: pull_ms <= dat_w[15:0];
                     10'h00C: sync_th <= dat_w[7:0];

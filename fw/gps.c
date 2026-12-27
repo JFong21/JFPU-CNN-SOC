@@ -297,8 +297,14 @@ static void fix(void) {
 }
 
 // ---- acquisition
+// While the engine searches (up to ~150 ms a PRN), keep taking nav records and the measurement
+// latch: either one left waiting stops the sample intake, and a live UDP stream can't wait (its
+// FIFO holds 2 ms), so samples would be lost and the channels would drop out
 static void acq_wait(void) {
-    while (GPS_STATUS & (GPS_ST_ACQ | GPS_ST_CAP)) drain();
+    while (GPS_STATUS & (GPS_ST_ACQ | GPS_ST_CAP)) {
+        drain();
+        if (GPS_STATUS & GPS_ST_MEAS) fix();
+    }
 }
 
 static void search(int prn, uint32_t k_ms, uint32_t fstart, uint32_t fstep, uint32_t nbins,

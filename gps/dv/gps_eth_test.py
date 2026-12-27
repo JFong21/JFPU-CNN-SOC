@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.join(GPS, 'dv'))
 from gps_soc_test import signal       # noqa: E402
 
 BOARD_MAC = bytes.fromhex('024a46500014')
-PC_MAC = bytes.fromhex('112233445566')
+PC_MAC = bytes.fromhex('022233445566')   # unicast: the stack drops group-bit sources
 BOARD_IP = bytes([192, 168, 7, 20])
 PC_IP = bytes([192, 168, 7, 1])
 CLK_PER_MS = 100_000

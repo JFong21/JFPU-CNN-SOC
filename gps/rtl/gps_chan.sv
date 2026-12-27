@@ -26,6 +26,7 @@ module gps_chan
     input  logic signed [2:0]  si,
     input  logic signed [2:0]  sq,
     input  logic [31:0]        n_now,      // the number of this sample (when adv)
+    input  logic [31:0]        n_p1,       // n_now + 1
     input  logic               meas,       // latch the state this sample uses
     // control from gps_core
     input  logic               start,
@@ -35,7 +36,7 @@ module gps_chan
     input  logic [31:0]        cfg_f,
     input  logic [31:0]        cfg_fcw,
     input  logic [31:0]        cfg_fcode,
-    input  logic [31:0]        cfg_at,
+    input  logic [31:0]        cfg_at,     // latched at start (at_q)
     // loop engine
     input  logic               nx_we,
     input  logic [31:0]        nx_fcw,
@@ -58,6 +59,8 @@ module gps_chan
 );
     typedef enum logic [1:0] {IDLE, WIND, WAIT, LIVE} st_t;
     st_t st;
+    logic [31:0] at_q;                     // the start sample
+    logic        at_hit;                   // this sample is at_q (n_now == at_q), a flop
     assign state_o = st;
 
     logic [9:0]  mask;
@@ -79,7 +82,7 @@ module gps_chan
     logic               ce, cl;
     logic [32:0]        fsum;
     logic               chip_inc, epoch;
-    assign live = (st == LIVE) || (st == WAIT && n_now == cfg_at);
+    assign live = (st == LIVE) || (st == WAIT && at_hit);
     assign wi   = wipe_i(si, sq, th[31:29]);
     assign wq   = wipe_q(si, sq, th[31:29]);
     assign ce   = f[31] ? nxt : cur;
@@ -93,6 +96,18 @@ module gps_chan
                                                 input logic signed [4:0] w);
         return chip ? a - 16'(w) : a + 16'(w);
     endfunction
+
+    // the start sample, and a clock-ahead test for it: at_hit is n_now == at_q for the sample
+    // in front of the channel now (n_p1 if one is taken this clock)
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            at_q   <= '0;
+            at_hit <= 1'b0;
+        end else begin
+            at_q   <= start ? cfg_at : at_q;
+            at_hit <= ((adv ? n_p1 : n_now) == (start ? cfg_at : at_q));
+        end
+    end
 
     assign gen_init = start;
     assign gen_step = (st == WIND) || (adv && live && chip_inc);
@@ -136,7 +151,7 @@ module gps_chan
                     wind <= wind - 11'd1;
                     if (wind == 11'd1) st <= WAIT;
                 end
-                if (st == WAIT && adv && n_now != cfg_at && $signed(n_now - cfg_at) > 0) begin
+                if (st == WAIT && adv && !at_hit && $signed(n_now - at_q) > 0) begin
                     st <= IDLE;
                     late <= 1'b1;
                 end

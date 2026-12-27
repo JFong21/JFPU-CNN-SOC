@@ -70,7 +70,7 @@ module gps_loop
     logic [7:0]         hist [NCH * 32];          // [k*32 + msc], 20 used
 
     typedef enum logic [4:0] {
-        IDLE, CLR, PLL, M1, M2, M3, M4, FLL, ENV_E, ENV_L, DIV, G1, G2, G3, G4, G5, G6, WB,
+        IDLE, CLR, PRE, PLL, M1, M2, M3, M4, FLL, ENV_E, ENV_L, DIV, G1, G2, G3, G4, G5, G6, WB,
         W_CORDIC, W_DIV, W_MUL
     } st_t;
     st_t st, ret;
@@ -118,16 +118,18 @@ module gps_loop
         if (m_go) mp <= ma * mb;
     end
 
-    // gain set
+    // gain set: picked once per update, in PLL (bitmode is set in PRE, pulled at the load),
+    // and held in flops for G1..WB, so the pick doesn't sit in front of the shifts and adds
     logic signed [17:0] kp1, kp2, kf1, kc;
     logic [4:0]         sp1, sp2, sf1, sc;
-    always_comb begin
-        int b;
-        b = bitmode ? 8 : (pulled ? 4 : 0);
-        kp1 = gk[b];     sp1 = gs[b];
-        kp2 = gk[b + 1]; sp2 = gs[b + 1];
-        kf1 = gk[b + 2]; sf1 = gs[b + 2];
-        kc  = gk[b + 3]; sc  = gs[b + 3];
+    always_ff @(posedge clk) begin
+        if (st == PLL) begin
+            automatic int b = bitmode ? 8 : (pulled ? 4 : 0);
+            kp1 <= gk[b];     sp1 <= gs[b];
+            kp2 <= gk[b + 1]; sp2 <= gs[b + 1];
+            kf1 <= gk[b + 2]; sf1 <= gs[b + 2];
+            kc  <= gk[b + 3]; sc  <= gs[b + 3];
+        end
     end
 
     // lowest channel with a dump waiting
@@ -144,14 +146,15 @@ module gps_loop
     end
 
     assign busy = (st != IDLE);
-    assign bitmode  = sync && bit_en;
-    assign boundary = bitmode && msc == bph && nb == 5'd20;
+    // bitmode and boundary are flops, set in PRE from the loaded state (which doesn't change
+    // until WB): straight from msc/bph/nb they were the engine's slowest paths
 
     function automatic logic signed [35:0] abs16(input logic signed [15:0] v);
         return v < 0 ? -36'(v) : 36'(v);
     endfunction
 
-    logic [7:0]  h_rd, h_new;
+    logic [7:0]  h_rd, h_new, h_q;     // h_q, h_sy: h_new and its sync test, registered in G6
+    logic        h_sy;
     logic        flip;
     assign h_rd  = hist[{k, msc}];
     assign h_new = (h_rd == 8'hFF) ? 8'hFF : h_rd + 8'd1;
@@ -176,7 +179,7 @@ module gps_loop
             fcw_ch <= '0; w <= '0; eph <= '0; ipp <= '0; qpp <= '0; msc <= '0; bph <= '0; nb <= '0;
             sync <= 1'b0; pulled <= 1'b0; si <= '0; sq <= '0;
             ep <= '0; ef <= '0; ecd <= '0; me <= '0; crs <= '0; dot <= '0; fcw_new <= '0;
-            aid <= '0; clr_i <= '0;
+            aid <= '0; clr_i <= '0; bitmode <= 1'b0; boundary <= 1'b0; h_q <= '0; h_sy <= 1'b0;
         end else begin
             dump_take <= '0;
             nx_we     <= '0;
@@ -239,13 +242,18 @@ module gps_loop
                     bph <= s_bph[pick]; nb <= s_nb[pick]; sync <= s_sync[pick];
                     pulled <= s_pulled[pick]; si <= s_si[pick]; sq <= s_sq[pick];
                     eph <= s_eph[pick];
-                    st <= PLL;
+                    st <= PRE;
                 end
             end
             CLR: begin
                 hist[{k, clr_i}] <= '0;
                 clr_i <= clr_i + 5'd1;
-                if (clr_i == 5'd19) st <= PLL;
+                if (clr_i == 5'd19) st <= PRE;
+            end
+            PRE: begin
+                bitmode  <= sync && bit_en;
+                boundary <= sync && bit_en && msc == bph && nb == 5'd20;
+                st <= PLL;
             end
             PLL: begin
                 if (boundary) begin
@@ -323,6 +331,8 @@ module gps_loop
                 ma <= dfw; mb <= ka; m_go <= 1'b1; ret <= G6; st <= W_MUL;
             end
             G6: begin
+                h_q  <= h_new;
+                h_sy <= h_new >= sync_th;
                 aid <= 32'(mp >>> 27);
                 ma <= 34'(ecd); mb <= kc; m_go <= 1'b1; ret <= WB; st <= W_MUL;
             end
@@ -334,8 +344,8 @@ module gps_loop
                 // bit sync and bit sums
                 if (!sync) begin
                     if (pulled && !first && flip) begin
-                        hist[{k, msc}] <= h_new;
-                        if (h_new >= sync_th) begin
+                        hist[{k, msc}] <= h_q;
+                        if (h_sy) begin
                             s_sync[k] <= 1'b1;
                             s_bph[k]  <= msc;
                             s_si[k]   <= 24'(ip);

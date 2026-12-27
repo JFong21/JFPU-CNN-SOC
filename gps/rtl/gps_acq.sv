@@ -119,9 +119,34 @@ module gps_acq
     assign wi = wipe_i(xi, xq, thb);
     assign wq = wipe_q(xi, xq, thb);
 
+    // the pass (d0, bin) that stage B's samples belong to
+    logic [10:0] d0_b;
+    logic [5:0]  b_b;
+    always_ff @(posedge clk) begin
+        if (st == PASS) begin
+            d0_b <= d0;
+            b_b  <= b;
+        end
+    end
+
+    // ---- stage C: the RAM outputs wiped and registered, so the 128 lane adders start from
+    // flops (RAM clock-to-out + wipe + a 16-bit add was the engine's slowest path)
+    logic              vc, codec;
+    logic signed [15:0] posc;
+    logic signed [4:0] wic, wqc;
+    logic [10:0]       d0_c;
+    logic [5:0]        b_c;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            vc <= 1'b0; posc <= '0; wic <= '0; wqc <= '0; codec <= 1'b0; d0_c <= '0; b_c <= '0;
+        end else begin
+            vc <= vb; posc <= posb; wic <= wi; wqc <= wq; codec <= code_q; d0_c <= d0_b; b_c <= b_b;
+        end
+    end
+
     logic sample_b, boundary;
-    assign sample_b = vb && (posb >= 0);
-    assign boundary = sample_b && (posb[10:0] == 11'h7FF);
+    assign sample_b = vc && (posc >= 0);
+    assign boundary = sample_b && (posc[10:0] == 11'h7FF);
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -187,20 +212,20 @@ module gps_acq
                 end else
                     pos <= pos + 16'sd1;
             end
-            DRAIN: if (!vb && s_n == 0 && !p1_v && !p2_v) st <= IDLE;
+            DRAIN: if (!vb && !vc && s_n == 0 && !p1_v && !p2_v) st <= IDLE;
             default: st <= IDLE;
             endcase
 
-            // ---- stage B: the code shift register (the lanes are below)
-            if (vb) sr <= {sr[LANES-2:0], code_q};
+            // ---- stage C: the code shift register (the lanes are below)
+            if (vc) sr <= {sr[LANES-2:0], codec};
             // ---- serializer: one lane a clock out of the shift register
             if (boundary) begin
                 s_n     <= (LB + 1)'(LANES);
                 s_j     <= '0;
-                s_first <= (posb[15:11] == 5'd0);
-                s_last  <= (posb[15:11] == k_ms - 5'd1);
-                s_d0    <= d0_b;
-                s_b     <= b_b;
+                s_first <= (posc[15:11] == 5'd0);
+                s_last  <= (posc[15:11] == k_ms - 5'd1);
+                s_d0    <= d0_c;
+                s_b     <= b_c;
             end else if (s_n != 0) begin
                 s_n <= s_n - 1'b1;
                 s_j <= s_j + 1'b1;
@@ -229,13 +254,13 @@ module gps_acq
 
     // ---- the lanes: lane j correlates with the code delayed j more samples
     logic [LANES-1:0] lane_c;
-    assign lane_c = {sr[LANES-2:0], code_q};      // the shift register after this sample's push
+    assign lane_c = {sr[LANES-2:0], codec};      // the shift register after this sample's push
     logic shift;
     assign shift = !boundary && (s_n != 0);
     for (genvar j = 0; j < LANES; j++) begin : g_lane
         logic signed [15:0] acc_i, acc_q, ni, nq;
-        assign ni = lane_c[j] ? acc_i - 16'(wi) : acc_i + 16'(wi);
-        assign nq = lane_c[j] ? acc_q - 16'(wq) : acc_q + 16'(wq);
+        assign ni = lane_c[j] ? acc_i - 16'(wic) : acc_i + 16'(wic);
+        assign nq = lane_c[j] ? acc_q - 16'(wqc) : acc_q + 16'(wqc);
         always_ff @(posedge clk or negedge rst_n) begin
             if (!rst_n) begin
                 acc_i <= '0; acc_q <= '0;
@@ -256,13 +281,4 @@ module gps_acq
         end
     end
 
-    // the pass (d0, bin) that stage B's samples belong to
-    logic [10:0] d0_b;
-    logic [5:0]  b_b;
-    always_ff @(posedge clk) begin
-        if (st == PASS) begin
-            d0_b <= d0;
-            b_b  <= b;
-        end
-    end
 endmodule

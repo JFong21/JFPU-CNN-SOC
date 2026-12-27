@@ -138,9 +138,30 @@ module gps_unit #(
     assign f_pop    = f_valid;               // the network's samples are thrown away
     assign can_wait = 1'b1;
 `else
-    assign s_valid  = f_valid;
-    assign s_data   = f_data;
-    assign f_pop    = s_ready;
+    // two bytes of register between the FIFO and the receiver: the FIFO's memory read folds
+    // into the first (a block RAM read, slow clock-to-out), so the channels start from the second
+    logic       rv, rv2;
+    logic [7:0] rb, rb2;
+    logic       r_take, r2_take;
+    assign r2_take = !rv2 || s_ready;
+    assign r_take  = !rv || (r2_take && rv);
+    assign f_pop   = f_valid && r_take;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            rv <= 1'b0; rb <= '0; rv2 <= 1'b0; rb2 <= '0;
+        end else begin
+            if (r_take) begin
+                rv <= f_valid;
+                rb <= f_data;
+            end
+            if (r2_take) begin
+                rv2 <= rv;
+                rb2 <= rb;
+            end
+        end
+    end
+    assign s_valid  = rv2;
+    assign s_data   = rb2;
     assign can_wait = 1'b0;
 `endif
 
