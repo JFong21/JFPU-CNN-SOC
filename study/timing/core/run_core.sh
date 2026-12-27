@@ -2,6 +2,7 @@
 # Core out of context: synthesize rv32i_core at one commit, estimate its paths, place and route it.
 #   core/run_core.sh <commit> <imem_sync> <dmem_sync> ["seeds"]      e.g. core/run_core.sh 85dfa65 1 1 "1 2 3"
 # DEBUG=1 in the environment builds the core's JTAG debug module (cores that have one).
+# VEXT=1 builds the vector unit in (guide 54; cores that have it): results in .._vec/
 # ISSUE=2 builds the dual-issue core (guide 48; cores that have it, needs DEBUG=0): results in
 # build/timing/core/<commit>_i<I>d<D>_dual/
 # The commit is looked up in ip/riscv-core. Results: build/timing/core/<commit>_i<I>d<D>/
@@ -30,6 +31,11 @@ if [ "$ISS" = 2 ]; then
     OUT=${OUT}_dual && SRC=$OUT/src && rm -rf "$SRC" && mkdir -p "$SRC" && git -C "$ROOT/ip/riscv-core" archive "$C" | tar -x -C "$SRC"
 fi
 [ "$DBG" = 1 ] && OUT=${OUT}_dbg && SRC=$OUT/src && rm -rf "$SRC" && mkdir -p "$SRC" && git -C "$ROOT/ip/riscv-core" archive "$C" | tar -x -C "$SRC"
+if [ "${VEXT:-0}" = 1 ]; then
+    grep -q "V_EXT" "$SRC/rtl/rv32i_core.sv" || { echo "$C has no vector unit"; exit 1; }
+    DEFS[2]="${DEFS[2]}, .V_EXT(1)"
+    OUT=${OUT}_vec && SRC=$OUT/src && rm -rf "$SRC" && mkdir -p "$SRC" && git -C "$ROOT/ip/riscv-core" archive "$C" | tar -x -C "$SRC"
+fi
 cd "$SRC"     # IMEM_HEXFILE's default path is relative to the core's root
 if [ -f rtl/rv32i_mmu.sv ]; then
     # cores with the MMU: sv2v can't take its arrays of structs, so the front end is read_slang

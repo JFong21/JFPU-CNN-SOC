@@ -221,6 +221,10 @@ timing (register the decode, pipeline the sequencer, simplify the register-file 
 the next project; until then `V_EXT` stays off, and the SoC builds that use it are for
 simulation. Not run in Vivado or on the board.
 
+**Update (guide 55):** that next project took the estimate to ~13.5 ns (~74 MHz) for 3.5% more
+cycles on the vector MNIST (151k an image), and a formal check of how loads and stores stop found
+one more VS-dirty bug, now fixed.
+
 ## 54.9 Try it
 
 ```

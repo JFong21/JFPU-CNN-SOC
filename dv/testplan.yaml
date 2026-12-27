@@ -529,8 +529,8 @@ sections:
   - id: CORE-44
     kind: feature
     title: "Vector loads and stores stop and restart: a page fault, access fault or misaligned element stops at that element (vstart, mtval/stval), an interrupt or debug halt stops between elements, and the instruction resumes from vstart without redoing the elements before it; fault-only-first trims vl"
-    stimulus: "tests/vec/vtrap.S in make sys-vtest (plain and +rand memory timing): faults part way through unit-stride, strided, indexed and segment loads and stores under Sv32 (the handler changes the already-done elements before resuming), misaligned elements, timer interrupts every 150 cycles during long loads and stores in M and S mode, VS Dirty after a load trapped part way from VS = Clean"
-    check: "vstart, the trap cause and value, and the data after the resume as expected; elements before vstart untouched by the resume; some interrupts taken mid-instruction"
+    stimulus: "tests/vec/vtrap.S in make sys-vtest (plain and +rand memory timing): faults part way through unit-stride, strided, indexed and segment loads and stores under Sv32 (the handler changes the already-done elements before resuming), misaligned elements, timer interrupts every 150 cycles during long loads and stores in M and S mode, VS Dirty after a load trapped part way from VS = Clean; plus the core's formal/vls.sby (guide 55): BMC of the unit alone, 15 instruction shapes with vstart, addresses, mask, indices, stalls, interrupts and TLB answers symbolic"
+    check: "vstart, the trap cause and value, and the data after the resume as expected; elements before vstart untouched by the resume; some interrupts taken mid-instruction. Formally: every micro-op is the next active (element, field) pair, an interrupt or exception leaves vstart/mtval/cause right, VS Dirty is requested whenever a killed load wrote (six vls_ mutants caught)"
     no_bins: "pass/fail per subtest (17 directed tests)"
     tests: [make/ip/riscv-core:sys-vtest]
     status: covered
