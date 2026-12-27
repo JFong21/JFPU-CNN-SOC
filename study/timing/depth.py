@@ -125,6 +125,10 @@ def arrival(b):
                     ins = [(x, 0) for x in bits]
             elif k == "LUTRAM":
                 if not (q.startswith("ADDR") or q in ("A", "DPRA", "A0", "A1", "A2", "A3", "A4", "A5")): continue
+                # RAM32M/RAM64M: output DOx reads at ADDRx only (ADDRD is port D's address, the
+                # write address; it reaches DOD, not DOA..DOC)
+                if c["type"] in ("RAM32M", "RAM64M") and q.startswith("ADDR") and p.startswith("DO") \
+                        and q[-1] != p[-1]: continue
                 ins = [(x, 0) for x in bits]
             elif k == "SRL":
                 if q not in ("A0", "A1", "A2", "A3", "A"): continue
