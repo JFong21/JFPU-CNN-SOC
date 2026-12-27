@@ -28,6 +28,20 @@ FINE_BINS = 21            # +-500 Hz around the coarse bin
 LOCK_BITS = 25            # lock test over this many bits (0.5 s)
 LOCK_MIN = 0.25           # mean cos(2 phase error) below this: lost
 CN0_BITS = 50
+START_AHEAD = 4096        # a channel starts this many samples after the firmware decides
+THR16 = int(round(ACQ_THR * 16))
+# Second pass while channel slots are still free: all 16 ms of the snapshot. More looks average
+# the noise down, so the same false-alarm chance (~0.6% that any of the 29 x 2048 noise cells
+# crosses, chi-square with 2K degrees of freedom) needs only ratio 2.88. Finds ~35 dB-Hz where
+# the 4 ms pass needs ~41 (docs/weak.md).
+ACQ_K2 = 16
+THR2_16 = 46
+
+
+def cdiv(a, b):
+    """C's integer division (rounds toward zero)."""
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b >= 0) else -q
 
 
 class Channel:
@@ -150,7 +164,7 @@ def solve(obs, t_rx, x0):
 
 class Receiver:
     def __init__(self, si, sq, truth=None, ifw=0, log=print, acq_k=ACQ_K, prns=range(1, 33),
-                 params=None):
+                 params=None, two_pass=True):
         self.si, self.sq = si, sq
         self.truth = truth
         self.log = log
@@ -166,6 +180,7 @@ class Receiver:
         self.t_rx = None
         self.x = np.zeros(3)
         self.starts = []
+        self.two_pass = two_pass
 
     def acquire(self, s0):
         """Search the snapshot si[s0:s0+16 ms]; start a channel per satellite found."""
@@ -176,31 +191,40 @@ class Receiver:
         fstep = hw.wordhz(ACQ_FSTEP)
         found = []
         start_at = s0 + hw.SNAP_MS * hw.SPMS + 64
-        for prn in self.prns:
-            if all(c.prn for c in self.ch):
+        for k_ms, thr16, fine_k in ((self.acq_k, THR16, FINE_K), (ACQ_K2, THR2_16, ACQ_K2)):
+            if not self.two_pass and k_ms == ACQ_K2:
                 break
-            peak, d, b, tot = hw.acq_search(snap_i, snap_q, prn, self.acq_k, fstart, fstep, nb, 0, 16)
-            ncell = nb * 2048
-            ratio = peak * ncell / max(tot, 1)
-            if ratio < ACQ_THR:
-                self.log(f'ACQ PRN {prn:2d} -- ratio {ratio:5.2f}')
-                continue
-            # fine search around the coarse bin, one block of delays centred on the peak
-            fc = fstart + b * fstep
-            ff0 = fc - (FINE_BINS // 2) * hw.wordhz(FINE_FSTEP)
-            fpk, fd, fb, ftot = hw.acq_search(snap_i, snap_q, prn, FINE_K, ff0, hw.wordhz(FINE_FSTEP),
-                                              FINE_BINS, (d - 64) % 2048, 1)
-            fcw = hw.wrap_py(ff0 + fb * hw.wordhz(FINE_FSTEP), 32)
-            k = next(c.k for c in self.ch if not c.prn)
-            p0, fcode = start_params(fcw, self.ifw, fd, s0, start_at)
-            self.trk.start(k, prn, start_at, p0, fcw, fcode)
-            self.starts.append((k, prn, start_at, p0, fcw, fcode))
-            self.ch[k].reset()
-            self.ch[k].prn = prn
-            fhz = (fcw - self.ifw) / hw.HZ
-            self.log(f'ACQ PRN {prn:2d} ok ratio {ratio:5.2f} dop {fhz:8.1f} delay {fd} -> CH {k}')
-            found.append(prn)
+            for prn in self.prns:
+                if all(c.prn for c in self.ch):
+                    break
+                if any(c.prn == prn for c in self.ch):
+                    continue
+                if self.try_prn(prn, snap_i, snap_q, s0, start_at, nb, fstart, fstep, k_ms, thr16, fine_k):
+                    found.append(prn)
         return found
+
+    def try_prn(self, prn, snap_i, snap_q, s0, start_at, nb, fstart, fstep, k_ms, thr16, fine_k):
+        peak, d, b, tot = hw.acq_search(snap_i, snap_q, prn, k_ms, fstart, fstep, nb, 0, 16)
+        ncell = nb * 2048
+        ratio = peak * ncell / max(tot, 1)
+        if peak * ncell * 16 < thr16 * tot:
+            self.log(f'ACQ PRN {prn:2d} -- K{k_ms} ratio {ratio:5.2f}')
+            return False
+        # fine search around the coarse bin, one block of delays centred on the peak
+        fc = fstart + b * fstep
+        ff0 = fc - (FINE_BINS // 2) * hw.wordhz(FINE_FSTEP)
+        fpk, fd, fb, ftot = hw.acq_search(snap_i, snap_q, prn, fine_k, ff0, hw.wordhz(FINE_FSTEP),
+                                          FINE_BINS, (d - 64) % 2048, 1)
+        fcw = hw.wrap_py(ff0 + fb * hw.wordhz(FINE_FSTEP), 32)
+        k = next(c.k for c in self.ch if not c.prn)
+        p0, fcode = start_params(fcw, self.ifw, fd, s0, start_at)
+        self.trk.start(k, prn, start_at, p0, fcw, fcode)
+        self.starts.append((k, prn, start_at, p0, fcw, fcode))
+        self.ch[k].reset()
+        self.ch[k].prn = prn
+        fhz = (fcw - self.ifw) / hw.HZ
+        self.log(f'ACQ PRN {prn:2d} ok K{k_ms} ratio {ratio:5.2f} dop {fhz:8.1f} delay {fd} -> CH {k}')
+        return True
 
     def step(self, upto):
         rec, meas = self.trk.run(self.si, self.sq, upto)
@@ -211,17 +235,35 @@ class Receiver:
             if not ch.prn or ch.lost:
                 continue
             si, sq = int(si), int(sq)
-            ch.lockacc.append((si * si - sq * sq) / max(1, si * si + sq * sq))
+            ch.lockacc.append(cdiv((si * si - sq * sq) * 1024, max(1, si * si + sq * sq)))
             ch.si.append(si)
             if len(ch.lockacc) >= LOCK_BITS:
-                m = sum(ch.lockacc[-LOCK_BITS:]) / LOCK_BITS
-                if m < LOCK_MIN:
+                if sum(ch.lockacc[-LOCK_BITS:]) < int(LOCK_MIN * 1024 * LOCK_BITS):
                     self.log(f'CH {k} PRN {ch.prn} lost lock')
                     ch.lost = True
+                    self.trk.stop(k, self.trk.n)
                     continue
             handle_bit(ch, 1 if si < 0 else 0, int(e), self.log)
         for m in meas:
             self.fix(m)
+
+    def run(self, reacq_s=5.0):
+        """The firmware's main loop: search at the start, then every reacq_s seconds of signal
+        while a channel slot is free (a channel that lost lock frees its slot)."""
+        self.trk.run(self.si, self.sq, 0)
+        self.acquire(0)
+        last = 0
+        step = hw.SPMS * 100
+        snap = hw.SNAP_MS * hw.SPMS
+        for upto in range(step, self.si.size + 1, step):
+            self.step(upto)
+            for c in self.ch:
+                if c.prn and c.lost:
+                    c.prn = 0
+            if upto - last > reacq_s * hw.FS and upto + snap + 64 < self.si.size:
+                last = upto
+                if not all(c.prn for c in self.ch):
+                    self.acquire(upto)
 
     def cn0(self, ch):
         v = np.array(ch.si[-CN0_BITS:], dtype=float)
@@ -290,12 +332,7 @@ def main():
     except OSError:
         truth = None
     rx = Receiver(si, sq, truth, acq_k=args.acq_k)
-    rx.trk.run(si, sq, 0)
-    rx.acquire(0)
-    n = si.size
-    step = hw.SPMS * 100
-    for upto in range(step, n + 1, step):
-        rx.step(upto)
+    rx.run()
     if args.json:
         json.dump(dict(fixes=rx.fixes, starts=rx.starts), open(args.json, 'w'), indent=1)
 

@@ -23,6 +23,10 @@
 # the on-device learning engine in slot 8, 32 KiB of CPU memory, and the 130-image ROM of
 # mem/learn/images.hex (picked automatically; the weights and biases are mem/'s). No DDR2. After
 # programming: python host/draw_digit.py (draw, teach with 0-9, L learns, S/R save and restore).
+# The GPS receiver (guide 56): -top nexys_a7_gps_top -prog gps. The MNIST-size SoC with the GPS
+# unit in slot 8 (acquisition, 12 tracking channels, and a UDP input on the Ethernet port), 64 KiB of
+# CPU memory. No DDR2. After programming: python gps/host/gps_stream.py rec.bin plays a recording
+# to 192.168.7.20:1575; the fixes come out on the USB-UART.
 # The detector top's microphones: -mics ring (default: circular array, 72 beams, for the
 # 360-degree stepper pan head) or -mics line (straight array, 37 beams, for the servo).
 #
@@ -72,6 +76,9 @@ set fw_hex $root/fw/hex/$prog.hex
 set learn_top [expr {$top eq "nexys_a7_learn_top"}]
 if {$learn_top && $prog ne "learn"} { error "-top nexys_a7_learn_top runs the learning program: add -prog learn" }
 if {!$learn_top && $prog eq "learn"} { error "-prog learn needs -top nexys_a7_learn_top (the engine and the 130-image ROM)" }
+set gps_top [expr {$top eq "nexys_a7_gps_top"}]
+if {$gps_top != ($prog eq "gps")} { error "-top nexys_a7_gps_top and -prog gps go together" }
+if {$gps_top && $clk_mhz != 100} { error "nexys_a7_gps_top runs at 100 MHz only (its MMCM also makes the Ethernet clocks)" }
 # the learning build's image ROM has the 30 rehearsal digits after the 100 test images
 set img_hex [expr {$learn_top ? "$root/mem/learn/images.hex" : "$root/$mem/images.hex"}]
 foreach f [list $fw_hex $root/$mem/weights.hex $root/$mem/bias.hex $img_hex] {
@@ -108,8 +115,9 @@ if {$kws_top} { lappend xdcs $root/constraints/nexys_a7_kws.xdc }
 if {$gfx_top} { lappend xdcs $root/constraints/nexys_a7_gfx.xdc $root/constraints/nexys_a7_ddr.xdc }
 if {$llm_top} { lappend xdcs $root/constraints/nexys_a7_ddr.xdc }
 # JTAG debug on Pmod JA (the detector top uses JA for its microphones and builds without it)
-if {$top eq "nexys_a7_top" || $kws_top || $gfx_top || $llm_top || $learn_top} { lappend xdcs $root/constraints/nexys_a7_jtag.xdc }
-if {$top ne "nexys_a7_top" && !$kws_top && !$gfx_top && !$llm_top && !$learn_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
+if {$top eq "nexys_a7_top" || $kws_top || $gfx_top || $llm_top || $learn_top || $gps_top} { lappend xdcs $root/constraints/nexys_a7_jtag.xdc }
+if {$gps_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc }
+if {$top ne "nexys_a7_top" && !$kws_top && !$gfx_top && !$llm_top && !$learn_top && !$gps_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
 # DDR2: the clock crossing into the MIG's ui_clk, or the idle pins when there's no MIG
 if {$det_top} { lappend xdcs $root/constraints/[expr {$wmem ? "nexys_a7_ddr.xdc" : "nexys_a7_ddr_idle.xdc"}] }
 if {$synth_xdc} { read_xdc $xdcs }
@@ -123,7 +131,7 @@ if {$kws_top} {
                            -generic "KWS_TW=\"$root/spectro/mem/sp_twiddle.hex\"" \
                            -generic "KWS_MEL=\"$root/kws/mem/kws_mel.hex\""]
     set defines [list -verilog_define BF_NMIC_OVERRIDE=2]
-} elseif {$top ne "nexys_a7_top" && !$gfx_top && !$llm_top && !$learn_top} {
+} elseif {$top ne "nexys_a7_top" && !$gfx_top && !$llm_top && !$learn_top && !$gps_top} {
     set ring [expr {$mics eq "ring"}]
     set dtab [expr {$ring ? "delay_tab_ring.hex" : "delay_tab.hex"}]
     set snd_generics [list -generic "SND_COEF=\"$root/beamformer/mem/fir_coef.hex\"" \

@@ -137,6 +137,10 @@ def main():
     ap.add_argument('--alt', type=float, default=300.0)
     ap.add_argument('--cn0', type=float, default=None, help='every satellite at this C/N0 (dB-Hz)')
     ap.add_argument('--cn0-offset', type=float, default=0.0, help='add this to every C/N0 (dB)')
+    ap.add_argument('--fade-to', type=float, default=None,
+                    help='every satellite fades to this C/N0 (dB-Hz) ... (weak-signal tracking)')
+    ap.add_argument('--fade-at', type=float, default=4.0, help='... starting at this time (s)')
+    ap.add_argument('--fade-len', type=float, default=2.0, help='... over this long (s)')
     ap.add_argument('--drift-ppm', type=float, default=0.8, help="receiver oscillator error")
     ap.add_argument('--if-hz', type=float, default=0.0, help='intermediate frequency')
     ap.add_argument('--mask', type=float, default=5.0, help='elevation mask (degrees)')
@@ -185,13 +189,19 @@ def main():
             n = np.arange(c0 * SPMS, c1 * SPMS)
             tau = n / FS                                         # receiver clock time
             x = (rng.standard_normal(n.size) + 1j * rng.standard_normal(n.size))
+            if args.fade_to is not None:
+                # 0 before the fade, 1 after it, linear in dB in between
+                ramp = np.clip((tau - args.fade_at) / max(args.fade_len, 1e-9), 0.0, 1.0)
             for s in sats:
+                amp = s['amp']
+                if args.fade_to is not None:
+                    amp = s['amp'] * 10 ** (ramp * (args.fade_to - s['cn0']) / 20.0)
                 vv = np.interp(n / SPMS, ms_r, s['v'])
                 chip = np.floor(vv * g.F_CHIP).astype(np.int64) % g.CODE_LEN
                 bit = s['bits'][np.floor((vv + (t0 - tow_first)) / 0.02).astype(np.int64)]
                 ph = g.F_L1 * (vv - tau) + args.if_hz * tau + s['phase0']
                 ph -= np.floor(ph)
-                x += s['amp'] * (1 - 2 * bit) * s['code'][chip] * np.exp(2j * np.pi * ph)
+                x += amp * (1 - 2 * bit) * s['code'][chip] * np.exp(2j * np.pi * ph)
             i = np.where(np.abs(x.real) < 1.0, 1, 3) * np.where(x.real < 0, -1, 1)
             q = np.where(np.abs(x.imag) < 1.0, 1, 3) * np.where(x.imag < 0, -1, 1)
             f.write(pack(i, q).tobytes())

@@ -18,8 +18,9 @@
 //   0x00C COUNT_LO (reading it latches COUNT_HI)   0x010 COUNT_HI: samples taken
 //   0x014 MEAS_PERIOD  0x018 MEAS_NEXT (sample number of the next latch)  0x01C MEAS_ACK (w)
 //   0x020 MEAS_N_LO / 0x024 MEAS_N_HI: sample number of the latch waiting
-//   0x028 IFW  0x02C PULL_MS  0x030 SYNC_TH  0x034 FCODE0  0x038 KA
-//   0x040..0x07C loop gains: pull KP1 KP2 KF1 KC, then track KP1 KP2 KF1 KC; the next 8 unused.
+//   0x028 IFW  0x02C PULL_MS  0x030 SYNC_TH  0x034 FCODE0  0x038 KA  0x03C BIT_EN [0]
+//   0x040..0x07C loop gains: pull KP1 KP2 KF1 KC, track KP1 KP2 KF1 KC, bit loop KP1 KP2 KF1 KC;
+//         the last 4 unused.
 //         each word: K (18-bit signed) in [17:0], its shift in [28:24]
 //   0x080 NAV_HI (head record [63:32])  0x084 NAV_LO ([31:0], reading pops)  0x088 NAV_COUNT
 //   0x090 ACQ_PRN 0x094 ACQ_K 0x098 ACQ_FSTART 0x09C ACQ_FSTEP 0x0A0 ACQ_NBINS 0x0A4 ACQ_DSTART
@@ -59,6 +60,7 @@ module gps_core
     logic [31:0] meas_period, meas_next, ifw, fcode0;
     logic [15:0] pull_ms;
     logic [7:0]  sync_th;
+    logic        bit_en;
     logic signed [17:0] ka;
     logic signed [17:0] gk [16];
     logic [4:0]         gs [16];
@@ -151,7 +153,7 @@ module gps_core
     logic [63:0] rec_data;
     gps_loop u_loop (
         .clk, .rst_n, .dump_v, .dump_take, .d_ie, .d_qe, .d_ip, .d_qp, .d_il, .d_ql, .d_ec, .d_first,
-        .ch_fcw, .nx_we, .nx_fcw, .nx_fcode, .ifw, .gk, .gs, .pull_ms, .sync_th, .fcode0, .ka,
+        .ch_fcw, .nx_we, .nx_fcw, .nx_fcode, .ifw, .gk, .gs, .pull_ms, .sync_th, .bit_en, .fcode0, .ka,
         .rec_push, .rec_data, .busy (loop_busy)
     );
 
@@ -189,7 +191,7 @@ module gps_core
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             run <= 1'b0; meas_period <= 32'd2048000; meas_next <= 32'd2048000; ifw <= '0;
-            fcode0 <= 32'd2145386496; pull_ms <= 16'd300; sync_th <= 8'd12; ka <= 18'sd87154;
+            fcode0 <= 32'd2145386496; pull_ms <= 16'd300; sync_th <= 8'd12; bit_en <= 1'b0; ka <= 18'sd87154;
             for (int i = 0; i < 16; i++) begin gk[i] <= '0; gs[i] <= '0; end
             acq_prn <= 6'd1; acq_k <= 5'd1; acq_fstart <= '0; acq_fstep <= '0; acq_nbins <= 6'd1;
             acq_dstart <= '0; acq_nblk <= 5'd1; st_prn <= 6'd1; st_c <= '0; st_f <= '0; st_fcw <= '0;
@@ -210,6 +212,7 @@ module gps_core
                     10'h00C: sync_th <= dat_w[7:0];
                     10'h00D: fcode0 <= dat_w;
                     10'h00E: ka <= dat_w[17:0];
+                    10'h00F: bit_en <= dat_w[0];
                     10'b0000_01????: begin gk[adr[5:2]] <= dat_w[17:0]; gs[adr[5:2]] <= dat_w[28:24]; end
                     10'h024: acq_prn <= dat_w[5:0];
                     10'h025: acq_k <= dat_w[4:0];

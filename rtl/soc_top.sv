@@ -43,6 +43,11 @@
 // softmax, gradient, weight update), so the SoC adapts to one person's handwriting. The image ROM
 // holds 130 images (IMAGE_WORDS): the 100 test images, then 30 training images to rehearse.
 //
+// GPS = 1 (guide 56, BIG = KWS = GFX = NIC = LLM = LEARN = 0): the GPS receiver in slot 8
+// (0x1800_0000, gps/rtl/gps_unit.sv): a PC plays a radio recording to it over Ethernet (UDP), the
+// acquisition engine finds the satellites, 12 channels track them in hardware and the CPU decodes
+// their navigation messages and works out where the recording was made (fw/gps.c).
+//
 // SECURE = 1 (guide 49, one hart, the caches): the secure boot unit in slot 10 (0x1A00_0000,
 // sboot/rtl/sbu.sv): a SHA-256 engine, the trusted key's hash SB_KEYHASH (the stand-in for fuses)
 // and the boot lock. FW_HEX is the secure boot ROM (fw/sboot.c), which starts only programs signed
@@ -108,6 +113,7 @@ module soc_top
     parameter int    ISSUE           = 1,          // 2: the dual-issue CPU (guide 48; needs DEBUG = 0, no caches)
     parameter        LLM_INIT        = "",         // simulation, LLM: the DDR2 model's image (mem/llm/model.hex)
     parameter bit    LEARN           = 1'b0,       // the on-device learning engine in slot 8 (guide 50; BIG = KWS = GFX = NIC = LLM = 0)
+    parameter bit    GPS             = 1'b0,       // the GPS receiver in slot 8 on the RMII pins (guide 56; BIG = KWS = GFX = NIC = LLM = LEARN = 0)
     parameter bit    SECURE          = 1'b0,       // secure boot: the secure boot unit in slot 10, JTAG held off (guide 49)
     parameter logic [255:0] SB_KEYHASH = '0,       // SECURE: SHA-256 of the trusted HSS public key ('0: none, nothing boots)
     parameter logic [31:0]  SB_MIN_SVN = '0,       // SECURE: the lowest security version the boot ROM accepts
@@ -461,6 +467,7 @@ module soc_top
         .NIC             (NIC),
         .LLM             (LLM),
         .LEARN           (LEARN),
+        .GPS             (GPS),
         .SECURE          (SECURE),
         .SB_KEYHASH      (SB_KEYHASH),
         .SB_MIN_SVN      (SB_MIN_SVN),

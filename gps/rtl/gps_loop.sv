@@ -12,10 +12,17 @@
 //   fcw     = w + Kp2 * PLL                         next carrier NCO word
 //   fcode   = FCODE0 + (fcw - IF) / 1540 + Kc * DLL  next code NCO word (carrier aided)
 //
-// Gains come in two sets (pull-in, then tracking after PULL_MS epochs). It also finds the
-// navigation bit edges (a histogram of the 20 positions where the prompt's sign changes; the
-// first position to reach SYNC_TH wins) and from then on sums the prompt over each 20 ms bit
-// and pushes {channel, epoch count at the bit's end, sum I, sum Q} into the record FIFO.
+// Gains come in three sets: pull-in, then tracking after PULL_MS epochs, then (with BIT_EN)
+// the bit loop. It also finds the navigation bit edges (a histogram of the 20 positions where
+// the prompt's sign changes; the first position to reach SYNC_TH wins) and from then on sums
+// the prompt over each 20 ms bit and pushes {channel, epoch count at the bit's end, sum I,
+// sum Q} into the record FIFO.
+//
+// The bit loop: once the bit edges are known, a whole bit can be added up coherently. The
+// carrier loop then updates once per bit, with the PLL error of the bit's 20 ms sums and no
+// FLL (whose 1 ms error is pure noise on a weak signal), and holds the same NCO word in
+// between. 20x the integration time lets it track down to ~24 dB-Hz instead of ~35
+// (gps/docs/weak.md). The code loop still updates every epoch.
 //
 // A channel's new words take effect at the end of its next epoch (gps_chan), so the order and
 // time in which channels are served doesn't change any result. An update takes ~125 clocks;
@@ -41,8 +48,9 @@ module gps_loop
     output logic [31:0]        nx_fcode,
     // settings (gps_core CSRs)
     input  logic [31:0]        ifw,
-    input  logic signed [17:0] gk [16],      // pull set 0..3 then track set 4..7: KP1 KP2 KF1 KC
+    input  logic signed [17:0] gk [16],      // pull 0..3, track 4..7, bit loop 8..11: KP1 KP2 KF1 KC
     input  logic [4:0]         gs [16],      // matching shifts SP1 SP2 SF1 SC
+    input  logic               bit_en,       // use the bit loop after bit sync
     input  logic [15:0]        pull_ms,
     input  logic [7:0]         sync_th,
     input  logic [31:0]        fcode0,
@@ -58,6 +66,7 @@ module gps_loop
     logic [4:0]         s_msc [NCH], s_bph [NCH], s_nb [NCH];
     logic               s_sync [NCH], s_pulled [NCH];
     logic signed [23:0] s_si [NCH], s_sq [NCH];
+    logic signed [15:0] s_eph [NCH];          // bit loop: the last bit's PLL error, held
     logic [7:0]         hist [NCH * 32];          // [k*32 + msc], 20 used
 
     typedef enum logic [4:0] {
@@ -77,6 +86,8 @@ module gps_loop
     logic [4:0]         msc, bph, nb;
     logic               sync, pulled;
     logic signed [23:0] si, sq;
+    logic signed [15:0] eph;
+    logic               bitmode, boundary;
     // results
     logic signed [15:0] ep, ef, ecd;
     logic signed [35:0] me;
@@ -112,7 +123,7 @@ module gps_loop
     logic [4:0]         sp1, sp2, sf1, sc;
     always_comb begin
         int b;
-        b = pulled ? 4 : 0;
+        b = bitmode ? 8 : (pulled ? 4 : 0);
         kp1 = gk[b];     sp1 = gs[b];
         kp2 = gk[b + 1]; sp2 = gs[b + 1];
         kf1 = gk[b + 2]; sf1 = gs[b + 2];
@@ -133,6 +144,8 @@ module gps_loop
     end
 
     assign busy = (st != IDLE);
+    assign bitmode  = sync && bit_en;
+    assign boundary = bitmode && msc == bph && nb == 5'd20;
 
     function automatic logic signed [35:0] abs16(input logic signed [15:0] v);
         return v < 0 ? -36'(v) : 36'(v);
@@ -160,7 +173,7 @@ module gps_loop
             cx <= '0; cy <= '0; cz <= '0; dr <= '0; dden <= '0; dq <= '0; d_neg <= 1'b0;
             ma <= '0; mb <= '0;
             ie <= '0; qe <= '0; ip <= '0; qp <= '0; il <= '0; ql <= '0; ec <= '0; first <= 1'b0;
-            fcw_ch <= '0; w <= '0; ipp <= '0; qpp <= '0; msc <= '0; bph <= '0; nb <= '0;
+            fcw_ch <= '0; w <= '0; eph <= '0; ipp <= '0; qpp <= '0; msc <= '0; bph <= '0; nb <= '0;
             sync <= 1'b0; pulled <= 1'b0; si <= '0; sq <= '0;
             ep <= '0; ef <= '0; ecd <= '0; me <= '0; crs <= '0; dot <= '0; fcw_new <= '0;
             aid <= '0; clr_i <= '0;
@@ -218,13 +231,14 @@ module gps_loop
                     // a new start: fresh state, the carrier loop at the start word
                     w <= 48'($signed(ch_fcw[pick])) <<< 16;
                     ipp <= '0; qpp <= '0; msc <= '0; bph <= '0; nb <= '0; sync <= 1'b0;
-                    pulled <= 1'b0; si <= '0; sq <= '0;
+                    pulled <= 1'b0; si <= '0; sq <= '0; eph <= '0;
                     clr_i <= '0;
                     st <= CLR;
                 end else begin
                     w <= s_w[pick]; ipp <= s_ipp[pick]; qpp <= s_qpp[pick]; msc <= s_msc[pick];
                     bph <= s_bph[pick]; nb <= s_nb[pick]; sync <= s_sync[pick];
                     pulled <= s_pulled[pick]; si <= s_si[pick]; sq <= s_sq[pick];
+                    eph <= s_eph[pick];
                     st <= PLL;
                 end
             end
@@ -234,12 +248,18 @@ module gps_loop
                 if (clr_i == 5'd19) st <= PLL;
             end
             PLL: begin
-                cx <= ip < 0 ? -36'(ip) : 36'(ip);
-                cy <= ip < 0 ? -36'(qp) : 36'(qp);
+                if (boundary) begin
+                    // bit loop: the PLL error of the bit that just ended
+                    cx <= si < 0 ? -36'(si) : 36'(si);
+                    cy <= si < 0 ? -36'(sq) : 36'(sq);
+                end else begin
+                    cx <= ip < 0 ? -36'(ip) : 36'(ip);
+                    cy <= ip < 0 ? -36'(qp) : 36'(qp);
+                end
                 c_go <= 1'b1; ret <= M1; st <= W_CORDIC;
             end
             M1: begin
-                ep <= cz;
+                ep <= (bitmode && !boundary) ? eph : cz;
                 ma <= 34'(ipp); mb <= 18'(qp); m_go <= 1'b1; ret <= M2; st <= W_MUL;
             end
             M2: begin
@@ -255,7 +275,7 @@ module gps_loop
                 ma <= 34'(qpp); mb <= 18'(qp); m_go <= 1'b1; ret <= FLL; st <= W_MUL;
             end
             FLL: begin
-                if (first) begin
+                if (first || bitmode) begin
                     cx <= '0; cy <= '0;
                 end else if ($signed(dot + 34'(mp)) < 0) begin
                     cx <= -36'($signed(dot + 34'(mp)));
@@ -288,11 +308,11 @@ module gps_loop
                 ma <= 34'(ep); mb <= kp1; m_go <= 1'b1; ret <= G2; st <= W_MUL;
             end
             G2: begin
-                w  <= w + (48'(mp) <<< sp1);
+                if (!bitmode || boundary) w <= w + (48'(mp) <<< sp1);
                 ma <= 34'(ef); mb <= kf1; m_go <= 1'b1; ret <= G3; st <= W_MUL;
             end
             G3: begin
-                w  <= w + (48'(mp) <<< sf1);
+                if (!bitmode || boundary) w <= w + (48'(mp) <<< sf1);
                 ma <= 34'(ep); mb <= kp2; m_go <= 1'b1; ret <= G4; st <= W_MUL;
             end
             G4: begin
@@ -345,6 +365,7 @@ module gps_loop
                     end
                 end
                 s_w[k]   <= w;
+                s_eph[k] <= bitmode ? ep : 16'sd0;
                 s_ipp[k] <= ip;
                 s_qpp[k] <= qp;
                 s_msc[k] <= (msc == 5'd19) ? 5'd0 : msc + 5'd1;

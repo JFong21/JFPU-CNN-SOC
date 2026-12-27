@@ -57,10 +57,11 @@ def wordhz(f):
 
 
 # ---------------------------------------------------------------- loop gains
-def loop_gains(bn_pll, bn_fll, bn_dll):
+def loop_gains(bn_pll, bn_fll, bn_dll, t_pll=1e-3):
     """Integer gains for the loop engine from loop noise bandwidths (Hz):
-    (KP1, SP1, KP2, SP2, KF1, SF1, KC, SC). Each K is 18-bit signed; S a shift."""
-    t = 1e-3
+    (KP1, SP1, KP2, SP2, KF1, SF1, KC, SC). Each K is 18-bit signed; S a shift.
+    t_pll is how often the carrier loop updates: 1 ms, or 20 ms in the bit loop."""
+    t = t_pll
     wn = bn_pll / 0.53                                     # 2nd order, damping 0.707
     def kfit(x, left=True):
         # x = K << S (left) or x = K >> S (right), K within 18-bit signed
@@ -85,6 +86,9 @@ def loop_gains(bn_pll, bn_fll, bn_dll):
 
 PULL_GAINS = loop_gains(25.0, 10.0, 2.0)
 TRACK_GAINS = loop_gains(15.0, 2.0, 0.5)
+# after bit sync: the carrier loop on the 20 ms bit sums, PLL only (no 1 ms FLL noise)
+BIT_GAINS = loop_gains(5.0, 0.0, 0.5, t_pll=0.02)
+BIT_EN = 1
 PULL_MS = 300
 SYNC_TH = 12
 
@@ -92,13 +96,15 @@ SYNC_TH = 12
 class Params:
     """Global loop engine settings (the CSRs the firmware writes once)."""
     def __init__(self, ifw=0, pull=PULL_GAINS, track=TRACK_GAINS, pull_ms=PULL_MS,
-                 sync_th=SYNC_TH, fcode0=FCODE0, ka=KA, meas_n=2048000):
+                 sync_th=SYNC_TH, fcode0=FCODE0, ka=KA, meas_n=2048000, bit=BIT_GAINS,
+                 bit_en=BIT_EN):
         self.ifw, self.pull, self.track = ifw, pull, track
+        self.bit, self.bit_en = bit, bit_en
         self.pull_ms, self.sync_th, self.fcode0, self.ka, self.meas_n = pull_ms, sync_th, fcode0, ka, meas_n
 
     def array(self):
         return np.array([self.ifw, *self.pull, *self.track, self.pull_ms, self.sync_th,
-                         self.fcode0, self.ka, self.meas_n], dtype=np.int64)
+                         self.fcode0, self.ka, self.meas_n, *self.bit, self.bit_en], dtype=np.int64)
 
 
 # ---------------------------------------------------------------- arithmetic helpers
@@ -219,7 +225,7 @@ class Track:
         self.cmds.sort()
         cm = np.array([c for c in self.cmds], dtype=np.int64).reshape(-1, 7)
         rec = np.zeros((4096 + (upto - self.n) // 4000 * self.nch, REC_W), dtype=np.int64)
-        meas = np.zeros(((upto - self.n) // max(1, int(self.p[-1])) + 2, 1 + NMW * self.nch), dtype=np.int64)
+        meas = np.zeros(((upto - self.n) // max(1, int(self.p[21])) + 2, 1 + NMW * self.nch), dtype=np.int64)
         nrec, nmeas, used = _run(si, sq, base, self.n, upto, self.ch, self.acc, self.eng, self.hist,
                                  self.p, cm, CODES, rec, meas, self.meas_next, self.dbg)
         self.cmds = self.cmds[used:]
@@ -230,7 +236,7 @@ class Track:
 # channel state columns
 CH_ACTIVE, CH_WAIT, CH_PRN, CH_C, CH_F, CH_FCODE, CH_FCODENX, CH_TH, CH_FCW, CH_FCWNX, CH_EC, CH_FIRST = range(12)
 # engine state columns
-EN_W, EN_IPP, EN_QPP, EN_MSC, EN_SYNC, EN_BPH, EN_SI, EN_SQ, EN_NB, EN_PULLED = range(10)
+EN_W, EN_IPP, EN_QPP, EN_MSC, EN_SYNC, EN_BPH, EN_SI, EN_SQ, EN_NB, EN_PULLED, EN_EPH = range(11)
 
 
 @njit(cache=True)
@@ -239,18 +245,31 @@ def engine(k, d, first, ecount, eng, hist, p, ch, rec, nrec, dbg):
     ie, qe, ip, qp, il, ql = d[0], d[1], d[2], d[3], d[4], d[5]
     ifw = p[0]
     pulled = eng[k, EN_PULLED]
-    g0 = 9 if pulled else 1                                   # gain set: track or pull
+    msc = eng[k, EN_MSC]
+    # bit loop: after bit sync the carrier loop updates once per bit, from the bit's sums
+    bitmode = eng[k, EN_SYNC] != 0 and p[30] != 0
+    boundary = bitmode and msc == eng[k, EN_BPH] and eng[k, EN_NB] == 20
+    g0 = 22 if bitmode else (9 if pulled else 1)              # gain set: bit, track or pull
     kp1, sp1, kp2, sp2, kf1, sf1, kc, sc = p[g0], p[g0 + 1], p[g0 + 2], p[g0 + 3], p[g0 + 4], p[g0 + 5], p[g0 + 6], p[g0 + 7]
     pull_ms, sync_th, fcode0, ka = p[17], p[18], p[19], p[20]
     ipp, qpp = eng[k, EN_IPP], eng[k, EN_QPP]
     # PLL: two-quadrant atan of the prompt (data bits flip it by 180 degrees)
-    if ip < 0:
+    if boundary:
+        bi, bq = eng[k, EN_SI], eng[k, EN_SQ]
+        if bi < 0:
+            ep, _ = cordic(-bi, -bq)
+        else:
+            ep, _ = cordic(bi, bq)
+    elif bitmode:
+        ep = eng[k, EN_EPH]                                   # hold the last bit's error
+    elif ip < 0:
         ep, _ = cordic(-ip, -qp)
     else:
         ep, _ = cordic(ip, qp)
-    # FLL: phase turned since the last epoch
+    eng[k, EN_EPH] = ep if bitmode else 0
+    # FLL: phase turned since the last epoch (not in the bit loop)
     ef = 0
-    if first == 0:
+    if first == 0 and not bitmode:
         cross = ipp * qp - qpp * ip
         dot = ipp * ip + qpp * qp
         if dot < 0:
@@ -262,7 +281,8 @@ def engine(k, d, first, ecount, eng, hist, p, ch, rec, nrec, dbg):
     ec = ediv(me, ml)
     # carrier loop
     w = eng[k, EN_W]
-    w = wrap(w + wrap((ep * kp1) << sp1, 48) + wrap((ef * kf1) << sf1, 48), 48)
+    if boundary or not bitmode:
+        w = wrap(w + wrap((ep * kp1) << sp1, 48) + wrap((ef * kf1) << sf1, 48), 48)
     eng[k, EN_W] = w
     fcw = wrap((w >> 16) + (((ep * kp2) << sp2) >> 16), 32)
     # code loop, aided by the carrier
@@ -284,7 +304,6 @@ def engine(k, d, first, ecount, eng, hist, p, ch, rec, nrec, dbg):
             dbg[i + 1, 8] = ml
             dbg[0, 1] = i + 1
     # bit sync and 20 ms bit sums
-    msc = eng[k, EN_MSC]
     if eng[k, EN_SYNC] == 0:
         if pulled != 0 and first == 0 and ((ip < 0) != (ipp < 0)):
             h = hist[k, msc] + 1

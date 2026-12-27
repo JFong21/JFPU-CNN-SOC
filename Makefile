@@ -40,6 +40,11 @@
 #                               that writer and on MNIST before and after, weights == reference
 #   make learn-board-test       the same program on board/nexys_a7_learn_top.sv (board pins only, real UART
 #                               speed and button debounce): learn, reset forgets, upload restores (guide 51)
+#   make gps-test               the GPS receiver's blocks (guide 56): model vs IS-GPS-200, RTL bit exact
+#                               with gps/model/gpshw.py (acquisition, tracking, a weak-signal fade, UDP)
+#   make gps-soc-test           the GPS build end to end: a 25 s recording -> position fixes from the
+#                               RISC-V firmware, vs the truth and vs the Python receiver (GPS_FILE source)
+#   make gps-eth-test           the same chip fed over simulated Ethernet (UDP, a lost datagram filled)
 #   make fp-test                the F extension (guide 43): fw/fpbench.c soft-float vs the core's FPU
 #                               (identical results, cycle counts), and FreeRTOS saving FP registers
 #   make gfx-test               the 3D graphics demo (fw/gfx.c, guide 39): 3 frames of a spinning torus
@@ -123,7 +128,7 @@ RUN_ARGS_swvec       := +sw=0x8000
 RUN_ARGS_gfx         := +sw=3
 # $(call mdir,dir,prog): where that program's model is built (the DDR2 detector gets its own, and
 # a DDR2 program one per cache configuration)
-mdir = $(1)/$(2)$(if $(and $(filter detect,$(2)),$(filter 1,$(WMEM))),_ddr)$(if $(filter $(DDR_PROGS),$(2)),$(CACHE_TAG))
+mdir = $(1)/$(2)$(if $(and $(filter detect,$(2)),$(filter 1,$(WMEM))),_ddr)$(if $(and $(filter gps,$(2)),$(filter 1,$(GPS_ETH))),_eth)$(if $(filter $(DDR_PROGS),$(2)),$(CACHE_TAG))
 MODEL = $(call mdir,$(SIM_DIR),$(PROG))
 SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROOT)/$(MEMDIR)/bias.hex"' \
              -GIMAGE_INIT='"$(ROOT)/$(IMGDIR)/images.hex"' \
@@ -140,6 +145,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
              $(if $(filter llm llmchat,$(PROG)),$(LLM_PARAMS)) \
              $(if $(filter learn,$(PROG)),$(LEARN_PARAMS)) \
+             $(if $(filter gps,$(PROG)),$(GPS_PARAMS)) \
              $(if $(filter 2,$(ISSUE)),-GISSUE=2 -GDEBUG=0) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
@@ -170,6 +176,14 @@ RUN_ARGS_llmchat := +tcp=5556 +cycles=4000000000
 LEARN_PARAMS = -GLEARN=1 -GMEM_WORDS=8192 -GIMAGE_WORDS=25480
 RUN_ARGS_learn := +sw=0x8000 +cycles=200000000
 
+# the GPS receiver (PROG=gps, guide 56): gps_unit in slot 8, 64 KiB of memory (soft-float doubles),
+# the samples straight from a file (GPS_FILE=...) through DPI instead of the Ethernet; GPS_ETH=1
+# builds it with the samples over RMII instead (model sim/obj/gps_eth, +udp=PORT, gps-eth-test)
+GPS_ETH   ?= 0
+GPS_PARAMS = -GGPS=1 -GMEM_WORDS=16384 $(if $(filter 1,$(GPS_ETH)),,+define+GPS_FILE_SRC)
+GPS_SRC    = $(if $(and $(filter gps,$(PROG)),$(filter-out 1,$(GPS_ETH))),$(ROOT)/gps/dv/gps_src.cpp)
+RUN_ARGS_gps := +sw=5 +cycles=2000000000
+
 # the sound tracker's filter and delay tables (detector build only)
 SND_PARAMS = -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' -GSND_DELAY='"$(ROOT)/beamformer/mem/delay_tab.hex"'
 
@@ -182,7 +196,7 @@ fw:
 FW_DEPS = $(if $(IS_DDR),fw/hex/ddrboot.hex fw/hex/$(PROG).ddr.hex,fw/hex/$(PROG).hex)
 $(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex $(IMGDIR)/images.hex $(if $(filter llm llmchat,$(PROG)),mem/llm/model.hex)
 	@mkdir -p $(MODEL)
-	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(MODEL).log 2>&1 || (tail -40 $(MODEL).log; false)
+	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp $(GPS_SRC) -o Vsoc_top > $(MODEL).log 2>&1 || (tail -40 $(MODEL).log; false)
 
 fw/hex/%.hex: fw
 	@true
@@ -228,6 +242,22 @@ learn-test: fw
 # the learning build's board top (guide 51, ~2 min)
 learn-board-test: fw
 	python3 -m pytest -q -s learn/dv/test_learn_board.py
+
+# the GPS receiver (guide 56): gps-test is the block level (model vs IS-GPS-200, RTL vs the
+# bit-exact model, ~2 min); gps-soc-test the whole chip from a 25 s recording through the file
+# source to position fixes, checked against the truth and against the Python receiver replaying
+# the firmware's channel starts (~30 min); gps-eth-test the same chip fed over simulated RMII
+# with UDP datagrams (one lost, one to another port) for 10 s (~15 min)
+gps-test:
+	python3 -m pytest -q gps/dv/test_gps.py
+
+gps-soc-test: fw
+	$(MAKE) sim PROG=gps
+	python3 gps/dv/gps_soc_test.py $(call mdir,$(SIM_DIR),gps)/Vsoc_top
+
+gps-eth-test: fw
+	$(MAKE) sim PROG=gps GPS_ETH=1
+	python3 gps/dv/gps_eth_test.py $(SIM_DIR)/gps_eth/Vsoc_top
 
 # the tiny language model (guide 46): the SoC generates text over its UART on the matrix engine,
 # character for character the PC reference's and the Python integer model's; then the same start
@@ -524,5 +554,5 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test sb-sim sb-test gdb-test learn-test learn-board-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
+.PHONY: fw sim run test sb-sim sb-test gdb-test learn-test learn-board-test gps-test gps-soc-test gps-eth-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
         sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run xv6-net-sim xv6-net-test xv6-net-run nic-test

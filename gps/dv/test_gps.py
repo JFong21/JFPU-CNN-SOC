@@ -70,9 +70,9 @@ def u32(x):
 
 
 def gain_words(params):
-    """The 8 loop gain registers (0x040..) for a Params' pull and track sets."""
+    """The 12 loop gain registers (0x040..) for a Params' pull, track and bit-loop sets."""
     words = []
-    for gset in (params.pull, params.track):
+    for gset in (params.pull, params.track, params.bit):
         kp1, sp1, kp2, sp2, kf1, sf1, kc, sc = gset
         for k, s in ((kp1, sp1), (kp2, sp2), (kf1, sf1), (kc, sc)):
             words.append((k & 0x3FFFF) | (s << 24))
@@ -82,7 +82,7 @@ def gain_words(params):
 def setup_script(params):
     s = [f'w 0x028 {u32(params.ifw)}', f'w 0x02C {params.pull_ms}', f'w 0x030 {params.sync_th}',
          f'w 0x034 {params.fcode0}', f'w 0x038 {params.ka}', f'w 0x014 {params.meas_n}',
-         f'w 0x018 {params.meas_n}']
+         f'w 0x018 {params.meas_n}', f'w 0x03C {params.bit_en}']
     for i, w in enumerate(gain_words(params)):
         s.append(f'w {0x40 + 4 * i:#x} {w}')
     return s
@@ -229,3 +229,89 @@ def test_track_rtl():
     assert len(found) == 12
     assert len({r[0] for r in rec}) == 12          # every channel found its bit edges
     assert len(meas) >= 7
+
+
+def test_track_rtl_weak():
+    """The same comparison through a fade: 1.5 s at normal strength (bit sync, the bit loop
+    takes over), then down to 27 dB-Hz, where only the 20 ms bit loop holds the carrier.
+    Bit for bit for 4 s, and every channel still producing records at the end."""
+    path = sim_file('fade27.bin', '--seconds', '4', '--fade-to', '27', '--fade-at', '1.5',
+                    '--fade-len', '0.5')
+    rec, meas, found = track_compare(path, 4.0)
+    late = {r[0] for r in rec if r[1] > 3500}
+    assert len(late) == 12, late
+    # in phase: |I| well above |Q| over the last second, on the weak signal
+    tail = np.array([r for r in rec if r[1] > 3000])
+    assert np.mean(np.abs(tail[:, 2])) > 3 * np.mean(np.abs(tail[:, 3]))
+
+
+def test_udp():
+    """gps_udp on its own (tb/tb_gps_udp.sv): gaps filled, errors counted, other ports
+    dropped, with the FIFO pushing back at random."""
+    d = os.path.join(BUILD, 'udp')
+    os.makedirs(d, exist_ok=True)
+    subprocess.run(['verilator', '--binary', '-j', '0', '--timing', '-Wno-fatal', '-Wno-lint', '-Wno-style',
+                    '--top-module', 'tb_gps_udp', '-Mdir', d,
+                    os.path.join(GPS, '..', 'netstack', 'rtl', 'net_pkg.sv'),
+                    os.path.join(GPS, 'rtl', 'gps_udp.sv'), os.path.join(HERE, 'tb', 'tb_gps_udp.sv'),
+                    '-o', 'tb'], check=True, stdout=subprocess.DEVNULL)
+    out = subprocess.run([os.path.join(d, 'tb')], capture_output=True, text=True).stdout
+    assert 'PASS gps_udp' in out and 'FAIL' not in out, out[-2000:]
+
+
+def test_fw_nav():
+    """The firmware's navigation code compiled for the PC (tb/fw_nav_host.c): subframes 1-3
+    from gpslib decode with good parity into the same ephemeris, the satellite position and
+    clock match gpslib's to 1 mm / 1e-15 s over a day around toe, and the math library
+    (gm_sin, gm_cos, gm_atan2, gm_sqrt) matches libm to 1e-15."""
+    import math
+    exe = os.path.join(BUILD, 'fw_nav_host')
+    os.makedirs(BUILD, exist_ok=True)
+    subprocess.run(['gcc', '-O2', '-Wall', '-Werror', '-Wno-unused-function', '-o', exe, os.path.join(HERE, 'tb', 'fw_nav_host.c'),
+                    '-I', os.path.join(GPS, '..', 'fw'), '-lm'], check=True)
+    eph = dict(wn=100, ura=0, health=0, tgd=-1.1e-8, iodc=77, toc=352800, af2=0, af1=1.3e-12,
+               af0=-2.1e-4, crs=10.5, dn=4.1e-9, m0=1.0, cuc=1e-6, e=0.013, cus=2e-6, sqrta=5153.6,
+               toe=352800, cic=1e-7, omega0=-2.0, cis=-1e-7, i0=0.96, crc=200.25, omega=0.5,
+               omegadot=-8e-9, iode=77, idot=1e-10)
+    ints, q = g.quantize_eph(eph)
+    lines, d29, d30 = [], 0, 0
+    for sf in (1, 2, 3):
+        bits = g.encode_subframe(sf, 58800 + sf, ints, d29, d30)
+        words = [int(''.join(str(b) for b in bits[30 * k:30 * k + 30]), 2) for k in range(10)]
+        lines.append(' '.join(str(v) for v in [d29, d30] + words))
+        d29, d30 = bits[-2], bits[-1]
+    times = [352800 + dt for dt in (-43200, -7200, -1, 0, 3.5, 1800, 7199, 43200)]
+    lines += [str(len(times))] + [repr(float(t)) for t in times]
+    out = subprocess.run([exe], input='\n'.join(lines) + '\n', capture_output=True, text=True,
+                         check=True).stdout.splitlines()
+    assert out[:4] == ['sf 1 ok 1 tow 58801', 'sf 2 ok 1 tow 58802', 'sf 3 ok 1 tow 58803', 'eph_ok 1'], out[:4]
+    qe = dict(q)
+    qe['iode'] = q['iode']
+    for t, ln in zip(times, out[4:4 + len(times)]):
+        f = ln.split()
+        p = np.array([float(x) for x in f[1:4]])
+        ref = np.array(g.sat_pos(qe, t)[:3])
+        assert np.linalg.norm(p - ref) < 1e-3, (t, p, ref)
+        assert abs(float(f[5]) - g.sat_clock(qe, t)[0]) < 1e-15, (t, f[5], g.sat_clock(qe, t))
+    lla = [float(v) for v in out[4 + len(times)].split()[1:]]
+    ref = g.ecef_to_lla(np.array([4484127.992325785, 550581.6865701446, 4487560.540900275]))
+    assert abs(math.degrees(lla[0]) - ref[0]) < 1e-9 and abs(math.degrees(lla[1]) - ref[1]) < 1e-9, (lla, ref)
+    assert abs(lla[2] - ref[2]) < 1e-3, (lla, ref)
+    for ln in out[5 + len(times):]:
+        x, s, c, a, r = (float(v) for v in ln.split()[1:])
+        i = round(x / 0.37)
+        assert abs(s - math.sin(x)) < 1e-15 and abs(c - math.cos(x)) < 1e-15, ln
+        assert abs(a - math.atan2(x, 1.3 - 0.07 * i)) < 1e-15, ln
+        assert abs(r - math.sqrt(x * x * 1e6 + 1e-3)) <= 1e-15 * r, ln
+
+
+def test_board_lint():
+    """board/nexys_a7_gps_top.sv with the whole SoC (GPS = 1) and the Xilinx primitives
+    stubbed (dv/tb/xilinx_stubs.sv) elaborates and lints without errors."""
+    root = os.path.join(GPS, '..')
+    files = [ln.strip() for ln in open(os.path.join(root, 'rtl', 'soc.f')) if ln.strip()]
+    p = subprocess.run(['verilator', '--lint-only', '-Wno-fatal', '-Wno-lint', '-Wno-style', '-Wno-MULTIDRIVEN',
+                        '--top-module', 'nexys_a7_gps_top', '-Ibeamformer/rtl', '-Ispectro/rtl', '-Ikws/rtl',
+                        '-F', 'ip/riscv-core/rv32i_core.f', *files, 'dv/tb/xilinx_stubs.sv',
+                        'board/nexys_a7_gps_top.sv'], cwd=root, capture_output=True, text=True)
+    assert p.returncode == 0 and '%Error' not in p.stderr, p.stderr[-3000:]
