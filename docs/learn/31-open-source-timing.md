@@ -3,7 +3,7 @@
 Many changes since the last Vivado build of the detector have only ever been simulated: interrupts,
 bus wait states and misaligned traps, the M extension, the weights in DDR2, the pipelined array
 and zero skipping. Vivado only runs on the PC. This guide builds an open-source Xilinx flow in a
-Linux box (the cloud container), checks how far its numbers can be trusted against old Vivado
+Linux box, checks how far its numbers can be trusted against old Vivado
 reports, and uses it to ask two questions: **how big is the detector build now**, and **which
 paths are likely to miss 100 MHz**. It found one clearly long path (the stepper's braking
 arithmetic, ~15 ns) and fixed it.

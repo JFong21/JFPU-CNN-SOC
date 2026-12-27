@@ -7,7 +7,7 @@ homing, against a model motor in dv/tb/stepper_tb.sv that moves one step per STE
                   just ahead, inside the stopping distance: overshoot, come back, arrive
                   (no dead stop from speed)
   test_crawl      slow settings where the braking test wants to stop short (speeds under
-                  one step per update): it keeps crawling and arrives (AI review find)
+                  one step per update): it keeps crawling and arrives (review find)
   test_limits     targets outside lim_lo/lim_hi stop at the limit; a limit moved inside
                   the current position never steps further out
   test_homing     from a random place, searching down and up: steps at vhome to the edge

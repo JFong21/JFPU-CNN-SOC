@@ -22,7 +22,7 @@ with no waivers.
 - **Unreachable code**: the four state machines' `default` arms.
 - **Bits that can't hold a value by design**: the group (multicast) bit of our own MAC, of
   anything the ARP cache learns, and of a sender's MAC (`net_rx` drops a frame from a group
-  source MAC, added after the AI review found the stack answered one); the constant parts of the board's address (02:4a:46:50:00
+  source MAC, added after the review found the stack answered one); the constant parts of the board's address (02:4a:46:50:00
   and 192.168.7, only the last octet comes from the switches).
 - **Structurally constant bits**: the echo app's source port (its PORT parameter), header
   offsets that take two constant values, IP lengths below 2048, the ARP try count (3 tries),

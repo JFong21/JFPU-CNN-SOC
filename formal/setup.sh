@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the open-source formal tools into a Linux machine or the cloud container.
+# Installs the open-source formal tools into a Linux machine.
 #   yowasp-yosys  Yosys 0.5x+ with the slang SystemVerilog frontend, SymbiYosys (sby) and
 #                 yosys-smtbmc, as a Python package (WebAssembly, so no compiler needed)
 #   yices-solver  the Yices 2 SMT solver, the engine every .sby here uses

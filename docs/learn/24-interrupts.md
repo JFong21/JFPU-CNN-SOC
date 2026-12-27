@@ -181,7 +181,7 @@ is in EX, so the instruction after the `csrsi` reaches EX **one cycle** later wi
 on. If the line fell one cycle late, that instruction would see it still high and the core
 would take an interrupt for nothing. (A handler's `mret` right behind the acknowledgement is
 more forgiving: the instruction it returns to needs three cycles to come back through IF and
-ID, so a late line has fallen by then. The AI review of this design caught that the first
+ID, so a late line has fallen by then. The review of this design caught that the first
 draft of the docs gave `mret` as the reason, and showed which sequence really breaks by
 making the testbench's line a cycle late.)
 
@@ -225,7 +225,7 @@ into a ring buffer: the handler only writes `rx_head`, the main loop only writes
 neither needs to turn interrupts off to stay consistent. When the ring is full the handler
 drops the byte and counts it, rather than overwrite bytes the main loop hasn't read.
 
-Two more traps the AI review of the demo found. First, the CSR macros in `fw/irq.h` tell gcc
+Two more traps the review of the demo found. First, the CSR macros in `fw/irq.h` tell gcc
 `"memory"`, or it could move ordinary loads and stores across `irq_disable()`/`irq_enable()`
 and out of the section they were meant to protect. Second, the demo's "work while the timer
 ticks" loop originally called a pure function with the same argument each time; gcc
@@ -277,7 +277,7 @@ checked three ways:
   `irq_during_stall`, `irq_beats_redirect`, `irq_kills_store`) make sure each case was seen.
 - **A clock for the reference model.** Some values depend on *when* an instruction runs:
   `mcycle`, `time`, `mip`, a load from the timer. The first version of the scoreboard simply
-  accepted whatever the core returned for those, and an AI review showed what that cost: four
+  accepted whatever the core returned for those, and a review showed what that cost: four
   deliberate bugs (MTIP and MSIP swapped in `mip`, wrong interrupt priority, `mcycle` writes
   dropped, `time` off by a constant) all passed 150 random programs. The fix gives the ISS a
   clock. The testbench records the cycle each instruction was in EX and runs its own

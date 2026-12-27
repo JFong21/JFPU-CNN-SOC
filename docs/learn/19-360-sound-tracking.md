@@ -92,7 +92,7 @@ again: no sudden reversal.
 target says. They are where the camera's cable runs out (section 3). Homing ignores them
 (the position isn't known yet) but gives up after `STP_HMAX` steps.
 
-Two things the AI review of this design caught, now tested in `dv/tests/test_stepper.py`: at
+Two things the review of this design caught, now tested in `dv/tests/test_stepper.py`: at
 slow settings (under one step per 1 ms update) the braking test could stop the motor one step
 short and restart it for ever, so the speed now never drops below a crawl while the target is
 still ahead; and a target moved to just ahead of a fast motor used to stop it dead, so now it

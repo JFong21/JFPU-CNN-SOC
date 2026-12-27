@@ -1484,7 +1484,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "needs Joseph's PC (Vivado) and the board, plus a Linux PC with a hardware-stamping NIC for the real number"
+    open: "needs Vivado and the board, plus a Linux PC with a hardware-stamping NIC for the real number"
   - id: NET-12
     kind: feature
     title: "TCP through the stack (TCP_EN = 1): segments in with every header length (20..60), any flags, no / padded / full payload, to the TCP app with their fields and the payload alone; segments out with no payload (one ignored beat), padded, 1460 and cut at 1460, with gaps; the UDP app and the TCP app take turns; a busy TCP app (tm_tready low) holds its segment while a ping overtakes; TCP dropped when TCP_EN = 0"
@@ -1525,7 +1525,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "needs Joseph's PC (Vivado) and the board"
+    open: "needs Vivado and the board"
 
 # ==================================================================================================
 - id: BF
@@ -1639,7 +1639,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run yet: Joseph's PC wasn't available for Vivado when this was written"
+    open: "not built or run yet: Vivado wasn't available when this was written"
 
 # ==================================================================================================
 - id: KWS
@@ -1735,7 +1735,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run yet: Joseph's PC wasn't available for Vivado when this was written"
+    open: "not built or run yet: Vivado wasn't available when this was written"
 
 # ==================================================================================================
 - id: GFX
@@ -1897,7 +1897,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run yet: no Vivado or board in the cloud container (Yosys estimate: ~5.5k LUT, 25 DSP, 11 RAMB36 + 11 RAMB18, worst path ~13 ns of 20)"
+    open: "not built or run yet: no Vivado or board available (Yosys estimate: ~5.5k LUT, 25 DSP, 11 RAMB36 + 11 RAMB18, worst path ~13 ns of 20)"
 
 - id: SD
   title: "microSD card storage (SD build) and xv6 on the card"
@@ -1994,7 +1994,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (Yosys estimate for sd_spi: ~700 LUT, ~500 FF, buffer in LUTRAM, worst path ~5.7 ns est of 10)"
+    open: "not built or run yet: no Vivado or board available, and no board top runs xv6 yet (Yosys estimate for sd_spi: ~700 LUT, ~500 FF, buffer in LUTRAM, worst path ~5.7 ns est of 10)"
 
 # ==================================================================================================
 - id: NIC
@@ -2083,7 +2083,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (open-source estimate in nic/README.md)"
+    open: "not built or run yet: no Vivado or board available, and no board top runs xv6 yet (open-source estimate in nic/README.md)"
 
   - id: NIC-10
     kind: concurrency
@@ -2261,7 +2261,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "the board top, the loader and the PC program are written and simulated (LLM-10, LLM-11); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 47)"
+    open: "the board top, the loader and the PC program are written and simulated (LLM-10, LLM-11); needs Vivado and the board (open-source size/timing estimate in guide 47)"
   - id: LLM-10
     kind: system
     title: "the board chat program on the whole SoC with DDR2 empty: no model -> refused prompts; a 4 KiB load and a bad length; the whole 897 KiB image over the UART; a story longer than the context (it slides); a story stopped from the PC; greedy software only"
@@ -2366,7 +2366,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built: no Vivado or board in the cloud container, and no SECURE board top yet (Yosys estimate for sbu: ~3.1k LUT (Yosys counts ~20% high), ~1.9k FF, worst path ~9.8 ns est of 10)"
+    open: "not built: no Vivado or board available, and no SECURE board top yet (Yosys estimate for sbu: ~3.1k LUT (Yosys counts ~20% high), ~1.9k FF, worst path ~9.8 ns est of 10)"
 
 # ==================================================================================================
 - id: ODL
@@ -2470,7 +2470,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "the board top, firmware and PC tools are written and simulated (ODL-12..14); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 51)"
+    open: "the board top, firmware and PC tools are written and simulated (ODL-12..14); needs Vivado and the board (open-source size/timing estimate in guide 51)"
   - id: ODL-12
     kind: system
     title: "the learning build's board top pins: nexys_a7_learn_top with the firmware, weights and 130-image ROM the Vivado build gets, the UART at 1 Mbaud, the real 10 ms button debounce; the CPU reset forgets, 'U' restores, BTNC forgets, BTNU, display and LEDs"
@@ -2579,4 +2579,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate in synth/README.md)"
+    open: "not built or run: needs Vivado and the board (open-source estimate in synth/README.md)"

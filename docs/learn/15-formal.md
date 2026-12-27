@@ -272,7 +272,7 @@ data in it. In every normal run the counter has long saturated by the time CHECK
 around, so it costs no cycles; a START right after SOFT_RST can see RUN_CYCLES grow by a few
 cycles. Every simulation and cocotb test still passes unchanged.
 
-The AI review of this work caught a bug in the *harness*, not the RTL: the engine harness
+The review of this work caught a bug in the *harness*, not the RTL: the engine harness
 packed its free config into a 60-bit vector that was a few bits too narrow, so on the
 detector build the image height was always 0, every run ended in ERR, and `prove_big`
 passed without ever reaching LOAD. That is why `cover_big` now exists: a proof is only as

@@ -149,7 +149,7 @@ fewer** (the Vivado report on the board build is the real number; see "On the PC
 
 ### What the review changed
 
-An AI review of the first version found three ways the DDR2 path could go wrong that no test
+A review of the first version found three ways the DDR2 path could go wrong that no test
 had hit yet, all now fixed and tested (`test_restart_storm`, a 60-cycle model latency):
 
 - **Dropped reads coming back late.** Reads dropped by a restart were told apart by a 3-bit

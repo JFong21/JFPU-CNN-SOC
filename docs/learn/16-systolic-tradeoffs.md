@@ -392,7 +392,7 @@ Each dataflow is checked on four shapes: 3x3x3 on 2x2, where every dimension spi
 partial second tile; K = 1 on 2x4, where the pipelined tile period is set by C; M = 1 on 2x2,
 an FC layer; and a 4x2 array whose tile period equals R, the tightest case for the shadow
 registers (os_pipe) and for back-to-back weight loads (ws). That last one was added after the
-AI review showed that a mutant dropping R from the period computation passed every other
+Review showed that a mutant dropping R from the period computation passed every other
 task.
 
 **The bug it found.** `ws_m1` (2x2 array, M = 1, K = 5) failed: the second k tile read a

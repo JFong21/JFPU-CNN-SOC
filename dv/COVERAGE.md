@@ -107,7 +107,7 @@ would trip `accel_top`'s "bus access while BUSY" check.
 
 ## The detector build (BIG): accelerator, buffers, video_eth, detector SoC
 
-Added on top of PR #3, measured with Verilator 5.032 on Joseph's PC (WSL1).
+Added on top of PR #3, measured with Verilator 5.032 under WSL1.
 
 | block | line | branch | toggle | fcov |
 |---|---:|---:|---:|---:|

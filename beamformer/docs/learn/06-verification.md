@@ -88,9 +88,9 @@ Two things the coverage holes turned up:
   on one middle tap, making a 48-tap (even-length) filter slightly non-linear-phase. Fixed by
   splitting it over the two middle taps.
 
-## What the AI design review found
+## What the design review found
 
-A separate review (another Claude session reading the code cold) found no datapath bugs but
+A separate review found no datapath bugs but
 these, all fixed before merge:
 
 - **PHY straps**: the LAN8720A reads its mode from its RX pins when reset releases; this design

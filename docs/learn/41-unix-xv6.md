@@ -203,7 +203,7 @@ fork test OK
   delegated interrupts, and the timing corners: the walker sharing the data bus with loads and
   stores, a `satp` write while a walk is still reading the old tables, an interrupt arriving
   during an AMO. `tests/sys/mutate.py` checks that 28 hand-made RTL bugs each fail it. (The
-  first 19 subtests caught 10; an AI review wrote the other 18 bugs, found 13 of them slipped
+  first 19 subtests caught 10; a review added the other 18 bugs, found 13 of them slipped
   past, and added subtests 20-31 to catch them. Writing bugs on purpose is a cheap way to find
   out what a test really checks: see 12.7 on mutation testing.)
 - **The old core is unchanged**: with `MMU=0 A_EXT=0` (the default) every existing test, the
