@@ -10,7 +10,7 @@
 //   falling edge of the filtered clock: shift the (synchronized) data bit in
 //   11 bits in: check start, parity, stop -> byte_v (good) or err (bad frame, dropped)
 //   no falling edge for TO clocks mid-frame: start over (a lost edge can't shift every
-//   later frame by one bit)
+//   later frame by one bit) and pulse err (a byte was lost)
 //
 // Receive only: the FPGA never pulls the clock low, so it never talks to the keyboard.
 module sy_ps2 #(
@@ -81,6 +81,7 @@ module sy_ps2 #(
                 if (idle == TO[$bits(idle)-1:0]) begin
                     nb   <= '0;
                     idle <= '0;
+                    err  <= 1'b1;
                 end else begin
                     idle <= idle + 1'b1;
                 end

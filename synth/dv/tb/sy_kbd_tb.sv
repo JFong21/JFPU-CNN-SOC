@@ -19,7 +19,7 @@ module sy_kbd_tb #(parameter MEM = ".")();
     logic [6:0] ev_n;
     sy_ps2 u_ps2 (.clk, .rst_n, .ps2_clk, .ps2_dat, .byte_v, .byte_d, .err);
     sy_keys #(.SCAN_INIT ({MEM, "/sy_scan.hex"}), .KOFS_INIT ({MEM, "/sy_kofs.hex"})) u_keys (
-        .clk, .rst_n, .byte_v, .byte_d, .ev_v, .ev_t, .ev_k, .ev_n, .octave);
+        .clk, .rst_n, .byte_v, .byte_d, .err, .ev_v, .ev_t, .ev_k, .ev_n, .octave);
 
     int fi, fo, r, a, b, c;
     string sfile, ofile, kind;

@@ -38,13 +38,19 @@ as an old **PS/2 keyboard** on two wires (Digilent reference manual, "USB HID Ho
 level after 8 samples in a row, one every 16 clocks (1.28 us). The PS/2 clock's edges are slow
 (a pull-up charging a cable), and a glitch near the threshold could look like an extra edge; one
 extra edge would shift every following frame by a bit. For the same reason a frame that stops
-half way is abandoned after 328 us of silence. Frames with a bad start, stop or parity bit are
-dropped and counted.
+half way is abandoned after 328 us of silence. Frames with a bad start, stop or parity bit, and
+frames cut short, are dropped and flagged (`err`).
 
 `sy_keys.sv` turns bytes into events. Two rows of the keyboard are laid out like a piano (Z S X D C V
 G B H N J M ... from C; Q 2 W 3 E R 5 T 6 Y 7 U ... from the next C). A table maps each scan code to
 a key number; a "held" bit per key stops the repeats; space is a sustain pedal, Esc releases
 everything, and left/right arrows move the keyboard by an octave.
+
+A lost byte can hang a note: if the `F0` of a release is lost, the key code that follows looks
+like one more typematic repeat of a held key, so the note keeps sounding. Two rules keep that
+small: Esc also forgets which keys are held, so after Esc the stuck key plays again on its next
+press; and a lost frame (`err`) drops a pending `E0`/`F0`, so a release whose key code was lost
+can't turn the *next* key press into a release.
 
 ## 53.2 A number that is a pitch: the phase accumulator
 
@@ -210,8 +216,10 @@ way.
 | synth alone (no spectrogram) | 2.4k | 1.3k | 1 | 2 | 25 RAM32M |
 | board top with the spectrogram | 3.7k | 2.3k | 18 | 36 + 2 RAMB18 | 25 RAM32M |
 
-Yosys counts (they read ~20% high, guide 31). Worst path by depth.py: 8.2 ns (`sy_out`'s three
-adders into the modulator bit), engine 7.6 ns after the multiplier got its second register (it was
+Yosys counts (they read ~20% high, guide 31). Worst path by depth.py was 8.2 ns (`sy_out`'s
+interpolator and modulator adders in series into the modulator bit). The review moved the
+interpolator add and both `- fb` terms into registers that update between steps (the next step is
+32 clocks away), so a step is now two adds; bit exact as before. Engine 7.6 ns after the multiplier got its second register (it was
 9.7 ns, and the note-name divider by 12 for the display was 9.6 ns before it became a table).
 nextpnr can't place the spectrogram's cascaded column RAM, so it routes the top without it: 82-86
 MHz over 3 seeds, 80% of the worst path routing. nextpnr read 30-45% slow on earlier designs here,

@@ -22,16 +22,28 @@ module sy_out import sy_pkg::*; (
     logic signed [21:0]       a;
     logic signed [SY_DS_W-1:0] i1, i2;
     wire  signed [16:0]       dlt = 17'(cur) - 17'(prev);
-    wire  signed [21:0]       an  = a + 22'(dlt);
-    wire  signed [16:0]       xk  = 17'(an >>> 5);
     wire  signed [SY_DS_W-1:0] fb = aud ? SY_DS_W'(SY_DS_FS) : -SY_DS_W'(SY_DS_FS);
-    wire  signed [SY_DS_W-1:0] n1 = i1 + SY_DS_W'(xk) - fb;
-    wire  signed [SY_DS_W-1:0] n2 = i2 + n1 - fb;
+
+    // Pipelined ahead of the step (review 2026-12-27): a, cur, prev, i2 and aud change only at
+    // tick or ds_stb, and the next ds_stb is 32 clocks away, so these registers hold the next
+    // step's values long before it. The step itself is then two adds: n1 = i1 + xf,
+    // n2 = i2f + n1 (before: interpolator + four adds, ~8 ns, in the 1-bit feedback loop).
+    // Needs at least 3 clocks from any tick or ds_stb to the next ds_stb.
+    logic signed [21:0]        an;            // a + dlt
+    logic signed [SY_DS_W-1:0] xf;            // x_k - fb
+    logic signed [SY_DS_W-1:0] i2f;           // i2 - fb
+    wire  signed [16:0]        xk = 17'(an >>> 5);
+    wire  signed [SY_DS_W-1:0] n1 = i1 + xf;
+    wire  signed [SY_DS_W-1:0] n2 = i2f + n1;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             prev <= '0; cur <= '0; a <= '0; i1 <= '0; i2 <= '0; aud <= 1'b1; x_dbg <= '0;
+            an <= '0; xf <= '0; i2f <= '0;
         end else begin
+            an  <= a + 22'(dlt);
+            xf  <= SY_DS_W'(xk) - fb;
+            i2f <= i2 - fb;
             if (tick) begin
                 prev <= cur;
                 cur  <= smp;
