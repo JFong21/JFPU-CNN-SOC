@@ -126,7 +126,11 @@ points, none unproven.
 
 `mstatus.VS` gives an OS the same lazy switching as `FS` for floats (guide 43): Off at reset,
 every vector instruction traps while it is Off, and Dirty after a vector instruction runs, so a
-context switch saves the 512 bytes of vector registers only for tasks that used them.
+context switch saves the 512 bytes of vector registers only for tasks that used them. A load
+or store that an interrupt or a page fault stops part way has already written some elements,
+so that makes VS Dirty too (the review found this missing: an OS restoring a task as Clean
+would have dropped those elements at the next switch). No OS here saves vector state yet: the
+FreeRTOS port (guide 33) doesn't, so only one task may use vectors, and xv6 leaves VS Off.
 
 ## 54.6 How it was checked
 
