@@ -40,6 +40,7 @@ so in the coverage column.
 | `kws` | keyword spotter: the MNIST-size SoC with kws_io in slot 8 (the board's PDM mic, FFT, 24 log bands every 21 ms) and an int8 CNN for ten words on the unchanged 8x8 accelerator | BIG=0, KWS=1; board/nexys_a7_kws_top.sv; PROG=kws (fw/kws.c, mem/kws); front end built with BF_NMIC_OVERRIDE=2 |
 | `gfx` | 3D graphics: the MNIST-size SoC with gfx_unit in slot 8 (triangle setup, 32x32 tile rasterizer with depth test and Gouraud shading, 320x240 RGB565 double-buffered framebuffer in DDR2, 640x480 VGA scanout); the CPU does the geometry | BIG=0, GFX=1; board/nexys_a7_gfx_top.sv; PROG=gfx (fw/gfx.c, MEM_WORDS=8192) |
 | `jpeg` | stand-alone JPEG video streamer: OV7670 camera or a test picture, baseline JPEG encoder in RTL (colour conversion, 4:2:0, DCT, quantization, Huffman), RTP/JPEG over the netstack UDP/IP stack; no CPU | jpeg/ (separate top jpeg/board/nexys_a7_jpeg_top.sv) |
+| `synth` | stand-alone polyphonic music synthesizer: a USB keyboard through the board's PS/2 emulation, 16 time-multiplexed voices (PolyBLEP saw/square/pulse, sine table, 2-operator FM, ADSR, Chamberlin state-variable filter), interpolating 2nd-order delta-sigma to the audio jack, the spectrogram engine on VGA; no CPU | synth/ (separate top synth/board/nexys_a7_synth_top.sv; spectro/rtl for the spectrogram) |
 | `sd` | microSD card storage: the MNIST-size SoC with sd_spi in slot 9 (SPI-mode SD controller, 512-byte buffer, CRC7/CRC16 in hardware, polled or irq) and xv6 using the card as its disk | BIG=0, SD=1 (SD_MODEL=1 puts the spec-written card model sd/model/sd_card.sv on the pins in simulation); PROG: xv6 via fw/ddrboot.c; make xv6-sd-test |
 | `nic` | Ethernet for xv6: the MNIST-size SoC with the CPU-driven Ethernet controller nic in slot 8 (10/100 RMII MAC from netstack, 8 receive + 4 transmit 2 KB buffers inside the controller, receive/transmit interrupt) and xv6 with ARP, IPv4, ICMP, UDP and socket calls | BIG=0, NIC=1; PROG: xv6 via fw/ddrboot.c; make xv6-net-test (Linux on a TAP device at the other end of the RMII wire) |
 | `llm` | tiny language model: the MNIST-size SoC with the CPU caches and the matrix-vector engine mve in slot 8 (int8 matrices streamed out of DDR2, 16 products a clock, per-row requantize + ReLU in hardware, STORE for the attention cache); fw/llm.c runs a 4-layer character transformer in integer fixed point | BIG=0, LLM=1, ICACHE_SETS=DCACHE_SETS=256, MEM_WORDS=16384; PROG=llm (fw/llm.c, mem/llm/model.hex preloaded in the DDR2 model); make llm-test |
@@ -64,7 +65,7 @@ so in the coverage column.
 
 ## Summary
 
-259 scenarios: 20 closed, 226 covered, 13 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+268 scenarios: 20 closed, 234 covered, 14 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -88,6 +89,7 @@ so in the coverage column.
 | [LLM](#llm) Tiny language model on the matrix-vector engine (LLM build) | 12 | 11 | 0 | 1 | 0 |
 | [SB](#sb) Secure boot (SECURE build): hash engine, signature check in the boot ROM, boot lock | 8 | 7 | 0 | 1 | 0 |
 | [ODL](#odl) On-device learning (LEARN build): the last layer trained on the chip | 14 | 13 | 0 | 1 | 0 |
+| [SYN](#syn) Music synthesizer (separate top) | 9 | 8 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -128,6 +130,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | LLM-09 | on the board: nexys_a7_llm_top through Vivado at 100 MHz, programmed, the model loaded into DDR2 by host/llm_chat.py, a story on the PC's terminal | gap | the board top, the loader and the PC program are written and simulated (LLM-10, LLM-11); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 47) |
 | SB-08 | on the board: Vivado timing and resources, a signed image loaded over the USB-UART | gap | not built: no Vivado or board in the cloud container, and no SECURE board top yet (Yosys estimate for sbu: ~3.1k LUT (Yosys counts ~20% high), ~1.9k FF, worst path ~9.8 ns est of 10) |
 | ODL-11 | on the board: nexys_a7_learn_top through Vivado at 100 MHz; digits drawn with host/draw_digit.py taught and learned, saved, the board power-cycled, restored | gap | the board top, firmware and PC tools are written and simulated (ODL-12..14); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 51) |
+| SYN-09 | on the board: timing closure at 100 MHz, resource use, a real USB keyboard through the PIC24, loudness into headphones, the board filter's cutoff | gap | not built or run: Vivado and the board need Joseph's PC (open-source estimate in synth/README.md) |
 
 ## CORE
 
@@ -636,6 +639,29 @@ reference, the control by proofs, the system by the whole SoC against the refere
 | ODL-12 | system | the learning build's board top pins: nexys_a7_learn_top with the firmware, weights and 130-image ROM the Vivado build gets, the UART at 1 Mbaud, the real 10 ms button debounce; the CPU reset forgets, 'U' restores, BTNC forgets, BTNU, display and LEDs | make learn-board-test (learn/dv/test_learn_board.py, learn/dv/tb/learn_board_tb.sv): ping after the rehearsal digits, a writer's digit the shipped layer reads wrong, 1 digit of each class taught, 'L', CPU_RESETN, 'U' with the trained layer, BTNC, a digit taught, BTNU | scores before/after = odl_ref (the digit read right after 'L'), teach slots 30..39 and guesses = odl_ref, 'L' steps/right/checksum = odl_ref; after the reset the shipped scores, after 'U' the trained ones and 'u' + the layer's checksum, after BTNC the shipped ones and the next digit in slot 30; 7-segment 'C' 003 01 + the last guess, LEDs one-hot + LED12; after BTNU 'A' and odl_ref's count of the 100 ROM images | _bit-exact reference_ | `py/learn/dv/test_learn_board.py::test_board_learning` | covered |
 | ODL-13 | system | keeping what was learned and recovering from a broken line, on the whole SoC over the UART: 'U' puts a dumped layer back, a 'U' with a wrong checksum changes nothing, a profile file (layer + taught digits) saved and restored, a digit cut short, a digit one byte short followed by more commands, the 34th and 35th digits | make learn-test: LearnBoard.upload / restore, save_profile / load_profile, raw bytes | after 'U' every weight and bias and the scores = odl_ref, 'u' + layer checksum; E1 and the layer unchanged; restore keeps 20 digits, layer = odl_ref; E2 then a ping answered; E1 and the bytes after it thrown away (no 'x', the taught digit still there); slots 30 and 31 reused, 33 kept | _bit-exact reference_ | `make/learn-test` | covered |
 | ODL-14 | flow | the PC side of the learning build without a board: the layer checksum = the firmware's, profile files (round trip, damaged, other version, bad label, newest 33 digits), upload checks the board's checksum, restore = forget + upload + teach, the CLI save/restore, draw_digit's teach/learn/save/restore/forget | host/test_learn_digits.py against a fake fw/learn.c (pytest) | each pytest assertion | _unit tests_ | `py/host/test_learn_digits.py` | covered |
+
+## SYN
+
+**Music synthesizer (separate top)** (builds: synth)
+
+A USB keyboard (the board's PIC24 presents it as a PS/2 keyboard) to the audio jack, with a
+spectrogram of the sound on VGA (spectro's engine, SPEC-01..07). Every RTL test compares
+integers with synth/model/symodel.py: engine samples, PS/2 bytes and events, audio-pin bits,
+and the whole board top from the keyboard pins to the audio pin. No functional bins of its
+own; the bit-exact checks and the scenario lists in synth/dv/test_synth.py measure it. Line
+and toggle coverage not measured yet.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| SYN-01 | feature | keyboard: PS/2 frames at 10..30 kHz, a 1.28 us clock filter (glitches ignored), bad parity dropped and counted, a cut-short frame abandoned after 328 us; scan codes: typematic repeats ignored, break codes, E0 arrows move the octave and stop at 0 and 6, space as a pedal, Esc, keys the synth doesn't use | sy_kbd_tb with a random 60-step playing session plus line faults; model rules | bytes, error count, events and the final octave equal symodel.Keys | _bit-exact model_ | `py/synth/dv/test_synth.py::test_keyboard_rtl`<br>`py/synth/dv/test_synth.py::test_keys_model_rules` | covered |
+| SYN-02 | feature | voices: all 8 waveforms x 4 envelopes, each with a filter cutoff, resonance, filter envelope and volume setting, switches changed between chords | sy_engine_tb scenario waves (32 chords) | every sample equal to symodel.Synth; events applied at the sample sent | _bit-exact model_ | `py/synth/dv/test_synth.py::test_engine_bit_exact` | covered |
+| SYN-03 | cross | voice allocation under pressure: 20 notes into 16 voices (stealing the quietest released, then the quietest), retrigger of a sounding key, sustain pedal holding released notes, pedal up, panic | sy_engine_tb scenario steal | every sample equal to the model | _bit-exact model_ | `py/synth/dv/test_synth.py::test_engine_bit_exact` | covered |
+| SYN-04 | error | PolyBLEP on and off at the top notes (C7..C8), square and pulse, mix clipping at loud volume with 16 voices | sy_engine_tb scenario alias | every sample equal to the model, clamped to +-OUT_LIM | _bit-exact model_ | `py/synth/dv/test_synth.py::test_engine_bit_exact` | covered |
+| SYN-05 | perf | 16 voices on the slowest paths (FM and square, filter with envelope and resonance) fit in a sample: under 900 of the 2048 clocks (710 measured), no event lost, no tick overrun | sy_engine_tb scenario full16 | samples = model; busy clocks, ev_lost and overruns from the tb log | _cycle count_ | `py/synth/dv/test_synth.py::test_engine_bit_exact` | covered |
+| SYN-06 | feature | audio out: linear interpolation x32 and the 2nd-order delta-sigma, a sine, held at both limits, full-scale noise | sy_out_tb with the board's timing | every pin bit equal to symodel.interp_ds | _bit-exact model_ | `py/synth/dv/test_synth.py::test_out_bit_exact` | covered |
+| SYN-07 | system | board top from its pins: key presses on PS2_CLK/PS2_DATA, a switch change, to the AUD_PWM pin; LEDs, 7-segment note/octave/voice count, VGA sync; lint | sy_board_tb: a 7-note phrase with a chord; make render: a 12.7 s tune (136 events) | events = symodel.Keys on the bytes sent; samples and every pin bit = the model; LEDs = the model's sounding voices; digits decoded | _bit-exact model_ | `py/synth/dv/test_synth.py::test_board_keyboard_to_jack`<br>`py/synth/dv/test_synth.py::test_lint` | covered |
+| SYN-08 | feature | sound quality held to floors: note table and measured pitch, PolyBLEP alias reduction, sine THD+N, pin SNR, interpolation image; the filter's worst case stays inside its clamps; ROM images current | model/quality.py functions; the filter at top cutoff, full envelope, q = 0.25, a full square | pitch < 0.01 cents (table); aliasing at least 15 dB lower and below -30 dB; THD+N > 85 dB, pin SNR > 55 dB, image < -30 dB; states below the clamp; gen.py output identical | _model tests_ | `py/synth/dv/test_synth.py::test_quality_floors`<br>`py/synth/dv/test_synth.py::test_filter_stable_at_limits`<br>`py/synth/dv/test_synth.py::test_gen_current` | covered |
+| SYN-09 | system | on the board: timing closure at 100 MHz, resource use, a real USB keyboard through the PIC24, loudness into headphones, the board filter's cutoff | Vivado (make -C synth bit) and the board | WNS/WHS >= 0; keys play the right notes; SW15 makes high saw notes audibly worse | _lab_ |  | gap: not built or run: Vivado and the board need Joseph's PC (open-source estimate in synth/README.md) |
 
 ## Test reference forms
 

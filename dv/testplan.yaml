@@ -138,6 +138,9 @@ builds:
   jpeg:
     what: "stand-alone JPEG video streamer: OV7670 camera or a test picture, baseline JPEG encoder in RTL (colour conversion, 4:2:0, DCT, quantization, Huffman), RTP/JPEG over the netstack UDP/IP stack; no CPU"
     select: "jpeg/ (separate top jpeg/board/nexys_a7_jpeg_top.sv)"
+  synth:
+    what: "stand-alone polyphonic music synthesizer: a USB keyboard through the board's PS/2 emulation, 16 time-multiplexed voices (PolyBLEP saw/square/pulse, sine table, 2-operator FM, ADSR, Chamberlin state-variable filter), interpolating 2nd-order delta-sigma to the audio jack, the spectrogram engine on VGA; no CPU"
+    select: "synth/ (separate top synth/board/nexys_a7_synth_top.sv; spectro/rtl for the spectrogram)"
 
   sd:
     what: "microSD card storage: the MNIST-size SoC with sd_spi in slot 9 (SPI-mode SD controller, 512-byte buffer, CRC7/CRC16 in hardware, polled or irq) and xv6 using the card as its disk"
@@ -2492,3 +2495,88 @@ sections:
     no_bins: "unit tests"
     tests: [py/host/test_learn_digits.py]
     status: covered
+
+- id: SYN
+  title: "Music synthesizer (separate top)"
+  builds: [synth]
+  about: |
+    A USB keyboard (the board's PIC24 presents it as a PS/2 keyboard) to the audio jack, with a
+    spectrogram of the sound on VGA (spectro's engine, SPEC-01..07). Every RTL test compares
+    integers with synth/model/symodel.py: engine samples, PS/2 bytes and events, audio-pin bits,
+    and the whole board top from the keyboard pins to the audio pin. No functional bins of its
+    own; the bit-exact checks and the scenario lists in synth/dv/test_synth.py measure it. Line
+    and toggle coverage not measured yet.
+  scenarios:
+  - id: SYN-01
+    kind: feature
+    title: "keyboard: PS/2 frames at 10..30 kHz, a 1.28 us clock filter (glitches ignored), bad parity dropped and counted, a cut-short frame abandoned after 328 us; scan codes: typematic repeats ignored, break codes, E0 arrows move the octave and stop at 0 and 6, space as a pedal, Esc, keys the synth doesn't use"
+    stimulus: "sy_kbd_tb with a random 60-step playing session plus line faults; model rules"
+    check: "bytes, error count, events and the final octave equal symodel.Keys"
+    no_bins: "bit-exact model"
+    tests: [py/synth/dv/test_synth.py::test_keyboard_rtl, py/synth/dv/test_synth.py::test_keys_model_rules]
+    status: covered
+  - id: SYN-02
+    kind: feature
+    title: "voices: all 8 waveforms x 4 envelopes, each with a filter cutoff, resonance, filter envelope and volume setting, switches changed between chords"
+    stimulus: "sy_engine_tb scenario waves (32 chords)"
+    check: "every sample equal to symodel.Synth; events applied at the sample sent"
+    no_bins: "bit-exact model"
+    tests: [py/synth/dv/test_synth.py::test_engine_bit_exact]
+    status: covered
+  - id: SYN-03
+    kind: cross
+    title: "voice allocation under pressure: 20 notes into 16 voices (stealing the quietest released, then the quietest), retrigger of a sounding key, sustain pedal holding released notes, pedal up, panic"
+    stimulus: "sy_engine_tb scenario steal"
+    check: "every sample equal to the model"
+    no_bins: "bit-exact model"
+    tests: [py/synth/dv/test_synth.py::test_engine_bit_exact]
+    status: covered
+  - id: SYN-04
+    kind: error
+    title: "PolyBLEP on and off at the top notes (C7..C8), square and pulse, mix clipping at loud volume with 16 voices"
+    stimulus: "sy_engine_tb scenario alias"
+    check: "every sample equal to the model, clamped to +-OUT_LIM"
+    no_bins: "bit-exact model"
+    tests: [py/synth/dv/test_synth.py::test_engine_bit_exact]
+    status: covered
+  - id: SYN-05
+    kind: perf
+    title: "16 voices on the slowest paths (FM and square, filter with envelope and resonance) fit in a sample: under 900 of the 2048 clocks (710 measured), no event lost, no tick overrun"
+    stimulus: "sy_engine_tb scenario full16"
+    check: "samples = model; busy clocks, ev_lost and overruns from the tb log"
+    no_bins: "cycle count"
+    tests: [py/synth/dv/test_synth.py::test_engine_bit_exact]
+    status: covered
+  - id: SYN-06
+    kind: feature
+    title: "audio out: linear interpolation x32 and the 2nd-order delta-sigma, a sine, held at both limits, full-scale noise"
+    stimulus: "sy_out_tb with the board's timing"
+    check: "every pin bit equal to symodel.interp_ds"
+    no_bins: "bit-exact model"
+    tests: [py/synth/dv/test_synth.py::test_out_bit_exact]
+    status: covered
+  - id: SYN-07
+    kind: system
+    title: "board top from its pins: key presses on PS2_CLK/PS2_DATA, a switch change, to the AUD_PWM pin; LEDs, 7-segment note/octave/voice count, VGA sync; lint"
+    stimulus: "sy_board_tb: a 7-note phrase with a chord; make render: a 12.7 s tune (136 events)"
+    check: "events = symodel.Keys on the bytes sent; samples and every pin bit = the model; LEDs = the model's sounding voices; digits decoded"
+    no_bins: "bit-exact model"
+    tests: [py/synth/dv/test_synth.py::test_board_keyboard_to_jack, py/synth/dv/test_synth.py::test_lint]
+    status: covered
+  - id: SYN-08
+    kind: feature
+    title: "sound quality held to floors: note table and measured pitch, PolyBLEP alias reduction, sine THD+N, pin SNR, interpolation image; the filter's worst case stays inside its clamps; ROM images current"
+    stimulus: "model/quality.py functions; the filter at top cutoff, full envelope, q = 0.25, a full square"
+    check: "pitch < 0.01 cents (table); aliasing at least 15 dB lower and below -30 dB; THD+N > 85 dB, pin SNR > 55 dB, image < -30 dB; states below the clamp; gen.py output identical"
+    no_bins: "model tests"
+    tests: [py/synth/dv/test_synth.py::test_quality_floors, py/synth/dv/test_synth.py::test_filter_stable_at_limits, py/synth/dv/test_synth.py::test_gen_current]
+    status: covered
+  - id: SYN-09
+    kind: system
+    title: "on the board: timing closure at 100 MHz, resource use, a real USB keyboard through the PIC24, loudness into headphones, the board filter's cutoff"
+    stimulus: "Vivado (make -C synth bit) and the board"
+    check: "WNS/WHS >= 0; keys play the right notes; SW15 makes high saw notes audibly worse"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate in synth/README.md)"
