@@ -43,6 +43,8 @@ module accel_top #(
     parameter bit    WMEM        = 0,       // 0: weights in block RAM; 1: in DDR2 (BIG only)
     parameter int    WDEPTH      = 2048,    // WMEM: weight cache ring, words (every K must fit)
     parameter bit    ZSKIP       = 0,       // zero skipping, MODE[5] (BIG and PIPE only, guide 30)
+    parameter bit    SPEC_RD     = 0,       // the CPU may read the buffers speculatively (the
+                                            // out-of-order CPU, guide 57): the BUSY check covers writes only
     localparam int   DAW         = 23,      // WMEM: DDR word address bits (128 MB)
     localparam int   WB_DEPTH    = (BIG ? 32768 : 1024) * 8 / COLS,
     localparam int   ACT_AW      = BIG ? 16 : 13,
@@ -423,7 +425,10 @@ module accel_top #(
     always @(posedge clk) begin
         if (rst_n && csr_stb && sel != 4'hF)
             $error("accel CSR: non-word access at %h, sel=%b", adr, sel);
-        if (rst_n && busy && (act0_stb || act1_stb || wbuf_stb || bias_stb))
+        // (a read while BUSY returns whatever is there and disturbs nothing, since port A is the
+        // bus's own; with an in-order CPU it is still a firmware bug, so it is flagged. The
+        // out-of-order CPU may read on a path it then throws away: SPEC_RD)
+        if (rst_n && busy && (we || !SPEC_RD) && (act0_stb || act1_stb || wbuf_stb || bias_stb))
             $error("accel: bus access to an accelerator buffer while BUSY, adr=%h", adr);
     end
 `endif

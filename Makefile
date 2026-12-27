@@ -82,6 +82,11 @@ ISSUE ?= 1
 ifeq ($(ISSUE),2)
 SIM_DIR := $(SIM_DIR)_dual
 endif
+# OOO=1: the out-of-order CPU (guide 57). Like the dual-issue one it has no debug module
+OOO ?= 0
+ifeq ($(OOO),1)
+SIM_DIR := $(SIM_DIR)_ooo
+endif
 # VEC=1: any program on a CPU with the vector unit (V_EXT=1, guide 54); its own model directory
 VEC ?= 0
 ifeq ($(VEC),1)
@@ -147,6 +152,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              $(if $(filter learn,$(PROG)),$(LEARN_PARAMS)) \
              $(if $(filter gps,$(PROG)),$(GPS_PARAMS)) \
              $(if $(filter 2,$(ISSUE)),-GISSUE=2 -GDEBUG=0) \
+             $(if $(filter 1,$(OOO)),-GOOO=1 -GDEBUG=0) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
 # programs built for the F extension (guide 43) get a core with the FPU (F_EXT=1)
@@ -194,7 +200,7 @@ fw:
 
 # one model per program, since the firmware is baked in through a parameter
 FW_DEPS = $(if $(IS_DDR),fw/hex/ddrboot.hex fw/hex/$(PROG).ddr.hex,fw/hex/$(PROG).hex)
-$(MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex $(IMGDIR)/images.hex $(if $(filter llm llmchat,$(PROG)),mem/llm/model.hex)
+$(MODEL)/Vsoc_top: $(RTL) $(wildcard $(CORE)/rtl/*.sv) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex $(IMGDIR)/images.hex $(if $(filter llm llmchat,$(PROG)),mem/llm/model.hex)
 	@mkdir -p $(MODEL)
 	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp $(GPS_SRC) -o Vsoc_top > $(MODEL).log 2>&1 || (tail -40 $(MODEL).log; false)
 
@@ -297,6 +303,21 @@ dual-test: fw
 		diff sim/dual-test/$$p.1.n sim/dual-test/$$p.2.n \
 			|| { echo "dual-test: $$p output differs"; exit 1; }; \
 		echo "dual-test: $$p same output, cycles $$(grep -o 'after [0-9]*' sim/dual-test/$$p.1.out | cut -c7-) -> $$(grep -o 'after [0-9]*' sim/dual-test/$$p.2.out | cut -c7-)"; \
+	done
+
+# guide 57: the out-of-order CPU runs the same programs and prints the same as the single-issue one
+OOO_PROGS ?= $(DUAL_PROGS)
+ooo-test: fw
+	@mkdir -p sim/ooo-test
+	@for p in $(OOO_PROGS); do \
+		for o in 0 1; do \
+			$(MAKE) -s run PROG=$$p OOO=$$o > sim/ooo-test/$$p.$$o.out 2>&1 \
+				|| { tail -20 sim/ooo-test/$$p.$$o.out; echo "ooo-test: $$p failed (OOO=$$o)"; exit 1; }; \
+			$(DUAL_NORM) sim/ooo-test/$$p.$$o.out > sim/ooo-test/$$p.$$o.n; \
+		done; \
+		diff sim/ooo-test/$$p.0.n sim/ooo-test/$$p.1.n \
+			|| { echo "ooo-test: $$p output differs"; exit 1; }; \
+		echo "ooo-test: $$p same output, cycles $$(grep -o 'after [0-9]*' sim/ooo-test/$$p.0.out | cut -c7-) -> $$(grep -o 'after [0-9]*' sim/ooo-test/$$p.1.out | cut -c7-)"; \
 	done
 
 # guide 54: the vector unit. swvec (the MNIST network with RVV intrinsics) on 100 images, every

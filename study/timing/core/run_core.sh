@@ -5,6 +5,7 @@
 # VEXT=1 builds the vector unit in (guide 54; cores that have it): results in .._vec/
 # ISSUE=2 builds the dual-issue core (guide 48; cores that have it, needs DEBUG=0): results in
 # build/timing/core/<commit>_i<I>d<D>_dual/
+# OOO=1 builds the out-of-order core (guide 57; needs DEBUG=0) with the SoC's memory-like IO window: results in .._ooo/
 # The commit is looked up in ip/riscv-core. Results: build/timing/core/<commit>_i<I>d<D>/
 #   stat.txt   cell counts            paths.txt  depth.py's worst paths (post-synth estimate)
 #   pnr_s<N>.log  nextpnr-xilinx with seed N (its "Max frequency" line is the post-route estimate)
@@ -29,6 +30,12 @@ if [ "$ISS" = 2 ]; then
     [ "$DBG" = 1 ] && { echo "ISSUE=2 needs DEBUG=0"; exit 1; }
     DEFS[2]="-DDBGPARAM=, .DEBUG(0), .ISSUE(2)"
     OUT=${OUT}_dual && SRC=$OUT/src && rm -rf "$SRC" && mkdir -p "$SRC" && git -C "$ROOT/ip/riscv-core" archive "$C" | tar -x -C "$SRC"
+fi
+if [ "${OOO:-0}" = 1 ]; then
+    grep -q "OOO" "$SRC/rtl/rv32i_core.sv" || { echo "$C has no out-of-order option"; exit 1; }
+    [ "$DBG" = 1 ] && { echo "OOO=1 needs DEBUG=0"; exit 1; }
+    DEFS[2]="-DDBGPARAM=, .DEBUG(0), .OOO(1), .IOMEM_LO(32'h12000000), .IOMEM_HI(32'h17000000)"
+    OUT=${OUT}_ooo && SRC=$OUT/src && rm -rf "$SRC" && mkdir -p "$SRC" && git -C "$ROOT/ip/riscv-core" archive "$C" | tar -x -C "$SRC"
 fi
 [ "$DBG" = 1 ] && OUT=${OUT}_dbg && SRC=$OUT/src && rm -rf "$SRC" && mkdir -p "$SRC" && git -C "$ROOT/ip/riscv-core" archive "$C" | tar -x -C "$SRC"
 if [ "${VEXT:-0}" = 1 ]; then

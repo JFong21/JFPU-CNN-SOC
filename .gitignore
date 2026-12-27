@@ -2,6 +2,7 @@ build/
 sim/obj/
 sim/obj_cov/
 sim/obj_dual/
+sim/obj_ooo/
 sim/obj_div*/
 sim/obj_cov_div*/
 sim/obj.*.log
@@ -18,6 +19,7 @@ ml/data/
 .Xil/
 !ml/build/
 sim/dual-test/
+sim/ooo-test/
 sim/vec-test/
 sim/obj_vec/
 sim/obj_*_vec/
