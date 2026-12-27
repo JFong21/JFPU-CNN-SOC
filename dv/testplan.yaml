@@ -518,6 +518,31 @@ sections:
     tests: [make/dual-test]
     status: covered
 
+  - id: CORE-43
+    kind: feature
+    title: "Vector unit (V_EXT=1, rv32i_vec, guide 54): every RVV 1.0 Zve32x instruction (VLEN 128) gives Spike's result, and everything outside the profile (64-bit elements, floats, reserved encodings, VS Off, vill, vstart != 0 on arithmetic) is an illegal instruction"
+    stimulus: "the core's make sys-vtest: riscv-tests on the V_EXT=1 build, random vector programs (tests/vec/vrand.py: every op, vtype, load/store kind, stride, index and vstart, the 64-bit encodings) on tb_sys and on Spike, clang's own auto-vectorized loops (tests/vec/autovec.c); the riscv-vector-tests integer suite for VLEN 128 / Zve32x (1111 tests, tests/vec/rvv_suite.sh)"
+    check: "memory, every vector register, the vector CSRs and a log of every trap equal to Spike's for each seed; the suite's own checks (Spike's results built in); autovec equal to the scalar loops; the scalar riscv-tests still pass with the unit in"
+    no_bins: "pass/fail per seed and per test (reference model)"
+    tests: [make/ip/riscv-core:sys-vtest]
+    status: covered
+  - id: CORE-44
+    kind: feature
+    title: "Vector loads and stores stop and restart: a page fault, access fault or misaligned element stops at that element (vstart, mtval/stval), an interrupt or debug halt stops between elements, and the instruction resumes from vstart without redoing the elements before it; fault-only-first trims vl"
+    stimulus: "tests/vec/vtrap.S in make sys-vtest (plain and +rand memory timing): faults part way through unit-stride, strided, indexed and segment loads and stores under Sv32 (the handler changes the already-done elements before resuming), misaligned elements, timer interrupts every 150 cycles during long loads and stores in M and S mode"
+    check: "vstart, the trap cause and value, and the data after the resume as expected; elements before vstart untouched by the resume; some interrupts taken mid-instruction"
+    no_bins: "pass/fail per subtest (16 directed tests)"
+    tests: [make/ip/riscv-core:sys-vtest]
+    status: covered
+  - id: CORE-45
+    kind: feature
+    title: "Vector firmware on the V_EXT=1 SoC: the MNIST network with RVV intrinsics (fw/swvec.c) gives the integer model's scores; programs that don't use vectors behave and time the same on a CPU with the unit"
+    stimulus: "make vec-test: swvec on 100 images; count, systest, irqdemo, memtest and swnn on SoC models with and without the unit (VEC=0/1)"
+    check: "100/100 images match golden_scores; every program's output identical (cycle counts included) with and without the unit; formal/equiv.sh in the core proves the V_EXT=0 core unchanged"
+    no_bins: "pass/fail (firmware self-check, output compared)"
+    tests: [make/vec-test]
+    status: covered
+
 # ==================================================================================================
 - id: BASE
   title: "Base SoC: MNIST build (BIG=0)"

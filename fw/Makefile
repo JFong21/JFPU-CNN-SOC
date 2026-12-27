@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm llmchat sboot sboot_sw learn
+PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm llmchat sboot sboot_sw learn swvec
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -64,6 +64,9 @@ $(BUILD)/swnn_rqsoft.elf: swnn.c $(wildcard *.h) link32.ld $(CORE)/sw/crt0.S
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) $(LDFLAGS) $(CORE)/sw/crt0.S $< -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1
+# swvec: the network with the core's vector unit (RVV 1.0 Zve32x intrinsics, <riscv_vector.h>;
+# guide 54). Runs on the V build only (soc V_EXT=1): crt0 turns mstatus.VS on
+$(BUILD)/swvec.elf: CFLAGS := $(subst -march=rv32im_zicsr,-march=rv32im_zicsr_zve32x,$(CFLAGS))
 # rtos: FreeRTOS (the unmodified kernel in freertos/, V11.3.3, with its GCC/RISC-V port) and
 # fw/rtos.c's tasks (docs/learn/33-freertos.md). 32 KiB like detect; the port's interrupt stack
 # is the top of RAM that main() ran on, which nothing uses once the scheduler has started

@@ -77,6 +77,11 @@ ISSUE ?= 1
 ifeq ($(ISSUE),2)
 SIM_DIR := $(SIM_DIR)_dual
 endif
+# VEC=1: any program on a CPU with the vector unit (V_EXT=1, guide 54); its own model directory
+VEC ?= 0
+ifeq ($(VEC),1)
+SIM_DIR := $(SIM_DIR)_vec
+endif
 VFLAGS  := --cc --exe --build -j 0 --top-module soc_top --assert -Wno-fatal -Wno-lint -Wno-style \
            -Wno-MULTIDRIVEN -O3 -CFLAGS -O1 -I$(ROOT)/beamformer/rtl -I$(ROOT)/spectro/rtl -I$(ROOT)/kws/rtl \
            -CFLAGS -I$(ROOT)/$(CORE)/tb $(ROOT)/sd/model/sd_img.c
@@ -113,6 +118,7 @@ RUN_ARGS_ddrmnist := +sw=0x8000
 RUN_ARGS_swnn        := +sw=0x8000
 RUN_ARGS_swnn_soft   := +sw=0x8000
 RUN_ARGS_swnn_rqsoft := +sw=0x8000
+RUN_ARGS_swvec       := +sw=0x8000
 # the graphics demo: 3 frames (SW7..0); +vga=DIR also grabs the VGA frames
 RUN_ARGS_gfx         := +sw=3
 # $(call mdir,dir,prog): where that program's model is built (the DDR2 detector gets its own, and
@@ -129,6 +135,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              $(if $(filter detect rtos coremark swnn_soft swnn_rqsoft gfx fpbench fpbench_fma fpbench_soft,$(PROG)),-GMEM_WORDS=8192) \
              $(if $(filter rtos_f,$(PROG)),-GMEM_WORDS=16384) \
              $(if $(filter $(FP_PROGS),$(PROG)),-GF_EXT=1) \
+             $(if $(or $(filter $(VEC_PROGS),$(PROG)),$(filter 1,$(VEC))),-GV_EXT=1 -GVLANES=$(VLANES)) \
              $(if $(filter gfx,$(PROG)),-GGFX=1 -CFLAGS -DDDR_CLK) \
              $(if $(filter kws,$(PROG)),$(KWS_PARAMS)) \
              $(if $(filter llm llmchat,$(PROG)),$(LLM_PARAMS)) \
@@ -139,6 +146,10 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
 # programs built for the F extension (guide 43) get a core with the FPU (F_EXT=1)
 FP_PROGS := fpbench fpbench_fma rtos_f
 RUN_ARGS_rtos_f  := +uart_loop +cycles=100000000
+# programs built for the vector extension (guide 54, RVV 1.0 Zve32x) get a core with the vector
+# unit (V_EXT=1); VLANES = 32-bit lanes (4 = 128 bits a cycle, the default)
+VEC_PROGS := swvec
+VLANES    ?= 4
 
 # the keyword spotter (PROG=kws): kws_io in slot 8 with the 2-channel mic front end
 KWS_PARAMS = -GKWS=1 +define+BF_NMIC_OVERRIDE=2 -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' \
@@ -256,6 +267,25 @@ dual-test: fw
 		diff sim/dual-test/$$p.1.n sim/dual-test/$$p.2.n \
 			|| { echo "dual-test: $$p output differs"; exit 1; }; \
 		echo "dual-test: $$p same output, cycles $$(grep -o 'after [0-9]*' sim/dual-test/$$p.1.out | cut -c7-) -> $$(grep -o 'after [0-9]*' sim/dual-test/$$p.2.out | cut -c7-)"; \
+	done
+
+# guide 54: the vector unit. swvec (the MNIST network with RVV intrinsics) on 100 images, every
+# score equal to the integer model's; then programs that don't use vectors, on the CPU with the
+# unit (VEC=1), each printing what it prints on the CPU without it apart from cycle counts
+VEC_SAME ?= count systest irqdemo memtest swnn
+vec-test: fw
+	@mkdir -p sim/vec-test
+	$(MAKE) -s run PROG=swvec RUN_ARGS=+sw=0xE400 > sim/vec-test/swvec.out 2>&1 || { tail -20 sim/vec-test/swvec.out; false; }
+	@test "$$(grep -c '^vec img .* match' sim/vec-test/swvec.out)" = 100 || { grep MISMATCH sim/vec-test/swvec.out; echo "vec-test: swvec scores differ"; false; }
+	@echo "vec-test: swvec 100/100 images match, $$(grep -o 'total [0-9]*' sim/vec-test/swvec.out | tail -1) cycles for the last"
+	@for p in $(VEC_SAME); do \
+		for v in 0 1; do \
+			$(MAKE) -s run PROG=$$p VEC=$$v > sim/vec-test/$$p.$$v.out 2>&1 \
+				|| { tail -20 sim/vec-test/$$p.$$v.out; echo "vec-test: $$p failed (VEC=$$v)"; exit 1; }; \
+			$(DUAL_NORM) sim/vec-test/$$p.$$v.out > sim/vec-test/$$p.$$v.n; \
+		done; \
+		diff sim/vec-test/$$p.0.n sim/vec-test/$$p.1.n || { echo "vec-test: $$p output differs"; exit 1; }; \
+		echo "vec-test: $$p same output, cycles $$(grep -o 'after [0-9]*' sim/vec-test/$$p.0.out | cut -c7-) -> $$(grep -o 'after [0-9]*' sim/vec-test/$$p.1.out | cut -c7-)"; \
 	done
 
 fp-test: fw
