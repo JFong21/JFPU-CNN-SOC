@@ -1,0 +1,11 @@
+../spectro/rtl/sp_pkg.sv
+../spectro/rtl/sp_fft.sv
+../spectro/rtl/sp_vga.sv
+../spectro/rtl/sp_engine.sv
+rtl/sy_pkg.sv
+rtl/sy_ps2.sv
+rtl/sy_keys.sv
+rtl/sy_engine.sv
+rtl/sy_out.sv
+rtl/sy_seg.sv
+rtl/sy_core.sv
