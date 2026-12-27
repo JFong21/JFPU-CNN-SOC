@@ -18,6 +18,9 @@ ml/data/
 .Xil/
 !ml/build/
 sim/dual-test/
+sim/vec-test/
+sim/obj_vec/
+sim/obj_*_vec/
 sim/sboot/
 .pytest_cache/
 sboot/coverage.dat
