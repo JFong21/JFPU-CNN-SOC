@@ -159,8 +159,29 @@ out afterwards carrying its old tag, which by then belonged to a new instruction
 picked during a bus wait could mark itself sent without going, deadlocking with an interrupt due
 the next cycle. `make -C dv ooo-regress` now also runs with the testbench's IO registers as
 memory-like IO, and the core stops any simulation if a result ever carries a tag that isn't in
-flight. There is no formal proof of the out-of-order core
-yet; the in-order cores have one. That is the biggest gap.
+flight.
+
+Then came a formal check (the core's `formal/ooo.sby`, see guide 15 for the method). A shrunken
+core (a 4-entry reorder buffer, 2-entry queues, 2 checkpoints) lets the solver fill and wrap
+every queue in a few cycles. Bounded checks (BMC, 10 cycles from reset) compare every committed
+instruction, the pc path, every bus store and every IO read against the ISA, for any program.
+And a *k-induction* proves internal rules for every reachable state, at any depth: a result on
+the result bus always belongs to an unfinished instruction in flight, no committed store is ever
+dropped, an IO load is only marked sent once it went out. With those rules, all three IO bugs
+above come back as failures when their fixes are taken out. The hard part of an induction is
+the extra rules it needs before it can close (about forty here: where each unfinished
+instruction can be, what each checkpoint holds), and one of those found a new bug. A
+checkpoint saves the load/store queue's tail at its branch. Loads after the branch leave the
+queue as soon as they issue, so the head can run past the saved tail; that was handled, but
+only while the tail was less than twice the queue size behind, where its wrap bits still tell
+behind from ahead. Wrong-path loads come and go as younger branches mispredict, so it could
+fall any distance behind, and then a mispredict on the old branch restored a tail ahead of the
+head and lost a store. No test had hit it (it needs a branch waiting on slow divides while 16
+loads come and go); now one does, and the saved tail moves along with the head. What the
+formal check doesn't cover: the full-size queues, the branch predictor, arithmetic (stand-ins),
+and the ISA checks beyond 10 cycles, which is too short for anything fetched after a
+mispredict to commit (only the internal rules are proven at any depth; restarts after a
+mispredict are otherwise checked by the random simulations).
 
 ## 57.8 The clock
 
