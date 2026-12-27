@@ -146,8 +146,10 @@ not choose is the instruction itself: with every shape open at once, the model g
 times each step and stalled after ten. So each of the 15 tasks in `vls.sby` fixes one shape
 (e8 masked, e32, two-field segments, strided, indexed, whole-register, mask, fault-only-first,
 three-field segment stores...), and the unit's arithmetic and register reads are cut out, since
-only what reaches the micro-ops matters. With that, each runs to depth 24 in 5-15 minutes with
-ABC, and the merged-word e8 shapes, the hardest, to depth 18 in about an hour.
+only what reaches the micro-ops matters. With that, each runs to depth 24 in 5-40 minutes with
+ABC, and the merged-word e8 shapes, the hardest, to depth 18 in an hour or more. A quick cover
+task per shape (`fin_*`) shows the instruction can run to the end with every active pair done,
+so no shape's checks pass because nothing could happen.
 
 ## 55.7 The bug it found
 
@@ -173,7 +175,7 @@ must make its task fail.
 cd ip/riscv-core
 tests/vec/vcycles.sh sim/sys_obj_v/sys_sim     # the cycle table (make sys-sim VARIANT=_v SYS_PARAMS=-GV_EXT=1 first)
 cd formal && sby -f vls.sby ld_seg2_xl         # the shape that found the bug (~10 min)
-python3 formal/mutate.py 3 vls_no_wrote        # and the bug put back: must fail
+python3 mutate.py 3 vls_no_wrote               # and the bug put back: must fail
 ```
 
 Exercises:
