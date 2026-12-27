@@ -6,7 +6,9 @@
 //              A held key repeats its press code ~10 times a second (typematic): only the
 //              first press of a held key counts.
 //   space      sustain pedal: press -> EV_PDOWN, release -> EV_PUP
-//   Esc        EV_PANIC (every sounding voice to release)
+//   Esc        EV_PANIC (every sounding voice to release); forgets which keys are held, so a
+//              key stuck by a lost release byte sounds again on its next press
+//   err        a frame was lost (bad or cut short): drop a pending E0/F0 prefix
 //   E0 6B/74   left/right arrow: octave down/up (0..OCT_MAX), no event
 // Tables: mem/sy_scan.hex (code -> {kind[1:0], key[5:0]}), mem/sy_kofs.hex (key -> semitones).
 module sy_keys import sy_pkg::*; #(
@@ -17,6 +19,7 @@ module sy_keys import sy_pkg::*; #(
     input  logic       rst_n,
     input  logic       byte_v,
     input  logic [7:0] byte_d,
+    input  logic       err,
     output logic       ev_v,
     output logic [2:0] ev_t,
     output logic [5:0] ev_k,
@@ -47,7 +50,10 @@ module sy_keys import sy_pkg::*; #(
             ev_v <= 1'b0;
             b_v  <= byte_v;
             if (byte_v) b <= byte_d;
-            if (b_v) begin
+            if (err) begin
+                ext <= 1'b0;
+                brk <= 1'b0;
+            end else if (b_v) begin
                 if (b == 8'hE0) ext <= 1'b1;
                 else if (b == 8'hF0) brk <= 1'b1;
                 else begin
@@ -79,6 +85,7 @@ module sy_keys import sy_pkg::*; #(
                                 end
                             end
                             2'd3: if (!brk) begin                        // Esc: panic
+                                held <= '0;
                                 ev_v <= 1'b1; ev_t <= EV_PANIC; ev_k <= '0; ev_n <= '0;
                             end
                             default: ;

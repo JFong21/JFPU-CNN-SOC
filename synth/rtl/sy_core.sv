@@ -64,7 +64,7 @@ module sy_core import sy_pkg::*; #(
     logic [5:0] ev_k;
     logic [6:0] ev_n;
     sy_keys #(.SCAN_INIT (SCAN_INIT), .KOFS_INIT (KOFS_INIT)) u_keys (
-        .clk, .rst_n, .byte_v (b_v), .byte_d (b_d), .ev_v, .ev_t, .ev_k, .ev_n, .octave);
+        .clk, .rst_n, .byte_v (b_v), .byte_d (b_d), .err (b_err), .ev_v, .ev_t, .ev_k, .ev_n, .octave);
 
     logic signed [15:0] smp, x_dbg;
     logic               smp_v, clip, ev_take;

@@ -25,7 +25,7 @@ audio, is in the learning guide [53. A music synthesizer in hardware](../docs/le
 | `Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P [ = ]` | C4 .. G5 |
 | left / right arrow | octave down / up (0..6; 3 at reset = the rows above) |
 | space | sustain pedal |
-| Esc | all notes off (release) |
+| Esc | all notes off (release); also frees a note stuck by a lost keyboard byte |
 
 | switches | |
 |---|---|

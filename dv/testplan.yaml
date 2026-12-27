@@ -2509,7 +2509,7 @@ sections:
   scenarios:
   - id: SYN-01
     kind: feature
-    title: "keyboard: PS/2 frames at 10..30 kHz, a 1.28 us clock filter (glitches ignored), bad parity dropped and counted, a cut-short frame abandoned after 328 us; scan codes: typematic repeats ignored, break codes, E0 arrows move the octave and stop at 0 and 6, space as a pedal, Esc, keys the synth doesn't use"
+    title: "keyboard: PS/2 frames at 10..30 kHz, a 1.28 us clock filter (glitches ignored), bad parity dropped and counted, a cut-short frame abandoned after 328 us and counted; scan codes: typematic repeats ignored, break codes, E0 arrows move the octave and stop at 0 and 6, space as a pedal, Esc (also frees keys stuck by a lost F0), a lost frame drops a pending E0/F0, keys the synth doesn't use"
     stimulus: "sy_kbd_tb with a random 60-step playing session plus line faults; model rules"
     check: "bytes, error count, events and the final octave equal symodel.Keys"
     no_bins: "bit-exact model"

@@ -183,8 +183,14 @@ class Keys:
                 self.space = False
                 ev.append((EV_PUP, 0, 0))
         elif kind == K_ESC and not brk:
+            self.held = [False] * NKEYS        # a key stuck by a lost byte plays again at once
             ev.append((EV_PANIC, 0, 0))
         return ev
+
+    def error(self):
+        """A bad or cut-short frame: a byte was lost, so a pending E0/F0 prefix no longer
+        belongs to the next byte (it would turn the next key press into a release)."""
+        self.ext = self.brk = False
 
 
 def clamp(v, w):

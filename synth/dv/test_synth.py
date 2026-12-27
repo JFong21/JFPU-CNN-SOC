@@ -215,6 +215,18 @@ def kbd_script(seed=1):
         if rng.random() < 0.05:
             acts.append(("T", int(rng.integers(2, 10)), 30_000))   # cut-short frame...
             acts.append(("D", 600))                                  # ...then quiet: resync
+    # lost bytes (review 2026-12-27). A release whose F0 is lost leaves its note stuck; Esc
+    # frees it and the key plays again on its next press:
+    for k in (5, 6):
+        frame(0xF0); frame(M.SC_OF_KEY[k])  # start from keys not held
+    frame(M.SC_OF_KEY[5])
+    frame(0xF0, flip=1); frame(M.SC_OF_KEY[5])          # F0 lost: the release reads as a repeat
+    frame(M.SC_ESC); frame(0xF0); frame(M.SC_ESC)
+    frame(M.SC_OF_KEY[5]); frame(0xF0); frame(M.SC_OF_KEY[5])
+    # a lost byte after F0 drops the prefix, so the next press still counts as a press:
+    frame(0xF0); frame(0x12, flip=1); frame(M.SC_OF_KEY[6])
+    frame(0xF0); acts.append(("T", 5, 30_000)); acts.append(("D", 600)); frame(M.SC_OF_KEY[6])
+    frame(0xF0); frame(M.SC_OF_KEY[6])
     for _ in range(3):
         frame(0xE0); frame(M.SC_RIGHT)      # octave up past the top: stays at OCT_MAX
     for _ in range(9):
@@ -235,11 +247,13 @@ def kbd_model(acts):
         if a[0] == "F":
             if a[3]:
                 errs += 1
+                keys.error()
             else:
                 good.append(a[1])
                 ev += keys.byte(a[1])
-        elif a[0] == "T":
-            pass
+        elif a[0] == "T":                   # cut short: the timeout drops it and flags it
+            errs += 1
+            keys.error()
     return good, errs, ev, keys.octave
 
 
@@ -287,6 +301,13 @@ def test_keys_model_rules():
     assert k.octave == 2
     assert k.byte(M.SC_SPACE) == [(M.EV_PDOWN, 0, 0)] and k.byte(M.SC_SPACE) == []
     assert k.byte(M.SC_ESC) == [(M.EV_PANIC, 0, 0)]
+    # Esc forgets held keys: a note stuck by a lost F0 plays again on its next press
+    assert k.byte(z) == [(M.EV_ON, 0, 36)] and k.byte(z) == []     # held (octave 2)
+    assert k.byte(M.SC_ESC) == [(M.EV_PANIC, 0, 0)]
+    assert k.byte(z) == [(M.EV_ON, 0, 36)]
+    # a lost frame drops a pending F0: the next press is a press, not a release
+    k.byte(0xF0); k.error()
+    assert k.byte(M.SC_OF_KEY[1]) == [(M.EV_ON, 1, 37)]
 
 
 # ---------------------------------------------------------------------------------------------
