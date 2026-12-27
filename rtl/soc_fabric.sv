@@ -33,6 +33,8 @@ module soc_fabric
                                             // the matrix-vector engine in slot 8 on the DDR2 port (guide 46)
     parameter bit    LEARN       = 0,       // the learning build (BIG = KWS = GFX = NIC = LLM = 0): the
                                             // on-device learning engine in slot 8 (guide 50)
+    parameter bit    GPS         = 0,       // the GPS receiver build (BIG = KWS = GFX = NIC = LLM = LEARN = 0):
+                                            // gps_unit in slot 8 on the RMII pins (gps/, guide 56)
     parameter bit    SECURE      = 0,       // the secure boot unit in slot 10 (sboot/rtl/sbu.sv, guide 49)
     parameter logic [255:0] SB_KEYHASH = '0,  // SECURE: SHA-256 of the trusted signing key
     parameter logic [31:0]  SB_MIN_SVN = '0,  // SECURE: the lowest security version the boot ROM accepts
@@ -166,18 +168,23 @@ module soc_fabric
     if (LEARN && (BIG || KWS || GFX || NIC || LLM)) begin : g_bad_learn
         $error("soc_fabric: LEARN uses slot 8: not with BIG, KWS, GFX, NIC or LLM");
     end
+    if (GPS && (BIG || KWS || GFX || NIC || LLM || LEARN)) begin : g_bad_gps
+        $error("soc_fabric: GPS uses slot 8 and the RMII pins: not with BIG, KWS, GFX, NIC, LLM or LEARN");
+    end
 `ifndef SYNTHESIS
     // the simulation flow builds with -Wno-fatal, which makes Verilator's elaboration $error above
     // a warning: stop the run here instead of simulating a SoC with the wrong slave in slot 8
     initial if ((SD && BIG) || (NIC && (BIG || KWS || GFX)) || (GFX && (BIG || KWS || WMEM))
-                || (LLM && (BIG || KWS || GFX || NIC || WMEM)) || (LEARN && (BIG || KWS || GFX || NIC || LLM)))
-        $fatal(1, "soc_fabric: these builds can't be combined (BIG %0d KWS %0d GFX %0d NIC %0d LLM %0d LEARN %0d WMEM %0d SD %0d)",
-               BIG, KWS, GFX, NIC, LLM, LEARN, WMEM, SD);
+                || (LLM && (BIG || KWS || GFX || NIC || WMEM)) || (LEARN && (BIG || KWS || GFX || NIC || LLM))
+                || (GPS && (BIG || KWS || GFX || NIC || LLM || LEARN)))
+        $fatal(1, "soc_fabric: these builds can't be combined (BIG %0d KWS %0d GFX %0d NIC %0d LLM %0d LEARN %0d GPS %0d WMEM %0d SD %0d)",
+               BIG, KWS, GFX, NIC, LLM, LEARN, GPS, WMEM, SD);
 `endif
 
     soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS), .SD(SD && !BIG),
               .NIC(NIC && !BIG && !KWS && !GFX), .LLM(LLM && !BIG && !KWS && !GFX && !NIC),
-              .LEARN(LEARN && !BIG && !KWS && !GFX && !NIC && !LLM), .SB(SECURE)) u_bus (
+              .LEARN(LEARN && !BIG && !KWS && !GFX && !NIC && !LLM),
+              .GPS(GPS && !BIG && !KWS && !GFX && !NIC && !LLM && !LEARN), .SB(SECURE)) u_bus (
         .clk     (clk),
         .rst_n   (rst_n),
         .m_cyc   (cyc),
@@ -254,7 +261,7 @@ module soc_fabric
             .ack   (s_ack[S_ROM]),
             .dat_r (s_dat[S_ROM])
         );
-        if (!NIC) begin : g_no_eth         // the Ethernet build drives these from slot 8 (g_nic below)
+        if (!NIC && !GPS) begin : g_no_eth // the Ethernet and GPS builds drive these from slot 8 (below)
             assign rmii_tx_en = 1'b0;
             assign rmii_txd   = 2'd0;
             assign phy_rst_n  = 1'b0;
@@ -361,6 +368,20 @@ module soc_fabric
             .clk (clk), .rst_n (rst_n),
             .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
             .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]), .busy ()
+        );
+        assign pdm_clk      = 1'b0;
+        assign servo        = 1'b0;
+        assign {stp_step, stp_dir, stp_en_n} = 3'b001;
+        assign {mic_v, mic_ch, mic_y} = '0;
+    end else if (GPS) begin : g_gps
+        // the GPS receiver (gps/rtl/gps_unit.sv, guide 56): samples over Ethernet (UDP), the
+        // acquisition engine, 12 tracking channels and their loop engine
+        gps_unit u_gps (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]),
+            .eth_clk, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
+            .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i, .locked ()
         );
         assign pdm_clk      = 1'b0;
         assign servo        = 1'b0;

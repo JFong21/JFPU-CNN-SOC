@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm llmchat sboot sboot_sw learn swvec
+PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm llmchat sboot sboot_sw learn swvec gps
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -211,6 +211,15 @@ $(BUILD)/sbtest.elf: sbtest.c sb_hash.h hss_verify.h sb_rfc_vectors.h soc.h link
 	@$(RISCV)size $@ | tail -1
 sb_rfc_vectors.h: ../sboot/vectors/rfc8554_appendix_f.txt ../sboot/host/mkvectors.py
 	python3 ../sboot/host/mkvectors.py $< $@
+
+# gps: the GPS receiver (guide 56) on the GPS build: navigation message, ephemerides and the
+# position fix in double precision (libgcc's soft-float; fw/gps_math.h for sqrt/sin/cos/atan).
+# 64 KiB (link64.ld, the GPS build's MEM_WORDS = 16384)
+$(BUILD)/gps.elf: gps.c gps_hw.h gps_nav.h gps_math.h gps_params.h soc.h link64.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CFLAGS) -T link64.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		-Wl,--defsym=STACK_MIN=2048 $(CORE)/sw/crt0.S gps.c -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
 
 # ddrboot runs fence.i, which needs zifencei in -march
 $(BUILD)/ddrboot.elf: CFLAGS := $(subst -march=rv32im_zicsr,-march=rv32im_zicsr_zifencei,$(CFLAGS))

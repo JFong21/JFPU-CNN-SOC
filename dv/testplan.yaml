@@ -162,6 +162,10 @@ builds:
     what: "secure boot: the cached one-hart SoC with the secure boot unit sbu in slot 10 (SHA-256 engine, LMS chain mode, KEYHASH/MIN_SVN parameters standing in for fuses, a boot lock that holds until reset) and fw/sboot.c, a boot ROM that starts a DDR2 program only if its LMS/HSS signature (RFC 8554) verifies under the trusted key; JTAG held off until a signed image allows it"
     select: "SECURE=1 (one hart, ICACHE_SETS=DCACHE_SETS=256, SB_KEYHASH = the TEST key's hash, SB_MIN_SVN); PROG=sboot (fw/sboot.c) or sboot_sw (software SHA-256); make sb-test"
 
+  gps:
+    what: "GPS L1 C/A receiver: the MNIST-size SoC with gps_unit in slot 8 (UDP sample input on the netstack stack, a 16 ms snapshot and a 128-lane acquisition engine, 12 code/carrier tracking channels sharing one loop engine with a 20 ms bit loop, nav-bit records, 1 s measurement latches); fw/gps.c decodes the navigation message and solves the position in double precision"
+    select: "BIG=0, GPS=1, MEM_WORDS=16384; PROG=gps (fw/gps.c); +define+GPS_FILE_SRC feeds a recording from a file in simulation (GPS_FILE=...), GPS_ETH=1 builds it with the Ethernet input; board top board/nexys_a7_gps_top.sv"
+
 sections:
 
 # ==================================================================================================
@@ -2605,3 +2609,112 @@ sections:
     tests: []
     status: gap
     open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate in synth/README.md)"
+
+- id: GPS
+  title: "GPS receiver build (GPS=1)"
+  builds: [gps]
+  about: |
+    A receive-only GPS receiver fed by recorded or simulated samples (the board has no radio).
+    gps/model/ holds the signal simulator (gpssim.py, known antenna position), the bit-exact
+    hardware model (gpshw.py) and a Python copy of the firmware (receiver.py). Every RTL test
+    compares integers with gpshw.py; the whole-chip tests compare the firmware's fixes with the
+    truth and with receiver.py replaying the firmware's own channel starts. No functional bins
+    of its own; line and toggle coverage not measured yet.
+  scenarios:
+  - id: GPS-01
+    kind: feature
+    title: "model against IS-GPS-200: the 32 C/A codes (first 10 chips in octal), LNAV word parity and D30* inversion, subframes 1-5 round trip, one flipped bit fails parity"
+    stimulus: "gpslib.ca_code for PRN 1..32; quantize_eph + encode_subframe/decode_subframe; a flipped bit"
+    check: "the spec's octal table; decoded fields == the quantized ephemeris; parity failure detected"
+    no_bins: "exact checks against the spec"
+    tests: [py/gps/dv/test_gps.py::test_ca_codes, py/gps/dv/test_gps.py::test_nav_roundtrip]
+    status: covered
+  - id: GPS-02
+    kind: feature
+    title: "the firmware's navigation code on the PC: subframes 1-3 parity and fields, TOW, satellite position and clock over a day around toe, latitude/longitude/height, its own sin/cos/atan2/sqrt"
+    stimulus: "fw/gps_nav.h + fw/gps_math.h compiled with gcc (gps/dv/tb/fw_nav_host.c) on gpslib-encoded subframes"
+    check: "position within 1 mm and clock within 1e-15 s of gpslib; math within 1e-15 of libm"
+    no_bins: "comparison with the Python reference"
+    tests: [py/gps/dv/test_gps.py::test_fw_nav]
+    status: covered
+  - id: GPS-03
+    kind: flow
+    title: "the Python receiver (hardware model + firmware copy) from a 25 s recording to position fixes"
+    stimulus: "gpssim.py: 15 satellites at 41..50 dB-Hz, 0.8 ppm oscillator error, antenna at 45 N 7 E 300 m"
+    check: "at least 3 fixes, each within 5 m of the antenna"
+    no_bins: "error against the known position"
+    tests: [py/gps/dv/test_gps.py::test_model_fix]
+    status: covered
+  - id: GPS-04
+    kind: feature
+    title: "acquisition engine: snapshot capture, 128 code delays at once, carrier bins, K ms non-coherent, peak/delay/bin/total for present and absent PRNs, the fine search on one block"
+    stimulus: "gps_core under tb/tb_gps_core.cpp: 5 searches (strong, weak, absent PRN 31, K = 1/4/16, fine search)"
+    check: "peak, delay, bin and the 48-bit total == gpshw.acq_search, bit for bit"
+    no_bins: "bit-exact model"
+    tests: [py/gps/dv/test_gps.py::test_acq_rtl]
+    status: covered
+  - id: GPS-05
+    kind: concurrency
+    title: "12 tracking channels sharing the loop engine: starts at a future sample, PLL/FLL/DLL pull-in then tracking gains, bit sync, 20 ms bit records, the bit loop, 1 s measurement latches; the intake stalls instead of losing a dump"
+    stimulus: "12 satellites started as the firmware would, 1.6 s"
+    check: "every nav record and every measurement latch == gpshw.Track, bit for bit; all 12 channels find their bit edges"
+    no_bins: "bit-exact model"
+    tests: [py/gps/dv/test_gps.py::test_track_rtl]
+    status: covered
+  - id: GPS-06
+    kind: feature
+    title: "the 20 ms bit loop through a fade to 27 dB-Hz (below where the 1 ms loops hold), BIT_EN on"
+    stimulus: "1.5 s at normal strength, then every satellite down to 27 dB-Hz over 0.5 s; 4 s"
+    check: "records and latches bit exact; all 12 channels still producing records, |I| > 3 |Q| (in phase) in the last second"
+    no_bins: "bit-exact model"
+    tests: [py/gps/dv/test_gps.py::test_track_rtl_weak]
+    status: covered
+  - id: GPS-07
+    kind: error
+    title: "UDP sample input: datagrams in order, 1/2/64 lost (filled with blanks of the next one's size), a jump of 65 and one backwards (errors, no filler), another port, a datagram with no samples; the FIFO full at random"
+    stimulus: "tb/tb_gps_udp.sv (verilator --binary)"
+    check: "every byte out == the model queue; pkts 12, lost 67, errs 2"
+    no_bins: "exact checks"
+    tests: [py/gps/dv/test_gps.py::test_udp]
+    status: covered
+  - id: GPS-08
+    kind: system
+    title: "whole chip from a recording to position fixes: fw/gps.c acquires (4 ms then 16 ms searches), starts 12 channels, decodes subframes 1-3, solves the position every second"
+    stimulus: "the SoC model with the file source (GPS_FILE): the 25 s recording of GPS-03"
+    check: "4 fixes, each within 5 m of the antenna; each within 1 cm of the Python receiver started from the firmware's own START lines (RTL, nav decoding and solver agree)"
+    no_bins: "error against the truth + comparison with the Python receiver"
+    tests: [make/gps-soc-test]
+    status: covered
+  - id: GPS-09
+    kind: system
+    title: "whole chip fed over Ethernet: RMII frames into the netstack stack, gps_udp, the clock-crossing FIFO; one datagram lost, one to another port; acquisition while the stream keeps coming"
+    stimulus: "the SoC model built with GPS_ETH=1, sim/tb_soc.cpp's Ethernet model, 15.5 s of the recording as 1 ms datagrams paced by the model's clock (4x real time)"
+    check: "12 satellites acquired and still locked, subframes decoded on all 12 with no parity failure, counters pkts = datagrams sent, lost 1, errs 0"
+    no_bins: "end-to-end checks"
+    tests: [make/gps-eth-test]
+    status: covered
+  - id: GPS-10
+    kind: perf
+    title: "weak signals: acquisition sensitivity (4/8/16 ms), cold-start fixes vs C/N0, tracking and fixes through fades to 32..20 dB-Hz with and without the bit loop"
+    stimulus: "gps/model/weak.py on the bit-exact model (independent noise per level)"
+    check: "results in gps/docs/weak.md: the 16 ms pass finds what the 4 ms pass misses down to ~35 dB-Hz; the bit loop keeps lock and fixes several dB below the 1 ms loops"
+    no_bins: "study"
+    tests: [py/gps/model/weak.py::main]
+    status: covered
+  - id: GPS-11
+    kind: feature
+    title: "board top: the SoC with GPS = 1, MMCM clocks and the PHY reference, MDIO buffer, pins; lint"
+    stimulus: "board/nexys_a7_gps_top.sv with dv/tb/xilinx_stubs.sv"
+    check: "elaborates and lints without errors"
+    no_bins: "lint"
+    tests: [py/gps/dv/test_gps.py::test_board_lint]
+    status: covered
+  - id: GPS-12
+    kind: system
+    title: "on the board: timing at 100 MHz, resources, a PC streaming a recording over the Ethernet port in real time, a real (not simulated) recording"
+    stimulus: "Vivado (scripts/build.tcl -top nexys_a7_gps_top -prog gps), gps/host/gps_stream.py"
+    check: "WNS/WHS >= 0; fixes on the UART near the recording's position"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado and the board need Joseph's PC (open-source size/timing estimate in gps/README.md); no public real recording in this 2-bit 2.048 MHz form was used yet"

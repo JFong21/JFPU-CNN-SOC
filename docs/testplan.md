@@ -46,6 +46,7 @@ so in the coverage column.
 | `llm` | tiny language model: the MNIST-size SoC with the CPU caches and the matrix-vector engine mve in slot 8 (int8 matrices streamed out of DDR2, 16 products a clock, per-row requantize + ReLU in hardware, STORE for the attention cache); fw/llm.c runs a 4-layer character transformer in integer fixed point | BIG=0, LLM=1, ICACHE_SETS=DCACHE_SETS=256, MEM_WORDS=16384; PROG=llm (fw/llm.c, mem/llm/model.hex preloaded in the DDR2 model); make llm-test |
 | `learn` | on-device learning: the MNIST-size SoC with the learning engine odl in slot 8 (64 sample slots of 400 features, int16 master weights of the last layer in one RAM per class, 10 multiply lanes, a softmax sequencer with a 2^-x table and one divider); the accelerator still runs conv1/conv2, the engine runs fc and trains it (forward, softmax, cross-entropy gradient, SGD update) so the chip adapts to one person's handwriting; fw/odl_sw.h does the same step on the CPU for comparison | BIG=0, LEARN=1, MEM_WORDS=8192, IMAGE_WORDS=25480 (mem/learn/images.hex: the 100 test images + 30 rehearsal digits); PROG=learn (fw/learn.c); make learn-test; board top board/nexys_a7_learn_top.sv (make learn-board-test) |
 | `sboot` | secure boot: the cached one-hart SoC with the secure boot unit sbu in slot 10 (SHA-256 engine, LMS chain mode, KEYHASH/MIN_SVN parameters standing in for fuses, a boot lock that holds until reset) and fw/sboot.c, a boot ROM that starts a DDR2 program only if its LMS/HSS signature (RFC 8554) verifies under the trusted key; JTAG held off until a signed image allows it | SECURE=1 (one hart, ICACHE_SETS=DCACHE_SETS=256, SB_KEYHASH = the TEST key's hash, SB_MIN_SVN); PROG=sboot (fw/sboot.c) or sboot_sw (software SHA-256); make sb-test |
+| `gps` | GPS L1 C/A receiver: the MNIST-size SoC with gps_unit in slot 8 (UDP sample input on the netstack stack, a 16 ms snapshot and a 128-lane acquisition engine, 12 code/carrier tracking channels sharing one loop engine with a 20 ms bit loop, nav-bit records, 1 s measurement latches); fw/gps.c decodes the navigation message and solves the position in double precision | BIG=0, GPS=1, MEM_WORDS=16384; PROG=gps (fw/gps.c); +define+GPS_FILE_SRC feeds a recording from a file in simulation (GPS_FILE=...), GPS_ETH=1 builds it with the Ethernet input; board top board/nexys_a7_gps_top.sv |
 
 ## How to read the tables
 
@@ -65,7 +66,7 @@ so in the coverage column.
 
 ## Summary
 
-271 scenarios: 20 closed, 237 covered, 14 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+283 scenarios: 20 closed, 248 covered, 15 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -90,6 +91,7 @@ so in the coverage column.
 | [SB](#sb) Secure boot (SECURE build): hash engine, signature check in the boot ROM, boot lock | 8 | 7 | 0 | 1 | 0 |
 | [ODL](#odl) On-device learning (LEARN build): the last layer trained on the chip | 14 | 13 | 0 | 1 | 0 |
 | [SYN](#syn) Music synthesizer (separate top) | 9 | 8 | 0 | 1 | 0 |
+| [GPS](#gps) GPS receiver build (GPS=1) | 12 | 11 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -131,6 +133,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | SB-08 | on the board: Vivado timing and resources, a signed image loaded over the USB-UART | gap | not built: no Vivado or board in the cloud container, and no SECURE board top yet (Yosys estimate for sbu: ~3.1k LUT (Yosys counts ~20% high), ~1.9k FF, worst path ~9.8 ns est of 10) |
 | ODL-11 | on the board: nexys_a7_learn_top through Vivado at 100 MHz; digits drawn with host/draw_digit.py taught and learned, saved, the board power-cycled, restored | gap | the board top, firmware and PC tools are written and simulated (ODL-12..14); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 51) |
 | SYN-09 | on the board: timing closure at 100 MHz, resource use, a real USB keyboard through the PIC24, loudness into headphones, the board filter's cutoff | gap | not built or run: Vivado and the board need Joseph's PC (open-source estimate in synth/README.md) |
+| GPS-12 | on the board: timing at 100 MHz, resources, a PC streaming a recording over the Ethernet port in real time, a real (not simulated) recording | gap | Vivado and the board need Joseph's PC (open-source size/timing estimate in gps/README.md); no public real recording in this 2-bit 2.048 MHz form was used yet |
 
 ## CORE
 
@@ -665,6 +668,32 @@ and toggle coverage not measured yet.
 | SYN-07 | system | board top from its pins: key presses on PS2_CLK/PS2_DATA, a switch change, to the AUD_PWM pin; LEDs, 7-segment note/octave/voice count, VGA sync; lint | sy_board_tb: a 7-note phrase with a chord; make render: a 12.7 s tune (136 events) | events = symodel.Keys on the bytes sent; samples and every pin bit = the model; LEDs = the model's sounding voices; digits decoded | _bit-exact model_ | `py/synth/dv/test_synth.py::test_board_keyboard_to_jack`<br>`py/synth/dv/test_synth.py::test_lint` | covered |
 | SYN-08 | feature | sound quality held to floors: note table and measured pitch, PolyBLEP alias reduction, sine THD+N, pin SNR, interpolation image; the filter's worst case stays inside its clamps; ROM images current | model/quality.py functions; the filter at top cutoff, full envelope, q = 0.25, a full square | pitch < 0.01 cents (table); aliasing at least 15 dB lower and below -30 dB; THD+N > 85 dB, pin SNR > 55 dB, image < -30 dB; states below the clamp; gen.py output identical | _model tests_ | `py/synth/dv/test_synth.py::test_quality_floors`<br>`py/synth/dv/test_synth.py::test_filter_stable_at_limits`<br>`py/synth/dv/test_synth.py::test_gen_current` | covered |
 | SYN-09 | system | on the board: timing closure at 100 MHz, resource use, a real USB keyboard through the PIC24, loudness into headphones, the board filter's cutoff | Vivado (make -C synth bit) and the board | WNS/WHS >= 0; keys play the right notes; SW15 makes high saw notes audibly worse | _lab_ |  | gap: not built or run: Vivado and the board need Joseph's PC (open-source estimate in synth/README.md) |
+
+## GPS
+
+**GPS receiver build (GPS=1)** (builds: gps)
+
+A receive-only GPS receiver fed by recorded or simulated samples (the board has no radio).
+gps/model/ holds the signal simulator (gpssim.py, known antenna position), the bit-exact
+hardware model (gpshw.py) and a Python copy of the firmware (receiver.py). Every RTL test
+compares integers with gpshw.py; the whole-chip tests compare the firmware's fixes with the
+truth and with receiver.py replaying the firmware's own channel starts. No functional bins
+of its own; line and toggle coverage not measured yet.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| GPS-01 | feature | model against IS-GPS-200: the 32 C/A codes (first 10 chips in octal), LNAV word parity and D30* inversion, subframes 1-5 round trip, one flipped bit fails parity | gpslib.ca_code for PRN 1..32; quantize_eph + encode_subframe/decode_subframe; a flipped bit | the spec's octal table; decoded fields == the quantized ephemeris; parity failure detected | _exact checks against the spec_ | `py/gps/dv/test_gps.py::test_ca_codes`<br>`py/gps/dv/test_gps.py::test_nav_roundtrip` | covered |
+| GPS-02 | feature | the firmware's navigation code on the PC: subframes 1-3 parity and fields, TOW, satellite position and clock over a day around toe, latitude/longitude/height, its own sin/cos/atan2/sqrt | fw/gps_nav.h + fw/gps_math.h compiled with gcc (gps/dv/tb/fw_nav_host.c) on gpslib-encoded subframes | position within 1 mm and clock within 1e-15 s of gpslib; math within 1e-15 of libm | _comparison with the Python reference_ | `py/gps/dv/test_gps.py::test_fw_nav` | covered |
+| GPS-03 | flow | the Python receiver (hardware model + firmware copy) from a 25 s recording to position fixes | gpssim.py: 15 satellites at 41..50 dB-Hz, 0.8 ppm oscillator error, antenna at 45 N 7 E 300 m | at least 3 fixes, each within 5 m of the antenna | _error against the known position_ | `py/gps/dv/test_gps.py::test_model_fix` | covered |
+| GPS-04 | feature | acquisition engine: snapshot capture, 128 code delays at once, carrier bins, K ms non-coherent, peak/delay/bin/total for present and absent PRNs, the fine search on one block | gps_core under tb/tb_gps_core.cpp: 5 searches (strong, weak, absent PRN 31, K = 1/4/16, fine search) | peak, delay, bin and the 48-bit total == gpshw.acq_search, bit for bit | _bit-exact model_ | `py/gps/dv/test_gps.py::test_acq_rtl` | covered |
+| GPS-05 | concurrency | 12 tracking channels sharing the loop engine: starts at a future sample, PLL/FLL/DLL pull-in then tracking gains, bit sync, 20 ms bit records, the bit loop, 1 s measurement latches; the intake stalls instead of losing a dump | 12 satellites started as the firmware would, 1.6 s | every nav record and every measurement latch == gpshw.Track, bit for bit; all 12 channels find their bit edges | _bit-exact model_ | `py/gps/dv/test_gps.py::test_track_rtl` | covered |
+| GPS-06 | feature | the 20 ms bit loop through a fade to 27 dB-Hz (below where the 1 ms loops hold), BIT_EN on | 1.5 s at normal strength, then every satellite down to 27 dB-Hz over 0.5 s; 4 s | records and latches bit exact; all 12 channels still producing records, \|I\| > 3 \|Q\| (in phase) in the last second | _bit-exact model_ | `py/gps/dv/test_gps.py::test_track_rtl_weak` | covered |
+| GPS-07 | error | UDP sample input: datagrams in order, 1/2/64 lost (filled with blanks of the next one's size), a jump of 65 and one backwards (errors, no filler), another port, a datagram with no samples; the FIFO full at random | tb/tb_gps_udp.sv (verilator --binary) | every byte out == the model queue; pkts 12, lost 67, errs 2 | _exact checks_ | `py/gps/dv/test_gps.py::test_udp` | covered |
+| GPS-08 | system | whole chip from a recording to position fixes: fw/gps.c acquires (4 ms then 16 ms searches), starts 12 channels, decodes subframes 1-3, solves the position every second | the SoC model with the file source (GPS_FILE): the 25 s recording of GPS-03 | 4 fixes, each within 5 m of the antenna; each within 1 cm of the Python receiver started from the firmware's own START lines (RTL, nav decoding and solver agree) | _error against the truth + comparison with the Python receiver_ | `make/gps-soc-test` | covered |
+| GPS-09 | system | whole chip fed over Ethernet: RMII frames into the netstack stack, gps_udp, the clock-crossing FIFO; one datagram lost, one to another port; acquisition while the stream keeps coming | the SoC model built with GPS_ETH=1, sim/tb_soc.cpp's Ethernet model, 15.5 s of the recording as 1 ms datagrams paced by the model's clock (4x real time) | 12 satellites acquired and still locked, subframes decoded on all 12 with no parity failure, counters pkts = datagrams sent, lost 1, errs 0 | _end-to-end checks_ | `make/gps-eth-test` | covered |
+| GPS-10 | perf | weak signals: acquisition sensitivity (4/8/16 ms), cold-start fixes vs C/N0, tracking and fixes through fades to 32..20 dB-Hz with and without the bit loop | gps/model/weak.py on the bit-exact model (independent noise per level) | results in gps/docs/weak.md: the 16 ms pass finds what the 4 ms pass misses down to ~35 dB-Hz; the bit loop keeps lock and fixes several dB below the 1 ms loops | _study_ | `py/gps/model/weak.py::main` | covered |
+| GPS-11 | feature | board top: the SoC with GPS = 1, MMCM clocks and the PHY reference, MDIO buffer, pins; lint | board/nexys_a7_gps_top.sv with dv/tb/xilinx_stubs.sv | elaborates and lints without errors | _lint_ | `py/gps/dv/test_gps.py::test_board_lint` | covered |
+| GPS-12 | system | on the board: timing at 100 MHz, resources, a PC streaming a recording over the Ethernet port in real time, a real (not simulated) recording | Vivado (scripts/build.tcl -top nexys_a7_gps_top -prog gps), gps/host/gps_stream.py | WNS/WHS >= 0; fixes on the UART near the recording's position | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source size/timing estimate in gps/README.md); no public real recording in this 2-bit 2.048 MHz form was used yet |
 
 ## Test reference forms
 
