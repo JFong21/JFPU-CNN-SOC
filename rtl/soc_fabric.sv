@@ -41,6 +41,7 @@ module soc_fabric
     parameter bit    SB_DBG_OK   = 0,       // SECURE: a debug-signed image may open JTAG on this board
     parameter int    COLS        = 8,       // accelerator array columns
     parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 22)
+    parameter bit    SPEC_RD     = 0,       // the CPU reads the accelerator's buffers speculatively (OOO, guide 57)
     parameter int    CLK_HZ      = 100_000_000,
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
     parameter int    REFRESH_CYCLES  = CLK_HZ / 8000,
@@ -451,7 +452,8 @@ module soc_fabric
         assign sb_dbg_en   = 1'b0;
     end
 
-    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS), .WMEM(WMEM), .ZSKIP(BIG)) u_accel (
+    accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS), .WMEM(WMEM), .ZSKIP(BIG),
+                .SPEC_RD(SPEC_RD)) u_accel (
         .clk      (clk),
         .rst_n    (rst_n),
         .we       (we),

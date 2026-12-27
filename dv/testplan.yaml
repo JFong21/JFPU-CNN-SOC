@@ -547,6 +547,15 @@ sections:
     tests: [make/vec-test]
     status: covered
 
+  - id: CORE-46
+    kind: feature
+    title: "Out-of-order CPU (OOO=1, rv32i_ooo, guide 57): renaming, an issue queue, a reorder buffer and a load/store queue, with the same program results as the single-issue CPU and precise traps"
+    stimulus: "make ooo-test runs count, systest, irqdemo, memtest, swnn and CoreMark on the SoC model with OOO=0 and OOO=1; the core repo runs its firmware tests and the dv ooo-regress (random streams with interrupts against the ISS, resets, both DMEM_SYNC)"
+    check: "every program prints the same on both CPUs apart from cycle counts and passes; the core's random streams match the ISS instruction by instruction; formal/equiv.sh proves the single- and dual-issue cores unchanged"
+    no_bins: "pass/fail (output compared between the two CPUs)"
+    tests: [make/ooo-test]
+    status: covered
+
 # ==================================================================================================
 - id: BASE
   title: "Base SoC: MNIST build (BIG=0)"

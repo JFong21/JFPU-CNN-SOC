@@ -111,6 +111,7 @@ module soc_top
     parameter bit    NIC             = 1'b0,       // the CPU's Ethernet controller in slot 8 (guide 45; BIG = KWS = GFX = 0)
     parameter bit    LLM             = 1'b0,       // the language model's matrix engine in slot 8 + DDR2 (guide 46)
     parameter int    ISSUE           = 1,          // 2: the dual-issue CPU (guide 48; needs DEBUG = 0, no caches)
+    parameter bit    OOO             = 1'b0,       // the out-of-order CPU (guide 57; needs DEBUG = 0, no caches)
     parameter        LLM_INIT        = "",         // simulation, LLM: the DDR2 model's image (mem/llm/model.hex)
     parameter bit    LEARN           = 1'b0,       // the on-device learning engine in slot 8 (guide 50; BIG = KWS = GFX = NIC = LLM = 0)
     parameter bit    GPS             = 1'b0,       // the GPS receiver in slot 8 on the RMII pins (guide 56; BIG = KWS = GFX = NIC = LLM = LEARN = 0)
@@ -279,7 +280,14 @@ module soc_top
         .TIMER_EN     (!SMP),        // HARTS = 2: the shared rv32i_clint instead
         .HART_ID      (0),
         .HARTS        (HARTS),
-        .ISSUE        (ISSUE)
+        .ISSUE        (ISSUE),
+        .OOO          (OOO),
+        // the out-of-order CPU's loads may go early from the accelerator's buffers and the image
+        // ROM, which read like memory, even on a path it throws away (guide 57; accel_top
+        // SPEC_RD); the big build's slot 5 also holds video_sys's registers, so there it stops
+        // at the weight buffer
+        .IOMEM_LO     (32'h1200_0000),
+        .IOMEM_HI     (BIG ? 32'h1500_0000 : 32'h1700_0000)
     ) u_cpu (
         .clk        (clk),
         .rst_n      (sys_rst_n),
@@ -474,6 +482,7 @@ module soc_top
         .SB_DBG_OK       (SB_DBG_OK),
         .COLS            (COLS),
         .WMEM            (WMEM),
+        .SPEC_RD         (OOO),
         .CLK_HZ          (CLK_HZ),
         .DEBOUNCE_CYCLES (DEBOUNCE_CYCLES),
         .REFRESH_CYCLES  (REFRESH_CYCLES),
