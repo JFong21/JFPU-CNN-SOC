@@ -48,14 +48,11 @@ module sp_fft import sp_pkg::*; #(
     endfunction
 
     // ---- data RAM: {re, im}, one write and one (registered) read port ------------------
-    logic [2*W-1:0] mem [SP_N];
     logic           we;
     logic [LN-1:0]  wa, ra;
     logic [2*W-1:0] wd, rq;
-    always_ff @(posedge clk) begin
-        if (we) mem[wa] <= wd;
-        rq <= mem[ra];
-    end
+    sp_ram #(.AW(LN), .DW(2 * W)) u_mem (
+        .clk, .we, .wa, .wd, .re(1'b1), .ra, .rq);
     assign rd_re = rq[2*W-1:W];
     assign rd_im = rq[W-1:0];
 
@@ -209,3 +206,26 @@ module sp_fft import sp_pkg::*; #(
     end
 `endif
 endmodule
+
+// Simple dual-port RAM with a registered read, kept as its own level of hierarchy. Without
+// keep_hierarchy Vivado 2023.2 hands the read register to whatever reads it next (DSP input
+// registers in the FFT, the colour map ROM in sp_vga), the RAM is left with an asynchronous
+// read and becomes LUT RAM: 25k RAM64M cells for the spectrogram, more than the part has.
+/* verilator lint_off DECLFILENAME */
+(* keep_hierarchy = "yes" *)
+module sp_ram #(parameter int AW = 9, parameter int DW = 8) (
+    input  logic          clk,
+    input  logic          we,
+    input  logic [AW-1:0] wa,
+    input  logic [DW-1:0] wd,
+    input  logic          re,
+    input  logic [AW-1:0] ra,
+    output logic [DW-1:0] rq
+);
+    logic [DW-1:0] mem [2 ** AW];
+    always_ff @(posedge clk) begin
+        if (we) mem[wa] <= wd;
+        if (re) rq <= mem[ra];
+    end
+endmodule
+/* verilator lint_on DECLFILENAME */

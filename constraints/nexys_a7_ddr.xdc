@@ -8,7 +8,7 @@
 # so a datapath-only limit of one destination period is enough; the bus skew limit keeps each
 # Gray pointer's bits arriving within one period of each other.
 set cpu_clk [get_clocks -of_objects [get_pins -hier -filter {NAME =~ *u_bridge/c_rst_sr_reg[0]/C}]]
-set ui_clk  [get_clocks -of_objects [get_pins -hier -filter {NAME =~ *u_bridge/u_rst_sr_reg[0]/C}]]
+set ui_clk  [get_clocks -of_objects [get_pins -hier -filter {NAME =~ *u_bridge/req_sr_reg[0]/C}]]
 set_max_delay -datapath_only -from $cpu_clk -to $ui_clk  [get_property PERIOD $ui_clk]
 set_max_delay -datapath_only -from $ui_clk  -to $cpu_clk [get_property PERIOD $cpu_clk]
 set_bus_skew -from [get_cells -hier -filter {NAME =~ *u_bridge/*wg_reg[*]}] -to [get_cells -hier -filter {NAME =~ *u_bridge/*wg_r1_reg[*]}] [get_property PERIOD $cpu_clk]
