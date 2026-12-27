@@ -152,7 +152,14 @@ address bits), and the double interrupt above. A seventh came after a speed-up: 
 accesses could follow each other on the bus, an IO store could leave the queue while the one
 before it was still waiting for the device, and was lost. The SoC never made a device wait at
 that moment; the testbench's random wait states did, in almost every program. Run the random
-tests after *every* change, speed-ups included. There is no formal proof of the out-of-order core
+tests after *every* change, speed-ups included. The review then found two more, in a path the
+testbench had never exercised: the memory-like IO window. A wrong-path load from an accelerator
+buffer killed while the bus held it (the detector build's buffer reads take a wait state) came
+out afterwards carrying its old tag, which by then belonged to a new instruction; and an IO load
+picked during a bus wait could mark itself sent without going, deadlocking with an interrupt due
+the next cycle. `make -C dv ooo-regress` now also runs with the testbench's IO registers as
+memory-like IO, and the core stops any simulation if a result ever carries a tag that isn't in
+flight. There is no formal proof of the out-of-order core
 yet; the in-order cores have one. That is the biggest gap.
 
 ## 57.8 The clock
