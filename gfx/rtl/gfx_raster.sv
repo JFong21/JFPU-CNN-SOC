@@ -95,18 +95,26 @@ module gfx_raster
         end
     end
 
-    // prologue: f(xs, ys) = base + sx xs + sy ys, one function per clock, two clocks deep
-    logic [VW-1:0] m_x, m_y, m_b;
-    logic [2:0]    m_k;
-    logic          m_v;
+    // prologue: f(xs, ys) = base + sx xs + sy ys, one function per clock, three clocks deep
+    // (the function is picked a clock before its multiply: RAM -> 7:1 mux -> DSP missed 100 MHz)
+    logic [VW-1:0] a_x, a_y, a_b, m_x, m_y, m_b;
+    logic [2:0]    a_k, m_k;
+    logic          a_v, m_v;
     always_ff @(posedge clk) begin
-        m_v <= 1'b0;
+        a_v <= 1'b0;
         if (st == R_PRO && pc < 4'd7) begin
-            m_x <= VW'(sx[pc[2:0]] * VW'(xs));
-            m_y <= VW'(sy[pc[2:0]] * VW'(ys));
-            m_b <= base[pc[2:0]];
-            m_k <= pc[2:0];
-            m_v <= 1'b1;
+            a_x <= sx[pc[2:0]];
+            a_y <= sy[pc[2:0]];
+            a_b <= base[pc[2:0]];
+            a_k <= pc[2:0];
+            a_v <= 1'b1;
+        end
+        m_v <= a_v;
+        if (a_v) begin
+            m_x <= VW'(a_x * VW'(xs));
+            m_y <= VW'(a_y * VW'(ys));
+            m_b <= a_b;
+            m_k <= a_k;
         end
     end
 
@@ -225,7 +233,7 @@ module gfx_raster
                     x  <= xs;
                     y  <= ys;
                     pc <= pc + 1'b1;
-                    if (pc == 4'd7) st <= R_SCAN;     // the last function lands at the end of pc 7
+                    if (pc == 4'd8) st <= R_SCAN;     // the last function lands at the end of pc 8
                 end
                 R_SCAN: begin
                     if (x == xe) begin
