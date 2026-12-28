@@ -48,6 +48,7 @@ so in the coverage column.
 | `sboot` | secure boot: the cached one-hart SoC with the secure boot unit sbu in slot 10 (SHA-256 engine, LMS chain mode, KEYHASH/MIN_SVN parameters standing in for fuses, a boot lock that holds until reset) and fw/sboot.c, a boot ROM that starts a DDR2 program only if its LMS/HSS signature (RFC 8554) verifies under the trusted key; JTAG held off until a signed image allows it | SECURE=1 (one hart, ICACHE_SETS=DCACHE_SETS=256, SB_KEYHASH = the TEST key's hash, SB_MIN_SVN); PROG=sboot (fw/sboot.c) or sboot_sw (software SHA-256); make sb-test |
 | `gps` | GPS L1 C/A receiver: the MNIST-size SoC with gps_unit in slot 8 (UDP sample input on the netstack stack, a 16 ms snapshot and a 128-lane acquisition engine, 12 code/carrier tracking channels sharing one loop engine with a 20 ms bit loop, nav-bit records, 1 s measurement latches); fw/gps.c decodes the navigation message and solves the position in double precision | BIG=0, GPS=1, MEM_WORDS=16384; PROG=gps (fw/gps.c); +define+GPS_FILE_SRC feeds a recording from a file in simulation (GPS_FILE=...), GPS_ETH=1 builds it with the Ethernet input; board top board/nexys_a7_gps_top.sv |
 | `gb` | stand-alone handheld game console compatible with the original monochrome Game Boy (DMG): SM83 CPU, pixel-FIFO picture unit, 4-channel sound, timer, joypad, serial, OAM DMA, MBC1/3/5 cartridge mappers; a USB keyboard as the buttons, 3x scaled VGA, the audio jack, cartridges loaded over the USB-UART; no RISC-V CPU | gb/ (separate top gb/board/nexys_a7_gb_top.sv; synth/rtl for the PS/2 receiver and audio output) |
+| `la` | on-chip logic analyzer (la/): any design's signals sampled on its clock with a qualifier, two trigger comparators (value/mask/edge, A or B, A then B, N-th hit, external, force), a pre-trigger ring in block RAM with change-only compression, read over the design's own USB-UART (taken with a serial break, given back on command) by la/host/la.py, which writes a VCD; the capture and link clocks may differ | la/rtl/la.sv in a board top; the console with it: gb/board/nexys_a7_gb_top.sv LA=1 (64 probes, 4096 entries) |
 
 ## How to read the tables
 
@@ -67,7 +68,7 @@ so in the coverage column.
 
 ## Summary
 
-293 scenarios: 20 closed, 256 covered, 17 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+300 scenarios: 20 closed, 262 covered, 18 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -94,6 +95,7 @@ so in the coverage column.
 | [SYN](#syn) Music synthesizer (separate top) | 9 | 8 | 0 | 1 | 0 |
 | [GPS](#gps) GPS receiver build (GPS=1) | 12 | 11 | 0 | 1 | 0 |
 | [GB](#gb) Handheld game console (separate top) | 8 | 6 | 0 | 2 | 0 |
+| [LA](#la) On-chip logic analyzer (drops into a board top; in the console with LA=1) | 7 | 6 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -138,6 +140,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | GPS-12 | on the board: timing at 100 MHz, resources, a PC streaming a recording over the Ethernet port in real time, a real (not simulated) recording | gap | Vivado and the board need Joseph's PC (open-source size/timing estimate in gps/README.md); no public real recording in this 2-bit 2.048 MHz form was used yet |
 | GB-06 | remaining timing details: mode 3 length with sprites and fine scroll, LCD switch-on timing, STAT/LYC when the LCD is switched, VBlank STAT interrupt, serial clock phase after boot; MBC2; MBC3 clock | gap | 7 mooneye tests fail (fine PPU/serial timing), MBC2 and the MBC3 real-time clock are not built; commercial games are not used to check them |
 | GB-07 | on the board: timing at 100 MHz, resources, a real USB keyboard, a monitor, headphones | gap | Vivado and the board need Joseph's PC (open-source size/timing estimate in gb/README.md) |
+| LA-07 | on the board: Vivado timing and resources for the console with LA=1, la/constraints/la.xdc in a two-clock design, a real serial break from pyserial through the FTDI bridge, GTKWave on a board capture | gap | Vivado and the board need Joseph's PC (open-source estimate in docs/learn/60-logic-analyzer.md) |
 
 ## CORE
 
@@ -722,6 +725,26 @@ pictures measure it. Line and toggle coverage not measured yet.
 | GB-08 | system | board top: every console register (and the block RAM read registers) changes only right after ce, which the 4-clock multicycle constraint in gb/constraints/nexys_a7_gb.xdc needs | gb/dv/tb/gb_board_tb.sv traced for its first 30 ms (gb/dv/tb/gb_trace.vlt: the console, the cartridge ROM, ce): reset, the demo starting with the LCD off, then running | no signal under u_gb or u_rom changes except at the edge where ce rises, the edge that samples it, or the next one; three hand-made mutants (T-cycle counter, sound timers, dot counter on every clock) fail | _trace check_ | `py/gb/dv/test_gb.py::test_board_ce` | covered |
 | GB-06 | feature | remaining timing details: mode 3 length with sprites and fine scroll, LCD switch-on timing, STAT/LYC when the LCD is switched, VBlank STAT interrupt, serial clock phase after boot; MBC2; MBC3 clock | mooneye ppu/* and serial/boot_sclk_align (run as expected failures) | the suite's pass pattern | _reference test ROMs_ | `py/gb/dv/test_gb.py::test_mooneye` | gap: 7 mooneye tests fail (fine PPU/serial timing), MBC2 and the MBC3 real-time clock are not built; commercial games are not used to check them |
 | GB-07 | system | on the board: timing at 100 MHz, resources, a real USB keyboard, a monitor, headphones | Vivado (make -C gb bit) and the board; gb/host/gb_load.py | WNS/WHS >= 0; the demo plays and sounds right; a loaded ROM runs | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source size/timing estimate in gb/README.md) |
+
+## LA
+
+**On-chip logic analyzer (drops into a board top; in the console with LA=1)** (builds: la, gb)
+
+la/dv/test_la.py drives the analyzer with its own PC program (la/host/la.py) over a simulated
+UART (a TCP socket, la/dv/tb/la_sock.c). The checking model is la/dv/la_ref.py, written from
+the spec, run on the samples the capture side actually saw (the bench's truth log); every dump
+entry and trigger index must match. No functional bins: the random configurations are listed
+per test.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| LA-01 | feature | triggers and storage: value/wildcard/edge/change terms, A, A or B, A then B, none, N-th hit, external trigger, force; pre-trigger fill (fewer kept when the trigger comes early, PRE clamped), ring wrap, compression with an ignore set and delta overflow repeats, sample divider, random sample enable | 85 random configurations over three benches (24/40-bit probes, rings of 64/128/256, 6/8/16-bit delta) | every dump entry {delta, probes} and the trigger index equal la_ref.py on the truth log; the triggered status bit agrees | _random configurations vs reference model_ | `py/la/dv/test_la.py::test_block_share`<br>`py/la/dv/test_la.py::test_block_fast_sample`<br>`py/la/dv/test_la.py::test_block_slow_sample` | covered |
+| LA-02 | concurrency | capture clock and link clock unrelated: faster (3.1 vs 10 ns), slower (37 ns), close (7.3 ns); arm/force/halt toggles, done/triggered toggles, static configuration and results, two-clock ring | the same random captures at three clock pairings | as LA-01; a stale triggered flag from two captures back (found here) is fixed | _random configurations vs reference model_ | `py/la/dv/test_la.py::test_block_share`<br>`py/la/dv/test_la.py::test_block_fast_sample`<br>`py/la/dv/test_la.py::test_block_slow_sample` | covered |
+| LA-03 | error | protocol: register writes, a dump and a second arm refused while capturing; a second force or halt refused; read-only and missing registers; unknown command; halt of a capture that can't trigger keeps the last DEPTH entries | la.py commands and raw bytes | B / E / ? replies; the halted dump equals the model | _directed_ | `py/la/dv/test_la.py::test_block_share` | covered |
+| LA-04 | flow | sharing the UART with the design: serial break takes the line, the break never reaches the design (receive line delayed 10 bit times, breaks removed), release waits for the design's transmitter to be idle | an echo design on the shared UART; a design sending 'abc' every 30 us | design bytes echo before and after; the design receives exactly what was sent to it and drops no frame; after the release the PC hears whole 'abc' groups | _directed_ | `py/la/dv/test_la.py::test_block_share`<br>`py/la/dv/test_la.py::test_share_chatter` | covered |
+| LA-05 | system | in the console board top (LA=1, 100 MHz, 1 Mbaud, 64 probes on ce, 4096 entries): loader before and after, a VBlank-vector capture and a compressed 28-frame capture, names from the chip, VCD | la/dv/tb/gb_la_tb.sv with the demo cartridge; la.py over the socket; the console's 'R' command | loader answers K before and after; both dumps equal la_ref.py on samples rebuilt from the console's own signals at the META positions; VCD has every name and 238419 ps per sample | _end-to-end checks_ | `py/la/dv/test_la.py::test_gb_console` | covered |
+| LA-06 | feature | PC program: trigger expressions to mask/value/edge, value wildcards, VCD writer | unit tests | exact masks and VCD text | _unit tests_ | `py/la/dv/test_la.py::test_trigger_parse`<br>`py/la/dv/test_la.py::test_vcd` | covered |
+| LA-07 | system | on the board: Vivado timing and resources for the console with LA=1, la/constraints/la.xdc in a two-clock design, a real serial break from pyserial through the FTDI bridge, GTKWave on a board capture | make -C gb bit with -la 1; la/host/la.py --port COM6 | WNS/WHS >= 0; a capture opens in GTKWave; the console's loader still works | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source estimate in docs/learn/60-logic-analyzer.md) |
 
 ## Test reference forms
 

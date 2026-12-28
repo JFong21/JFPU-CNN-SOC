@@ -170,6 +170,10 @@ builds:
     what: "stand-alone handheld game console compatible with the original monochrome Game Boy (DMG): SM83 CPU, pixel-FIFO picture unit, 4-channel sound, timer, joypad, serial, OAM DMA, MBC1/3/5 cartridge mappers; a USB keyboard as the buttons, 3x scaled VGA, the audio jack, cartridges loaded over the USB-UART; no RISC-V CPU"
     select: "gb/ (separate top gb/board/nexys_a7_gb_top.sv; synth/rtl for the PS/2 receiver and audio output)"
 
+  la:
+    what: "on-chip logic analyzer (la/): any design's signals sampled on its clock with a qualifier, two trigger comparators (value/mask/edge, A or B, A then B, N-th hit, external, force), a pre-trigger ring in block RAM with change-only compression, read over the design's own USB-UART (taken with a serial break, given back on command) by la/host/la.py, which writes a VCD; the capture and link clocks may differ"
+    select: "la/rtl/la.sv in a board top; the console with it: gb/board/nexys_a7_gb_top.sv LA=1 (64 probes, 4096 entries)"
+
 sections:
 
 # ==================================================================================================
@@ -2817,3 +2821,71 @@ sections:
     tests: []
     status: gap
     open: "Vivado and the board need Joseph's PC (open-source size/timing estimate in gb/README.md)"
+
+- id: LA
+  title: "On-chip logic analyzer (drops into a board top; in the console with LA=1)"
+  builds: [la, gb]
+  about: |
+    la/dv/test_la.py drives the analyzer with its own PC program (la/host/la.py) over a simulated
+    UART (a TCP socket, la/dv/tb/la_sock.c). The checking model is la/dv/la_ref.py, written from
+    the spec, run on the samples the capture side actually saw (the bench's truth log); every dump
+    entry and trigger index must match. No functional bins: the random configurations are listed
+    per test.
+  scenarios:
+  - id: LA-01
+    kind: feature
+    title: "triggers and storage: value/wildcard/edge/change terms, A, A or B, A then B, none, N-th hit, external trigger, force; pre-trigger fill (fewer kept when the trigger comes early, PRE clamped), ring wrap, compression with an ignore set and delta overflow repeats, sample divider, random sample enable"
+    stimulus: "85 random configurations over three benches (24/40-bit probes, rings of 64/128/256, 6/8/16-bit delta)"
+    check: "every dump entry {delta, probes} and the trigger index equal la_ref.py on the truth log; the triggered status bit agrees"
+    no_bins: "random configurations vs reference model"
+    tests: [py/la/dv/test_la.py::test_block_share, py/la/dv/test_la.py::test_block_fast_sample, py/la/dv/test_la.py::test_block_slow_sample]
+    status: covered
+  - id: LA-02
+    kind: concurrency
+    title: "capture clock and link clock unrelated: faster (3.1 vs 10 ns), slower (37 ns), close (7.3 ns); arm/force/halt toggles, done/triggered toggles, static configuration and results, two-clock ring"
+    stimulus: "the same random captures at three clock pairings"
+    check: "as LA-01; a stale triggered flag from two captures back (found here) is fixed"
+    no_bins: "random configurations vs reference model"
+    tests: [py/la/dv/test_la.py::test_block_share, py/la/dv/test_la.py::test_block_fast_sample, py/la/dv/test_la.py::test_block_slow_sample]
+    status: covered
+  - id: LA-03
+    kind: error
+    title: "protocol: register writes, a dump and a second arm refused while capturing; a second force or halt refused; read-only and missing registers; unknown command; halt of a capture that can't trigger keeps the last DEPTH entries"
+    stimulus: "la.py commands and raw bytes"
+    check: "B / E / ? replies; the halted dump equals the model"
+    no_bins: "directed"
+    tests: [py/la/dv/test_la.py::test_block_share]
+    status: covered
+  - id: LA-04
+    kind: flow
+    title: "sharing the UART with the design: serial break takes the line, the break never reaches the design (receive line delayed 10 bit times, breaks removed), release waits for the design's transmitter to be idle"
+    stimulus: "an echo design on the shared UART; a design sending 'abc' every 30 us"
+    check: "design bytes echo before and after; the design receives exactly what was sent to it and drops no frame; after the release the PC hears whole 'abc' groups"
+    no_bins: "directed"
+    tests: [py/la/dv/test_la.py::test_block_share, py/la/dv/test_la.py::test_share_chatter]
+    status: covered
+  - id: LA-05
+    kind: system
+    title: "in the console board top (LA=1, 100 MHz, 1 Mbaud, 64 probes on ce, 4096 entries): loader before and after, a VBlank-vector capture and a compressed 28-frame capture, names from the chip, VCD"
+    stimulus: "la/dv/tb/gb_la_tb.sv with the demo cartridge; la.py over the socket; the console's 'R' command"
+    check: "loader answers K before and after; both dumps equal la_ref.py on samples rebuilt from the console's own signals at the META positions; VCD has every name and 238419 ps per sample"
+    no_bins: "end-to-end checks"
+    tests: [py/la/dv/test_la.py::test_gb_console]
+    status: covered
+  - id: LA-06
+    kind: feature
+    title: "PC program: trigger expressions to mask/value/edge, value wildcards, VCD writer"
+    stimulus: "unit tests"
+    check: "exact masks and VCD text"
+    no_bins: "unit tests"
+    tests: [py/la/dv/test_la.py::test_trigger_parse, py/la/dv/test_la.py::test_vcd]
+    status: covered
+  - id: LA-07
+    kind: system
+    title: "on the board: Vivado timing and resources for the console with LA=1, la/constraints/la.xdc in a two-clock design, a real serial break from pyserial through the FTDI bridge, GTKWave on a board capture"
+    stimulus: "make -C gb bit with -la 1; la/host/la.py --port COM6"
+    check: "WNS/WHS >= 0; a capture opens in GTKWave; the console's loader still works"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado and the board need Joseph's PC (open-source estimate in docs/learn/60-logic-analyzer.md)"

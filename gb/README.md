@@ -54,6 +54,10 @@ python gb/host/gb_load.py mygame.gb --port COM6     # 1 Mbaud; prints the consol
 python gb/host/gb_load.py --reset --port COM6       # restart it
 ```
 
+**Logic analyzer.** Built with `-tclargs -la 1` (`LA=1`), the console also carries the on-chip
+logic analyzer on the same USB-UART: CPU bus, picture output, buttons and sound once per
+T-cycle, CPU lock-up as the external trigger. See [la/README.md](../la/README.md).
+
 Only use cartridges you have the right to: homebrew and freely licensed test ROMs. This repo
 contains no commercial games and no Nintendo boot ROM.
 

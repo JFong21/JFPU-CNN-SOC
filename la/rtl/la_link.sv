@@ -41,7 +41,9 @@ module la_link #(
     parameter int TO    = 1_000_000,         // clk_h cycles: a half-sent command is dropped,
                                              // and the longest wait to give the line back
     parameter int MMAX  = 256,
-    parameter logic [8*MMAX-1:0] META = "la"
+    /* verilator lint_off WIDTHEXPAND */
+    parameter logic [8*MMAX-1:0] META = "la"   // a shorter string is zero padded on the left
+    /* verilator lint_on WIDTHEXPAND */
 )(
     input  logic          clk,
     input  logic          rst_n,             // synchronized to clk (la.sv)
@@ -99,7 +101,7 @@ module la_link #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             rxs <= 2'b11; sws <= '0; dts <= 2'b11; lowc <= '0; dhic <= '0; brk <= 1'b0;
-            own_b <= SHARE == 0; quiet <= '0; relc <= '0;
+            own_b <= SHARE == 0; quiet <= '0; relc <= '0; quiet_on <= 1'b0;
         end else begin
             rxs <= {rxs[0], pin_rxd};
             sws <= {sws[0], own_sw};
@@ -109,6 +111,7 @@ module la_link #(
             if (dts[1]) begin if (dhic != LCW'(11 * DIV)) dhic <= dhic + 1'b1; end
             else dhic <= '0;
             if (quiet != '0) quiet <= quiet - 1'b1;
+            quiet_on <= quiet > $bits(quiet)'(1);
             if (SHARE != 0) begin
                 if (!rxs[1] && lowc >= LCW'(20 * DIV)) brk <= 1'b1;
                 if (rxs[1] && brk) begin brk <= 1'b0; own_b <= 1'b1; quiet <= $bits(quiet)'(12 * DIV); end
@@ -120,7 +123,6 @@ module la_link #(
         end
     end
     assign owner    = own_b || (SHARE != 0 && sws[1]);
-    assign quiet_on = quiet != '0;
     assign l_rxd    = pin_rxd;
     generate if (SHARE != 0) begin : g_share
         assign pin_txd = owner ? l_txd : dsg_txd;
@@ -201,12 +203,19 @@ module la_link #(
     logic           dsum_due;
 
     assign tx_idle = rlen == 4'd0 && strm == S_NONE && !tx_busy && !tx_v;
-    wire rx_ok = rx_v && owner && !quiet_on;
+    // received bytes go through one register before the parser (timing: the parser's decode
+    // and register writes start from flops)
+    logic       rx_ok, rx_v_q;
+    logic [7:0] rx_dq;
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) begin rx_v_q <= 1'b0; rx_dq <= '0; end
+        else begin rx_v_q <= rx_v && owner && !quiet_on; rx_dq <= rx_d; end
+    assign rx_ok = rx_v_q && owner && !brk;
     wire [2:0] need = cmd == "w" ? 3'd5 : cmd == "r" ? 3'd1 : 3'd0;
-    wire [7:0] rx_a = nargs == 3'd0 ? rx_d : args[7:0];
+    wire [7:0] rx_a = nargs == 3'd0 ? rx_dq : args[7:0];
     wire [7:0] meta_b = META[8 * (MLEN - 1 - int'(mi)) +: 8];
 
-    // execute one complete command (the byte that completes it is rx_d)
+    // execute one complete command (the byte that completes it is rx_dq)
     task automatic exec(input logic [7:0] c, input logic [7:0] a, input logic [31:0] d);
         rlen <= 4'd1;
         rbuf <= 64'("?");
@@ -286,16 +295,16 @@ module la_link #(
             else if (rx_ok) begin
                 tcnt <= '0;
                 if (!incmd) begin
-                    cmd <= rx_d; nargs <= '0;
-                    if (rx_d == "w" || rx_d == "r") incmd <= 1'b1;
-                    else exec(rx_d, 8'd0, 32'd0);
+                    cmd <= rx_dq; nargs <= '0;
+                    if (rx_dq == "w" || rx_dq == "r") incmd <= 1'b1;
+                    else exec(rx_dq, 8'd0, 32'd0);
                 end else begin
-                    args  <= {rx_d, args[39:8]};
+                    args  <= {rx_dq, args[39:8]};
                     nargs <= nargs + 3'd1;
                     if (nargs + 3'd1 == need) begin
                         incmd <= 1'b0;
                         if (cmd == "r") begin exec(cmd, rx_a, 32'd0); rd_pend <= reg_ok(rx_a); end
-                        else exec(cmd, args[15:8], {rx_d, args[39:16]});
+                        else exec(cmd, args[15:8], {rx_dq, args[39:16]});
                     end
                 end
             end

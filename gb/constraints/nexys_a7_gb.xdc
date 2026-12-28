@@ -109,3 +109,15 @@ set_false_path -to   [get_ports {LED[*] CA CB CC CD CE CF CG DP AN[*] AUD_PWM AU
 set gb_seq [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ u_gb/* || NAME =~ u_rom/*) && NAME !~ *joy_s1*}]
 set_multicycle_path 4 -setup -from $gb_seq -to $gb_seq
 set_multicycle_path 3 -hold  -from $gb_seq -to $gb_seq
+
+# ---------------------------------------------------------------------------------------------
+# Logic analyzer (build with LA=1). Its stage-1 sample registers (s1, x1 in la_core) load only
+# on a sample tick, which is ce here, so like the console's own registers they capture console
+# signals at most once per T-cycle, >= 23 clocks after those changed: the same 4 clocks apply.
+# The rest of the analyzer runs on this one clock, so it needs nothing else (la/constraints/la.xdc
+# is for designs whose capture clock differs from the link clock). -quiet: absent when LA=0.
+set la_s1 [get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ *u_la/u_core/s1_reg* || NAME =~ *u_la/u_core/x1_reg*)}]
+if {[llength $la_s1]} {
+    set_multicycle_path 4 -setup -from $gb_seq -to $la_s1
+    set_multicycle_path 3 -hold  -from $gb_seq -to $la_s1
+}

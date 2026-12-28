@@ -19,7 +19,9 @@ module la #(
     parameter int SHARE = 1,
     parameter int TO    = 1_000_000,
     parameter int MMAX  = 256,
-    parameter logic [8*MMAX-1:0] META = "la"
+    /* verilator lint_off WIDTHEXPAND */
+    parameter logic [8*MMAX-1:0] META = "la"   // a shorter string is zero padded on the left
+    /* verilator lint_on WIDTHEXPAND */
 )(
     input  logic         rst_n,
     input  logic         clk_s,
@@ -40,8 +42,12 @@ module la #(
     localparam int EW = TSW + W;
 
     logic [2:0] rs_s, rs_h;
-    always_ff @(posedge clk_s or negedge rst_n) rs_s <= !rst_n ? 3'd0 : {rs_s[1:0], 1'b1};
-    always_ff @(posedge clk_h or negedge rst_n) rs_h <= !rst_n ? 3'd0 : {rs_h[1:0], 1'b1};
+    always_ff @(posedge clk_s or negedge rst_n)
+        if (!rst_n) rs_s <= 3'd0;
+        else        rs_s <= {rs_s[1:0], 1'b1};
+    always_ff @(posedge clk_h or negedge rst_n)
+        if (!rst_n) rs_h <= 3'd0;
+        else        rs_h <= {rs_h[1:0], 1'b1};
     wire rst_s_n = rs_s[2], rst_h_n = rs_h[2];
 
     logic [3:0]    cfg_mode;

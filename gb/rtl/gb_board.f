@@ -3,3 +3,9 @@
 ../../synth/rtl/sy_out.sv
 gb_video.sv
 gb_board.sv
+../../la/rtl/la_uart.sv
+../../la/rtl/la_ram.sv
+../../la/rtl/la_rxdelay.sv
+../../la/rtl/la_core.sv
+../../la/rtl/la_link.sv
+../../la/rtl/la.sv
