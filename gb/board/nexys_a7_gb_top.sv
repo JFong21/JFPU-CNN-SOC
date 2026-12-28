@@ -12,11 +12,19 @@
 //   LEDs: 7:0 buttons held, 13 CPU locked up (illegal opcode), 14 a ROM came over the UART,
 //         15 LCD on
 //   UART: 1 Mbaud 8N1; host/gb_load.py sends a ROM; the console's serial port output comes back
+//
+// LA=1 adds the on-chip logic analyzer (la/, docs/learn/60) on the same USB-UART: la/host/la.py
+// takes the line with a serial break and gives it back when done. It watches the CPU bus, the
+// picture output, buttons and sound once per T-cycle (sampled on ce), external trigger = CPU
+// lock-up. LED8 capturing, LED9 triggered, LED10 the analyzer has the UART; SW15 also gives it
+// the UART.
 module nexys_a7_gb_top #(
     parameter     ROM_INIT = "catcher.hex",
     parameter int ROM_AW   = 18,                   // 256 KiB of cartridge ROM
     parameter int CRAM_AW  = 15,                   // 32 KiB of cartridge RAM
-    parameter int BAUD_DIV = 100                   // 1 Mbaud
+    parameter int BAUD_DIV = 100,                  // 1 Mbaud
+    parameter int LA       = 0,                    // 1: logic analyzer on the UART
+    parameter int LA_AW    = 12                    // its ring: 2^LA_AW entries of 80 bits
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,
@@ -64,9 +72,9 @@ module nexys_a7_gb_top #(
     // UART + loader
     logic       rx_v, tx_v, tx_busy, ser_v, ld_tx_v;
     logic [7:0] rx_d, tx_d, ser_d, ld_tx_d;
+    logic       u_rxd, u_txd;                      // the console's UART, through the analyzer if LA
     gb_uart #(.DIV (BAUD_DIV)) u_uart (
-        .clk, .rst_n, .rxd (UART_TXD_IN), .rx_v, .rx_d, .tx_v, .tx_d, .tx_busy,
-        .txd (UART_RXD_OUT));
+        .clk, .rst_n, .rxd (u_rxd), .rx_v, .rx_d, .tx_v, .tx_d, .tx_busy, .txd (u_txd));
     assign tx_v = ld_tx_v || ser_v;                // a loader reply wins over link bytes
     assign tx_d = ld_tx_v ? ld_tx_d : ser_d;
 
@@ -94,7 +102,9 @@ module nexys_a7_gb_top #(
     wire [7:0] joy = kjoy | {3'b000, bt2[4], bt2[2], bt2[3], bt2[1], bt2[0]};
 
     // the console
-    logic        pix_we, frame, lcd_on, locked;
+    logic        pix_we, frame, lcd_on, locked, mce, cpu_fetch;
+    logic [15:0] cpu_addr;
+    logic [7:0]  cpu_din;
     logic [7:0]  pix_x, pix_y;
     logic [1:0]  pix_c;
     logic signed [9:0]  aud_l, aud_r;
@@ -102,7 +112,7 @@ module nexys_a7_gb_top #(
     gb_core #(.CRAM_AW (CRAM_AW)) u_gb (
         .clk, .rst_n (gb_rst_n), .ce, .mbc_type, .rom_mask, .ram_mask, .rom_a, .rom_q, .joy,
         .pix_we, .pix_x, .pix_y, .pix_c, .frame, .lcd_on, .aud_l, .aud_r, .aud_mono,
-        .ser_v, .ser_d, .mce_o (), .cpu_fetch (), .cpu_addr (), .cpu_din (),
+        .ser_v, .ser_d, .mce_o (mce), .cpu_fetch, .cpu_addr, .cpu_din,
         .cpu_locked (locked), .st_ld (1'b0), .st_in ('0), .st_out ());
 
     gb_video u_vid (
@@ -114,7 +124,27 @@ module nexys_a7_gb_top #(
     assign AUD_PWM = aud ? 1'bz : 1'b0;
     assign AUD_SD  = 1'b1;
 
-    assign LED = {lcd_on, loaded, locked, 5'd0, joy};
+    // logic analyzer
+    logic [2:0] la_led;
+    generate if (LA != 0) begin : g_la
+        // sampled on ce, like the console's own registers (constraints: 4-clock paths into it)
+        wire [63:0] probe = {aud_mono[10:3], rom_own, ser_v, joy, locked, lcd_on, frame, pix_we,
+                             pix_x, pix_y, mce, cpu_fetch, cpu_din, cpu_addr};
+        la #(.W (64), .TSW (16), .AW (LA_AW), .DIV (BAUD_DIV), .SHARE (1),
+             .META ({"clk=100000000 rate=4194304 sig=cpu_addr:16,cpu_din:8,cpu_fetch:1,mce:1,",
+                     "pix_y:8,pix_x:8,pix_we:1,frame:1,lcd_on:1,locked:1,joy:8,ser_v:1,rom_own:1,aud:8"})
+        ) u_la (
+            .rst_n (CPU_RESETN), .clk_s (clk), .probe, .en (ce), .trig_in (locked), .trig_o (),
+            .armed (la_led[0]), .trged (la_led[1]), .clk_h (clk), .pin_rxd (UART_TXD_IN),
+            .pin_txd (UART_RXD_OUT), .dsg_rxd (u_rxd), .dsg_txd (u_txd), .own_sw (sw2[15]),
+            .owner (la_led[2]));
+    end else begin : g_nola
+        assign u_rxd = UART_TXD_IN;
+        assign UART_RXD_OUT = u_txd;
+        assign la_led = 3'd0;
+    end endgenerate
+
+    assign LED = {lcd_on, loaded, locked, 2'd0, la_led, joy};
     assign {CA, CB, CC, CD, CE, CF, CG, DP} = 8'hFF;
     assign AN = 8'hFF;
 endmodule
