@@ -101,6 +101,11 @@ set_false_path -to   [get_ports {LED[*] CA CB CC CD CE CF CG DP AN[*] AUD_PWM AU
 # following ce edge, ~19 clocks after the address settled; writes happen only at a ce edge.
 # Not covered (and single cycle): ce itself, the loader writing the ROM, the joypad synchronizer
 # (joy_s1), and every path out of the console into the video and audio blocks.
+# Checked in simulation by dv/test_gb.py::test_board_ce: on a trace of the board top, no signal
+# in u_gb or u_rom changes except at the edge where ce rises, the edge that samples it, or the
+# next one (the block RAM read registers). A register stepping every clock fails that test.
+# Source edges are therefore >= 20 clocks apart, so 4 clocks is safe for setup; hold is checked
+# at the launch edge as for any single-cycle path.
 set gb_seq [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ u_gb/* || NAME =~ u_rom/*) && NAME !~ *joy_s1*}]
 set_multicycle_path 4 -setup -from $gb_seq -to $gb_seq
 set_multicycle_path 3 -hold  -from $gb_seq -to $gb_seq

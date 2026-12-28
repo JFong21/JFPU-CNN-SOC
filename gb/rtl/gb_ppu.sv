@@ -218,7 +218,7 @@ module gb_ppu (
                 endcase
             end
 
-            if (!lcdc[7]) begin
+            if (!lcdc[7] && ce) begin
                 // LCD off: everything parked at line 0, dot 0
                 ly <= 8'd0; dot <= 9'd0; drawing <= 1'b0; first_line <= 1'b1;
                 s_n <= 4'd0; wy_hit <= 1'b0; win_ly <= 8'd0; stat_line_q <= 1'b0;

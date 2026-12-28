@@ -77,7 +77,7 @@ contains no commercial games and no Nintendo boot ROM.
 
 ```
 make -C gb fetch     # free test suites into gb/dv/ext/ (MIT): SingleStepTests/sm83, mooneye, dmg-acid2
-make -C gb test      # ~2-3 min on 4 cores: 84 pass, 7 expected failures
+make -C gb test      # ~2-3 min on 4 cores: 85 pass, 7 expected failures
 make -C gb lint
 ```
 
@@ -88,6 +88,7 @@ make -C gb lint
 | dmg-acid2 | pixel exact |
 | Star Catcher, hello | pictures pixel exact vs dv/golden; serial text; tones 439.8 / 662.0 Hz |
 | board top at 100 MHz | keyboard to buttons, UART load + reply, every VGA frame = a console frame at 3x, both tones on the audio pin |
+| board top, 30 ms traced | no console signal changes away from `ce` (what the 4-clock multicycle constraint needs) |
 
 Building the demo needs [RGBDS](https://rgbds.gbdev.io) (v0.9); mooneye needs
 [WLA-DX](https://github.com/vhelin/wla-dx). Without them the committed .gb files are used and

@@ -2791,6 +2791,14 @@ sections:
     no_bins: "end-to-end checks"
     tests: [py/gb/dv/test_gb.py::test_board]
     status: covered
+  - id: GB-08
+    kind: system
+    title: "board top: every console register (and the block RAM read registers) changes only right after ce, which the 4-clock multicycle constraint in gb/constraints/nexys_a7_gb.xdc needs"
+    stimulus: "gb/dv/tb/gb_board_tb.sv traced for its first 30 ms (gb/dv/tb/gb_trace.vlt: the console, the cartridge ROM, ce): reset, the demo starting with the LCD off, then running"
+    check: "no signal under u_gb or u_rom changes except at the edge where ce rises, the edge that samples it, or the next one; three hand-made mutants (T-cycle counter, sound timers, dot counter on every clock) fail"
+    no_bins: "trace check"
+    tests: [py/gb/dv/test_gb.py::test_board_ce]
+    status: covered
   - id: GB-06
     kind: feature
     title: "remaining timing details: mode 3 length with sprites and fine scroll, LCD switch-on timing, STAT/LYC when the LCD is switched, VBlank STAT interrupt, serial clock phase after boot; MBC2; MBC3 clock"

@@ -67,7 +67,7 @@ so in the coverage column.
 
 ## Summary
 
-292 scenarios: 20 closed, 255 covered, 17 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+293 scenarios: 20 closed, 256 covered, 17 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -93,7 +93,7 @@ so in the coverage column.
 | [ODL](#odl) On-device learning (LEARN build): the last layer trained on the chip | 14 | 13 | 0 | 1 | 0 |
 | [SYN](#syn) Music synthesizer (separate top) | 9 | 8 | 0 | 1 | 0 |
 | [GPS](#gps) GPS receiver build (GPS=1) | 12 | 11 | 0 | 1 | 0 |
-| [GB](#gb) Handheld game console (separate top) | 7 | 5 | 0 | 2 | 0 |
+| [GB](#gb) Handheld game console (separate top) | 8 | 6 | 0 | 2 | 0 |
 
 ## Gaps
 
@@ -719,6 +719,7 @@ pictures measure it. Line and toggle coverage not measured yet.
 | GB-03 | feature | picture unit: background, window (including its first tile and WX/WY edge cases), 8x8 and 8x16 sprites, priorities, palettes, sprite limit per line, tile data addressing modes | dmg-acid2 on gb_tb | the frame equals the reference picture pixel for pixel | _reference picture_ | `py/gb/dv/test_gb.py::test_dmg_acid2` | covered |
 | GB-04 | feature | the repo's own cartridges: Star Catcher (MBC1 + battery RAM, sprites, window status bar, music and sound effects, buttons) and hello (serial port text, square and wave channel tones) | gb/demo built with RGBDS; a button script; gb_tb serial and audio capture | title and play pictures pixel exact vs dv/golden, the ship follows left/right; serial text exact; tones at 439.8 and 662.0 Hz within 0.5 Hz | _end-to-end checks_ | `py/gb/dv/test_gb.py::test_catcher_play`<br>`py/gb/dv/test_gb.py::test_hello_serial_and_tones` | covered |
 | GB-05 | system | board top at 100 MHz: T-cycle enable, PS/2 keyboard to buttons, UART cartridge load with checksum reply, console serial bytes back on the UART, triple-buffered 3x VGA, audio pin | gb/dv/tb/gb_board_tb.sv: Enter and left-arrow make/break codes, hello.gb sent over the UART, VGA, LCD and audio pin captured | buttons follow the keys; reply K then the serial text; every VGA frame is a console frame scaled 3x in the border; both tones on the pin within 3 Hz | _end-to-end checks_ | `py/gb/dv/test_gb.py::test_board` | covered |
+| GB-08 | system | board top: every console register (and the block RAM read registers) changes only right after ce, which the 4-clock multicycle constraint in gb/constraints/nexys_a7_gb.xdc needs | gb/dv/tb/gb_board_tb.sv traced for its first 30 ms (gb/dv/tb/gb_trace.vlt: the console, the cartridge ROM, ce): reset, the demo starting with the LCD off, then running | no signal under u_gb or u_rom changes except at the edge where ce rises, the edge that samples it, or the next one; three hand-made mutants (T-cycle counter, sound timers, dot counter on every clock) fail | _trace check_ | `py/gb/dv/test_gb.py::test_board_ce` | covered |
 | GB-06 | feature | remaining timing details: mode 3 length with sprites and fine scroll, LCD switch-on timing, STAT/LYC when the LCD is switched, VBlank STAT interrupt, serial clock phase after boot; MBC2; MBC3 clock | mooneye ppu/* and serial/boot_sclk_align (run as expected failures) | the suite's pass pattern | _reference test ROMs_ | `py/gb/dv/test_gb.py::test_mooneye` | gap: 7 mooneye tests fail (fine PPU/serial timing), MBC2 and the MBC3 real-time clock are not built; commercial games are not used to check them |
 | GB-07 | system | on the board: timing at 100 MHz, resources, a real USB keyboard, a monitor, headphones | Vivado (make -C gb bit) and the board; gb/host/gb_load.py | WNS/WHS >= 0; the demo plays and sounds right; a loaded ROM runs | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source size/timing estimate in gb/README.md) |
 

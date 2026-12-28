@@ -209,6 +209,14 @@ the address changes, which is fine only because nothing reads it until the next 
 leave the console (into the video and audio blocks) stay single cycle; the audio averager was
 split into three one-add steps to meet 100 MHz there.
 
+A promise like this is easy to break later with one innocent line, so a test keeps it:
+`test_board_ce` traces the board top for 30 ms and fails if any signal inside the console or the
+cartridge ROM changes at a clock edge that isn't the one where `ce` rises, the one that samples
+it, or the one after (the block RAM read registers). Making the T-cycle counter, the sound
+timers or the picture unit's dot counter step on every clock instead of on `ce` fails it. The
+picture unit's "LCD off" reset loaded every clock too (harmless, it only loads constants); it
+now waits for `ce` like everything else.
+
 ## 59.10 What's left
 
 - Vivado and the board (Joseph's PC).

@@ -8,6 +8,9 @@
 //   +load=FILE     cartridge to send over the UART after that (first +loadlen bytes)
 //   +audio=FILE    audio pin density per 2048 clocks (uint16) during the last phase
 //   +audms=N       length of the audio phase in ms (default 40)
+//   +vcd=FILE      only a VCD of the first +vcdms ms (default 2), then stop; needs a --trace
+//                  build with dv/tb/gb_trace.vlt (the console, the cartridge ROM and ce).
+//                  dv/test_gb.py checks from it that console signals change only right after ce
 // Prints: "KEY ..." after each key, "RX <bytes from the board>" (newline shown as |).
 `timescale 1ns/1ps
 module gb_board_tb;
@@ -102,8 +105,8 @@ module gb_board_tb;
     endtask
 
     initial begin
-        string vf_n, lf_n, ldf, af;
-        integer fd, n, len = 1024, ms = 40;
+        string vf_n, lf_n, ldf, af, vcd_n;
+        integer fd, n, len = 1024, ms = 40, vcd_ms = 2;
         logic [7:0] rom [65536];
         logic [7:0] sum;
         void'($value$plusargs("nvga=%d", nvga));
@@ -111,6 +114,12 @@ module gb_board_tb;
         void'($value$plusargs("audms=%d", ms));
         if ($value$plusargs("vga=%s", vf_n)) fd_vga = $fopen(vf_n, "wb");
         if ($value$plusargs("lcd=%s", lf_n)) fd_lcd = $fopen(lf_n, "wb");
+        if ($value$plusargs("vcd=%s", vcd_n)) begin
+            void'($value$plusargs("vcdms=%d", vcd_ms));
+            $dumpfile(vcd_n);
+            $dumpvars;
+            fork begin #(vcd_ms * 1ms); $dumpflush; $finish; end join_none
+        end
         #200 rstn = 1'b1;
 
         // phase 1: the demo cartridge on screen

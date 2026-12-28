@@ -272,3 +272,97 @@ def test_board():
     d = np.fromfile(os.path.join(out, "aud.raw"), "<u2").astype(float)
     p = sorted(f for f, _ in peaks(d, 100e6 / 2048, 2, lo=100))
     assert abs(p[0] - 439.8) < 3 and abs(p[1] - 662.0) < 3, p
+
+
+# ---------------------------------------------------------------------------------------------
+# the board's 4-clock multicycle constraint (constraints/nexys_a7_gb.xdc) needs every console
+# register to change only when ce is high; checked here on a trace of the board top
+# ---------------------------------------------------------------------------------------------
+CE_SKIP = ("clk", "rst_n", "ce", "joy", "joy_s1", "mbc_type", "rom_mask", "ram_mask", "st_ld", "st_in")
+
+
+def ce_check(path, top="gb_board_tb.dut"):
+    """Every signal under u_gb and u_rom (registers and the logic after them) may change only at
+    the clock edge where ce goes high, the edge that samples it, or the one after that (block
+    RAM read registers, which take the new address one clock late). The console's inputs from
+    outside (clock, reset, ce, joypad synchronizer, cartridge header) are left out. Returns the
+    number of rising edges and the first violations as (time in ps, signal)."""
+    scope, codes, ce_c, clk_c, rst_c = [], {}, None, None, None
+    with open(path) as f:
+        for line in f:
+            w = line.split()
+            if not w:
+                continue
+            if w[0] == "$scope":
+                scope.append(w[2])
+            elif w[0] == "$upscope":
+                scope.pop()
+            elif w[0] == "$var":
+                code, name, s = w[3], w[4], ".".join(scope[1:])
+                ce_c = code if (s == top and name == "ce") else ce_c
+                clk_c = code if (s == top and name == "clk") else clk_c
+                rst_c = code if (s == top + ".u_gb" and name == "rst_n") else rst_c
+                if (s.startswith(top + ".u_gb") or s.startswith(top + ".u_rom")) and name not in CE_SKIP:
+                    codes.setdefault(code, s[len(top) + 1:] + "." + name)
+            elif w[0] == "$enddefinitions":
+                break
+        assert ce_c and clk_c and rst_c, "ce, clk or the console's reset not in the trace"
+        for c in (ce_c, clk_c, rst_c):
+            codes.pop(c, None)
+        val = {ce_c: "0", clk_c: "0", rst_c: "0"}
+        start = dict(val)
+        hist = [False, False]               # ce as sampled by the last two rising edges
+        st = {"edges": 0, "since_rst": 0}
+        pend, bad, t = [], [], 0
+
+        def step():
+            if start[clk_c] == "0" and val[clk_c] == "1":
+                hist[0], hist[1] = hist[1], start[ce_c] == "1"
+                st["since_rst"] = st["since_rst"] + 1 if val[rst_c] == "1" else 0
+                st["edges"] += 1
+            # a few edges after the console's reset: the loader hands the ROM port over
+            if pend and st["since_rst"] > 2 and not (hist[0] or hist[1] or val[ce_c] == "1"):
+                bad.extend((t, codes[c]) for c in pend[:50 - len(bad)])
+
+        for line in f:
+            if line[0] == "#":
+                step()
+                pend, start, t = [], dict(val), int(line[1:])
+                continue
+            if line[0] in "01xz":
+                v, c = line[0], line[1:].strip()
+            elif line[0] in "br":
+                v, c = line.split()
+            else:
+                continue
+            if c in val:
+                val[c] = v
+            elif c in codes:
+                pend.append(c)
+        step()
+    return st["edges"], bad
+
+
+def test_board_ce():
+    """The board top's first 30 ms (reset, the demo's start-up with the LCD off, then running)
+    traced: no console signal changes away from ce. Mutants caught (made by hand while
+    reviewing): the T-cycle counter, the sound channel timers or the picture unit's dot counter
+    stepping every clock instead of on ce."""
+    exe = _build("board_ce", "gb_board_tb",
+                 [os.path.join(HERE, "tb", "gb_trace.vlt")] + RTL + BOARD
+                 + [os.path.join(ROOT, "board", "nexys_a7_gb_top.sv"),
+                    os.path.join(HERE, "tb", "gb_board_tb.sv")],
+                 ["-I" + os.path.join(REPO, "synth", "rtl"), "--trace"], jobs=False)
+    out = os.path.join(BUILD, "board_ce")
+    os.makedirs(out, exist_ok=True)
+    subprocess.run(["cp", os.path.join(DEMO, "catcher.hex"), out], check=True)   # ROM_INIT
+    vcd = os.path.join(out, "ce.vcd")
+    try:
+        subprocess.run([exe, "+vcd=ce.vcd", "+vcdms=30"], cwd=out, capture_output=True,
+                       timeout=1800, check=True)
+        edges, bad = ce_check(vcd)
+    finally:
+        if os.path.exists(vcd):
+            os.remove(vcd)                  # ~250 MB
+    assert edges >= 2_900_000, edges
+    assert not bad, bad
