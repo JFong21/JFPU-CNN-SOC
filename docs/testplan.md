@@ -49,6 +49,7 @@ so in the coverage column.
 | `gps` | GPS L1 C/A receiver: the MNIST-size SoC with gps_unit in slot 8 (UDP sample input on the netstack stack, a 16 ms snapshot and a 128-lane acquisition engine, 12 code/carrier tracking channels sharing one loop engine with a 20 ms bit loop, nav-bit records, 1 s measurement latches); fw/gps.c decodes the navigation message and solves the position in double precision | BIG=0, GPS=1, MEM_WORDS=16384; PROG=gps (fw/gps.c); +define+GPS_FILE_SRC feeds a recording from a file in simulation (GPS_FILE=...), GPS_ETH=1 builds it with the Ethernet input; board top board/nexys_a7_gps_top.sv |
 | `gb` | stand-alone handheld game console compatible with the original monochrome Game Boy (DMG): SM83 CPU, pixel-FIFO picture unit, 4-channel sound, timer, joypad, serial, OAM DMA, MBC1/3/5 cartridge mappers; a USB keyboard as the buttons, 3x scaled VGA, the audio jack, cartridges loaded over the USB-UART; no RISC-V CPU | gb/ (separate top gb/board/nexys_a7_gb_top.sv; synth/rtl for the PS/2 receiver and audio output) |
 | `la` | on-chip logic analyzer (la/): any design's signals sampled on its clock with a qualifier, two trigger comparators (value/mask/edge, A or B, A then B, N-th hit, external, force), a pre-trigger ring in block RAM with change-only compression, read over the design's own USB-UART (taken with a serial break, given back on command) by la/host/la.py, which writes a VCD; the capture and link clocks may differ | la/rtl/la.sv in a board top; the console with it: gb/board/nexys_a7_gb_top.sv LA=1 (64 probes, 4096 entries) |
+| `denoise` | stand-alone noise-removing microphone: the board's PDM mic, a 512-point STFT, a GRU mask network (int8 weights, one multiply-accumulate per clock) that turns down background noise bin by bin, the inverse STFT and overlap-add, the audio jack 12 ms later; no CPU | denoise/ (separate top denoise/board/nexys_a7_dn_top.sv; beamformer/rtl for the mic front end, synth/rtl for the audio output) |
 
 ## How to read the tables
 
@@ -68,7 +69,7 @@ so in the coverage column.
 
 ## Summary
 
-300 scenarios: 20 closed, 262 covered, 18 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+307 scenarios: 20 closed, 268 covered, 19 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -96,6 +97,7 @@ so in the coverage column.
 | [GPS](#gps) GPS receiver build (GPS=1) | 12 | 11 | 0 | 1 | 0 |
 | [GB](#gb) Handheld game console (separate top) | 8 | 6 | 0 | 2 | 0 |
 | [LA](#la) On-chip logic analyzer (drops into a board top; in the console with LA=1) | 7 | 6 | 0 | 1 | 0 |
+| [DN](#dn) Noise-removing microphone (separate top) | 7 | 6 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -141,6 +143,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | GB-06 | remaining timing details: mode 3 length with sprites and fine scroll, LCD switch-on timing, STAT/LYC when the LCD is switched, VBlank STAT interrupt, serial clock phase after boot; MBC2; MBC3 clock | gap | 7 mooneye tests fail (fine PPU/serial timing), MBC2 and the MBC3 real-time clock are not built; commercial games are not used to check them |
 | GB-07 | on the board: timing at 100 MHz, resources, a real USB keyboard, a monitor, headphones | gap | Vivado and the board need Joseph's PC (open-source size/timing estimate in gb/README.md) |
 | LA-07 | on the board: Vivado timing and resources for the console with LA=1, la/constraints/la.xdc in a two-clock design, a real serial break from pyserial through the FTDI bridge, GTKWave on a board capture | gap | Vivado and the board need Joseph's PC (open-source estimate in docs/learn/60-logic-analyzer.md) |
+| DN-07 | on the board: Vivado timing and resources at 100 MHz, the real mic's channel and level, the noise removal heard through headphones, howling if a speaker is near the mic | gap | Vivado and the board need Joseph's PC (open-source estimate in denoise/README.md) |
 
 ## CORE
 
@@ -745,6 +748,28 @@ per test.
 | LA-05 | system | in the console board top (LA=1, 100 MHz, 1 Mbaud, 64 probes on ce, 4096 entries): loader before and after, a VBlank-vector capture and a compressed 28-frame capture, names from the chip, VCD | la/dv/tb/gb_la_tb.sv with the demo cartridge; la.py over the socket; the console's 'R' command | loader answers K before and after; both dumps equal la_ref.py on samples rebuilt from the console's own signals at the META positions; VCD has every name and 238419 ps per sample | _end-to-end checks_ | `py/la/dv/test_la.py::test_gb_console` | covered |
 | LA-06 | feature | PC program: trigger expressions to mask/value/edge, value wildcards, VCD writer | unit tests | exact masks and VCD text | _unit tests_ | `py/la/dv/test_la.py::test_trigger_parse`<br>`py/la/dv/test_la.py::test_vcd` | covered |
 | LA-07 | system | on the board: Vivado timing and resources for the console with LA=1, la/constraints/la.xdc in a two-clock design, a real serial break from pyserial through the FTDI bridge, GTKWave on a board capture | make -C gb bit with -la 1; la/host/la.py --port COM6 | WNS/WHS >= 0; a capture opens in GTKWave; the console's loader still works | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source estimate in docs/learn/60-logic-analyzer.md) |
+
+## DN
+
+**Noise-removing microphone (separate top)** (builds: denoise)
+
+The board's PDM mic to the audio jack with the background noise turned down by a small
+recurrent network (denoise/). Every RTL test compares integers with
+denoise/model/dnmodel.py: the network's 85 gains every frame, every played sample, the
+audio-pin bits, from the mic pin to the audio pin. No functional bins of its own; the
+bit-exact checks measure it. How well it removes noise is scored on held-out speakers and
+noises by a script (make -C denoise eval), not a pass/fail test. Line and toggle coverage
+not measured yet.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| DN-01 | feature | network engine: dense 85->64 tanh, GRU 64->128 (r, z, n gates, two-bank state), dense 128->85 sigmoid; int8 weights, 40-bit accumulators, 18-bit clamped pre-activations, table activations; random features over the whole input range and 20 frames of a voice-like signal; clocks per frame | dn_nn_tb: 4 random + 20 real feature frames, state carried across frames | every gain equal to dnmodel.net_step; under 100,000 clocks a frame (95,208) | _bit-exact model_ | `py/denoise/dv/test_dn.py::test_nn_rtl` | covered |
+| DN-02 | feature | engine: sample ring, sqrt-Hann window, forward FFT, power and log features of bins 0..84, gains applied (network / bypass / -20 dB floor), inverse FFT as a forward FFT of conj(Y), overlap-add, output ring read 576 samples behind | dn_engine_tb with a voice-like signal plus noise, one sample every 2048 clocks, three switch settings | every frame's gains and every played sample equal to dnmodel.run; no overrun; every frame done within 64 sample periods (106,220 of 131,072 clocks) | _bit-exact model_ | `py/denoise/dv/test_dn.py::test_engine_rtl` | covered |
+| DN-03 | system | board top from the pins: PDM mic pin through the beamformer front end (2 channels, SW15 channel), mic gain x2, engine, volume x2, synth's interpolator and delta-sigma to AUD_PWM, AUD_SD high, LED level meters | dn_board_tb with a PDM stream of the voice-like signal (modem/model/channel.to_pdm) | engine input equal to the front-end model, played samples equal to dnmodel.run, every audio-pin bit equal to symodel.interp_ds, both LED meters lit, no overrun | _bit-exact model_ | `py/denoise/dv/test_dn.py::test_board` | covered |
+| DN-04 | perf | delay from the mic pin to the audio pin | dn_board_tb in bypass with a band-limited click as PDM | click in to the played peak plus one sample period within 11.8 .. 12.1 ms (measured 11.94 ms) | _measurement_ | `py/denoise/dv/test_dn.py::test_board_delay` | covered |
+| DN-05 | feature | the model's fixed point: bypass gives the input low-passed at 8 kHz within a few LSB of a float STFT; the played stream is the output delayed 576 samples times the volume; the integer network follows the float one | dnmodel.run on a voice-like signal; the float checkpoint when DN_CKPT is set | max error <= 6 LSB, rms < 1.5; exact delay; mean gain difference < 0.02 | _model unit tests_ | `py/denoise/dv/test_dn.py::test_model_bypass_is_band_limited_copy`<br>`py/denoise/dv/test_dn.py::test_model_play_delay`<br>`py/denoise/dv/test_dn.py::test_model_network_matches_float` | covered |
+| DN-06 | perf | noise removal against the unprocessed input and a classical Wiener filter on held-out speakers (Speech Commands test split) and noises (ESC-50 fold 5, running tap), at 0/5/10/15 dB SNR and with no noise | make -C denoise eval (needs the datasets, denoise/ml/README.md) | PESQ, STOI and SI-SDR in denoise/docs/eval.md; the int8 chain is the RTL's arithmetic | _measurement, not pass/fail_ | `make/denoise:eval` | covered |
+| DN-07 | system | on the board: Vivado timing and resources at 100 MHz, the real mic's channel and level, the noise removal heard through headphones, howling if a speaker is near the mic | make -C denoise bit; headphones on the audio jack | WNS/WHS >= 0; speech audible with the noise lower than with SW14 (bypass) on | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source estimate in denoise/README.md) |
 
 ## Test reference forms
 

@@ -1,0 +1,12 @@
+../beamformer/rtl/bf_pkg.sv
+../beamformer/rtl/pdm_rx.sv
+../beamformer/rtl/cic_decim.sv
+../beamformer/rtl/fir_dc.sv
+../synth/rtl/sy_pkg.sv
+../synth/rtl/sy_out.sv
+rtl/dn_pkg.sv
+rtl/dn_mem.sv
+rtl/dn_fft.sv
+rtl/dn_nn.sv
+rtl/dn_engine.sv
+rtl/dn_core.sv

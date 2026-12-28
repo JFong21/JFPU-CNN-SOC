@@ -174,6 +174,10 @@ builds:
     what: "on-chip logic analyzer (la/): any design's signals sampled on its clock with a qualifier, two trigger comparators (value/mask/edge, A or B, A then B, N-th hit, external, force), a pre-trigger ring in block RAM with change-only compression, read over the design's own USB-UART (taken with a serial break, given back on command) by la/host/la.py, which writes a VCD; the capture and link clocks may differ"
     select: "la/rtl/la.sv in a board top; the console with it: gb/board/nexys_a7_gb_top.sv LA=1 (64 probes, 4096 entries)"
 
+  denoise:
+    what: "stand-alone noise-removing microphone: the board's PDM mic, a 512-point STFT, a GRU mask network (int8 weights, one multiply-accumulate per clock) that turns down background noise bin by bin, the inverse STFT and overlap-add, the audio jack 12 ms later; no CPU"
+    select: "denoise/ (separate top denoise/board/nexys_a7_dn_top.sv; beamformer/rtl for the mic front end, synth/rtl for the audio output)"
+
 sections:
 
 # ==================================================================================================
@@ -2889,3 +2893,73 @@ sections:
     tests: []
     status: gap
     open: "Vivado and the board need Joseph's PC (open-source estimate in docs/learn/60-logic-analyzer.md)"
+
+- id: DN
+  title: "Noise-removing microphone (separate top)"
+  builds: [denoise]
+  about: |
+    The board's PDM mic to the audio jack with the background noise turned down by a small
+    recurrent network (denoise/). Every RTL test compares integers with
+    denoise/model/dnmodel.py: the network's 85 gains every frame, every played sample, the
+    audio-pin bits, from the mic pin to the audio pin. No functional bins of its own; the
+    bit-exact checks measure it. How well it removes noise is scored on held-out speakers and
+    noises by a script (make -C denoise eval), not a pass/fail test. Line and toggle coverage
+    not measured yet.
+  scenarios:
+  - id: DN-01
+    kind: feature
+    title: "network engine: dense 85->64 tanh, GRU 64->128 (r, z, n gates, two-bank state), dense 128->85 sigmoid; int8 weights, 40-bit accumulators, 18-bit clamped pre-activations, table activations; random features over the whole input range and 20 frames of a voice-like signal; clocks per frame"
+    stimulus: "dn_nn_tb: 4 random + 20 real feature frames, state carried across frames"
+    check: "every gain equal to dnmodel.net_step; under 100,000 clocks a frame (95,208)"
+    no_bins: "bit-exact model"
+    tests: [py/denoise/dv/test_dn.py::test_nn_rtl]
+    status: covered
+  - id: DN-02
+    kind: feature
+    title: "engine: sample ring, sqrt-Hann window, forward FFT, power and log features of bins 0..84, gains applied (network / bypass / -20 dB floor), inverse FFT as a forward FFT of conj(Y), overlap-add, output ring read 576 samples behind"
+    stimulus: "dn_engine_tb with a voice-like signal plus noise, one sample every 2048 clocks, three switch settings"
+    check: "every frame's gains and every played sample equal to dnmodel.run; no overrun; every frame done within 64 sample periods (106,220 of 131,072 clocks)"
+    no_bins: "bit-exact model"
+    tests: [py/denoise/dv/test_dn.py::test_engine_rtl]
+    status: covered
+  - id: DN-03
+    kind: system
+    title: "board top from the pins: PDM mic pin through the beamformer front end (2 channels, SW15 channel), mic gain x2, engine, volume x2, synth's interpolator and delta-sigma to AUD_PWM, AUD_SD high, LED level meters"
+    stimulus: "dn_board_tb with a PDM stream of the voice-like signal (modem/model/channel.to_pdm)"
+    check: "engine input equal to the front-end model, played samples equal to dnmodel.run, every audio-pin bit equal to symodel.interp_ds, both LED meters lit, no overrun"
+    no_bins: "bit-exact model"
+    tests: [py/denoise/dv/test_dn.py::test_board]
+    status: covered
+  - id: DN-04
+    kind: perf
+    title: "delay from the mic pin to the audio pin"
+    stimulus: "dn_board_tb in bypass with a band-limited click as PDM"
+    check: "click in to the played peak plus one sample period within 11.8 .. 12.1 ms (measured 11.94 ms)"
+    no_bins: "measurement"
+    tests: [py/denoise/dv/test_dn.py::test_board_delay]
+    status: covered
+  - id: DN-05
+    kind: feature
+    title: "the model's fixed point: bypass gives the input low-passed at 8 kHz within a few LSB of a float STFT; the played stream is the output delayed 576 samples times the volume; the integer network follows the float one"
+    stimulus: "dnmodel.run on a voice-like signal; the float checkpoint when DN_CKPT is set"
+    check: "max error <= 6 LSB, rms < 1.5; exact delay; mean gain difference < 0.02"
+    no_bins: "model unit tests"
+    tests: [py/denoise/dv/test_dn.py::test_model_bypass_is_band_limited_copy, py/denoise/dv/test_dn.py::test_model_play_delay, py/denoise/dv/test_dn.py::test_model_network_matches_float]
+    status: covered
+  - id: DN-06
+    kind: perf
+    title: "noise removal against the unprocessed input and a classical Wiener filter on held-out speakers (Speech Commands test split) and noises (ESC-50 fold 5, running tap), at 0/5/10/15 dB SNR and with no noise"
+    stimulus: "make -C denoise eval (needs the datasets, denoise/ml/README.md)"
+    check: "PESQ, STOI and SI-SDR in denoise/docs/eval.md; the int8 chain is the RTL's arithmetic"
+    no_bins: "measurement, not pass/fail"
+    tests: [make/denoise:eval]
+    status: covered
+  - id: DN-07
+    kind: system
+    title: "on the board: Vivado timing and resources at 100 MHz, the real mic's channel and level, the noise removal heard through headphones, howling if a speaker is near the mic"
+    stimulus: "make -C denoise bit; headphones on the audio jack"
+    check: "WNS/WHS >= 0; speech audible with the noise lower than with SW14 (bypass) on"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado and the board need Joseph's PC (open-source estimate in denoise/README.md)"

@@ -72,6 +72,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 58 | [Getting the learning and language-model boards to 100 MHz](58-board-builds-100mhz.md) | why a block RAM read into the CPU is the slowest path on the chip (clock-to-out, nine levels, the longest wires) and why a synthesis estimate can't see it, registering slave reads and predicting the late ack, keeping the formal map independent of the RTL, subtracting two immediates in parallel instead of decoding first, a flop for the debugger's CSR check, starting an engine a clock after its command, what each extra clock costs (1.2% for the language model), what to read in the next Vivado report |
 | 59 | [A handheld game console in hardware](59-handheld-console.md) | recreating a real machine (the original Game Boy) from public documentation, a CPU in machine cycles whose last cycle is the next fetch, interrupt dispatch and the HALT bug, a picture unit with a pixel FIFO and why a line takes longer with sprites on it, four sound channels and a frame sequencer, a timer whose glitches are part of the spec, a 4.19 MHz machine on one clock enable in a 100 MHz design, triple buffering 59.7 Hz onto 60 Hz VGA, checking against other people's tests (498,000 CPU cases, mooneye, dmg-acid2) |
 | 60 | [An on-chip logic analyzer: seeing inside a design on the board](60-logic-analyzer.md) | what a logic analyzer stores (a ring, pre-trigger samples), trigger comparators from masks, values and edges, A then B and the N-th hit, storing only changes, two clocks crossed three ways (toggles, static registers, a two-clock RAM), sharing one USB-UART with a serial break and hiding the break from the design, testing with the real PC program against a reference model, a capture inside the console equal to its own signals |
+| 61 | [A noise-removing microphone](61-noise-removing-microphone.md) | removing noise by masking STFT bins, sqrt-Hann overlap-add and the delay it costs, a GRU that remembers the noise floor, licensed speech and noise data and a speaker/noise-disjoint test, a loss on the output instead of the mask, int8 weights with power-of-two scales and table activations, a 90k-weight network on one multiplier with weights stored in time order, the inverse FFT as a forward FFT, a fixed 12 ms delay, scoring against a classical Wiener filter |
 
 ## Runnable examples (numpy only)
 
@@ -138,5 +139,8 @@ is the detector build's real worst timing path, used in guide 11.
 | **task** | an RTOS program: a function that never returns, with its own stack and priority | 33 |
 | **tick / time slice** | the RTOS's periodic timer interrupt; tasks of equal priority take turns, one tick each | 33 |
 | **tile** | the 8 output pixels × 8 output channels the array computes at once | 3 |
+| **GRU** | gated recurrent unit: a network layer that keeps a state vector from step to step, with gates that decide how much of it to keep | 61 |
+| **mask (spectral)** | a gain per frequency bin, 0..1, multiplied into a spectrum to keep speech and turn noise down | 61 |
+| **overlap-add / STFT** | short-time Fourier transform: FFTs of overlapping windowed frames; overlap-add puts the inverse frames back together | 61 |
 | **UART** | a simple serial line: start bit, 8 data bits, stop bit | 6, 8 |
 | **Wishbone** | the simple on-chip bus between the CPU and the peripherals | 5, 6 |
