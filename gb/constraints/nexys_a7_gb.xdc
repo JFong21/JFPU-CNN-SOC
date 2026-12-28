@@ -89,3 +89,18 @@ set_property -dict { PACKAGE_PIN D4  IOSTANDARD LVCMOS33 } [get_ports UART_RXD_O
 set_false_path -from [get_ports {CPU_RESETN SW[*] BTNC BTNU BTND BTNL BTNR PS2_CLK PS2_DATA UART_TXD_IN}]
 set_false_path -to   [get_ports {LED[*] CA CB CC CD CE CF CG DP AN[*] AUD_PWM AUD_SD VGA_R[*] VGA_G[*] VGA_B[*] VGA_HS VGA_VS UART_RXD_OUT}]
 
+
+# ---------------------------------------------------------------------------------------------
+# The console runs on a clock enable: ce (nexys_a7_gb_top) is high for one 100 MHz clock in every
+# 23 or 24 (4.194304 MHz on average). Every register inside u_gb loads only when ce is high, and
+# its RAMs write only when mce (= ce on every 4th T-cycle) is high, so data launched at one ce
+# edge isn't captured before the next one, at least 23 clocks later. The CPU's single-cycle
+# M-cycle logic (~20 ns estimated) therefore gets 4 clocks here. Hold stays at the launch edge.
+# The block RAM read registers do load every clock, from addresses that change only at ce: a
+# read in the first clocks after a change may return garbage, but its result is next used at the
+# following ce edge, ~19 clocks after the address settled; writes happen only at a ce edge.
+# Not covered (and single cycle): ce itself, the loader writing the ROM, the joypad synchronizer
+# (joy_s1), and every path out of the console into the video and audio blocks.
+set gb_seq [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ u_gb/* || NAME =~ u_rom/*) && NAME !~ *joy_s1*}]
+set_multicycle_path 4 -setup -from $gb_seq -to $gb_seq
+set_multicycle_path 3 -hold  -from $gb_seq -to $gb_seq

@@ -163,6 +163,8 @@ module gb_core #(
 
     // ---------------------------------------------------------------- timer, sound
     logic [7:0] tim_q, apu_q;
+    logic signed [9:0]  apu_l, apu_r;
+    logic signed [10:0] apu_mono;
     logic       irq_tim, apu_step, ser_tick;
     gb_timer #(.CNT_INIT (DIV_INIT)) u_timer (
         .clk, .rst_n, .ce, .mce, .we (io_we && ca[7:2] == 6'b0000_01), .wa (ca[1:0]),
@@ -171,8 +173,17 @@ module gb_core #(
     gb_apu u_apu (
         .clk, .rst_n, .ce, .mce, .apu_step,
         .we (io_we && ca[7:0] >= 8'h10 && ca[7:0] <= 8'h3F), .wa (6'(ca[7:0] - 8'h10)),
-        .wd (cdo), .ra (6'(ca[7:0] - 8'h10)), .rq (apu_q), .l (aud_l), .r (aud_r),
-        .mono (aud_mono), .ch_on ());
+        .wd (cdo), .ra (6'(ca[7:0] - 8'h10)), .rq (apu_q), .l (apu_l), .r (apu_r),
+        .mono (apu_mono), .ch_on ());
+    // the mix (adds and NR50 multiplies) registered on ce: the board's audio path samples it
+    // every 100 MHz clock, and from a flop it is one short path instead of the whole mixer
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            aud_l <= '0; aud_r <= '0; aud_mono <= '0;
+        end else if (ce) begin
+            aud_l <= apu_l; aud_r <= apu_r; aud_mono <= apu_mono;
+        end
+    end
 
     // ---------------------------------------------------------------- joypad, serial, IF/IE, HRAM
     logic [1:0] p1_sel;
@@ -186,9 +197,11 @@ module gb_core #(
     logic [7:0] hram [127];
     logic [7:0] joy_s1, joy_s2;
 
+    // joy_s1 is the synchronizer; joy_s2 changes only on ce like every other console register,
+    // which the board's multicycle constraint (constraints/nexys_a7_gb.xdc) relies on
     always_ff @(posedge clk) begin
         joy_s1 <= joy;
-        joy_s2 <= joy_s1;
+        if (ce) joy_s2 <= joy_s1;
     end
     always_comb begin
         joy_lo = 4'hF;

@@ -421,7 +421,7 @@ MoveObjects:
     ld a, [hl]
     add d
     ld [hl], a
-    cp STATUS_Y
+    cp STATUS_Y - 7                  ; 8 lines tall: gone before it reaches the status bar
     jr c, .onscreen
     ld hl, wKind                     ; fell off the bottom
     add hl, bc

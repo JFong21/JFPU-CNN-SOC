@@ -231,26 +231,32 @@ module gb_audio (
 );
     logic [10:0]        cnt;
     logic signed [21:0] acc;
-    logic signed [15:0] smp;
+    logic signed [15:0] smp, xs, ys;
     logic signed [23:0] dc;                // DC estimate, 8 fraction bits
     wire                tick   = cnt == 11'd2047;
     wire                ds_stb = cnt[5:0] == 6'd31;
 
+    // Three steps, one clock each, after the 2048-clock average (each a single add or compare,
+    // for 100 MHz): x = average, y = x - DC and the DC update, then volume and clipping.
+    // smp is ready 3 clocks after tick; sy_out takes it at the next tick (one sample later).
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            cnt <= '0; acc <= '0; smp <= '0; dc <= '0;
+            cnt <= '0; acc <= '0; smp <= '0; dc <= '0; xs <= '0; ys <= '0;
         end else begin
             cnt <= cnt + 11'd1;
             if (tick) begin
-                logic signed [15:0] x, y;
-                logic signed [17:0] yv;
                 acc <= 22'(mono);
-                x  = 16'((acc + 22'(mono)) >>> 8);           // average x 8: -7680..7680
-                y  = x - 16'(dc >>> 8);
-                dc <= dc + (((24'(x) <<< 8) - dc) >>> 10);     // ~7.6 Hz high-pass
-                yv = 18'(y) <<< vol;
-                smp <= (yv > 18'sd32767) ? 16'sd32767 : (yv < -18'sd32768) ? -16'sd32768 : 16'(yv);
+                xs  <= 16'((acc + 22'(mono)) >>> 8);              // average x 8: -7680..7680
             end else acc <= acc + 22'(mono);
+            if (cnt == 11'd0) begin
+                ys <= xs - 16'(dc >>> 8);
+                dc <= dc + (((24'(xs) <<< 8) - dc) >>> 10);       // ~7.6 Hz high-pass
+            end
+            if (cnt == 11'd1) begin
+                logic signed [17:0] yv;
+                yv = 18'(ys) <<< vol;
+                smp <= (yv > 18'sd32767) ? 16'sd32767 : (yv < -18'sd32768) ? -16'sd32768 : 16'(yv);
+            end
         end
     end
     assign smp_dbg = smp;
