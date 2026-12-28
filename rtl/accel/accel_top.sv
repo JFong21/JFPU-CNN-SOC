@@ -18,8 +18,9 @@
 //   0x28 REQ_CFG    RW  [4:0] S, [8] RELU
 //   0x40-0x7C SCORE R   raw int32 results of an OUT_RAW run, kernel order
 // A rejected config sets ERR together with DONE, so a DONE poll still ends.
-// BIG: bus reads of the four memories are acked on the second cycle (registered read data, see
-// act_buf); the core waits for them.
+// BUS_REG (BIG unless set): bus reads of the four memories are acked on the second cycle
+// (registered read data, see act_buf); the core waits for them. The learning and language-model
+// builds set it on the small accelerator, for 100 MHz (guide 58).
 //
 // WMEM = 1 (the DDR2 build, guide 22): no weight buffer. The weights are in DDR2, reached
 // through the DDR port below (ddr_bridge.sv, then the MIG), and wcache.sv keeps the blocks the
@@ -45,6 +46,7 @@ module accel_top #(
     parameter bit    ZSKIP       = 0,       // zero skipping, MODE[5] (BIG and PIPE only, guide 30)
     parameter bit    SPEC_RD     = 0,       // the CPU may read the buffers speculatively (the
                                             // out-of-order CPU, guide 57): the BUSY check covers writes only
+    parameter bit    BUS_REG     = BIG,     // bus reads of the memories registered, acked on the second cycle
     localparam int   DAW         = 23,      // WMEM: DDR word address bits (128 MB)
     localparam int   WB_DEPTH    = (BIG ? 32768 : 1024) * 8 / COLS,
     localparam int   ACT_AW      = BIG ? 16 : 13,
@@ -282,14 +284,14 @@ module accel_top #(
     end
 
     // ---- memories ---------------------------------------------------------------------
-    act_buf #(.BANKS(BANKS), .AW(ACT_AW), .RD_REG(BIG)) u_act0 (
+    act_buf #(.BANKS(BANKS), .AW(ACT_AW), .RD_REG(BIG), .A_REG(BUS_REG)) u_act0 (
         .clk (clk), .rst_n (rst_n),
         .stb (act0_stb), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
         .ack (act0_ack), .dat_r (act0_dat),
         .b_en (b0_en), .b_addr (b0_addr), .b_wmask (b0_mask), .b_wdata (act_wr_data),
         .b_rdata (act0_q)
     );
-    act_buf #(.BANKS(BANKS), .AW(ACT_AW), .RD_REG(BIG)) u_act1 (
+    act_buf #(.BANKS(BANKS), .AW(ACT_AW), .RD_REG(BIG), .A_REG(BUS_REG)) u_act1 (
         .clk (clk), .rst_n (rst_n),
         .stb (act1_stb), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
         .ack (act1_ack), .dat_r (act1_dat),
@@ -319,18 +321,18 @@ module accel_top #(
     end else begin : g_no_wbuf
         assign wbuf_a_q = '0;            // WMEM: window reads return 0
     end
-    logic wbuf_rd_q;                     // BIG: the read data is registered, ack a cycle later
+    logic wbuf_rd_q;                     // BUS_REG: the read data is registered, ack a cycle later
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin wbuf_ack <= 1'b0; wbuf_rd_q <= 1'b0; wbuf_lane_q <= '0; end
         else begin
-            wbuf_ack  <= (wbuf_stb && (we || !BIG)) || wbuf_rd_q;
-            wbuf_rd_q <= wbuf_stb && !we && BIG;
+            wbuf_ack  <= (wbuf_stb && (we || !BUS_REG)) || wbuf_rd_q;
+            wbuf_rd_q <= wbuf_stb && !we && BUS_REG;
             if (wbuf_stb) wbuf_lane_q <= wbuf_lane;
         end
     end
     logic [31:0] wbuf_word;
     assign wbuf_word = (32'(wbuf_lane_q) < COLS / 4) ? wbuf_a_q[32*wbuf_lane_q +: 32] : 32'd0;
-    if (BIG) begin : g_wbuf_reg
+    if (BUS_REG) begin : g_wbuf_reg
         always_ff @(posedge clk) wbuf_dat <= wbuf_word;
     end else begin : g_wbuf_comb
         assign wbuf_dat = wbuf_word;
@@ -393,7 +395,7 @@ module accel_top #(
 
     // bias RAM: 64 x int32
     logic [31:0] bias_q;
-    if (BIG) begin : g_bias_reg
+    if (BUS_REG) begin : g_bias_reg
         always_ff @(posedge clk) bias_dat <= bias_q;
     end else begin : g_bias_comb
         assign bias_dat = bias_q;
@@ -415,8 +417,8 @@ module accel_top #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin bias_ack <= 1'b0; bias_rd_q <= 1'b0; end
         else begin
-            bias_ack  <= (bias_stb && (we || !BIG)) || bias_rd_q;
-            bias_rd_q <= bias_stb && !we && BIG;
+            bias_ack  <= (bias_stb && (we || !BUS_REG)) || bias_rd_q;
+            bias_rd_q <= bias_stb && !we && BUS_REG;
         end
     end
 

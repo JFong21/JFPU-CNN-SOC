@@ -56,6 +56,7 @@
 `endif
 
 module odl #(
+    parameter bit RD_REG = 0,           // reads answered from a flop, acked on the second cycle (guide 58)
     parameter int NSLOT = 64,           // sample slots (a power of 2, at most 64)
     parameter int NIN   = 400           // features (400; formal/odl uses 4 to keep steps short)
 )(
@@ -155,7 +156,9 @@ module odl #(
     logic [5:0]     n;                  // sub-step counter (softmax phases, divider bits)
     logic [3:0]     y;                  // the current sample's label
 
-    assign busy = st != IDLE;
+    // a command waiting a clock to start (go_q, see "the engine") counts as busy already
+    logic go_q, go_tr_q;
+    assign busy = st != IDLE || go_q;
 
     // ---- sample RAM: NSLOT x 128 words, one port (the engine's while busy) ------------------
     logic [31:0]    xram [NSLOT << XWB];
@@ -305,9 +308,24 @@ module odl #(
     end
 
     // ---- the engine --------------------------------------------------------------------------
+    // A CTRL write is caught in go_q and the engine starts from it a clock later: decoded
+    // straight from the bus (address, data bit, write strobe) into the enables of the ~360
+    // flops a start loads, it was the learning board's longest path (about 11-12 ns estimated,
+    // guide 58). busy covers the waiting clock, so STATUS reads BUSY right away and writes that
+    // BUSY drops are dropped then too; DONE clears with the write itself, as before. One more
+    // clock per command
     logic go_fwd, go_train;
     assign go_fwd   = stb && we && a_r && adr[11:2] == 10'h000 && dat_w[0] && !busy;
     assign go_train = stb && we && a_r && adr[11:2] == 10'h000 && dat_w[1] && !dat_w[0] && !busy;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            go_q    <= 1'b0;
+            go_tr_q <= 1'b0;
+        end else begin
+            go_q    <= go_fwd || go_train;
+            go_tr_q <= go_train;
+        end
+    end
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -326,6 +344,7 @@ module odl #(
             pred <= '0; right <= '0; right_ep <= '0; steps <= '0; cycles <= '0; done <= 1'b0;
         end else begin
             if (busy) cycles <= cycles + 32'd1;
+            if (go_fwd || go_train) done <= 1'b0;   // DONE clears with the CTRL write (go_q)
             // the lane pipeline: issue (i) -> RAM data (v1, i1) -> product (v2, i2): added to acc
             // (forward) or written back (update) as v2's clock ends
             v2 <= v1;
@@ -342,8 +361,8 @@ module odl #(
             case (st)
             IDLE: begin
                 v1 <= 1'b0;
-                if (go_fwd || go_train) begin
-                    train    <= go_train;
+                if (go_q) begin
+                    train    <= go_tr_q;
                     cur      <= r_slot;
                     left     <= r_count;
                     ep_left  <= r_epochs;
@@ -351,12 +370,12 @@ module odl #(
                     cycles   <= '0;
                     right_ep <= '0;
                     done     <= 1'b0;
-                    st       <= (go_train && (r_count == 0 || r_epochs == 0)) ? NEXT : FWD;
+                    st       <= (go_tr_q && (r_count == 0 || r_epochs == 0)) ? NEXT : FWD;
                     i        <= '0;
                     upd_pass <= 1'b0;
                     y        <= label[r_slot];
                     for (int k = 0; k < NOUT; k++) acc[k] <= 36'(bias[k]);
-                    if (go_train && (r_count == 0 || r_epochs == 0)) begin   // nothing to do
+                    if (go_tr_q && (r_count == 0 || r_epochs == 0)) begin   // nothing to do
                         left    <= '0;
                         ep_left <= '0;
                     end
@@ -525,9 +544,8 @@ module odl #(
     logic [3:0]  rd_k;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            ack <= 1'b0; reg_q <= '0; rd_w <= 1'b0; rd_x <= 1'b0; rd_k <= '0;
+            reg_q <= '0; rd_w <= 1'b0; rd_x <= 1'b0; rd_k <= '0;
         end else begin
-            ack  <= stb;
             rd_w <= stb && !we && a_w;
             rd_x <= stb && !we && a_x;
             rd_k <= a_k;
@@ -558,7 +576,28 @@ module odl #(
             end
         end
     end
-    assign dat_r = rd_x ? x_q : rd_w ? {{16{w_q[rd_k][15]}}, w_q[rd_k]} : reg_q;
+    logic [31:0] rd_now;
+    assign rd_now = rd_x ? x_q : rd_w ? {{16{w_q[rd_k][15]}}, w_q[rd_k]} : reg_q;
+    // RD_REG (soc_fabric, for 100 MHz, guide 58): every read is answered a clock later, from a
+    // flop, so the sample and weight RAMs' clock-to-out and the class mux stop there instead of
+    // running on through the bus into the CPU. soc_bus slow_rd acks slot 8's reads on the
+    // second cycle then. (The RAMs are not read again meanwhile: the CPU waits for the ack.)
+    if (RD_REG) begin : g_rd_reg
+        logic rd_q;
+        always_ff @(posedge clk or negedge rst_n) begin
+            if (!rst_n) begin ack <= 1'b0; rd_q <= 1'b0; end
+            else begin
+                ack  <= (stb && we) || rd_q;
+                rd_q <= stb && !we;
+            end
+        end
+        always_ff @(posedge clk) dat_r <= rd_now;
+    end else begin : g_rd_now
+        always_ff @(posedge clk or negedge rst_n)
+            if (!rst_n) ack <= 1'b0;
+            else        ack <= stb;
+        assign dat_r = rd_now;
+    end
 endmodule
 
 `undef ODL_MUL

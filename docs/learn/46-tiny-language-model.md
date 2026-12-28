@@ -188,11 +188,14 @@ product on the core (switch SW0) for 16 characters: the same text, slower.
 
 | at 100 MHz, trained model | cycles per character | characters per second |
 |---|---|---|
-| matrix engine, whole context (positions 8-127) | 520,794 | **192** |
-| matrix engine, first 16 characters | 383,621 | 261 |
+| matrix engine, whole context (positions 8-127) | 527,161 | **190** |
+| matrix engine, first 16 characters | 389,184 | 257 |
 | software only (core + nn.mac), first 16 characters | 3,702,196 | 27 |
 
-The engine makes it 9.7x faster on the same characters (compare 261 with 27, not 192: the
+(Guide 58 made every CPU read of the engine and of the block-RAM peripherals one cycle slower,
+for 100 MHz: before it these were 520,794 and 383,621 cycles, 192 and 261 characters/s.)
+
+The engine makes it 9.5x faster on the same characters (compare 257 with 27, not 190: the
 software-only run stops after 16 characters, where attention is still short). Later characters
 are slower because attention grows with the context.
 

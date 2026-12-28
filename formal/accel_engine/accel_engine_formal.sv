@@ -257,6 +257,8 @@ module accel_engine_formal #(
                 h_no_pipe_st: assert(4'(dut.st) != S_PAD && 4'(dut.st) != S_PUSH);
             end
             if (4'(dut.st) == S_BIAS) h_bcnt: assert(dut.bcnt <= COLS);
+            // the tile-end compares' precomputed ends (set in CFG2, guide 58), from CFG3 on
+            if (4'(dut.st) >= 4'd3) h_last: assert(dut.k_last == dut.k_len - 17'd1 && dut.p_last == dut.p_len - 17'd1);
             if (!busy) h_sb: assert(dut.sb_we[0] == 0);
             h_quiet: assert(dut.quiet_cnt == ((since > 7'd63) ? 6'd63 : 6'(since)));
         end

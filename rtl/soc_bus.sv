@@ -2,7 +2,8 @@
 // default slave (spec 5.2).
 //
 // Every slave sees stb & sel_slave and acks with registered data: the next cycle, or the
-// second for a read of a BIG memory (registered read data; the core waits for it).
+// second for a read of a BIG memory, or with RD_REG of a small build's block-RAM slave
+// (registered read data; the core waits for it, guide 58).
 // Read data is combined AND-OR, each gated by that slave's own ack, so no
 // registered select is needed. An address that hits no slave window gets the
 // default slave: ack next cycle, read 0xDEAD_BEEF, writes dropped.
@@ -29,7 +30,8 @@ module soc_bus
     parameter bit LLM = 0,      // language-model build (small): slot 8 is mve, a 64 KB window
     parameter bit LEARN = 0,    // learning build (small): slot 8 is odl, a 64 KB window
     parameter bit GPS = 0,      // GPS receiver build (small): slot 8 is gps_unit, a 4 KB window
-    parameter bit SB  = 0       // secure boot build: slot 10 is sbu, a 4 KB window
+    parameter bit SB  = 0,      // secure boot build: slot 10 is sbu, a 4 KB window
+    parameter bit RD_REG = 0    // small build with registered RAM reads (soc_fabric RD_REG, guide 58)
 )(
     input  logic        clk,
     input  logic        rst_n,
@@ -79,11 +81,16 @@ module soc_bus
     // bias buffers (accel_top), and video_eth's frame, RX and TX RAMs in the video slot
     // (video_sys: 0x00000-0x3FFFF, 0xA0000-0xBFFFF, 0xC0000-0xDFFFF). The windows are the hit
     // windows themselves, apart from the video slot
+    // RD_REG (small builds, BIG = 0): the same four memories, the image ROM's whole window and
+    // slot 8's engine (mve, odl: every read of it)
     logic slow_rd, slow_pend, ack_q;
-    assign slow_rd = BIG && !m_we &&
-                     (hit[S_ACT0] || hit[S_ACT1] || hit[S_WBUF] || hit[S_BIAS] ||
-                      (hit[S_ROM] && (m_adr[19:18] == 2'b00 || m_adr[19:17] == 3'b101 ||
-                                      m_adr[19:17] == 3'b110)));
+    assign slow_rd = (BIG && !m_we &&
+                      (hit[S_ACT0] || hit[S_ACT1] || hit[S_WBUF] || hit[S_BIAS] ||
+                       (hit[S_ROM] && (m_adr[19:18] == 2'b00 || m_adr[19:17] == 3'b101 ||
+                                       m_adr[19:17] == 3'b110)))) ||
+                     (!BIG && RD_REG && !m_we &&
+                      (hit[S_ROM] || hit[S_ACT0] || hit[S_ACT1] || hit[S_WBUF] || hit[S_BIAS] ||
+                       ((LLM || LEARN) && hit[S_SND])));
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin

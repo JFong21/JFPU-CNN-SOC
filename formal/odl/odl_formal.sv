@@ -41,6 +41,10 @@ module odl_formal (
 
     logic [3:0] st;
     assign st = 4'(dut.st);
+    // run: the engine is working. BUSY is that or a command waiting its clock to start (go_q:
+    // a CTRL write is caught in a flop and the engine starts from it, guide 58)
+    logic run;
+    assign run = st != IDLE;
 
     // the clocks into the current step, from the state alone
     logic [9:0] into;
@@ -74,7 +78,7 @@ module odl_formal (
     logic        h_more;          // NEXT starts another step
     assign h_more = st == NEXT && dut.train && (dut.left > 7'd1 || dut.ep_left > 16'd1);
     always_ff @(posedge clk)
-        if (!rst_n || !busy) begin
+        if (!rst_n || !run) begin
             h_base <= '0;
             h_eps  <= '0;
             h_cyc  <= '0;
@@ -90,7 +94,8 @@ module odl_formal (
     always_ff @(posedge clk) past_ok <= rst_n;
 
     always_comb if (rst_n) begin
-        assert (busy == (st != IDLE));
+        assert (busy == (run || dut.go_q));
+        if (dut.go_q) assert (!run);
         assert (st <= NEXT);
         // nothing the CPU writes takes while busy
         if (busy) assert (!dut.x_we);
@@ -123,11 +128,11 @@ module odl_formal (
         if (st == DIVS) assert (dut.n <= 6'd34);
         if (st == PROBS) assert (dut.n <= 6'd12);
         // CYCLES: STEP clocks a step, exactly
-        if (busy && !empty_cmd) assert (dut.cycles == h_cyc + 32'(into));
-        if (busy && empty_cmd) assert (st == NEXT && dut.cycles == 0 && dut.steps == 0 && dut.ep_left == 0);
+        if (run && !empty_cmd) assert (dut.cycles == h_cyc + 32'(into));
+        if (run && empty_cmd) assert (st == NEXT && dut.cycles == 0 && dut.steps == 0 && dut.ep_left == 0);
         // the bookkeeping
-        if (busy && !dut.train) assert (dut.cur == dut.r_slot && done_steps == 0 && dut.left == dut.r_count && dut.ep_left == dut.r_epochs);
-        if (busy && dut.train && !empty_cmd) begin
+        if (run && !dut.train) assert (dut.cur == dut.r_slot && done_steps == 0 && dut.left == dut.r_count && dut.ep_left == dut.r_epochs);
+        if (run && dut.train && !empty_cmd) begin
             assert (dut.left >= 1 && dut.left <= dut.r_count);
             assert (dut.ep_left >= 1 && dut.ep_left <= dut.r_epochs);
             assert (h_eps == dut.r_epochs - dut.ep_left);
@@ -137,21 +142,25 @@ module odl_formal (
         end
     end
 
+    logic ctrl_go, past2_ok = 1'b0;
+    assign ctrl_go = !busy && stb && we && a16 == 16'h7000 &&
+                     (dat_w[1:0] == 2'b01 || dat_w[1:0] == 2'b10 || dat_w[1:0] == 2'b11);
+    always_ff @(posedge clk) past2_ok <= past_ok;
     always_ff @(posedge clk) if (rst_n && past_ok) begin
         assert (ack == $past(stb));
         // DONE: every step taken
-        if ($past(busy) && !busy)
+        if ($past(run) && !run)
             assert (dut.done && dut.steps == (!dut.train ? 32'd1 :
                     (dut.r_count == 0 || dut.r_epochs == 0) ? 32'd0 : $past(h_base) + 32'(dut.r_count)));
         // CYCLES: STEP clocks for each step (476 = NIN + 76 for a FWD at NIN = 400)
-        if ($past(busy) && !busy && !$past(empty_cmd))
+        if ($past(run) && !run && !$past(empty_cmd))
             assert (dut.cycles == $past(h_cyc) + (dut.train ? 32'(STEP) : 32'(NIN + 76)));
         // h_cyc moves exactly when a step finishes (done_steps counts up by one)
-        if ($past(busy) && busy)
+        if ($past(run) && run)
             assert ((h_cyc == $past(h_cyc) + 32'(STEP)) == (done_steps == $past(done_steps) + 32'd1)
                     && (done_steps == $past(done_steps) || done_steps == $past(done_steps) + 32'd1));
         // ... and that was every epoch: STEPS = COUNT x EPOCHS
-        if ($past(busy) && !busy && dut.train && dut.r_count != 0 && dut.r_epochs != 0)
+        if ($past(run) && !run && dut.train && dut.r_count != 0 && dut.r_epochs != 0)
             assert ($past(h_eps) + 16'd1 == dut.r_epochs);
         // registers the CPU writes while busy don't change
         if ($past(busy)) begin
@@ -168,9 +177,12 @@ module odl_formal (
             if (dut.bias[k] != $past(dut.bias[k]))
                 assert (($past(dut.pv4) && $past(dut.train) && ($past(st) == PROBS || $past(st) == UPD))
                         || ($past(st) == IDLE && $past(stb && we)));
-        // a command starts the cycle after its CTRL write
-        if ($past(!busy && stb && we && a16 == 16'h7000 && (dat_w[1:0] == 2'b01 || dat_w[1:0] == 2'b10 || dat_w[1:0] == 2'b11)))
-            assert (busy && !dut.done && dut.cycles == 0 && dut.steps == 0);
+        // a CTRL write shows BUSY (and clears DONE) the cycle after it, and the engine starts
+        // the cycle after that
+        if ($past(ctrl_go))
+            assert (busy && dut.go_q && !run && !dut.done);
+        if (past2_ok && $past(ctrl_go, 2))
+            assert (run && !dut.done && dut.cycles == 0 && dut.steps == 0);
     end
 
     // the CPU's weight writes are dropped while busy
@@ -182,8 +194,8 @@ module odl_formal (
     logic saw_drop = 1'b0;
     always_ff @(posedge clk) if (busy && stb && we && a16 == 16'h7004) saw_drop <= 1'b1;
     always_ff @(posedge clk) if (rst_n && past_ok) begin
-        cover ($past(busy) && !busy && dut.train && dut.steps == 1);
-        cover ($past(busy) && !busy && !dut.train);
+        cover ($past(run) && !run && dut.train && dut.steps == 1);
+        cover ($past(run) && !run && !dut.train);
         cover (saw_drop && !busy && dut.done);
     end
 endmodule

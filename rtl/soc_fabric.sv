@@ -42,6 +42,12 @@ module soc_fabric
     parameter int    COLS        = 8,       // accelerator array columns
     parameter bit    WMEM        = 0,       // 1: the accelerator's weights in DDR2 (accel_top, guide 22)
     parameter bit    SPEC_RD     = 0,       // the CPU reads the accelerator's buffers speculatively (OOO, guide 57)
+    // reads of the block-RAM slaves (the accelerator's four memories, the image ROM, slot 8's
+    // engine) answered from a flop and acked on the second cycle, as the BIG build does: the
+    // RAMs' clock-to-out then stops at that flop instead of running through the bus into the
+    // CPU, which was the path that kept the learning and language-model boards from 100 MHz
+    // (guide 58). Costs a cycle per CPU read of those slaves
+    parameter bit    RD_REG      = !BIG && (LLM || LEARN),
     parameter int    CLK_HZ      = 100_000_000,
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
     parameter int    REFRESH_CYCLES  = CLK_HZ / 8000,
@@ -185,7 +191,7 @@ module soc_fabric
     soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS), .SD(SD && !BIG),
               .NIC(NIC && !BIG && !KWS && !GFX), .LLM(LLM && !BIG && !KWS && !GFX && !NIC),
               .LEARN(LEARN && !BIG && !KWS && !GFX && !NIC && !LLM),
-              .GPS(GPS && !BIG && !KWS && !GFX && !NIC && !LLM && !LEARN), .SB(SECURE)) u_bus (
+              .GPS(GPS && !BIG && !KWS && !GFX && !NIC && !LLM && !LEARN), .SB(SECURE), .RD_REG(RD_REG && !BIG)) u_bus (
         .clk     (clk),
         .rst_n   (rst_n),
         .m_cyc   (cyc),
@@ -254,10 +260,11 @@ module soc_fabric
         .cam_siod_oe, .cam_siod_i, .vga_r, .vga_g, .vga_b, .vga_hs, .vga_vs, .vga_sof
         );
     end else begin : g_rom
-        image_rom #(.INIT(IMAGE_INIT), .WORDS(IMAGE_WORDS)) u_rom (
+        image_rom #(.INIT(IMAGE_INIT), .WORDS(IMAGE_WORDS), .RD_REG(RD_REG)) u_rom (
             .clk   (clk),
             .rst_n (rst_n),
             .stb   (s_stb[S_ROM]),
+            .we    (we),
             .adr   (adr),
             .ack   (s_ack[S_ROM]),
             .dat_r (s_dat[S_ROM])
@@ -350,7 +357,7 @@ module soc_fabric
     end else if (LLM) begin : g_llm
         // the language model's matrix-vector engine (llm/rtl/mve.sv, guide 46): int8 matrices
         // streamed out of DDR2 on the port the detector's weight cache has
-        mve u_mve (
+        mve #(.RD_REG(RD_REG)) u_mve (
             .clk (clk), .rst_n (rst_n),
             .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
             .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]),
@@ -365,7 +372,7 @@ module soc_fabric
     end else if (LEARN) begin : g_learn
         // the on-device learning engine (learn/rtl/odl.sv, guide 50): trains the digit network's
         // last layer on the chip, from feature vectors the CPU copies out of the accelerator
-        odl u_odl (
+        odl #(.RD_REG(RD_REG)) u_odl (
             .clk (clk), .rst_n (rst_n),
             .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
             .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]), .busy ()
@@ -453,7 +460,7 @@ module soc_fabric
     end
 
     accel_top #(.WEIGHT_INIT(WEIGHT_INIT), .BIAS_INIT(BIAS_INIT), .BIG(BIG), .COLS(COLS), .WMEM(WMEM), .ZSKIP(BIG),
-                .SPEC_RD(SPEC_RD)) u_accel (
+                .SPEC_RD(SPEC_RD), .BUS_REG(BIG || RD_REG)) u_accel (
         .clk      (clk),
         .rst_n    (rst_n),
         .we       (we),
