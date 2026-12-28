@@ -6,7 +6,7 @@
 RISCV   ?= riscv64-unknown-elf-
 CORE    := ../ip/riscv-core
 BUILD   := build
-PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm llmchat sboot sboot_sw learn swvec gps
+PROGS   := count memtest infer swbase swbase_m swnn swnn_soft swnn_rqsoft systest detect boardtest pintest sar sar_poll irqdemo kws rtos gdbdemo ddrboot coremark gfx fpbench_soft fpbench fpbench_fma rtos_f llm llmchat sboot sboot_sw learn swvec gps wg wg_sim
 CLK_MHZ ?= 100
 # rv32im: the core has the M extension (rv32i_mdu), so * / % are single instructions
 CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
@@ -219,6 +219,18 @@ $(BUILD)/gps.elf: gps.c gps_hw.h gps_nav.h gps_math.h gps_params.h soc.h link64.
 	@mkdir -p $(BUILD)
 	$(RISCV)gcc $(CFLAGS) -T link64.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
 		-Wl,--defsym=STACK_MIN=2048 $(CORE)/sw/crt0.S gps.c -o $@ -lgcc
+	@$(RISCV)size $@ | tail -1
+
+# wg: the WireGuard endpoint (guide 62) on the WG build: the handshake, keypair slots and timers
+# (the hardware moves the packets). 32 KiB (link32.ld, the WG build's MEM_WORDS = 8192).
+# wg_sim is the same program with every protocol timer WG_TDIV times shorter, because the
+# simulation runs about that much slower than a board (~0.8 M clocks/s) (make wg-soc-test); never put it on a board
+WG_TDIV ?= 100
+$(BUILD)/wg_sim.elf: CFLAGS += -DWG_TDIV=$(WG_TDIV)
+$(BUILD)/wg.elf $(BUILD)/wg_sim.elf: wg.c wg_hw.h wg_crypto.h wg_keys.h soc.h link32.ld $(CORE)/sw/crt0.S
+	@mkdir -p $(BUILD)
+	$(RISCV)gcc $(CFLAGS) -T link32.ld -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		-Wl,--defsym=STACK_MIN=2048 $(CORE)/sw/crt0.S wg.c -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1
 
 # ddrboot runs fence.i, which needs zifencei in -march

@@ -74,6 +74,13 @@ gps/rtl/gps_core.sv
 gps/rtl/gps_udp.sv
 gps/rtl/gps_unit.sv
 nic/rtl/nic.sv
+wg/rtl/chacha20_core.sv
+wg/rtl/poly1305_core.sv
+wg/rtl/wg_aead.sv
+wg/rtl/wg_replay.sv
+wg/rtl/wg_engine.sv
+wg/rtl/x25519_core.sv
+wg/rtl/wg_unit.sv
 sd/model/sd_card.sv
 rtl/soc_fabric.sv
 rtl/soc_top.sv

@@ -35,6 +35,8 @@ module soc_fabric
                                             // on-device learning engine in slot 8 (guide 50)
     parameter bit    GPS         = 0,       // the GPS receiver build (BIG = KWS = GFX = NIC = LLM = LEARN = 0):
                                             // gps_unit in slot 8 on the RMII pins (gps/, guide 56)
+    parameter bit    WG          = 0,       // the WireGuard build (BIG = KWS = GFX = NIC = LLM = LEARN = GPS = 0):
+                                            // wg_unit in slot 8 on the RMII pins (wg/, guide 62)
     parameter bit    SECURE      = 0,       // the secure boot unit in slot 10 (sboot/rtl/sbu.sv, guide 49)
     parameter logic [255:0] SB_KEYHASH = '0,  // SECURE: SHA-256 of the trusted signing key
     parameter logic [31:0]  SB_MIN_SVN = '0,  // SECURE: the lowest security version the boot ROM accepts
@@ -178,20 +180,25 @@ module soc_fabric
     if (GPS && (BIG || KWS || GFX || NIC || LLM || LEARN)) begin : g_bad_gps
         $error("soc_fabric: GPS uses slot 8 and the RMII pins: not with BIG, KWS, GFX, NIC, LLM or LEARN");
     end
+    if (WG && (BIG || KWS || GFX || NIC || LLM || LEARN || GPS)) begin : g_bad_wg
+        $error("soc_fabric: WG uses slot 8 and the RMII pins: not with BIG, KWS, GFX, NIC, LLM, LEARN or GPS");
+    end
 `ifndef SYNTHESIS
     // the simulation flow builds with -Wno-fatal, which makes Verilator's elaboration $error above
     // a warning: stop the run here instead of simulating a SoC with the wrong slave in slot 8
     initial if ((SD && BIG) || (NIC && (BIG || KWS || GFX)) || (GFX && (BIG || KWS || WMEM))
                 || (LLM && (BIG || KWS || GFX || NIC || WMEM)) || (LEARN && (BIG || KWS || GFX || NIC || LLM))
-                || (GPS && (BIG || KWS || GFX || NIC || LLM || LEARN)))
-        $fatal(1, "soc_fabric: these builds can't be combined (BIG %0d KWS %0d GFX %0d NIC %0d LLM %0d LEARN %0d GPS %0d WMEM %0d SD %0d)",
-               BIG, KWS, GFX, NIC, LLM, LEARN, GPS, WMEM, SD);
+                || (GPS && (BIG || KWS || GFX || NIC || LLM || LEARN))
+                || (WG && (BIG || KWS || GFX || NIC || LLM || LEARN || GPS)))
+        $fatal(1, "soc_fabric: these builds can't be combined (BIG %0d KWS %0d GFX %0d NIC %0d LLM %0d LEARN %0d GPS %0d WG %0d WMEM %0d SD %0d)",
+               BIG, KWS, GFX, NIC, LLM, LEARN, GPS, WG, WMEM, SD);
 `endif
 
     soc_bus #(.BIG(BIG), .KWS(KWS && !BIG), .GFX(GFX && !BIG && !KWS), .SD(SD && !BIG),
               .NIC(NIC && !BIG && !KWS && !GFX), .LLM(LLM && !BIG && !KWS && !GFX && !NIC),
               .LEARN(LEARN && !BIG && !KWS && !GFX && !NIC && !LLM),
-              .GPS(GPS && !BIG && !KWS && !GFX && !NIC && !LLM && !LEARN), .SB(SECURE), .RD_REG(RD_REG && !BIG)) u_bus (
+              .GPS(GPS && !BIG && !KWS && !GFX && !NIC && !LLM && !LEARN),
+              .WG(WG && !BIG && !KWS && !GFX && !NIC && !LLM && !LEARN && !GPS), .SB(SECURE), .RD_REG(RD_REG && !BIG)) u_bus (
         .clk     (clk),
         .rst_n   (rst_n),
         .m_cyc   (cyc),
@@ -231,8 +238,8 @@ module soc_fabric
         .cache_ev   (cache_ev)
     );
 
-    logic uart_irq, sar_irq, nic_irq;
-    assign irq_ext = uart_irq | sar_irq | nic_irq;  // straight from flops in all: no PLIC (docs/learn/25)
+    logic uart_irq, sar_irq, nic_irq, wg_irq;
+    assign irq_ext = uart_irq | sar_irq | nic_irq | wg_irq;  // straight from flops in all: no PLIC (docs/learn/25)
 
     uart #(.DIV(UART_DIV)) u_uart (
         .clk   (clk),
@@ -269,7 +276,7 @@ module soc_fabric
             .ack   (s_ack[S_ROM]),
             .dat_r (s_dat[S_ROM])
         );
-        if (!NIC && !GPS) begin : g_no_eth // the Ethernet and GPS builds drive these from slot 8 (below)
+        if (!NIC && !GPS && !WG) begin : g_no_eth // the Ethernet, GPS and WireGuard builds drive these from slot 8 (below)
             assign rmii_tx_en = 1'b0;
             assign rmii_txd   = 2'd0;
             assign phy_rst_n  = 1'b0;
@@ -395,6 +402,20 @@ module soc_fabric
         assign servo        = 1'b0;
         assign {stp_step, stp_dir, stp_en_n} = 3'b001;
         assign {mic_v, mic_ch, mic_y} = '0;
+    end else if (WG) begin : g_wg
+        // the WireGuard endpoint (wg/rtl/wg_unit.sv, guide 62): netstack on the RMII pins, the
+        // data plane's crypto and keypairs, X25519 for the firmware's handshake; irq on irq_ext
+        wg_unit u_wg (
+            .clk (clk), .rst_n (rst_n),
+            .stb (s_stb[S_SND]), .we (we), .adr (adr), .dat_w (dat_w), .sel (sel),
+            .ack (s_ack[S_SND]), .dat_r (s_dat[S_SND]), .irq (wg_irq),
+            .eth_clk, .rmii_crs_dv, .rmii_rxd, .rmii_tx_en, .rmii_txd,
+            .phy_rst_n, .mdc, .mdio_o, .mdio_oe, .mdio_i
+        );
+        assign pdm_clk      = 1'b0;
+        assign servo        = 1'b0;
+        assign {stp_step, stp_dir, stp_en_n} = 3'b001;
+        assign {mic_v, mic_ch, mic_y} = '0;
     end else begin : g_no_snd
         // slot 8 is the default slave here (soc_bus), so nothing in it is ever selected
         assign s_ack[S_SND] = 1'b0;
@@ -407,6 +428,9 @@ module soc_fabric
 
     if (!(NIC && !BIG && !KWS && !GFX)) begin : g_no_nic_irq
         assign nic_irq = 1'b0;
+    end
+    if (!(WG && !BIG && !KWS && !GFX && !NIC && !LLM && !LEARN && !GPS)) begin : g_no_wg_irq
+        assign wg_irq = 1'b0;
     end
 
     if (BIG) begin : g_sar

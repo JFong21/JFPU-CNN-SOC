@@ -1,0 +1,8 @@
+dv/sim_build/
+dv/results/
+dv/__pycache__/
+model/__pycache__/
+model/.pytest_cache/
+dv/*.xml
+formal/*/
+!formal/*.sby
