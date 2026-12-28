@@ -182,6 +182,10 @@ builds:
     what: "WireGuard endpoint: netstack on the RMII pins, ChaCha20-Poly1305 / replay windows / inner ping and UDP echo in RTL (wg_engine), an X25519 core, the Noise IK handshake and timers in RISC-V firmware; test keys only, weak random numbers"
     select: "WG=1 (slot 8; not with BIG, KWS, GFX, NIC, LLM, LEARN, GPS); PROG=wg (board) | wg_sim (timers 100x fast); MEM_WORDS=8192"
 
+  efpga:
+    what: "stand-alone FPGA inside the FPGA: an 8x8 fabric of tiles with four 4-input LUT + flip-flop cells each, unidirectional length-1 wires (6 per tile side) through configurable muxes, 192 edge pads on the board's switches, buttons, LEDs and display; a 17,600-bit configuration chain loaded over the USB-UART with a header and CRC check; no CPU. Designs for it go through efpga/flow (Yosys, own packer, annealing placer, PathFinder router, timing, bitstream)"
+    select: "efpga/ (separate top efpga/board/nexys_a7_ef_top.sv; la/rtl/la_uart.sv for the UART)"
+
 sections:
 
 # ==================================================================================================
@@ -3052,3 +3056,105 @@ sections:
     tests: []
     status: gap
     open: "no WG board top yet; Vivado and the board need Joseph's PC (open-source estimate in docs/learn/62-wireguard-vpn.md)"
+
+- id: EF
+  title: "FPGA inside the FPGA (separate top) and its open-source flow"
+  builds: [efpga]
+  about: |
+    efpga/dv/test_ef.py. The reference for every design is its own Verilog, run in Icarus Verilog.
+    The flow's bitstream must make the fabric model (efpga/flow/fabsim.py, which only knows
+    device.py's bit layout), the RTL fabric (Verilator, chain loaded directly) and the whole board
+    top (loaded over its UART pin, driven from its switch and button pins) produce the same
+    outputs, cycle for cycle. efpga/flow/efprove.py proves the same for every input sequence
+    (miter of the Verilog and the RTL fabric holding the bitstream, ABC PDR). No functional bins:
+    designs and random designs are listed per test.
+  scenarios:
+  - id: EF-01
+    kind: flow
+    title: "flow on six example designs: Yosys to LUT4 + D flip-flops, constants folded, initial values; packing LUT+FF pairs; annealing placement with pin constraints; PathFinder routing; timing and clock divider; bitstream; fabric model runs it"
+    stimulus: "blinky, adder, knight, hexcount, lock, mult (8x8 multiplier, 160 of 256 BLEs), 2000 random input cycles each with per-input hold rates"
+    check: "every output of the fabric model equals Icarus on the design's Verilog, every cycle; the stimulus must change the outputs"
+    no_bins: "reference simulation"
+    tests: [py/efpga/dv/test_ef.py::test_example_model]
+    status: covered
+  - id: EF-02
+    kind: feature
+    title: "RTL fabric: tiles, BLE input muxes, wire muxes, LUTs, flip-flops with init via global set/reset, ghigh during load, pads, the chain; readback rotates the chain and leaves it unchanged"
+    stimulus: "the six example bitstreams shifted into ef_fabric (ef_fabric_tb), the same random inputs; +readback"
+    check: "outputs equal Icarus every cycle; every readback bit equals the payload and the chain is unchanged after"
+    no_bins: "reference simulation"
+    tests: [py/efpga/dv/test_ef.py::test_example_rtl]
+    status: covered
+  - id: EF-03
+    kind: feature
+    title: "random designs (a fuzzer): registers with random initial values, random +, -, logic, compares, ?:, reductions, shifts, slices, concatenations; found a flip-flop init bug in the flow"
+    stimulus: "40 small and 12 large generated designs (efpga/dv/randdesign.py, up to ~100 BLEs), 300 random cycles each"
+    check: "fabric model (all) and RTL fabric (large) equal Icarus every cycle"
+    no_bins: "reference simulation"
+    tests: [py/efpga/dv/test_ef.py::test_random_small, py/efpga/dv/test_ef.py::test_random_big]
+    status: covered
+  - id: EF-04
+    kind: error
+    title: "what the flow refuses, with a message: too many BLEs, a port with no pin, a pin used the wrong way or twice, an unknown pin, an asynchronous reset, two clocks, a combinational loop, a design the router can't fit (the multiplier with 4 wires per side)"
+    stimulus: "small designs and pin files written by the test"
+    check: "FlowError with the expected text for each"
+    no_bins: "directed"
+    tests: [py/efpga/dv/test_ef.py::test_flow_errors]
+    status: covered
+  - id: EF-05
+    kind: feature
+    title: "bitstream file (header, payload, CRC-32) and the board pin map"
+    stimulus: "a real bitstream, single-byte corruptions, a truncated file; every board pin"
+    check: "round trip exact; every corruption refused; 53 pins on distinct pads that decode back to themselves"
+    no_bins: "unit tests"
+    tests: [py/efpga/dv/test_ef.py::test_bitstream_file, py/efpga/dv/test_ef.py::test_pin_map_is_complete]
+    status: covered
+  - id: EF-06
+    kind: system
+    title: "board top from the pins: unconfigured outputs off, status, 'P' + file over the UART at 1 Mbaud, DONE LED, the design running from the switches and buttons through the input register, unused display pins held off by the pad output enables, readback over the UART, unknown command"
+    stimulus: "ef_board_tb script: hexcount, 400 random cycles aligned to the fabric clock enable"
+    check: "replies byte-exact; LED/anode/segment pins equal Icarus every fabric cycle (one cycle of input delay); readback equals the payload"
+    no_bins: "reference simulation"
+    tests: [py/efpga/dv/test_ef.py::test_board_program_and_run]
+    status: covered
+  - id: EF-07
+    kind: error
+    title: "loader refusals and recovery: CRC mismatch, a bitstream for another fabric, a divider below 4, bad magic, a file that stops arriving; outputs stay off and LED16 red; the rest of a refused file is drained; a good file afterwards works; 'G' restarts the design from its initial values"
+    stimulus: "ef_board_tb script with knight"
+    check: "E + code for each, status byte with the code, pins dark, then K and knight's initial LED, and again after G"
+    no_bins: "directed"
+    tests: [py/efpga/dv/test_ef.py::test_board_errors]
+    status: covered
+  - id: EF-08
+    kind: proof
+    title: "a bitstream on the RTL fabric equals its Verilog for every input sequence (sequential equivalence, unbounded); the proof fails on wrong bitstreams"
+    stimulus: "all six examples; nine one-bit mutants of lock's bitstream (LUT entries, flip-flop init and enable, wire mux selects, the output enable of a used and of an unused pad)"
+    check: "PDR proves every example (configuration folds to about the design's own cells); any mutant whose simulation differs is not proved and has a counterexample; the pads' output enables must be exactly the design's output pads; at least 7 of 9 caught"
+    no_bins: "formal proof"
+    tests: [py/efpga/dv/test_ef.py::test_prove_example, py/efpga/dv/test_ef.py::test_prove_catches_mutants]
+    status: covered
+  - id: EF-09
+    kind: flow
+    title: "PC programmer: status check, 'P' + file, error codes decoded, wrong fabric refused before sending"
+    stimulus: "efpga/host/efprog.py on a fake serial port"
+    check: "bytes sent exact; errors raised with the right text"
+    no_bins: "unit test"
+    tests: [py/efpga/dv/test_ef.py::test_host_program_bytes]
+    status: covered
+  - id: EF-11
+    kind: feature
+    title: "readback pauses a running design and leaves it as it was, at every phase of the fabric clock; no fabric flip-flop ever loads within 4 clocks of ghigh falling or of its last load (what the XDC's multicycle assumes); the pins hold still during readback"
+    stimulus: "ef_board_tb: knight running, 'R' sent div+1 times at different fabric clock phases (the test checks every phase was hit); the timing checks run in every board test"
+    check: "readback bytes equal the payload; every fabric flip-flop equal before and after each readback; pins unchanged during it; status still configured"
+    no_bins: "directed + bench assertions"
+    tests: [py/efpga/dv/test_ef.py::test_board_readback_pauses]
+    status: covered
+  - id: EF-10
+    kind: system
+    title: "on the board: Vivado resources and timing of the fabric (with its loop DRC downgraded and the multicycle/false-path constraints), a bitstream loaded from the PC with efprog.py, the examples on the switches, LEDs and display"
+    stimulus: "make -C efpga bit; efpga/host/efprog.py --port COM6 program build/<example>.jfb"
+    check: "WNS/WHS >= 0; DONE LED; each example behaves as on its comment"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado and the board need Joseph's PC (open-source estimate in docs/learn/63-fpga-in-an-fpga.md)"

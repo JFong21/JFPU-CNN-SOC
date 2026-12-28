@@ -1,0 +1,13 @@
+set_io digit[0] SW0
+set_io digit[1] SW1
+set_io digit[2] SW2
+set_io digit[3] SW3
+set_io enter BTNC
+set_io reset BTNU
+set_io progress[0] LED0
+set_io progress[1] LED1
+set_io progress[2] LED2
+set_io progress[3] LED3
+set_io wrong  LED14
+set_io open   LED15
+set_io locked LED13
