@@ -98,7 +98,7 @@ high). The raster draws one tile at a time into an on-chip **tile buffer**: 1024
 {colour, depth}, one block RAM. For each tile it walks the whole triangle list, skips the
 triangles whose bounding box misses the tile, and for the rest:
 
-1. **prologue** (8 clocks): the seven functions (3 edges, depth, R, G, B) at the tile's first pixel,
+1. **prologue** (9 clocks): the seven functions (3 edges, depth, R, G, B) at the tile's first pixel,
    `base + sx * x + sy * y`, by a small multiply each;
 2. **scan**: one pixel per clock across the overlap of the box and the tile, each function stepped
    by one addition;
@@ -174,7 +174,9 @@ the line buffer, the push FIFO in LUT RAM). The first estimate had a 12.9 ns pat
 the multiplier's sum in the same clock it was added, and computed the bounding box from the corners
 in one go. Giving each its own clock (one more clock per product, and two register stages for the
 box, which isn't needed for 8 clocks anyway) brought the worst path to 8.4 ns, against 10 ns at
-100 MHz. Vivado on the real board top is still to do.
+100 MHz. The first Vivado build of the board top then missed by 0.63 ns from the triangle RAM
+through the 7:1 pick of the prologue function into its multiply, so the function now gets its own
+register a clock before the multiply (one more prologue clock per triangle and tile, same pixels).
 
 ## 39.10 Try this
 

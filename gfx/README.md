@@ -17,7 +17,7 @@ are still to do (testplan GFX-08).
 |---|---|
 | `rtl/gfx_pkg.sv` | sizes, the 712-bit set-up triangle record |
 | `rtl/gfx_setup.sv` | cull, guard band, bounding box, edge functions with the top-left rule, Z/R/G/B planes (one 41x18 multiplier, 8 serial dividers `rtl/gfx_div.sv`) |
-| `rtl/gfx_raster.sv` | per tile: walk the list, 8-clock prologue, one pixel per clock, depth test into the tile buffer |
+| `rtl/gfx_raster.sv` | per tile: walk the list, 9-clock prologue, one pixel per clock, depth test into the tile buffer |
 | `rtl/gfx_tbuf.sv` | a tile buffer: 1024 x {RGB565, Z16} |
 | `rtl/gfx_drain.sv` | finished tile -> 128-bit DDR2 writes, clearing behind it |
 | `rtl/gfx_scan.sv` | VGA timing, row fetch into a line buffer, pixel doubling, dither, buffer swap at vblank |

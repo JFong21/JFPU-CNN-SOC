@@ -8,14 +8,14 @@
 //   check     one clock per triangle whose box misses the tile (the triangle RAM's address runs
 //             one ahead while boxes miss)
 //   prologue  the seven linear functions (three edges, Z, R, G, B) at the first pixel of the
-//             box-tile overlap: base + 16 gX x + 16 gY y, two multipliers, 8 clocks
+//             box-tile overlap: base + 16 gX x + 16 gY y, two multipliers, 9 clocks
 //   scan      every pixel of the overlap, row by row, stepping each function by one addition
 // Pixel pipeline, one pixel per clock:
 //   P0  inside = all three edges >= 0; Z, R, G, B = clamp(V >>> F); RGB888 -> RGB565
 //   P1  read the tile buffer at the pixel (block RAM, registered output)
 //   P2  write {colour, z} if inside and z < the stored z
 // Two pixels of one triangle are never the same address, and the next triangle's first read
-// is at least the prologue's 8 clocks after the last write, so the read-modify-write needs no
+// is at least the prologue's 9 clocks after the last write, so the read-modify-write needs no
 // forwarding.
 module gfx_raster
     import gfx_pkg::*;
