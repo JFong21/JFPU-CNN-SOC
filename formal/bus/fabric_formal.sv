@@ -86,10 +86,12 @@ module fabric_formal
     // bias (2 KB), or of video_eth's RAMs inside the video slot (frame 0x00000-0x3FFFF, RX
     // 0xA0000-0xBFFFF, TX 0xC0000-0xDFFFF), is acked on the second cycle. Everything else,
     // including the default slave, on the first.
-    // The learning and language-model builds (small, RDS) register the same RAM reads (guide 58):
+    // The learning, language-model, keyword-spotter and graphics builds (small, RDS) register the
+    // same RAM reads (guides 58, 64):
     // a read inside act0/act1 (8 KB), wbuf (8 KB), bias (256 B), the image ROM (128 KB) or slot
-    // 8's engine (64 KB) is acked on the second cycle there.
-    localparam bit RDS = !BIG && (LLM || LEARN);
+    // 8's engine (64 KB; mve, odl: not KWS's kws_io, which answers in one cycle) is acked on the
+    // second cycle there.
+    localparam bit RDS = !BIG && (LLM || LEARN || KWS);   // (and GFX, a build this harness doesn't make)
     logic [3:0] slot;
     logic       slow_rd;
     assign slot = adr[27:24];
@@ -112,7 +114,7 @@ module fabric_formal
                 4'(S_WBUF):             slow_rd = adr[23:13] == 11'd0;
                 4'(S_BIAS):             slow_rd = adr[23:8] == 16'd0;
                 4'(S_ROM):              slow_rd = adr[23:17] == 7'd0;
-                4'(S_SND):              slow_rd = adr[23:16] == 8'd0;
+                4'(S_SND):              slow_rd = (LLM || LEARN) && adr[23:16] == 8'd0;
                 default:                slow_rd = 1'b0;
             endcase
         end
@@ -184,7 +186,7 @@ module fabric_formal
     if (BIG || RDS) begin : g_slow
         for (genvar i = 0; i < N_SLAVES; i++) begin : g_s
             if (i == S_ACT0 || i == S_ACT1 || i == S_WBUF || i == S_BIAS || i == S_ROM ||
-                (RDS && i == S_SND)) begin : g_on
+                (RDS && (LLM || LEARN) && i == S_SND)) begin : g_on
                 always @(*) c_slow: cover(rst_n && rst_q && !init && due && pend_slow && pend_s[i]);
             end
         end
