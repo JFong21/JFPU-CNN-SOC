@@ -2859,10 +2859,10 @@ sections:
   - id: LA-04
     kind: flow
     title: "sharing the UART with the design: serial break takes the line, the break never reaches the design (receive line delayed 10 bit times, breaks removed), release waits for the design's transmitter to be idle"
-    stimulus: "an echo design on the shared UART; a design sending 'abc' every 30 us"
-    check: "design bytes echo before and after; the design receives exactly what was sent to it and drops no frame; after the release the PC hears whole 'abc' groups"
+    stimulus: "an echo design on the shared UART; a design sending 'abc' every 30 us; a design that never goes quiet, with a new session started while the last release still waits"
+    check: "design bytes echo before and after; the design receives exactly what was sent to it and drops no frame; after the release the PC hears whole 'abc' groups; the new break drops the pending release (the session keeps the line past TO)"
     no_bins: "directed"
-    tests: [py/la/dv/test_la.py::test_block_share, py/la/dv/test_la.py::test_share_chatter]
+    tests: [py/la/dv/test_la.py::test_block_share, py/la/dv/test_la.py::test_share_chatter, py/la/dv/test_la.py::test_share_rebreak]
     status: covered
   - id: LA-05
     kind: system

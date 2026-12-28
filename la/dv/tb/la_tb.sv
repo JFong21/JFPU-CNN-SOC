@@ -17,7 +17,8 @@
 module la_tb #(
     parameter int W = 24, TSW = 6, AW = 6, SHARE = 1, DIV = 16,
     parameter int CS_PS = 7300,          // capture clock period
-    parameter int CH_PS = 10000          // link clock period
+    parameter int CH_PS = 10000,         // link clock period
+    parameter int TO    = 200_000        // link clocks: the analyzer's command timeout and longest release wait
 );
     import "DPI-C" function int la_sock_open(input string port_file);
     import "DPI-C" function int la_sock_getc();
@@ -32,7 +33,7 @@ module la_tb #(
     logic         en = 1'b1, trig_in = 1'b0;
     logic         pin_rxd = 1'b1, pin_txd, dsg_rxd, dsg_txd, owner, trig_o, armed, trged;
 
-    la #(.W (W), .TSW (TSW), .AW (AW), .DIV (DIV), .SHARE (SHARE), .TO (200_000),
+    la #(.W (W), .TSW (TSW), .AW (AW), .DIV (DIV), .SHARE (SHARE), .TO (TO),
          .META ("clk=137000000 sig=cnt:8,slow:8,rnd:4")) dut (
         .rst_n, .clk_s, .probe, .en, .trig_in, .trig_o, .armed, .trged, .clk_h, .pin_rxd, .pin_txd,
         .dsg_rxd, .dsg_txd, .own_sw (1'b0), .owner);

@@ -12,12 +12,15 @@ set_max_delay -datapath_only 10.0 \
 set_max_delay -datapath_only 10.0 \
     -from [get_cells -quiet -hier -filter {NAME =~ *u_la/u_core/*_t_reg}] \
     -to   [get_cells -quiet -hier -filter {NAME =~ *u_la/u_link/*_s_reg[0]}]
-## Configuration (written only while no capture runs) and results (held from the end of a capture
-## until the next arm): static when read.
+## Configuration: written only while no capture runs, and at least one UART byte (10 us at
+## 1 Mbaud) before the arm that starts the capture using it, so it is static when read.
 set_false_path \
     -from [get_cells -quiet -hier -filter {NAME =~ *u_la/u_link/cfg_* || NAME =~ *u_la/u_link/r_*_reg*}] \
     -to   [get_cells -quiet -hier -filter {NAME =~ *u_la/u_core/*}]
-set_false_path \
+## Results: written one capture clock before done_t moves, and read by la_link from the clock
+## its done synchronizer sees that. Their wires must not be much slower than done_t's, so they
+## get the same bound rather than a false path (static while read, but only by that margin).
+set_max_delay -datapath_only 10.0 \
     -from [get_cells -quiet -hier -filter {NAME =~ *u_la/u_core/res_*}] \
     -to   [get_cells -quiet -hier -filter {NAME =~ *u_la/u_link/*}]
 ## Reset synchronizers (la.sv: asynchronous assert, synchronous release)

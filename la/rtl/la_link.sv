@@ -114,7 +114,10 @@ module la_link #(
             quiet_on <= quiet > $bits(quiet)'(1);
             if (SHARE != 0) begin
                 if (!rxs[1] && lowc >= LCW'(20 * DIV)) brk <= 1'b1;
-                if (rxs[1] && brk) begin brk <= 1'b0; own_b <= 1'b1; quiet <= $bits(quiet)'(12 * DIV); end
+                if (rxs[1] && brk) begin
+                    brk <= 1'b0; own_b <= 1'b1; quiet <= $bits(quiet)'(12 * DIV);
+                    quiet_on <= 1'b1;    // now: a frame the receiver ends in this clock is the break's
+                end
                 if (rel && tx_idle) begin
                     relc <= relc + 1'b1;
                     if (dhic == LCW'(11 * DIV) || relc == $bits(relc)'(TO)) begin own_b <= 1'b0; relc <= '0; end
@@ -291,7 +294,8 @@ module la_link #(
                 else tcnt <= tcnt + 1'b1;
             end
             if (brk || !owner) begin incmd <= 1'b0; tcnt <= '0; end
-            if (brk) begin rlen <= '0; strm <= S_NONE; end      // a new session: drop any reply
+            // a new session: drop any reply, and a release still waiting for the design to go quiet
+            if (brk) begin rlen <= '0; strm <= S_NONE; rel <= 1'b0; end
             else if (rx_ok) begin
                 tcnt <= '0;
                 if (!incmd) begin

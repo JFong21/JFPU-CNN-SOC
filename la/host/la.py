@@ -53,10 +53,11 @@ class SerialTransport:
     def send_break(self):
         self.s.send_break(0.005)        # 5 ms: >= 20 bit times down to 4800 baud
 
-    def drain(self, quiet):
-        """Read and drop bytes until the line has been quiet for `quiet` seconds."""
-        end = time.time() + quiet
-        while time.time() < end:
+    def drain(self, quiet, limit=2.0):
+        """Read and drop bytes until the line has been quiet for `quiet` seconds (at most `limit`
+        seconds: a line that never goes quiet is not the analyzer's, and the next command says so)."""
+        end, stop = time.time() + quiet, time.time() + max(limit, 2 * quiet)
+        while time.time() < min(end, stop):
             if self.s.read(4096):
                 end = time.time() + quiet
 
@@ -102,9 +103,10 @@ class SimTransport:
     def send_break(self):
         self.s.sendall(b"\xfe\x01")
 
-    def drain(self, quiet):
+    def drain(self, quiet, limit=2.0):
         q = min(quiet * self.timescale, 3.0) / self.timescale
-        while self.read(65536, q):
+        stop = time.time() + max(limit, 2 * quiet) * self.timescale
+        while self.read(65536, q) and time.time() < stop:
             pass
 
     def close(self):

@@ -141,7 +141,19 @@ def run_block(name, params, plus, n_caps, seed, share):
     assert trig is None and len(ents) == A.depth
     caps.append((dict(A.cfg), ents, trig, A.status()))
     n_caps += 1
-    for i in range(n_caps - 1):
+    # a run-length capture of the slow group alone, forced at once and left to fill the ring: in a
+    # build with a short delta its quiet stretches outlast the delta (repeat entries) however fast
+    # the host is (random captures are halted after a host-timed wait, often before any repeat)
+    A.configure(comb="none", pre=0, rle=True, ignore=("cnt", "rnd"))
+    A.arm()
+    A.force()
+    st = A.wait(timeout=30.0)
+    assert st is not None, "the slow-group capture never filled the ring"
+    ents, trig = A.dump()
+    assert trig == 0 and len(ents) == A.depth, (trig, len(ents))
+    caps.append((dict(A.cfg), ents, trig, st))
+    n_caps += 1
+    for i in range(n_caps - 2):
         cfg = rand_cfg(rng, A)
         A.configure(**cfg)
         A.arm()
@@ -188,8 +200,10 @@ def run_block(name, params, plus, n_caps, seed, share):
         kinds["trig" if trig is not None else "none"] += 1
         kinds["rle"] += cfg["rle"]
         kinds["wrap"] += len(ents) == A.depth
+        # delta overflow: an entry after 2^TSW-1 ticks with no change in the compared (CHG) bits;
+        # the ignored bits may well have changed
         kinds["repeat"] += sum(1 for k in range(1, len(ents)) if cfg["rle"] and ents[k][0] ==
-                               (1 << A.TSW) - 1 and ents[k][1] == ents[k - 1][1])   # delta overflow
+                               (1 << A.TSW) - 1 and (ents[k][1] ^ ents[k - 1][1]) & cfg["chg"] == 0)
     assert ncap == n_caps, (ncap, n_caps)
     os.remove(os.path.join(out, "truth.txt"))     # can be large
     return kinds, A
@@ -244,6 +258,35 @@ def test_share_chatter():
     assert after[j:k] == b"abc" * ((k - j) // 3), after
     log = s.finish()
     assert "DSG_BAD 0" in log, log                               # the break never reached it
+
+
+def test_share_rebreak():
+    """A new session that starts while the last release still waits (the design never goes quiet
+    for 11 bit times, so the release would only happen at TO, 0.2 ms here) keeps the line: the
+    break drops the pending release. The session runs a capture longer than TO."""
+    P = dict(W=24, TSW=6, AW=6, SHARE=1, DIV=16, CS_PS=7300, CH_PS=10000, TO=20000)
+    exe = build("blk_rebreak", "la_tb", RTL + [os.path.join(HERE, "tb", "la_tb.sv")], P.items())
+    s = Sim(exe, os.path.join(BUILD, "rebreak"), ["+chatter=4"])     # "abc" every 4 us: never quiet
+    A = la.Analyzer(s.t, share=True, timeout=2.0).connect()
+    A.release()                                 # 'K'; the line goes back only at TO
+    A.connect()                                 # a new session before that
+    # 64 samples, one per 601 capture clocks (7.3 ns): 0.28 ms, past the old release's TO. Every
+    # status reply must come from the analyzer: once the line went back, the design's "abc"
+    # would answer instead.
+    A.configure(comb="none", pre=0, div=600)
+    A.arm()
+    A.force()
+    t0 = time.time()
+    while True:
+        r = A.t.write(b"s") or A.t.read(2, 2.0)
+        assert r[0:1] == b"S", f"lost the line after {time.time() - t0:.0f} s: {r!r}"
+        if not r[1] & 1:
+            break
+    ents, trig = A.dump()
+    assert len(ents) == A.depth and trig == 0
+    assert all(e[0] == 1 for e in ents[1:])
+    A.release()
+    s.finish()
 
 
 def test_vcd(tmp_path):

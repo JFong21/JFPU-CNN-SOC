@@ -166,7 +166,7 @@ module la_core #(
         if (!rst_n) begin
             st <= IDLE; wp <= '0; tp <= '0; nall <= '0; nb <= '0; rem <= '0; npost <= '0;
             occ <= '0; seq_a <= 1'b0; first <= 1'b0; fpend <= 1'b0; fin <= 1'b0; arm_v <= 1'b0;
-            dc <= '0; done_t <= 1'b0; trg_t <= 1'b0; trged_o <= 1'b0;
+            dc <= '0; done_t <= 1'b0; trg_t <= 1'b1; trged_o <= 1'b0;   // trg_t != arm_t: not triggered
             res_start <= '0; res_n <= '0; res_trig <= '0;
         end else if (arm_ev) begin
             st <= FILL; wp <= '0; nall <= '0; nb <= '0; occ <= '0; seq_a <= 1'b0;

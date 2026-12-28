@@ -213,6 +213,8 @@ supports it on Windows and Linux (`send_break`). When the break ends, the analyz
 The design's transmitter is cut off and its receiver sees an idle line. `x` gives the line back,
 but only once the design's transmitter has been quiet for 11 bit times, so the PC never sees
 half of a design byte. If the design never goes quiet, the line goes back after a timeout anyway.
+A new break cancels a release that is still waiting, so a PC that reconnects during that wait
+keeps the line (the review found the old release firing in the middle of the new session).
 
 **Hiding the break from the design.** A break looks like a 0x00 byte with a bad stop bit, then
 garbage. Most UARTs drop the bad byte. But when the line goes high again in the middle of a
@@ -264,7 +266,9 @@ The tests (`make -C la test`, about 7 minutes) drive it with **the real PC progr
   no repeat entry on delta overflow, a dump reading one address late, and the break no longer
   removed from the design's line. The overflow bug got through at first, because the random
   probes rarely stayed quiet for 63 samples. The share bench now makes one group change rarely,
-  and the test asks for at least two overflow repeats.
+  and the test asks for at least two overflow repeats. Random captures end after a wait timed
+  by the PC, so on a slower machine they could all stop before a repeat; one capture of the rare
+  group alone now always runs until the ring is full, so the repeats don't depend on host speed.
 
 ## 60.9 Size and timing (estimates, no Vivado)
 
