@@ -290,7 +290,7 @@ that one extra clock costs nothing.
 
 One path is longer: console signals into the analyzer's stage 1, 13.1 ns est. In the console
 every signal comes out of the 4-clock multicycle region (guide 59.6), and stage 1 loads only on
-`ce`, so it gets the same 4 clocks. `gb/constraints/nexys_a7_gb.xdc` says so. In a design
+`ce`, so it gets the same 4 clocks. `gb/constraints/nexys_a7_gb_la.xdc` says so. In a design
 without such a region, put registers in front of the probes if they come from deep logic.
 
 **Unconfirmed on hardware:** Vivado timing and resources for `-la 1`, the constraints in
