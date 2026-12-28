@@ -3021,8 +3021,8 @@ sections:
     status: covered
   - id: WG-06
     kind: feature
-    title: "data plane: index lookup in 4 keypair slots, decrypt, replay pre-check and update after the tag, inner IPv4 checks (version, length, header checksum, allowed source, our destination), ping and UDP echo replies, encrypt with padding, keepalives, CPU mailboxes, TX_DATA/TX_RAW commands, next-to-current promotion on the first good packet, counters"
-    stimulus: "test_engine: 16 echoes, to-CPU packets, 13 kinds of hostile packet (replayed, forged, truncated, unknown index, reserved bits, wrong type/port, outside the window, spoofed inner source, bad inner checksum), keypair rotation, a 300-step random mix; random TX backpressure"
+    title: "data plane: index lookup in 4 keypair slots, decrypt, replay pre-check and update after the tag, inner IPv4 checks (version, length, header checksum, allowed source, our destination), ping and UDP echo replies, encrypt with padding, keepalives, CPU mailboxes, TX_DATA/TX_RAW commands, next-to-current promotion on the first good packet, a packet whose slot the CPU rewrites mid-flight dropped, a key write resets the slot, counters"
+    stimulus: "test_engine: 16 echoes, to-CPU packets, 13 kinds of hostile packet (replayed, forged, truncated, unknown index, reserved bits, wrong type/port, outside the window, spoofed inner source, bad inner checksum, IP options from outside the allowed IPs), keypair rotation, the CPU rewriting a slot mid-decrypt and mid-encrypt, a 300-step random mix; random TX backpressure"
     check: "every output packet byte-equal to wgpeer.board_reply sealed by the model; every drop counted under the right counter"
     no_bins: "bit-exact model"
     tests: [make/wg/dv:engine]

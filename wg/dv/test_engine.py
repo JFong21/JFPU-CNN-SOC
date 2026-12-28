@@ -365,7 +365,65 @@ async def test_hostile(dut):
     await tb.idle()
     expect.update(rx=expect['rx'] + 1, data_ok=expect['data_ok'] + 1, in_drop=expect['in_drop'] + 1)
     assert await tb.stats() == expect
+    # IP options (header length 6 words): the source is still checked before the CPU sees it
+    def with_options(src):
+        p = bytearray(ping(1, 14, 8, src=src, rng=rng))
+        p = bytearray(p[:20]) + b'\x01\x01\x01\x00' + p[20:]         # NOP NOP NOP EOL
+        p[0] = 0x46
+        p[2:4] = struct.pack('!H', len(p))
+        p[10:12] = b'\0\0'
+        p[10:12] = struct.pack('!H', P.csum(bytes(p[:24])))
+        return bytes(p)
+    tb.send(pc.seal(0, with_options('10.8.0.1')))                  # outside the allowed IPs
+    await tb.idle()
+    expect.update(rx=expect['rx'] + 1, data_ok=expect['data_ok'] + 1, in_drop=expect['in_drop'] + 1)
+    assert await tb.stats() == expect
+    assert not (await tb.rd(R_STATUS)) & 1, 'a spoofed packet with IP options reached the CPU'
+    tb.send(pc.seal(0, with_options(PEER_IP)))                     # allowed: the CPU's
+    await tb.idle()
+    expect.update(rx=expect['rx'] + 1, data_ok=expect['data_ok'] + 1, in_cpu=expect['in_cpu'] + 1)
+    assert await tb.stats() == expect
+    assert (await tb.rd(R_STATUS)) & 1
+    await tb.wr(R_RXDONE, 1)
     dut._log.info(f'every hostile message dropped: {expect}')
+
+
+@cocotb.test()
+async def test_slot_rewritten(dut):
+    """The CPU replaces the keypair in a slot while a packet under the old one is being
+    decrypted (or a reply encrypted): that packet is dropped, and the new keypair starts with a
+    clean window and send counter."""
+    tb, pc = await setup(dut)
+    rng = tb.rng
+    tb.backpressure = False
+    await check_echo(tb, pc, ping(4, 1, 16, rng=rng))
+    pc.kps[0].send_ctr = 1000                                     # old keypair's window at 1000
+    await check_echo(tb, pc, ping(4, 2, 16, rng=rng))
+    DEC, ENC = 5, 14                                               # st_t values
+    for when in (DEC, ENC):
+        old = pc.seal(0, ping(4, 3, 1400, rng=rng))
+        n_tx = len(tb.tx)
+        before = await tb.stats()
+        tb.send(old)
+        for _ in range(20000):
+            await RisingEdge(dut.clk)
+            if int(dut.st.value) == when:
+                break
+        else:
+            raise AssertionError(f'never reached state {when}')
+        await tb.install(0, *pc.new(0), conf=True)                 # the firmware reuses slot 0
+        await tb.idle()
+        s = await tb.stats()
+        assert len(tb.tx) == n_tx, 'a packet went out of a rewritten slot'
+        assert s['nokey'] == before['nokey'] + 1, s
+        # the new keypair: its counter 0 is fresh (the old window didn't leak in), and the
+        # reply is sent under it with counter 0
+        r = await check_echo(tb, pc, ping(4, 4, 16, rng=rng))
+        assert r[0] == 0 and r[1] == 0
+    # a key word written makes the slot invalid with fresh counters until CTRL says valid
+    await tb.wr(KEYS + 4, 0x12345678)
+    assert not (await tb.rd(SLOT)) & 1 and await tb.rd(SLOT + 12) == 0
+    dut._log.info('rewritten slots: the in-flight packets dropped, new keypairs clean')
 
 
 @cocotb.test()

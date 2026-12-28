@@ -256,6 +256,17 @@ module wg_engine #(
     logic [127:0] hdr_tx;
     logic [8:0]  cw;                      // copy: word
     logic        job_cmd;                 // the job in hand is the CPU's command
+    // The CPU rewrote the slot of the message in hand (its CTRL or a key word) after the engine
+    // picked that slot: the job's key, counters and window may mix the old keypair and the new
+    // one, so the message is dropped (counted as nokey) instead of decrypted into, or sent from,
+    // a slot that now holds another keypair. Without this, a packet still being decrypted under
+    // a keypair the firmware just replaced would write the old keypair's replay window (and its
+    // confirmation) into the new one.
+    logic        job_stale;
+    logic        cpu_slot_wr;             // this clock's CPU write changes slot cpu_wr_slot
+    logic [1:0]  cpu_wr_slot;
+    assign cpu_slot_wr = stb && we && ((adr[12:7] == 6'h08 && adr[4:2] == 3'd0) || adr[12:8] == 5'h01);
+    assign cpu_wr_slot = (adr[12:8] == 5'h01) ? adr[7:6] : adr[6:5];
 
     // the counter check for sending
     wire send_ok = send_v && s_valid[send_slot] && s_conf[send_slot] && s_ctr[send_slot] < REJECT;
@@ -354,9 +365,12 @@ module wg_engine #(
     assign ae_start = (st == DEC || st == ENC) && !ae_busy && !ae_done;
     assign ae_enc   = (st == ENC);
 
-    always_ff @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk or negedge rst_n) begin : engine
+        logic       js;
+        logic [1:0] jslot;
+        js = 1'b0; jslot = '0;
         if (!rst_n) begin
-            st <= IDLE; key_ret <= IDLE; prio_rx <= 1'b0; mi <= '0; n <= '0; mode <= M_DROP;
+            st <= IDLE; job_stale <= 1'b0; key_ret <= IDLE; prio_rx <= 1'b0; mi <= '0; n <= '0; mode <= M_DROP;
             slot <= '0; ki <= '0; key_send <= 1'b0; wi <= '0; wj <= '0; tn <= '0; tl <= '0;
             t_raw <= 1'b0; cw <= '0; plen <= '0; job_cmd <= 1'b0; clen <= '0; ires <= R_DROP; drop_why <= ST_BAD;
             bump <= '0; ev_set <= '0;
@@ -377,6 +391,8 @@ module wg_engine #(
         end else begin
             bump   <= '0;
             ev_set <= '0;
+            js     = 1'b0;                // a job takes a slot this clock (jslot)
+            jslot  = slot;
             case (st)
                 // ---------------------------------------------------------------- pick a job
                 IDLE: begin
@@ -422,7 +438,7 @@ module wg_engine #(
                     end
                     if (mode == M_DATA && n == 11'd8) begin            // receiver index is in
                         if (hdr[31:8] != 24'd0 || !hit) begin mode <= M_DROP; drop_why <= ST_BAD; end
-                        else slot <= hit_slot;
+                        else begin slot <= hit_slot; js = 1'b1; jslot = hit_slot; end
                     end
                     if (mode == M_DATA && n == 11'd17 && !rp_ok_q) begin  // counter is in: replay?
                         mode <= M_DROP; drop_why <= ST_REPLAY;
@@ -457,6 +473,9 @@ module wg_engine #(
                 DEC_CHK: begin
                     if (ae_tag != rtag) begin
                         bump[ST_AUTH] <= 1'b1;
+                        st <= IDLE;
+                    end else if (job_stale) begin           // the slot changed under the packet
+                        bump[ST_NOKEY] <= 1'b1;
                         st <= IDLE;
                     end else begin
                         // authentic: accept the counter, learn the address, confirm the keypair
@@ -493,11 +512,15 @@ module wg_engine #(
                 end
                 IN_SUM: begin
                     // the same order of checks as wgpeer.board_reply
-                    if (clen < 11'd20 || ip_vihl != 8'h45)
-                        ires <= (ip_vihl[7:4] == 4'd4) ? R_CPU : R_DROP;
-                    else if (ip_tot < 16'd20 || ip_tot > 16'(clen) || fold(hsum) != 16'hFFFF)
+                    // (the addresses first: they are at bytes 12-19 whatever the header length,
+                    // so a packet with IP options can't reach the CPU from outside the allowed IPs)
+                    if (clen < 11'd20 || ip_vihl[7:4] != 4'd4)
                         ires <= R_DROP;
                     else if (ip_dst != my_ip || (ip_src & al_mask) != al_net)
+                        ires <= R_DROP;
+                    else if (ip_vihl != 8'h45)
+                        ires <= R_CPU;
+                    else if (ip_tot < 16'd20 || ip_tot > 16'(clen) || fold(hsum) != 16'hFFFF)
                         ires <= R_DROP;
                     else if (ip_frag[13:0] != 14'd0)
                         ires <= R_CPU;
@@ -551,7 +574,7 @@ module wg_engine #(
                         bump[ST_NOKEY] <= 1'b1; ev_set[3] <= 1'b1;
                         st <= job_cmd ? DONE_CMD : IDLE;
                     end else begin
-                        slot <= send_slot;
+                        slot <= send_slot; js = 1'b1; jslot = send_slot;
                         nonce_ctr <= s_ctr[send_slot];
                         s_ctr[send_slot] <= s_ctr[send_slot] + 64'd1;
                         st <= ((plen & 11'd15) == 11'd0) ? KEY_RD : ENC_PAD;
@@ -562,7 +585,10 @@ module wg_engine #(
                     cw <= cw + 9'd1;
                     if (cw == 9'(clen >> 2) - 9'd1) st <= KEY_RD;
                 end
-                ENC: if (ae_done) begin
+                ENC: if (ae_done && job_stale) begin       // the slot changed: never send it
+                    bump[ST_NOKEY] <= 1'b1; ev_set[3] <= 1'b1;
+                    st <= job_cmd ? DONE_CMD : IDLE;
+                end else if (ae_done) begin
                     st <= TXM; tn <= '0; t_raw <= 1'b0; t_len <= clen;
                     meta_tx <= {ep_ip, ep_port, listen};
                     hdr_tx  <= {nonce_ctr, s_remote[slot], 32'd4};
@@ -641,6 +667,15 @@ module wg_engine #(
                     default: ;
                 endcase
             end
+            // a key word written: the slot is off and its counters fresh, so a new key can never
+            // be used with an old keypair's send counter (nonce) or replay window
+            if (cpu_key_we) begin
+                s_valid[adr[7:6]] <= 1'b0; s_conf[adr[7:6]] <= 1'b0;
+                s_ctr[adr[7:6]] <= '0; s_any[adr[7:6]] <= 1'b0; s_top[adr[7:6]] <= '0;
+                s_bits[adr[7:6]] <= '0; s_rxn[adr[7:6]] <= '0;
+            end
+            if (js)               job_stale <= cpu_slot_wr && cpu_wr_slot == jslot;
+            else if (cpu_slot_wr && cpu_wr_slot == slot) job_stale <= 1'b1;
             events <= (events & ~((stb && we && adr[12:2] == 11'h03) ? dat_w[7:0] : 8'h00)) | ev_set;
         end
     end

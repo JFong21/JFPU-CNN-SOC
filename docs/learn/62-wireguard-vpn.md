@@ -185,6 +185,21 @@ wrapped to a huge unsigned number, and the next line gave up on the handshake it
 started. The board kept rekeying and giving up until its keypair expired. Reading the clock
 again after sending fixed it; only a run long enough to reach a rekey shows it.
 
+Two rules keep the CPU and the engine from tripping over each other when a slot is reused
+(found in review). Writing any key word of a slot turns it off and resets its send counter and
+replay window, so a new key can never go out with an old keypair's counter (a repeated nonce).
+And if the CPU rewrites the slot of the packet the engine is working on (its CTRL or a key),
+that packet is dropped (counted as nokey): otherwise a packet still being decrypted under a
+keypair the firmware just replaced would, once its tag checked, write the old keypair's replay
+window and confirmation into the new one. `test_slot_rewritten` replaces a slot mid-decrypt
+and mid-encrypt.
+
+Simplifications against the paper: REKEY_AFTER_MESSAGES (2^60) only triggers a rekey on the
+initiator's keypairs (unreachable in practice; the hardware refuses to send past
+REJECT_AFTER_MESSAGES on either side); there is no "data sent, nothing back for 15 s: new
+handshake" timer; and a received keepalive also starts the passive keepalive timer (the paper
+counts only data), so the board may answer a keepalive with one keepalive.
+
 For simulation, `fw/hex/wg_sim.hex` divides every timer by 100 (`WG_TDIV`): the model runs at
 ~0.8 M clocks per second, about 100x slower than a board, so its clock and wireguard-go's real
 clock roughly agree and their timers interact as they would on real hardware.
@@ -275,7 +290,9 @@ does harm:
   of CPU.
 - **The FPGA.** No bitstream encryption or authentication (guide 49's secure boot checks the
   firmware, not the bitstream); JTAG reaches everything.
-- **Not implemented**: more than one peer, IPv6, inner fragments, persistent keepalive.
+- **Not implemented**: more than one peer, IPv6, inner fragments, persistent keepalive, the
+  "no reply for 15 s" handshake timer (62.7). Inner packets with IP options pass the
+  allowed-IPs check and then go to the firmware, which ignores them.
 - **Not tried on hardware**: Vivado timing and the real PHY are unconfirmed.
 
 ## Exercises

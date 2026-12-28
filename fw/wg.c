@@ -186,6 +186,16 @@ static void slot_load(int s, uint32_t local, uint32_t remote, const uint8_t send
     slot[s].used = 1; slot[s].initiator = initiator; slot[s].born = now();
     slot[s].rxn = 0; slot[s].ctr = 0;
 }
+// a fresh receiver index, different from every slot's (the engine finds a keypair by it)
+static uint32_t new_index(void) {
+    uint32_t idx;
+    for (;;) {
+        rng_bytes((uint8_t *)&idx, 4);
+        int clash = 0;
+        for (int s = 0; s < 4; s++) if (slot[s].used && WG_SLOT_LOCAL(s) == idx) clash = 1;
+        if (!clash) return idx;
+    }
+}
 static void set_send(int s) { WG_SEND = s < 0 ? 0 : 0x100u | (uint32_t)s; }
 
 static void handshake_done(void) {
@@ -242,7 +252,7 @@ static void on_initiation(const uint8_t *m, uint32_t sip, uint32_t sport) {
     uint8_t r[92], e_priv[32], tau[32], t_send[32], t_recv[32];
     uint32_t idx;
     rng_bytes(e_priv, 32);
-    rng_bytes((uint8_t *)&idx, 4);
+    idx = new_index();
     wg_st32(r, 2);
     wg_st32(r + 4, idx);
     wg_cpy(r + 8, m + 4, 4);                            // receiver: the initiator's sender index
@@ -280,7 +290,7 @@ static void send_initiation(void) {
     ini.active = 1;
     ini.sent = t;
     rng_bytes(ini.e_priv, 32);
-    rng_bytes((uint8_t *)&ini.idx, 4);
+    ini.idx = new_index();
     wg_st32(m, 1);
     wg_st32(m + 4, ini.idx);
     wg_x25519(m + 8, ini.e_priv, BASE9);
@@ -344,7 +354,8 @@ static void on_response(const uint8_t *m, uint32_t sip, uint32_t sport) {
 
 // ---- an inner packet for the CPU: UDP to INFO_PORT gets a status line
 static void on_inner(const uint8_t *p, uint32_t len) {
-    if (len < 28 || p[9] != 17) return;
+    // a plain 20-byte header, not a fragment (the ports below are at fixed offsets)
+    if (len < 28 || p[0] != 0x45 || p[9] != 17 || ((p[6] & 0x3F) | p[7])) return;
     uint32_t dport = (uint32_t)p[22] << 8 | p[23];
     if (dport != INFO_PORT) return;
     // the reply: IP + UDP headers, then text

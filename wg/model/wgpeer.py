@@ -59,13 +59,15 @@ def board_reply(pkt, my_ip, allowed_net, allowed_mask, echo_port=7):
     (unpadded), 'cpu' if it goes to the firmware, or None if it is dropped."""
     if len(pkt) == 0:
         return None                                   # keepalive
-    if len(pkt) < 20 or pkt[0] != 0x45:
-        return 'cpu' if len(pkt) >= 1 and pkt[0] >> 4 == 4 else None
+    if len(pkt) < 20 or pkt[0] >> 4 != 4:
+        return None
+    src, dst = struct.unpack_from('!II', pkt, 12)     # (at 12-19 with or without IP options)
+    if dst != my_ip or (src & allowed_mask) != allowed_net:
+        return None
+    if pkt[0] != 0x45:                                # IP options: the firmware's business
+        return 'cpu'
     tot = struct.unpack_from('!H', pkt, 2)[0]
     if tot < 20 or tot > len(pkt) or csum(pkt[:20]) != 0:
-        return None
-    src, dst = struct.unpack_from('!II', pkt, 12)
-    if dst != my_ip or (src & allowed_mask) != allowed_net:
         return None
     if struct.unpack_from('!H', pkt, 6)[0] & 0x3FFF:  # a fragment: the firmware's business
         return 'cpu'

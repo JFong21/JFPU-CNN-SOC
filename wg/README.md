@@ -112,8 +112,8 @@ Vivado.
 | 0x34/0x38 | TXDIP/TXDPORT | where a raw message goes |
 | 0x3C..0x48 | MRINFO, MRSIP, MRSPORT, RXDONE | what MB_RX holds: [10:0] length, [16] an inner packet (else a handshake message), its outer source; write RXDONE to free it |
 | 0x4C | IRQEN | events that raise the interrupt |
-| 0x80.. | counters | rx, ok, auth, replay, bad, hs, hsdrop, tx, nokey, indrop, cpu, echo, keepalive, cpudrop, toobig (16 bits) |
-| 0x100.. | keys | slot s: send key words 16s..16s+7, receive key 16s+8..16s+15 (write only) |
+| 0x80.. | counters | rx, ok, auth, replay, bad, hs, hsdrop, tx, nokey, indrop, cpu, echo, keepalive, cpudrop, toobig (16 bits). nokey also counts packets dropped because the CPU rewrote their slot mid-flight |
+| 0x100.. | keys | slot s: send key words 16s..16s+7, receive key 16s+8..16s+15 (write only). Writing any key word turns the slot off and resets its counters and window, so a new key never meets an old send counter |
 | 0x200.. | X25519 | scalar 0x200, u 0x220, start 0x240, busy 0x244, result 0x260 |
 | 0x400+32s | keypair slot s | +0 [0] valid [1] reset counters (write) [2] confirmed, +4 local index, +8 remote index, +C/+10 send counter, +14 packets received |
 | 0x800 | MB_RX | 2 KB, a message for the CPU |
