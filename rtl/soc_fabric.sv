@@ -48,8 +48,9 @@ module soc_fabric
     // engine) answered from a flop and acked on the second cycle, as the BIG build does: the
     // RAMs' clock-to-out then stops at that flop instead of running through the bus into the
     // CPU, which was the path that kept the learning and language-model boards from 100 MHz
-    // (guide 58). Costs a cycle per CPU read of those slaves
-    parameter bit    RD_REG      = !BIG && (LLM || LEARN),
+    // (guide 58). Costs a cycle per CPU read of those slaves. The keyword-spotter and graphics
+    // builds too since guide 64: Vivado showed act0's RAM read into the CPU there as well
+    parameter bit    RD_REG      = !BIG && (LLM || LEARN || KWS || GFX),
     parameter int    CLK_HZ      = 100_000_000,
     parameter int    DEBOUNCE_CYCLES = CLK_HZ / 100,
     parameter int    REFRESH_CYCLES  = CLK_HZ / 8000,
@@ -238,8 +239,14 @@ module soc_fabric
         .cache_ev   (cache_ev)
     );
 
+    // no PLIC (docs/learn/25): the OR of the devices' lines, registered here. Not every line is a
+    // flop (the UART's TX interrupt is a compare of its FIFO pointers), and in the core irq_ext
+    // runs through irq_pending into the trap and every commit enable: Vivado had the UART's
+    // tx_wp -> mepc/mcause/mtval enables failing at 100 MHz (guide 64). One cycle later to arrive
     logic uart_irq, sar_irq, nic_irq, wg_irq;
-    assign irq_ext = uart_irq | sar_irq | nic_irq | wg_irq;  // straight from flops in all: no PLIC (docs/learn/25)
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) irq_ext <= 1'b0;
+        else        irq_ext <= uart_irq | sar_irq | nic_irq | wg_irq;
 
     uart #(.DIV(UART_DIV)) u_uart (
         .clk   (clk),

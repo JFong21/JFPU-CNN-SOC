@@ -121,6 +121,10 @@ never pauses. (It's the same reason PC serial chips like the 16550 have FIFO tri
 assign irq_ext = uart_irq | sar_irq;    // the console UART | the MAVLink UART
 ```
 
+(Today the OR has more sources and goes through a flop, one cycle later, since guide 64: the
+TX "half empty" line is a compare of FIFO pointers, and at 100 MHz that compare plus the
+core's trap logic was too long a path.)
+
 That's a poor man's interrupt controller: the handler has to ask each device what it wants.
 A real SoC puts a PLIC (platform-level interrupt controller) there, with a priority and an
 enable per source and a "claim" register that tells the handler which one fired. With two
