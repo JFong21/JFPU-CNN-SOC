@@ -3,7 +3,7 @@
 #   make -C wg/dv                     every block test
 #   make -C wg/dv chacha poly aead    the crypto cores against RFC 8439 vectors (test_crypto.py)
 #   make -C wg/dv x25519              X25519 against RFC 7748 (test_x25519.py)
-#   make -C wg/dv replay              the replay window against the model (test_replay.py)
+#   make -C wg/dv replay              the replay window: k-induction proof + 6 mutants (wg/formal, needs sby)
 #   make -C wg/dv engine              the data plane against the Python WireGuard model (test_engine.py)
 #   make -C wg/dv WAVES=1 engine      also dump an FST (sim_build/<name>/dump.fst)
 #   SEED=5 make -C wg/dv engine
@@ -40,6 +40,8 @@ clean:
 x25519: FAST = 1
 x25519:
 	$(call run,x25519,x25519_core,test_x25519,$(WG)/rtl/x25519_core.sv)
+replay:
+	cd $(WG)/formal && sby -f replay.sby && python3 mutate.py
 ENGINE := $(CRYPTO) $(WG)/rtl/wg_replay.sv $(WG)/rtl/wg_engine.sv
 engine: FAST = 1
 engine:

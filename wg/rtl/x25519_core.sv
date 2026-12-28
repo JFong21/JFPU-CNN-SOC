@@ -5,13 +5,13 @@
 // live in a 16 x 256-bit register file (LUT RAM); three operations work on them:
 //     MUL  d = a * b mod p   digit-serial: a times 16 bits of b a step, MSB first,
 //                            acc = (acc << 16) + a * b_i, folded back below 2^256 with
-//                            2^255 = 19 (mod p); 2 clocks a digit, 37 clocks in all
+//                            2^255 = 19 (mod p); 2 clocks a digit, pipelined, 37 clocks in all
 //     ADD  d = a + b mod p   (a + b, minus p if that is >= p)
 //     SUB  d = a - b mod p   (a - b, plus p if that went negative)
 //     SET  d = 0, 1, 121665 or the input u
 // The program (ucode below) is RFC 7748's Montgomery ladder: 255 steps of 10 multiplies and 8
 // additions/subtractions, then 1/z by Fermat's little theorem (z^(p-2): 254 squarings and 11
-// multiplies), then x * (1/z). About 140k clocks, 1.4 ms at 100 MHz, the same for every input:
+// multiplies), then x * (1/z). 127,738 clocks, 1.3 ms at 100 MHz, the same for every input:
 // no operation's time depends on a value, and the ladder's conditional swap is done by renaming
 // registers (the step's scalar bit picks which physical registers play x2/z2 and x3/z3), never
 // by a branch. The renaming does make register-file addresses depend on the secret scalar,
@@ -107,12 +107,10 @@ module x25519_core (
     endfunction
 
     // ---- sequencer -------------------------------------------------------------------------
-    // per micro-op: RDA (read a), RDB (read b, take a), LDB (take b), EXEC (1 clock for ADD,
-    // SUB, SET; 35 for MUL), WR (write d, pick the next micro-op)
+    // per micro-op: RDA (read a), RDB (read b, take a), LDB (take b), EXEC (1 clock for SET, 2
+    // for ADD and SUB, 37 for MUL), WR (write d, pick the next micro-op)
     typedef enum logic [2:0] {IDLE, RDA, RDB, LDB, EXEC, WR} st_t;
-    typedef enum logic [1:0] {M_PRIME, M_ADD, M_FOLD, M_NORM} mst_t;
     st_t          st;
-    mst_t         mst;
     logic [5:0]   pc;
     logic [7:0]   t;             // ladder bit, 254 down to 0
     logic [6:0]   rep;           // squarings left after this one
@@ -149,20 +147,40 @@ module x25519_core (
     logic [255:0] opa, opb;
 
     // ---- multiplier: acc = (acc << 16) + a * b_i, digits MSB first ---------------------------
-    logic [3:0]   dig;
+    // A pipeline, so that no clock holds more than one 256-bit carry chain or one DSP (guide 62):
+    // mc counts EXEC clocks; digit i (0 = the top 16 bits of b) is
+    //   picked (dsel) at mc 2i, multiplied by eleven 24-bit pieces of a (pp, one DSP each) at
+    //   2i+1, the pieces summed (prod = even pieces + odd pieces: each half is a plain
+    //   concatenation, as 40-bit products 48 bits apart don't overlap) at 2i+2,
+    //   s = (acc << 16) + prod at 2i+3, acc = s folded below 2^256 (2^255 = 19) at 2i+4;
+    // the next digit's s (2i+5) needs that acc: the loop is 2 clocks a digit, as before. Then the
+    // final reduction to [0, p) in two clocks (35, 36). 37 clocks a multiply, always.
+    logic [5:0]   mc;
+    logic [15:0]  dsel;
+    logic [39:0]  pp [11];
+    logic [271:0] pe, po;
     logic [271:0] prod;
     logic [272:0] s;
     logic [255:0] acc;
-    logic [255:0] n1, n2;        // the final reduction of acc (< 2^256) to [0, p)
-    assign n1 = {1'b0, acc[254:0]} + (acc[255] ? 256'd19 : 256'd0);   // < 2^255 + 19
-    assign n2 = n1 + 256'd19;                                         // bit 255 set iff n1 >= p
+    logic [255:0] n1q;           // the final reduction of acc (< 2^256) to [0, p): acc folded once
+    logic         ge;            // n1q >= p
+    logic [5:0]   nsm;           // n1q - p when it is >= p: always below 38, so no long carry
+    logic [263:0] opa_x;
+    assign opa_x = {8'd0, opa};
+    always_comb begin
+        pe = '0; po = '0;
+        for (int j = 0; j < 11; j += 2) pe[24 * j +: 40] = pp[j];
+        for (int j = 1; j < 11; j += 2) po[24 * j +: 40] = pp[j];
+    end
+    // n1q < 2^255 + 19. It is >= p if bit 255 is set, or bits 254..5 are all ones and the low
+    // five bits >= 13 (p = 2^255 - 19 ends in 01101); then n1q - p is n1q + 19 - 2^255, small
+    assign ge  = n1q[255] || (&n1q[254:5] && n1q[4:0] >= 5'd13);
+    assign nsm = n1q[255] ? 6'(n1q[5:0] + 6'd19) : 6'(n1q[4:0] - 5'd13);
 
-    // ---- add / subtract ----------------------------------------------------------------------
+    // ---- add / subtract (2 clocks: the sum or difference, then the correction) --------------
     logic [256:0] sum, dif;
     logic [255:0] sum19, difp;
-    assign sum   = {1'b0, opa} + {1'b0, opb};                         // < 2p < 2^256
     assign sum19 = sum[255:0] + 256'd19;                              // bit 255 set iff sum >= p
-    assign dif   = {1'b0, opa} - {1'b0, opb};
     assign difp  = dif[255:0] + P;
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -199,7 +217,7 @@ module x25519_core (
         end
     end
 
-    assign ex_done = (st == EXEC) && (uo.op != OP_MUL || mst == M_NORM);
+    assign ex_done = (st == EXEC) && (uo.op == OP_SET || (uo.op == OP_MUL ? mc == 6'd36 : mc == 6'd1));
 
     always_ff @(posedge clk) begin
         if (st == IDLE && start) begin
@@ -207,36 +225,30 @@ module x25519_core (
             uin <= {1'b0, u[254:0]};
         end
         if (st == RDB) opa <= rq;
-        if (st == LDB) begin opb <= rq; mst <= M_PRIME; end
+        if (st == LDB) begin opb <= rq; mc <= '0; end
         if (st == EXEC) begin
+            mc <= mc + 6'd1;
             case (uo.op)
-                OP_ADD: res <= sum19[255] ? {1'b0, sum19[254:0]} : sum[255:0];
-                OP_SUB: res <= dif[256] ? difp : dif[255:0];
+                OP_ADD: if (mc == 6'd0) sum <= {1'b0, opa} + {1'b0, opb};   // < 2p < 2^256
+                        else res <= sum19[255] ? {1'b0, sum19[254:0]} : sum[255:0];
+                OP_SUB: if (mc == 6'd0) dif <= {1'b0, opa} - {1'b0, opb};
+                        else res <= dif[256] ? difp : dif[255:0];
                 OP_SET: case (uo.b)
                     C_0:     res <= '0;
                     C_1:     res <= 256'd1;
                     C_A24:   res <= 256'd121665;
                     default: res <= uin;
                 endcase
-                default: case (mst)            // OP_MUL
-                    M_PRIME: begin
-                        prod <= 272'(opa) * 272'(opb[255:240]);
-                        acc  <= '0;
-                        dig  <= 4'd15;
-                        mst  <= M_ADD;
-                    end
-                    M_ADD: begin
-                        s <= {1'b0, acc, 16'd0} + {1'b0, prod};
-                        if (dig != 4'd0) prod <= 272'(opa) * 272'(opb[16 * (dig - 4'd1) +: 16]);
-                        mst <= M_FOLD;
-                    end
-                    M_FOLD: begin
-                        acc <= {1'b0, s[254:0]} + 256'(s[272:255]) * 256'd19;
-                        dig <= dig - 4'd1;
-                        mst <= (dig == 4'd0) ? M_NORM : M_ADD;
-                    end
-                    default: res <= n2[255] ? {1'b0, n2[254:0]} : n1;   // M_NORM
-                endcase
+                default: begin                 // OP_MUL
+                    dsel <= opb[16 * (4'd15 - mc[4:1]) +: 16];
+                    for (int j = 0; j < 11; j++) pp[j] <= opa_x[24 * j +: 24] * dsel;
+                    prod <= pe + po;
+                    if (mc == 6'd0) acc <= '0;
+                    if (mc >= 6'd3 && mc <= 6'd33 && mc[0])  s <= {1'b0, acc, 16'd0} + {1'b0, prod};
+                    if (mc >= 6'd4 && mc <= 6'd34 && !mc[0]) acc <= {1'b0, s[254:0]} + 256'(s[272:255]) * 256'd19;
+                    if (mc == 6'd35) n1q <= {1'b0, acc[254:0]} + (acc[255] ? 256'd19 : 256'd0);   // < 2^255 + 19
+                    if (mc == 6'd36) res <= ge ? 256'(nsm) : n1q;
+                end
             endcase
         end
         if (st == WR && pc == 6'(PC_END - 1) && !(uo.op == OP_MUL && (sq ? rep : uo.rep) != 7'd0))

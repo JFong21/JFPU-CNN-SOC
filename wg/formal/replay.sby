@@ -1,0 +1,23 @@
+# replay: WireGuard's replay window (wg/rtl/wg_replay.sv), see replay_formal.sv
+#   prove   never accepts a counter twice, always accepts a fresh one, nothing past REJECT
+#   cover   out-of-order acceptance at the window's edge, a slide past the window
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 8
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL wg_replay.sv replay_formal.sv --top replay_formal
+prep -top replay_formal
+
+[files]
+../rtl/wg_replay.sv
+replay_formal.sv

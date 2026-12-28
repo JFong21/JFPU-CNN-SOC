@@ -4,7 +4,7 @@
 //     h = (h + m) * r  mod 2^130 - 5
 // With five limbs, (h + m) * r is 25 limb products; a product that lands at 2^130 or above wraps
 // around times 5 (2^130 = 5 mod p), so r's upper limbs are used pre-multiplied by 5. One product a
-// clock (a 28 x 29 bit multiplier, a few DSPs), registered, then added into one of five 64-bit
+// clock (a 28 x 29 bit multiplier, a few DSPs, its operands and result registered), then added into one of five 64-bit
 // column sums; then one carry step a clock, which leaves h below 2^130 + a little (partly reduced,
 // like poly1305-donna). A block takes 34 clocks: 1 to add m, 25 products + 1 to drain, 7 carries.
 // At 100 MHz that is 47 MB/s, four times the 100 Mbit/s Ethernet line rate.
@@ -40,6 +40,10 @@ module poly1305_core (
     logic [2:0]   ki, kj;
     logic [2:0]   pi;                // column of the product in prod
     logic         pv;
+    logic [27:0]  ma;                // the product's operands, registered (they come out of muxes
+    logic [28:0]  mb;                // driven by the ki/kj/ri counters: not in the same clock as the DSP)
+    logic [2:0]   mpi;
+    logic         sv;
     logic [56:0]  prod;
     logic [2:0]   cs;                // carry step 0..6
     logic [63:0]  cy;                // carry into the next limb
@@ -57,13 +61,17 @@ module poly1305_core (
         mv[{len, 3'b000}] = 1'b1;
     end
 
-    // the product for index k: column i, row j; r_(i-j), or 5 r_(i-j+5) when it wraps
-    assign ki = 3'(k / 5'd5);
-    assign kj = 3'(k % 5'd5);
+    // the product for index k: column i, row j; r_(i-j), or 5 r_(i-j+5) when it wraps. ki, kj and
+    // ri (which of r_0..r_4, 5r_0..5r_4) are counters, not k / 5 and k % 5: the operand muxes
+    // then hang off flops
+    logic [3:0] ri;
     logic [28:0] rsel;
     always_comb begin
-        if (ki >= kj) rsel = 29'(r[ki - kj]);
-        else          rsel = rr5[3'(ki + 3'd5 - kj)];
+        rsel = 29'(r[0]);
+        for (int x = 0; x < 5; x++) begin
+            if (ri == 4'(x))     rsel = 29'(r[x]);
+            if (ri == 4'(x + 5)) rsel = rr5[x];
+        end
     end
 
     // the final reduction of h (< 2^131) to below p, then + s
@@ -72,22 +80,27 @@ module poly1305_core (
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            st <= IDLE; done <= 1'b0; pv <= 1'b0; k <= '0; cs <= '0; rs <= '0;
+            st <= IDLE; done <= 1'b0; pv <= 1'b0; sv <= 1'b0; k <= '0; ki <= '0; kj <= '0; ri <= '0; cs <= '0; rs <= '0;
         end else begin
             done <= 1'b0;
+            pv   <= sv;
             case (st)
                 IDLE: if (blk) st <= ADD;
                       else if (fin) begin st <= RED; rs <= '0; end
-                ADD:  begin st <= MUL; k <= '0; end
+                ADD:  begin st <= MUL; k <= '0; ki <= '0; kj <= '0; ri <= '0; end
                 MUL:  begin
-                    pv <= 1'b1;
+                    sv <= 1'b1;
+                    // next (column, row): rows 0..4 of column 0, then column 1, ...; the r index
+                    // is (column - row) mod 10 in the r_0..r_4, 5r_0..5r_4 numbering
+                    if (kj == 3'd4) begin kj <= '0; ki <= ki + 3'd1; ri <= 4'(ki) + 4'd1; end
+                    else begin kj <= kj + 3'd1; ri <= (ri == 4'd0) ? 4'd9 : ri - 4'd1; end
                     if (k == 5'd24) begin
                         st <= CARRY; cs <= '0;
                     end
                     k <= k + 5'd1;
                 end
                 CARRY: begin
-                    pv <= 1'b0;
+                    sv <= 1'b0;
                     cs <= cs + 3'd1;
                     if (cs == 3'd6) st <= IDLE;
                 end
@@ -150,13 +163,17 @@ module poly1305_core (
             end
             default: ;
         endcase
-        // the product pipeline: one product a clock, added into its column the next clock. The
-        // last product (column 4) lands in CARRY step 0's clock, which only touches column 0
+        // the product pipeline: operands picked, multiplied the next clock, added into the column
+        // the clock after. The last two products (column 4) land in CARRY steps 0 and 1, which
+        // only touch columns 0 and 1
         if (st == MUL) begin
-            prod <= 57'(hm[kj]) * 57'(rsel);
-            pi   <= ki;
+            ma  <= hm[kj];
+            mb  <= rsel;
+            mpi <= ki;
         end
-        if (pv && (st == MUL || (st == CARRY && cs == 3'd0)))
+        prod <= 57'(ma) * 57'(mb);
+        pi   <= mpi;
+        if (pv && (st == MUL || (st == CARRY && cs <= 3'd1)))
             d[pi] <= d[pi] + 64'(prod);
     end
 

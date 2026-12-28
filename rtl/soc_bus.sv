@@ -30,6 +30,7 @@ module soc_bus
     parameter bit LLM = 0,      // language-model build (small): slot 8 is mve, a 64 KB window
     parameter bit LEARN = 0,    // learning build (small): slot 8 is odl, a 64 KB window
     parameter bit GPS = 0,      // GPS receiver build (small): slot 8 is gps_unit, a 4 KB window
+    parameter bit WG  = 0,      // WireGuard build (small): slot 8 is wg_unit, a 64 KB window
     parameter bit SB  = 0,      // secure boot build: slot 10 is sbu, a 4 KB window
     parameter bit RD_REG = 0    // small build with registered RAM reads (soc_fabric RD_REG, guide 58)
 )(
@@ -56,7 +57,7 @@ module soc_bus
     function automatic int win_bits(input int i);
         if (BIG)                return WIN_BITS_BIG[i];
         if ((KWS || GFX || GPS) && i == S_SND) return WIN_BITS_KWS;
-        if (NIC && i == S_SND)          return WIN_BITS_NIC;
+        if ((NIC || WG) && i == S_SND)  return WIN_BITS_NIC;
         if (LLM && i == S_SND)          return WIN_BITS_LLM;
         if (LEARN && i == S_SND)        return WIN_BITS_LEARN;
         if (SD && i == S_SAR)           return WIN_BITS_SD;
@@ -66,7 +67,7 @@ module soc_bus
     always_comb begin
         for (int i = 0; i < N_SLAVES; i++)
             hit[i] = (m_adr[27:24] == 4'(i)) && ((m_adr[23:0] >> win_bits(i)) == 24'd0)
-                     && (BIG || (i != S_SND && i != S_SAR) || ((KWS || GFX || NIC || LLM || LEARN || GPS) && i == S_SND) || (SD && i == S_SAR))
+                     && (BIG || (i != S_SND && i != S_SAR) || ((KWS || GFX || NIC || LLM || LEARN || GPS || WG) && i == S_SND) || (SD && i == S_SAR))
                      && (i != S_SB || SB);
     end
 

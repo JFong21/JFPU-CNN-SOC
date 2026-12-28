@@ -178,6 +178,10 @@ builds:
     what: "stand-alone noise-removing microphone: the board's PDM mic, a 512-point STFT, a GRU mask network (int8 weights, one multiply-accumulate per clock) that turns down background noise bin by bin, the inverse STFT and overlap-add, the audio jack 12 ms later; no CPU"
     select: "denoise/ (separate top denoise/board/nexys_a7_dn_top.sv; beamformer/rtl for the mic front end, synth/rtl for the audio output)"
 
+  wg:
+    what: "WireGuard endpoint: netstack on the RMII pins, ChaCha20-Poly1305 / replay windows / inner ping and UDP echo in RTL (wg_engine), an X25519 core, the Noise IK handshake and timers in RISC-V firmware; test keys only, weak random numbers"
+    select: "WG=1 (slot 8; not with BIG, KWS, GFX, NIC, LLM, LEARN, GPS); PROG=wg (board) | wg_sim (timers 100x fast); MEM_WORDS=8192"
+
 sections:
 
 # ==================================================================================================
@@ -2963,3 +2967,88 @@ sections:
     tests: []
     status: gap
     open: "Vivado and the board need Joseph's PC (open-source estimate in denoise/README.md)"
+
+- id: WG
+  title: "WireGuard endpoint (WG=1, slot 8)"
+  builds: [wg]
+  about: |
+    A WireGuard peer (wg/, guide 62): every transport packet decrypted, checked and encrypted in
+    RTL, the handshake and timers in fw/wg.c. The spec of truth is wg/model/wgref.py, itself
+    checked against published test vectors (RFC 8439, RFC 7748, BoringSSL/OpenSSL AEAD files,
+    BLAKE2s reference vectors) and against an unmodified wireguard-go; the whole chip is then
+    tested against wireguard-go over a Linux TAP device. No functional bins of its own; the
+    model comparisons and the vectors measure it. Line and toggle coverage not measured yet.
+  scenarios:
+  - id: WG-01
+    kind: feature
+    title: "reference model: ChaCha20, Poly1305, AEAD, X25519, BLAKE2s, HMAC/KDF, the Noise_IKpsk2 handshake, transport messages, the replay window"
+    stimulus: "published vector files in wg/model/vectors (RFC 8439 2.3.2-2.6.2 and A.1-A.5, RFC 7748 5.2 incl. 1,000 iterations and 6.1, BoringSSL/OpenSSL ChaCha20-Poly1305, BLAKE2s), cryptography and PyNaCl on random inputs, a full handshake both ways"
+    check: "every output equal to the vector or library (106 checks)"
+    no_bins: "published test vectors"
+    tests: [py/wg/model/test_vectors.py::test_chacha20_file, py/wg/model/test_vectors.py::test_aead_boringssl, py/wg/model/test_vectors.py::test_x25519_iterated_5_2, py/wg/model/test_vectors.py::test_blake2s_file, py/wg/model/test_vectors.py::test_handshake_and_transport]
+    status: covered
+  - id: WG-02
+    kind: feature
+    title: "model interoperates with an unmodified WireGuard implementation (wireguard-go): Linux pings and UDP echo through a model peer; the model starts a handshake and sends UDP"
+    stimulus: "wireguard-go on a TUN device, the model peer on loopback (root)"
+    check: "replies arrive, wg show reports the handshake"
+    no_bins: "interop"
+    tests: [py/wg/model/test_peer_wggo.py::test_linux_pings_model, py/wg/model/test_peer_wggo.py::test_model_initiates]
+    status: covered
+  - id: WG-03
+    kind: feature
+    title: "ChaCha20 core (half a quarter-round a clock, 41 clocks a block), Poly1305 core (26-bit limbs, 34 clocks a block), AEAD sequencer (Poly1305 key, AAD, data, lengths, constant-time tag compare)"
+    stimulus: "RFC 8439 vectors, 200 random blocks, 63 published AEAD vectors, WireGuard message shapes (empty keepalive to 1,440 bytes)"
+    check: "keystream, Poly1305 accumulator after every block (wgref.Poly1305Limbs), ciphertext and tag equal to the model; forged tags refused"
+    no_bins: "bit-exact model"
+    tests: [make/wg/dv:chacha, make/wg/dv:poly, make/wg/dv:aead]
+    status: covered
+  - id: WG-04
+    kind: feature
+    title: "X25519 core: microcoded Montgomery ladder with register renaming instead of a conditional swap, fixed inversion chain"
+    stimulus: "RFC 7748 5.2 and 6.1, 17 random and edge inputs (u >= p, top bit set, low-order points)"
+    check: "result equal to RFC/model; the same clock count (127,738) for every input"
+    no_bins: "bit-exact model"
+    tests: [make/wg/dv:x25519]
+    status: covered
+  - id: WG-05
+    kind: feature
+    title: "replay window: never accepts a counter twice, always accepts a fresh one (above top, or in the window and unseen), nothing at or past 2^64-2^13-1"
+    stimulus: "k-induction over any sequence of counters and tag results (wg/formal/replay.sby); 6 mutants"
+    check: "proof passes, covers reached, every mutant fails the proof"
+    no_bins: "formal proof"
+    tests: [make/wg/dv:replay]
+    status: covered
+  - id: WG-06
+    kind: feature
+    title: "data plane: index lookup in 4 keypair slots, decrypt, replay pre-check and update after the tag, inner IPv4 checks (version, length, header checksum, allowed source, our destination), ping and UDP echo replies, encrypt with padding, keepalives, CPU mailboxes, TX_DATA/TX_RAW commands, next-to-current promotion on the first good packet, counters"
+    stimulus: "test_engine: 16 echoes, to-CPU packets, 13 kinds of hostile packet (replayed, forged, truncated, unknown index, reserved bits, wrong type/port, outside the window, spoofed inner source, bad inner checksum), keypair rotation, a 300-step random mix; random TX backpressure"
+    check: "every output packet byte-equal to wgpeer.board_reply sealed by the model; every drop counted under the right counter"
+    no_bins: "bit-exact model"
+    tests: [make/wg/dv:engine]
+    status: covered
+  - id: WG-07
+    kind: feature
+    title: "firmware crypto (fw/wg_crypto.h: BLAKE2s, HMAC, KDF, ChaCha20-Poly1305) compiled for the PC"
+    stimulus: "vectors and random inputs"
+    check: "equal to the model"
+    no_bins: "bit-exact model"
+    tests: [py/wg/dv/test_fw_crypto.py::test_vectors, py/wg/dv/test_fw_crypto.py::test_random_vs_model]
+    status: covered
+  - id: WG-08
+    kind: system
+    title: "whole chip against unmodified wireguard-go over a TAP device: handshake both ways, ping/UDP echo in RTL, the firmware's status line, replayed/forged/truncated/malformed data, replayed/forged/low-order initiations, wireguard-go's rekey at 120 s, the chip's own rekey at 120 board seconds"
+    stimulus: "wg/dv/wg_soc_test.py on sim/obj/wg_sim (fw timers 100x fast), root"
+    check: "26 steps: replies arrive; refusals counted (replay +8, auth +6, bad +8) or logged; endpoint unmoved; every ping (114-115 per run) across wireguard-go's rekey"
+    no_bins: "interop"
+    tests: [make/wg-soc-test]
+    status: covered
+  - id: WG-09
+    kind: system
+    title: "on the board: Vivado timing and resources at 100 MHz, the real PHY, a PC running wg-quick against the board"
+    stimulus: "a board top with WG=1 (not written yet)"
+    check: "WNS/WHS >= 0; ping through the tunnel"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "no WG board top yet; Vivado and the board need Joseph's PC (open-source estimate in docs/learn/62-wireguard-vpn.md)"

@@ -176,12 +176,22 @@ module wg_engine #(
             if (s_valid[i] && s_local[i] == ridx) begin hit = 1'b1; hit_slot = 2'(i); end
     end
 
-    // replay window of the message's slot (one shared checker)
-    logic           rp_ok;
-    logic [63:0]    rp_top;
-    logic [WIN-1:0] rp_bits;
+    // replay window of the message's slot (one shared checker). Registered on both sides, so
+    // the slot mux, the 64-bit compare and the window shift each get a clock (guide 62.9): the
+    // slot is known from byte 8 and the counter from byte 16, and the answer is used at byte 17
+    // (pre-check) and after the tag (update), when its inputs have long been still
+    logic           rp_ok, rp_ok_q;
+    logic [63:0]    rp_top, rp_top_q;
+    logic [WIN-1:0] rp_bits, rp_bits_q;
+    logic           sel_any;
+    logic [63:0]    sel_top;
+    logic [WIN-1:0] sel_bits;
+    always_ff @(posedge clk) begin
+        sel_any <= s_any[slot]; sel_top <= s_top[slot]; sel_bits <= s_bits[slot];
+        rp_ok_q <= rp_ok; rp_top_q <= rp_top; rp_bits_q <= rp_bits;
+    end
     wg_replay #(.WIN (WIN)) u_replay (
-        .ctr (rctr), .any (s_any[slot]), .top (s_top[slot]), .bits (s_bits[slot]),
+        .ctr (rctr), .any (sel_any), .top (sel_top), .bits (sel_bits),
         .ok (rp_ok), .n_top (rp_top), .n_bits (rp_bits)
     );
 
@@ -361,6 +371,9 @@ module wg_engine #(
             cmd_pend <= 1'b0; cmd <= '0; cmd_len <= '0;
             en <= 1'b0; my_ip <= '0; al_net <= '0; al_mask <= '0; listen <= 16'd51820; echo_port <= 16'd7;
             tx_dip <= '0; tx_dport <= '0; events <= '0; irq_en <= '0;
+            meta <= '0; hdr <= '0; rtag <= '0; key <= '0; nonce_ctr <= '0; hsum <= '0; hsum_f <= '0;
+            tw <= '0; t_len <= '0; meta_tx <= '0; hdr_tx <= '0;
+            for (int i = 0; i < 6; i++) iw[i] <= '0;
         end else begin
             bump   <= '0;
             ev_set <= '0;
@@ -411,7 +424,7 @@ module wg_engine #(
                         if (hdr[31:8] != 24'd0 || !hit) begin mode <= M_DROP; drop_why <= ST_BAD; end
                         else slot <= hit_slot;
                     end
-                    if (mode == M_DATA && n == 11'd16 && !rp_ok) begin  // counter is in: replay?
+                    if (mode == M_DATA && n == 11'd17 && !rp_ok_q) begin  // counter is in: replay?
                         mode <= M_DROP; drop_why <= ST_REPLAY;
                     end
                     if (rx_last) st <= RX_END;
@@ -450,8 +463,8 @@ module wg_engine #(
                         bump[ST_DATA_OK] <= 1'b1;
                         ev_set[0] <= 1'b1;
                         s_any[slot]  <= 1'b1;
-                        s_top[slot]  <= rp_top;
-                        s_bits[slot] <= rp_bits;
+                        s_top[slot]  <= rp_top_q;
+                        s_bits[slot] <= rp_bits_q;
                         s_rxn[slot]  <= s_rxn[slot] + 32'd1;
                         s_conf[slot] <= 1'b1;
                         ep_ip   <= sip;

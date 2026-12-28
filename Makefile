@@ -151,6 +151,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              $(if $(filter llm llmchat,$(PROG)),$(LLM_PARAMS)) \
              $(if $(filter learn,$(PROG)),$(LEARN_PARAMS)) \
              $(if $(filter gps,$(PROG)),$(GPS_PARAMS)) \
+             $(if $(filter wg wg_sim,$(PROG)),$(WG_PARAMS)) \
              $(if $(filter 2,$(ISSUE)),-GISSUE=2 -GDEBUG=0) \
              $(if $(filter 1,$(OOO)),-GOOO=1 -GDEBUG=0) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
@@ -189,6 +190,11 @@ GPS_ETH   ?= 0
 GPS_PARAMS = -GGPS=1 -GMEM_WORDS=16384 $(if $(filter 1,$(GPS_ETH)),,+define+GPS_FILE_SRC)
 GPS_SRC    = $(if $(and $(filter gps,$(PROG)),$(filter-out 1,$(GPS_ETH))),$(ROOT)/gps/dv/gps_src.cpp)
 RUN_ARGS_gps := +sw=5 +cycles=2000000000
+
+# the WireGuard endpoint (PROG=wg_sim, guide 62): wg_unit in slot 8 on the RMII pins, 32 KiB of
+# memory. wg_sim's timers run 100x fast (fw/Makefile WG_TDIV); +tap=NAME puts it on a Linux TAP
+WG_PARAMS = -GWG=1 -GMEM_WORDS=8192
+RUN_ARGS_wg_sim := +cycles=200000000
 
 # the sound tracker's filter and delay tables (detector build only)
 SND_PARAMS = -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' -GSND_DELAY='"$(ROOT)/beamformer/mem/delay_tab.hex"'
@@ -260,6 +266,17 @@ gps-test:
 gps-soc-test: fw
 	$(MAKE) sim PROG=gps
 	python3 gps/dv/gps_soc_test.py $(call mdir,$(SIM_DIR),gps)/Vsoc_top
+
+# the WireGuard endpoint (guide 62): wg-test is the model and the blocks (RFC test vectors, the
+# model against an unmodified wireguard-go, the RTL against the model, ~10 min); wg-soc-test the
+# whole chip on a TAP device against wireguard-go (root, ~15 min)
+wg-test:
+	python3 -m pytest -q wg/model/test_vectors.py wg/dv/test_fw_crypto.py
+	sudo -n true 2>/dev/null && python3 -m pytest -q wg/model/test_peer_wggo.py || echo "wg-test: skipped the wireguard-go test (needs root)"
+	$(MAKE) -C wg/dv
+wg-soc-test: fw
+	$(MAKE) sim PROG=wg_sim
+	python3 wg/dv/wg_soc_test.py $(SIM_DIR)/wg_sim/Vsoc_top
 
 gps-eth-test: fw
 	$(MAKE) sim PROG=gps GPS_ETH=1
@@ -575,5 +592,5 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test sb-sim sb-test gdb-test learn-test learn-board-test gps-test gps-soc-test gps-eth-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
+.PHONY: fw sim run test wg-test wg-soc-test sb-sim sb-test gdb-test learn-test learn-board-test gps-test gps-soc-test gps-eth-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
         sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run xv6-net-sim xv6-net-test xv6-net-run nic-test

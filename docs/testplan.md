@@ -50,6 +50,7 @@ so in the coverage column.
 | `gb` | stand-alone handheld game console compatible with the original monochrome Game Boy (DMG): SM83 CPU, pixel-FIFO picture unit, 4-channel sound, timer, joypad, serial, OAM DMA, MBC1/3/5 cartridge mappers; a USB keyboard as the buttons, 3x scaled VGA, the audio jack, cartridges loaded over the USB-UART; no RISC-V CPU | gb/ (separate top gb/board/nexys_a7_gb_top.sv; synth/rtl for the PS/2 receiver and audio output) |
 | `la` | on-chip logic analyzer (la/): any design's signals sampled on its clock with a qualifier, two trigger comparators (value/mask/edge, A or B, A then B, N-th hit, external, force), a pre-trigger ring in block RAM with change-only compression, read over the design's own USB-UART (taken with a serial break, given back on command) by la/host/la.py, which writes a VCD; the capture and link clocks may differ | la/rtl/la.sv in a board top; the console with it: gb/board/nexys_a7_gb_top.sv LA=1 (64 probes, 4096 entries) |
 | `denoise` | stand-alone noise-removing microphone: the board's PDM mic, a 512-point STFT, a GRU mask network (int8 weights, one multiply-accumulate per clock) that turns down background noise bin by bin, the inverse STFT and overlap-add, the audio jack 12 ms later; no CPU | denoise/ (separate top denoise/board/nexys_a7_dn_top.sv; beamformer/rtl for the mic front end, synth/rtl for the audio output) |
+| `wg` | WireGuard endpoint: netstack on the RMII pins, ChaCha20-Poly1305 / replay windows / inner ping and UDP echo in RTL (wg_engine), an X25519 core, the Noise IK handshake and timers in RISC-V firmware; test keys only, weak random numbers | WG=1 (slot 8; not with BIG, KWS, GFX, NIC, LLM, LEARN, GPS); PROG=wg (board) \| wg_sim (timers 100x fast); MEM_WORDS=8192 |
 
 ## How to read the tables
 
@@ -69,7 +70,7 @@ so in the coverage column.
 
 ## Summary
 
-307 scenarios: 20 closed, 268 covered, 19 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+316 scenarios: 20 closed, 276 covered, 20 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -98,6 +99,7 @@ so in the coverage column.
 | [GB](#gb) Handheld game console (separate top) | 8 | 6 | 0 | 2 | 0 |
 | [LA](#la) On-chip logic analyzer (drops into a board top; in the console with LA=1) | 7 | 6 | 0 | 1 | 0 |
 | [DN](#dn) Noise-removing microphone (separate top) | 7 | 6 | 0 | 1 | 0 |
+| [WG](#wg) WireGuard endpoint (WG=1, slot 8) | 9 | 8 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -144,6 +146,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | GB-07 | on the board: timing at 100 MHz, resources, a real USB keyboard, a monitor, headphones | gap | Vivado and the board need Joseph's PC (open-source size/timing estimate in gb/README.md) |
 | LA-07 | on the board: Vivado timing and resources for the console with LA=1, la/constraints/la.xdc in a two-clock design, a real serial break from pyserial through the FTDI bridge, GTKWave on a board capture | gap | Vivado and the board need Joseph's PC (open-source estimate in docs/learn/60-logic-analyzer.md) |
 | DN-07 | on the board: Vivado timing and resources at 100 MHz, the real mic's channel and level, the noise removal heard through headphones, howling if a speaker is near the mic | gap | Vivado and the board need Joseph's PC (open-source estimate in denoise/README.md) |
+| WG-09 | on the board: Vivado timing and resources at 100 MHz, the real PHY, a PC running wg-quick against the board | gap | no WG board top yet; Vivado and the board need Joseph's PC (open-source estimate in docs/learn/62-wireguard-vpn.md) |
 
 ## CORE
 
@@ -770,6 +773,29 @@ not measured yet.
 | DN-05 | feature | the model's fixed point: bypass gives the input low-passed at 8 kHz within a few LSB of a float STFT; the played stream is the output delayed 576 samples times the volume; the integer network computes what its own int8 weights give in float64 (scales, rounding, tables, clamps); the integer network follows the float training checkpoint (only when DN_CKPT is set: the checkpoint is not committed, so this part skips in make test and is covered by make eval's float vs int8 rows) | dnmodel.run on a voice-like signal and on 1.2 s of a Speech Commands test speaker in noise (dv/data); the float checkpoint when DN_CKPT is set | max error <= 6 LSB, rms < 1.5; exact delay; integer vs dequantized float64 gains mean < 0.002, max < 0.01 over every frame with the GRU state carried; vs the checkpoint mean < 0.02 | _model unit tests_ | `py/denoise/dv/test_dn.py::test_model_bypass_is_band_limited_copy`<br>`py/denoise/dv/test_dn.py::test_model_play_delay`<br>`py/denoise/dv/test_dn.py::test_model_network_matches_dequantized_float`<br>`py/denoise/dv/test_dn.py::test_model_network_matches_float` | covered |
 | DN-06 | perf | noise removal against the unprocessed input and a classical Wiener filter on held-out speakers (Speech Commands test split) and noises (ESC-50 fold 5, running tap), at 0/5/10/15 dB SNR and with no noise | make -C denoise eval (needs the datasets, denoise/ml/README.md) | PESQ, STOI and SI-SDR in denoise/docs/eval.md; the int8 chain is the RTL's arithmetic | _measurement, not pass/fail_ | `make/denoise:eval` | covered |
 | DN-07 | system | on the board: Vivado timing and resources at 100 MHz, the real mic's channel and level, the noise removal heard through headphones, howling if a speaker is near the mic | make -C denoise bit; headphones on the audio jack | WNS/WHS >= 0; speech audible with the noise lower than with SW14 (bypass) on | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source estimate in denoise/README.md) |
+
+## WG
+
+**WireGuard endpoint (WG=1, slot 8)** (builds: wg)
+
+A WireGuard peer (wg/, guide 62): every transport packet decrypted, checked and encrypted in
+RTL, the handshake and timers in fw/wg.c. The spec of truth is wg/model/wgref.py, itself
+checked against published test vectors (RFC 8439, RFC 7748, BoringSSL/OpenSSL AEAD files,
+BLAKE2s reference vectors) and against an unmodified wireguard-go; the whole chip is then
+tested against wireguard-go over a Linux TAP device. No functional bins of its own; the
+model comparisons and the vectors measure it. Line and toggle coverage not measured yet.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| WG-01 | feature | reference model: ChaCha20, Poly1305, AEAD, X25519, BLAKE2s, HMAC/KDF, the Noise_IKpsk2 handshake, transport messages, the replay window | published vector files in wg/model/vectors (RFC 8439 2.3.2-2.6.2 and A.1-A.5, RFC 7748 5.2 incl. 1,000 iterations and 6.1, BoringSSL/OpenSSL ChaCha20-Poly1305, BLAKE2s), cryptography and PyNaCl on random inputs, a full handshake both ways | every output equal to the vector or library (106 checks) | _published test vectors_ | `py/wg/model/test_vectors.py::test_chacha20_file`<br>`py/wg/model/test_vectors.py::test_aead_boringssl`<br>`py/wg/model/test_vectors.py::test_x25519_iterated_5_2`<br>`py/wg/model/test_vectors.py::test_blake2s_file`<br>`py/wg/model/test_vectors.py::test_handshake_and_transport` | covered |
+| WG-02 | feature | model interoperates with an unmodified WireGuard implementation (wireguard-go): Linux pings and UDP echo through a model peer; the model starts a handshake and sends UDP | wireguard-go on a TUN device, the model peer on loopback (root) | replies arrive, wg show reports the handshake | _interop_ | `py/wg/model/test_peer_wggo.py::test_linux_pings_model`<br>`py/wg/model/test_peer_wggo.py::test_model_initiates` | covered |
+| WG-03 | feature | ChaCha20 core (half a quarter-round a clock, 41 clocks a block), Poly1305 core (26-bit limbs, 34 clocks a block), AEAD sequencer (Poly1305 key, AAD, data, lengths, constant-time tag compare) | RFC 8439 vectors, 200 random blocks, 63 published AEAD vectors, WireGuard message shapes (empty keepalive to 1,440 bytes) | keystream, Poly1305 accumulator after every block (wgref.Poly1305Limbs), ciphertext and tag equal to the model; forged tags refused | _bit-exact model_ | `make/wg/dv:chacha`<br>`make/wg/dv:poly`<br>`make/wg/dv:aead` | covered |
+| WG-04 | feature | X25519 core: microcoded Montgomery ladder with register renaming instead of a conditional swap, fixed inversion chain | RFC 7748 5.2 and 6.1, 17 random and edge inputs (u >= p, top bit set, low-order points) | result equal to RFC/model; the same clock count (127,738) for every input | _bit-exact model_ | `make/wg/dv:x25519` | covered |
+| WG-05 | feature | replay window: never accepts a counter twice, always accepts a fresh one (above top, or in the window and unseen), nothing at or past 2^64-2^13-1 | k-induction over any sequence of counters and tag results (wg/formal/replay.sby); 6 mutants | proof passes, covers reached, every mutant fails the proof | _formal proof_ | `make/wg/dv:replay` | covered |
+| WG-06 | feature | data plane: index lookup in 4 keypair slots, decrypt, replay pre-check and update after the tag, inner IPv4 checks (version, length, header checksum, allowed source, our destination), ping and UDP echo replies, encrypt with padding, keepalives, CPU mailboxes, TX_DATA/TX_RAW commands, next-to-current promotion on the first good packet, counters | test_engine: 16 echoes, to-CPU packets, 13 kinds of hostile packet (replayed, forged, truncated, unknown index, reserved bits, wrong type/port, outside the window, spoofed inner source, bad inner checksum), keypair rotation, a 300-step random mix; random TX backpressure | every output packet byte-equal to wgpeer.board_reply sealed by the model; every drop counted under the right counter | _bit-exact model_ | `make/wg/dv:engine` | covered |
+| WG-07 | feature | firmware crypto (fw/wg_crypto.h: BLAKE2s, HMAC, KDF, ChaCha20-Poly1305) compiled for the PC | vectors and random inputs | equal to the model | _bit-exact model_ | `py/wg/dv/test_fw_crypto.py::test_vectors`<br>`py/wg/dv/test_fw_crypto.py::test_random_vs_model` | covered |
+| WG-08 | system | whole chip against unmodified wireguard-go over a TAP device: handshake both ways, ping/UDP echo in RTL, the firmware's status line, replayed/forged/truncated/malformed data, replayed/forged/low-order initiations, wireguard-go's rekey at 120 s, the chip's own rekey at 120 board seconds | wg/dv/wg_soc_test.py on sim/obj/wg_sim (fw timers 100x fast), root | 26 steps: replies arrive; refusals counted (replay +8, auth +6, bad +8) or logged; endpoint unmoved; every ping (114-115 per run) across wireguard-go's rekey | _interop_ | `make/wg-soc-test` | covered |
+| WG-09 | system | on the board: Vivado timing and resources at 100 MHz, the real PHY, a PC running wg-quick against the board | a board top with WG=1 (not written yet) | WNS/WHS >= 0; ping through the tunnel | _lab_ |  | gap: no WG board top yet; Vivado and the board need Joseph's PC (open-source estimate in docs/learn/62-wireguard-vpn.md) |
 
 ## Test reference forms
 
