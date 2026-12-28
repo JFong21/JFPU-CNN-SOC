@@ -21,7 +21,7 @@ gen:
 	cd model && $(PY) gen.py
 
 test:
-	$(PY) -m pytest -q dv/test_dn.py
+	$(PY) -m pytest -q -rs dv/test_dn.py
 
 lint:
 	verilator --lint-only -Wall -Wno-PINCONNECTEMPTY -Wno-UNUSEDPARAM -Wno-UNUSEDSIGNAL -Wno-SYNCASYNCNET \

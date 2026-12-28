@@ -101,6 +101,51 @@ def speechlike(n, seed=1, level=3000.0):
     return np.clip(np.round(v + noise), -32768, 32767).astype(np.int64)
 
 
+SPEECH_WAV = os.path.join(HERE, "data", "speech_sc_test.wav")
+
+
+def speech_mix(n, offset=6000, snr=5.0, level=3000.0, seed=1):
+    """Real speech: 1.2 s of one Speech Commands v0.02 test-split speaker (CC BY 4.0, Warden 2018;
+    dv/data/README.md), at FS, RMS `level`, plus a fan-like noise `snr` dB below it. The synthetic
+    speechlike() signal is turned down almost entirely by the trained network (gains < 0.1), so
+    the tests that check the mask's working range use this instead."""
+    from scipy import signal
+    from scipy.io import wavfile
+    fs, s = wavfile.read(SPEECH_WAV)
+    assert fs == 16000
+    s = signal.resample_poly(s.astype(np.float64), 3125, 1024)
+    s = s / math.sqrt((s ** 2).mean()) * level
+    v = s[offset:offset + n]
+    assert len(v) == n
+    rng = np.random.default_rng(seed)
+    noise = signal.lfilter([1], [1, -0.9], rng.standard_normal(n))
+    noise = noise / noise.std() * level * 10 ** (-snr / 20)
+    return np.clip(np.round(v + noise), -32768, 32767).astype(np.int64)
+
+
+def float_net(P):
+    """The committed integer network's weights and biases back to real numbers, run in float64
+    with exact tanh and sigmoid: what the integer chain (Q14 activations, Q10 pre-activations,
+    tables, 40-bit accumulators) should compute, without needing the float training checkpoint."""
+    s1, sg, s2 = int(P["s1"]), int(P["sg"]), int(P["s2"])
+    w1, b1 = P["w1"] * 2.0 ** -s1, P["b1"] * 2.0 ** -(s1 + 6)
+    wi, wh, bg = P["wih"] * 2.0 ** -sg, P["whh"] * 2.0 ** -sg, P["bg"] * 2.0 ** -(sg + M.ACT_FRAC)
+    w2, b2 = P["w2"] * 2.0 ** -s2, P["b2"] * 2.0 ** -(s2 + M.ACT_FRAC)
+    H = M.D_H
+
+    def sig(v):
+        return 1 / (1 + np.exp(-v))
+
+    def step(f, h):
+        a = np.tanh(w1 @ (f / 64.0) + b1)
+        r = sig(wi[:H] @ a + wh[:H] @ h + bg[0])
+        z = sig(wi[H:2 * H] @ a + wh[H:2 * H] @ h + bg[1])
+        n = np.tanh(wi[2 * H:] @ a + bg[2] + r * (wh[2 * H:] @ h + bg[3]))
+        h = (1 - z) * n + z * h
+        return sig(w2 @ h + b2), h
+    return step
+
+
 # ---- the model on its own ----------------------------------------------------------------------------
 def test_model_bypass_is_band_limited_copy():
     """Bypass (gain 1 on bins 0..84): the output is the input low-passed at 8 kHz, within a few
@@ -128,8 +173,29 @@ def test_model_play_delay():
     assert np.array_equal(r["play"][M.LAT:], M.sat(r["y"][:len(x) - M.LAT] << 1, 16))
 
 
+def test_model_network_matches_dequantized_float():
+    """The integer chain (dnmodel.net_step, which the RTL matches bit for bit) against the same
+    int8 weights run in float64: 2 s of real speech in noise and 1 s of the synthetic signal, the
+    GRU state carried across every frame. Checks the fixed point (scales, rounding, tables,
+    clamps), not the weight quantization (that is DN_CKPT's test below and make eval)."""
+    P = M.load_params()
+    step = float_net(P)
+    for x in (speech_mix(58000, offset=0), speechlike(48828, seed=4)):
+        r = M.run(x, P=P)
+        h = np.zeros(M.D_H)
+        err = []
+        for f in range(1, len(r["feat"])):
+            g, h = step(r["feat"][f], h)
+            err.append(np.abs(g - r["gain"][f] / 16384))
+        err = np.array(err)
+        assert err.mean() < 0.002 and err.max() < 0.01, (err.mean(), err.max())
+    gs = M.run(speech_mix(58000, offset=0), P=P)["gain"][1:] / 16384
+    assert gs.max() > 0.9 and gs.min() < 0.05          # the mask's whole range was exercised
+
+
 def test_model_network_matches_float():
-    """The integer network follows the float one (dn_quant's source) closely on real features."""
+    """The integer network follows the float one (dn_quant's source) closely on real features.
+    Needs the float checkpoint (not committed): DN_CKPT=path/dn_float.pt."""
     torch = pytest.importorskip("torch")
     sys.path.insert(0, os.path.join(ROOT, "ml"))
     import dn_net as D
@@ -149,12 +215,13 @@ def test_model_network_matches_float():
 
 # ---- RTL ------------------------------------------------------------------------------------------------
 def test_nn_rtl():
-    """dn_nn alone: 24 frames (random features, then a real clip's), gains bit exact, and the
-    clock count per frame fits the budget."""
+    """dn_nn alone: 84 frames (random features, the synthetic clip's, then real speech in noise),
+    gains bit exact, and the clock count per frame fits the budget."""
     rng = np.random.default_rng(5)
     x = speechlike(20 * M.HOP + M.N, seed=5)
     feat = M.run(x)["feat"][1:21]
-    F = np.concatenate([rng.integers(-192, 210, size=(4, M.NB)), feat])
+    real = M.run(speech_mix(58000, offset=0))["feat"][20:80]     # real speech: gains 0 .. 0.97
+    F = np.concatenate([rng.integers(-192, 210, size=(4, M.NB)), feat, real])
     out = os.path.join(BUILD, "nn")
     os.makedirs(out, exist_ok=True)
     _hex16(os.path.join(out, "x.hex"), F.reshape(-1))
@@ -185,10 +252,11 @@ def _engine(name, x, sw):
 
 @pytest.mark.parametrize("sw", [0, 0b100, 0b001])
 def test_engine_rtl(sw):
-    """dn_engine from samples (network on / bypass / -20 dB floor): every frame's gains and every
-    played sample bit exact; no overrun; each frame done in time for its first output sample."""
-    n = 2400 if sw else 4800
-    x = speechlike(n, seed=6 + sw, level=6000.0)
+    """dn_engine from samples (network on with real speech in noise / bypass / -20 dB floor):
+    every frame's gains and every played sample bit exact; no overrun; each frame done in time
+    for its first output sample."""
+    n = 2400 if sw else 9600
+    x = speechlike(n, seed=6 + sw, level=6000.0) if sw else speech_mix(n)
     play, gain, cyc, ovr = _engine("engine_%d" % sw, x, sw)
     msw = ((sw >> 2) << 14) | ((sw & 3) << 12)
     r = M.run(x, sw=msw)
@@ -200,6 +268,7 @@ def test_engine_rtl(sw):
     assert np.array_equal(play, r["play"])
     if sw == 0:
         assert np.array_equal(gain, r["gain"][1:])
+        assert (gain > 8192).sum() > 50                   # real speech: bins kept, not only cut
 
 
 def pdm_file(name, audio16):
@@ -255,7 +324,6 @@ def test_board():
     ref = M.interp_ds(S, pre - 32)[pre:]
     got = np.array([int(c) for b in B for c in b], dtype=np.uint8)
     assert len(got) >= 32 * (len(S) - 1) and np.array_equal(got, ref[:len(got)])
-    assert got[32 * (M.LAT + 300):].mean() != 0.5 or True
     led, ovr = open(os.path.join(out, "led.txt")).read().split()
     assert int(ovr) == 0 and int(led, 16) & 0xFF and int(led, 16) >> 8
 

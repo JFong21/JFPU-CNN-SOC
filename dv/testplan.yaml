@@ -2908,8 +2908,8 @@ sections:
   scenarios:
   - id: DN-01
     kind: feature
-    title: "network engine: dense 85->64 tanh, GRU 64->128 (r, z, n gates, two-bank state), dense 128->85 sigmoid; int8 weights, 40-bit accumulators, 18-bit clamped pre-activations, table activations; random features over the whole input range and 20 frames of a voice-like signal; clocks per frame"
-    stimulus: "dn_nn_tb: 4 random + 20 real feature frames, state carried across frames"
+    title: "network engine: dense 85->64 tanh, GRU 64->128 (r, z, n gates, two-bank state), dense 128->85 sigmoid; int8 weights, 40-bit accumulators, 18-bit clamped pre-activations, table activations; random features over the whole input range, 20 frames of a voice-like signal and 60 of real speech in noise (gains 0 .. 0.97); clocks per frame"
+    stimulus: "dn_nn_tb: 4 random + 20 voice-like + 60 real-speech feature frames, state carried across frames"
     check: "every gain equal to dnmodel.net_step; under 100,000 clocks a frame (95,208)"
     no_bins: "bit-exact model"
     tests: [py/denoise/dv/test_dn.py::test_nn_rtl]
@@ -2917,7 +2917,7 @@ sections:
   - id: DN-02
     kind: feature
     title: "engine: sample ring, sqrt-Hann window, forward FFT, power and log features of bins 0..84, gains applied (network / bypass / -20 dB floor), inverse FFT as a forward FFT of conj(Y), overlap-add, output ring read 576 samples behind"
-    stimulus: "dn_engine_tb with a voice-like signal plus noise, one sample every 2048 clocks, three switch settings"
+    stimulus: "dn_engine_tb, one sample every 2048 clocks: network on with a Speech Commands test speaker plus noise (dv/data, >50 gains above 0.5), bypass and -20 dB floor with a voice-like signal plus noise"
     check: "every frame's gains and every played sample equal to dnmodel.run; no overrun; every frame done within 64 sample periods (106,220 of 131,072 clocks)"
     no_bins: "bit-exact model"
     tests: [py/denoise/dv/test_dn.py::test_engine_rtl]
@@ -2940,11 +2940,11 @@ sections:
     status: covered
   - id: DN-05
     kind: feature
-    title: "the model's fixed point: bypass gives the input low-passed at 8 kHz within a few LSB of a float STFT; the played stream is the output delayed 576 samples times the volume; the integer network follows the float one"
-    stimulus: "dnmodel.run on a voice-like signal; the float checkpoint when DN_CKPT is set"
-    check: "max error <= 6 LSB, rms < 1.5; exact delay; mean gain difference < 0.02"
+    title: "the model's fixed point: bypass gives the input low-passed at 8 kHz within a few LSB of a float STFT; the played stream is the output delayed 576 samples times the volume; the integer network computes what its own int8 weights give in float64 (scales, rounding, tables, clamps); the integer network follows the float training checkpoint (only when DN_CKPT is set: the checkpoint is not committed, so this part skips in make test and is covered by make eval's float vs int8 rows)"
+    stimulus: "dnmodel.run on a voice-like signal and on 1.2 s of a Speech Commands test speaker in noise (dv/data); the float checkpoint when DN_CKPT is set"
+    check: "max error <= 6 LSB, rms < 1.5; exact delay; integer vs dequantized float64 gains mean < 0.002, max < 0.01 over every frame with the GRU state carried; vs the checkpoint mean < 0.02"
     no_bins: "model unit tests"
-    tests: [py/denoise/dv/test_dn.py::test_model_bypass_is_band_limited_copy, py/denoise/dv/test_dn.py::test_model_play_delay, py/denoise/dv/test_dn.py::test_model_network_matches_float]
+    tests: [py/denoise/dv/test_dn.py::test_model_bypass_is_band_limited_copy, py/denoise/dv/test_dn.py::test_model_play_delay, py/denoise/dv/test_dn.py::test_model_network_matches_dequantized_float, py/denoise/dv/test_dn.py::test_model_network_matches_float]
     status: covered
   - id: DN-06
     kind: perf
