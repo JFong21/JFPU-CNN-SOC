@@ -60,6 +60,24 @@ module thermal_stats (
     assign ly   = px_row >= 5'd15 ? 4'(px_row - 5'd15) : 4'(px_row);
     assign ai   = {px_row >= 5'd15, tcol};
 
+    // one register stage between the pixel and its accumulator (timing: the tile divide, the
+    // 16-way accumulator mux and the compare don't fit in one 10 ns clock together). The segment
+    // events go through it too, so the last pixel (same clock as seg_end) still lands first.
+    logic        q_v, q_band, q_fire, q_start, q_abort, q_end;
+    logic [2:0]  q_num;
+    logic [3:0]  q_ai, q_ly;
+    logic [4:0]  q_lx;
+    logic [15:0] q_val;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) {q_v, q_start, q_abort, q_end} <= '0;
+        else        {q_v, q_start, q_abort, q_end} <= {px_valid, seg_start, seg_abort, seg_end};
+    end
+    always_ff @(posedge clk) begin
+        q_ai <= ai; q_lx <= lx; q_ly <= ly; q_val <= px_val; q_num <= seg_num;
+        q_band <= px_val >= band_lo && px_val <= band_hi;
+        q_fire <= px_val >= fire_thr;
+    end
+
     // commit: copy the 16 accumulators into the table, one a clock
     logic       committing;
     logic [3:0] ci;
@@ -72,25 +90,25 @@ module thermal_stats (
             committing <= 1'b0; ci <= '0; cseg <= '0; mask <= '0;
             frame_seq <= '0; seg_mask <= '0; bad_segs <= '0;
         end else begin
-            if (seg_start) begin
+            if (q_start) begin
                 for (int i = 0; i < 16; i++) acc[i] <= '0;
-            end else if (px_valid) begin
+            end else if (q_v) begin
                 acc_t a;
-                a = acc[ai];
-                if (!a.any || px_val > a.mx) begin
-                    a.mx = px_val; a.mx_x = lx; a.mx_y = ly;
+                a = acc[q_ai];
+                if (!a.any || q_val > a.mx) begin
+                    a.mx = q_val; a.mx_x = q_lx; a.mx_y = q_ly;
                 end
                 a.any = 1'b1;
-                if (px_val >= band_lo && px_val <= band_hi) a.band = a.band + 1'b1;
-                if (px_val >= fire_thr) a.fire = a.fire + 1'b1;
-                acc[ai] <= a;
+                if (q_band) a.band = a.band + 1'b1;
+                if (q_fire) a.fire = a.fire + 1'b1;
+                acc[q_ai] <= a;
             end
-            if (seg_abort) bad_segs <= bad_segs + 1'b1;
-            if (seg_end) begin
-                if (seg_num >= 3'd1 && seg_num <= 3'd4) begin
+            if (q_abort) bad_segs <= bad_segs + 1'b1;
+            if (q_end) begin
+                if (q_num >= 3'd1 && q_num <= 3'd4) begin
                     committing <= 1'b1;
                     ci   <= '0;
-                    cseg <= 2'(seg_num - 3'd1);
+                    cseg <= 2'(q_num - 3'd1);
                 end else begin
                     bad_segs <= bad_segs + 1'b1;
                 end

@@ -1,0 +1,15 @@
+set_io up    BTNU
+set_io down  BTND
+set_io clear BTNC
+set_io run   SW0
+set_io an[0] AN0
+set_io an[1] AN1
+set_io an[2] AN2
+set_io an[3] AN3
+set_io seg[0] CA
+set_io seg[1] CB
+set_io seg[2] CC
+set_io seg[3] CD
+set_io seg[4] CE
+set_io seg[5] CF
+set_io seg[6] CG

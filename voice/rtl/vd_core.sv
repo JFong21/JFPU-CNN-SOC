@@ -334,6 +334,7 @@ module vd_core import vd_pkg::*; (
     // decision temporaries
     logic [31:0] dE, dNold, dNn;
     logic        dsnr, dvoi, dsp;
+    logic [63:0] drho;                   // rho * R0, a stage ahead of its compare (timing)
     logic [7:0]  dlag;
 
     function automatic logic signed [17:0] bq_k(logic [4:0] s, logic [2:0] j);
@@ -546,8 +547,7 @@ module vd_core import vd_pkg::*; (
                 dE <= e;
                 dNold <= binit[b] ? bN[b] : e;
                 dlag <= 8'(VD_LAG0) + (bestv ? 8'(bestli) : 8'd0);
-                dvoi <= bestv && bestr > 0 &&
-                        (64'(bestr) <<< 8) >= 64'(s_rho) * 64'(r0old);
+                drho <= 64'(s_rho) * 64'(r0old);
                 st <= S_D2;
             end
             S_D2: begin
@@ -559,6 +559,7 @@ module vd_core import vd_pkg::*; (
                 else if (dE < dNold)      dNn <= dNold - ((dNold - dE) >> 2);
                 else                      dNn <= (33'(dNold) + (33'(dNold) >> s_rise) + 33'd1) > 33'hFFFF_FFFF ?
                                                  32'hFFFF_FFFF : dNold + (dNold >> s_rise) + 32'd1;
+                dvoi <= bestv && bestr > 0 && (64'(bestr) <<< 8) >= drho;
                 dsp <= st_ok;                    // ANDed with snr and voiced in S_D3
                 st <= S_D3;
             end

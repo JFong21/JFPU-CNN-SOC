@@ -51,6 +51,7 @@ so in the coverage column.
 | `la` | on-chip logic analyzer (la/): any design's signals sampled on its clock with a qualifier, two trigger comparators (value/mask/edge, A or B, A then B, N-th hit, external, force), a pre-trigger ring in block RAM with change-only compression, read over the design's own USB-UART (taken with a serial break, given back on command) by la/host/la.py, which writes a VCD; the capture and link clocks may differ | la/rtl/la.sv in a board top; the console with it: gb/board/nexys_a7_gb_top.sv LA=1 (64 probes, 4096 entries) |
 | `denoise` | stand-alone noise-removing microphone: the board's PDM mic, a 512-point STFT, a GRU mask network (int8 weights, one multiply-accumulate per clock) that turns down background noise bin by bin, the inverse STFT and overlap-add, the audio jack 12 ms later; no CPU | denoise/ (separate top denoise/board/nexys_a7_dn_top.sv; beamformer/rtl for the mic front end, synth/rtl for the audio output) |
 | `wg` | WireGuard endpoint: netstack on the RMII pins, ChaCha20-Poly1305 / replay windows / inner ping and UDP echo in RTL (wg_engine), an X25519 core, the Noise IK handshake and timers in RISC-V firmware; test keys only, weak random numbers | WG=1 (slot 8; not with BIG, KWS, GFX, NIC, LLM, LEARN, GPS); PROG=wg (board) \| wg_sim (timers 100x fast); MEM_WORDS=8192 |
+| `efpga` | stand-alone FPGA inside the FPGA: an 8x8 fabric of tiles with four 4-input LUT + flip-flop cells each, unidirectional length-1 wires (6 per tile side) through configurable muxes, 192 edge pads on the board's switches, buttons, LEDs and display; a 17,600-bit configuration chain loaded over the USB-UART with a header and CRC check; no CPU. Designs for it go through efpga/flow (Yosys, own packer, annealing placer, PathFinder router, timing, bitstream) | efpga/ (separate top efpga/board/nexys_a7_ef_top.sv; la/rtl/la_uart.sv for the UART) |
 
 ## How to read the tables
 
@@ -70,7 +71,7 @@ so in the coverage column.
 
 ## Summary
 
-316 scenarios: 20 closed, 276 covered, 20 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+327 scenarios: 20 closed, 286 covered, 21 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -100,6 +101,7 @@ so in the coverage column.
 | [LA](#la) On-chip logic analyzer (drops into a board top; in the console with LA=1) | 7 | 6 | 0 | 1 | 0 |
 | [DN](#dn) Noise-removing microphone (separate top) | 7 | 6 | 0 | 1 | 0 |
 | [WG](#wg) WireGuard endpoint (WG=1, slot 8) | 9 | 8 | 0 | 1 | 0 |
+| [EF](#ef) FPGA inside the FPGA (separate top) and its open-source flow | 11 | 10 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -147,6 +149,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | LA-07 | on the board: Vivado timing and resources for the console with LA=1, la/constraints/la.xdc in a two-clock design, a real serial break from pyserial through the FTDI bridge, GTKWave on a board capture | gap | Vivado and the board need Joseph's PC (open-source estimate in docs/learn/60-logic-analyzer.md) |
 | DN-07 | on the board: Vivado timing and resources at 100 MHz, the real mic's channel and level, the noise removal heard through headphones, howling if a speaker is near the mic | gap | Vivado and the board need Joseph's PC (open-source estimate in denoise/README.md) |
 | WG-09 | on the board: Vivado timing and resources at 100 MHz, the real PHY, a PC running wg-quick against the board | gap | no WG board top yet; Vivado and the board need Joseph's PC (open-source estimate in docs/learn/62-wireguard-vpn.md) |
+| EF-10 | on the board: Vivado resources and timing of the fabric (with its loop DRC downgraded and the multicycle/false-path constraints), a bitstream loaded from the PC with efprog.py, the examples on the switches, LEDs and display | gap | Vivado and the board need Joseph's PC (open-source estimate in docs/learn/63-fpga-in-an-fpga.md) |
 
 ## CORE
 
@@ -796,6 +799,32 @@ model comparisons and the vectors measure it. Line and toggle coverage not measu
 | WG-07 | feature | firmware crypto (fw/wg_crypto.h: BLAKE2s, HMAC, KDF, ChaCha20-Poly1305) compiled for the PC | vectors and random inputs | equal to the model | _bit-exact model_ | `py/wg/dv/test_fw_crypto.py::test_vectors`<br>`py/wg/dv/test_fw_crypto.py::test_random_vs_model` | covered |
 | WG-08 | system | whole chip against unmodified wireguard-go over a TAP device: handshake both ways, ping/UDP echo in RTL, the firmware's status line, replayed/forged/truncated/malformed data, replayed/forged/low-order initiations, wireguard-go's rekey at 120 s, the chip's own rekey at 120 board seconds | wg/dv/wg_soc_test.py on sim/obj/wg_sim (fw timers 100x fast), root | 26 steps: replies arrive; refusals counted (replay +8, auth +6, bad +8) or logged; endpoint unmoved; every ping (114-115 per run) across wireguard-go's rekey | _interop_ | `make/wg-soc-test` | covered |
 | WG-09 | system | on the board: Vivado timing and resources at 100 MHz, the real PHY, a PC running wg-quick against the board | a board top with WG=1 (not written yet) | WNS/WHS >= 0; ping through the tunnel | _lab_ |  | gap: no WG board top yet; Vivado and the board need Joseph's PC (open-source estimate in docs/learn/62-wireguard-vpn.md) |
+
+## EF
+
+**FPGA inside the FPGA (separate top) and its open-source flow** (builds: efpga)
+
+efpga/dv/test_ef.py. The reference for every design is its own Verilog, run in Icarus Verilog.
+The flow's bitstream must make the fabric model (efpga/flow/fabsim.py, which only knows
+device.py's bit layout), the RTL fabric (Verilator, chain loaded directly) and the whole board
+top (loaded over its UART pin, driven from its switch and button pins) produce the same
+outputs, cycle for cycle. efpga/flow/efprove.py proves the same for every input sequence
+(miter of the Verilog and the RTL fabric holding the bitstream, ABC PDR). No functional bins:
+designs and random designs are listed per test.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| EF-01 | flow | flow on six example designs: Yosys to LUT4 + D flip-flops, constants folded, initial values; packing LUT+FF pairs; annealing placement with pin constraints; PathFinder routing; timing and clock divider; bitstream; fabric model runs it | blinky, adder, knight, hexcount, lock, mult (8x8 multiplier, 160 of 256 BLEs), 2000 random input cycles each with per-input hold rates | every output of the fabric model equals Icarus on the design's Verilog, every cycle; the stimulus must change the outputs | _reference simulation_ | `py/efpga/dv/test_ef.py::test_example_model` | covered |
+| EF-02 | feature | RTL fabric: tiles, BLE input muxes, wire muxes, LUTs, flip-flops with init via global set/reset, ghigh during load, pads, the chain; readback rotates the chain and leaves it unchanged | the six example bitstreams shifted into ef_fabric (ef_fabric_tb), the same random inputs; +readback | outputs equal Icarus every cycle; every readback bit equals the payload and the chain is unchanged after | _reference simulation_ | `py/efpga/dv/test_ef.py::test_example_rtl` | covered |
+| EF-03 | feature | random designs (a fuzzer): registers with random initial values, random +, -, logic, compares, ?:, reductions, shifts, slices, concatenations; found a flip-flop init bug in the flow | 40 small and 12 large generated designs (efpga/dv/randdesign.py, up to ~100 BLEs), 300 random cycles each | fabric model (all) and RTL fabric (large) equal Icarus every cycle | _reference simulation_ | `py/efpga/dv/test_ef.py::test_random_small`<br>`py/efpga/dv/test_ef.py::test_random_big` | covered |
+| EF-04 | error | what the flow refuses, with a message: too many BLEs, a port with no pin, a pin used the wrong way or twice, an unknown pin, an asynchronous reset, two clocks, a combinational loop, a design the router can't fit (the multiplier with 4 wires per side) | small designs and pin files written by the test | FlowError with the expected text for each | _directed_ | `py/efpga/dv/test_ef.py::test_flow_errors` | covered |
+| EF-05 | feature | bitstream file (header, payload, CRC-32) and the board pin map | a real bitstream, single-byte corruptions, a truncated file; every board pin | round trip exact; every corruption refused; 53 pins on distinct pads that decode back to themselves | _unit tests_ | `py/efpga/dv/test_ef.py::test_bitstream_file`<br>`py/efpga/dv/test_ef.py::test_pin_map_is_complete` | covered |
+| EF-06 | system | board top from the pins: unconfigured outputs off, status, 'P' + file over the UART at 1 Mbaud, DONE LED, the design running from the switches and buttons through the input register, unused display pins held off by the pad output enables, readback over the UART, unknown command | ef_board_tb script: hexcount, 400 random cycles aligned to the fabric clock enable | replies byte-exact; LED/anode/segment pins equal Icarus every fabric cycle (one cycle of input delay); readback equals the payload | _reference simulation_ | `py/efpga/dv/test_ef.py::test_board_program_and_run` | covered |
+| EF-07 | error | loader refusals and recovery: CRC mismatch, a bitstream for another fabric, a divider below 4, bad magic, a file that stops arriving; outputs stay off and LED16 red; the rest of a refused file is drained; a good file afterwards works; 'G' restarts the design from its initial values | ef_board_tb script with knight | E + code for each, status byte with the code, pins dark, then K and knight's initial LED, and again after G | _directed_ | `py/efpga/dv/test_ef.py::test_board_errors` | covered |
+| EF-08 | proof | a bitstream on the RTL fabric equals its Verilog for every input sequence (sequential equivalence, unbounded); the proof fails on wrong bitstreams | all six examples; nine one-bit mutants of lock's bitstream (LUT entries, flip-flop init and enable, wire mux selects, the output enable of a used and of an unused pad) | PDR proves every example (configuration folds to about the design's own cells); any mutant whose simulation differs is not proved and has a counterexample; the pads' output enables must be exactly the design's output pads; at least 7 of 9 caught | _formal proof_ | `py/efpga/dv/test_ef.py::test_prove_example`<br>`py/efpga/dv/test_ef.py::test_prove_catches_mutants` | covered |
+| EF-09 | flow | PC programmer: status check, 'P' + file, error codes decoded, wrong fabric refused before sending | efpga/host/efprog.py on a fake serial port | bytes sent exact; errors raised with the right text | _unit test_ | `py/efpga/dv/test_ef.py::test_host_program_bytes` | covered |
+| EF-11 | feature | readback pauses a running design and leaves it as it was, at every phase of the fabric clock; no fabric flip-flop ever loads within 4 clocks of ghigh falling or of its last load (what the XDC's multicycle assumes); the pins hold still during readback | ef_board_tb: knight running, 'R' sent div+1 times at different fabric clock phases (the test checks every phase was hit); the timing checks run in every board test | readback bytes equal the payload; every fabric flip-flop equal before and after each readback; pins unchanged during it; status still configured | _directed + bench assertions_ | `py/efpga/dv/test_ef.py::test_board_readback_pauses` | covered |
+| EF-10 | system | on the board: Vivado resources and timing of the fabric (with its loop DRC downgraded and the multicycle/false-path constraints), a bitstream loaded from the PC with efprog.py, the examples on the switches, LEDs and display | make -C efpga bit; efpga/host/efprog.py --port COM6 program build/<example>.jfb | WNS/WHS >= 0; DONE LED; each example behaves as on its comment | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source estimate in docs/learn/63-fpga-in-an-fpga.md) |
 
 ## Test reference forms
 
