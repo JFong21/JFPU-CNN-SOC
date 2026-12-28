@@ -72,6 +72,37 @@ module ef_board_tb;
     always @(posedge CLK100MHZ)
         if (dut.u_loader.gsr) fcyc <= 0; else if (dut.u_loader.ce) fcyc <= fcyc + 1;
 
+    // What the XDC's 4-clock multicycle on the fabric assumes, checked every clock of every test:
+    // a fabric flip-flop loads (ce without gsr) only when ghigh has been low for at least 4
+    // clocks and the last load was at least 4 clocks ago. And readback pauses the design: every
+    // fabric flip-flop is the same after it as before, and the pins hold still during it.
+    logic [255:0] fq, fq_rb;
+    logic [33:0]  outs_rb;
+    for (genvar t = 0; t < 64; t++) begin : g_fq
+        for (genvar k = 0; k < 4; k++) begin : g_k
+            assign fq[t * 4 + k] = dut.u_fab.g_y[t / 8].g_x[t % 8].u_tile.g_ble[k].q;
+        end
+    end
+    int gl = 0, cl = 100;
+    logic hold_q = 0;
+    always @(posedge CLK100MHZ) begin
+        gl = dut.u_loader.ghigh ? 0 : gl + 1;
+        cl = cl + 1;
+        if (dut.u_loader.ce && !dut.u_loader.gsr) begin
+            if (gl < 4) $fatal(1, "fabric flip-flops load after only %0d clocks with ghigh low", gl);
+            if (cl < 4) $fatal(1, "fabric flip-flops load %0d clocks after the last load", cl);
+            cl = 0;
+        end
+        if (dut.u_loader.st == 0 /* S_IDLE */ && dut.u_loader.rx_v && dut.u_loader.rx_d == "R")
+            $display("readback at fabric clock phase %0d of %0d", dut.u_loader.dcnt, dut.u_loader.div);
+        hold_q <= dut.u_loader.hold;
+        if (dut.u_loader.hold && !hold_q) begin fq_rb <= fq; outs_rb <= outs; end
+        if (dut.u_loader.hold && hold_q && dut.u_loader.done && outs !== outs_rb)
+            $fatal(1, "the pins changed during readback: %09h, were %09h", outs, outs_rb);
+        if (!dut.u_loader.hold && hold_q && dut.u_loader.done && fq !== fq_rb)
+            $fatal(1, "readback changed the design's flip-flops");
+    end
+
     string fs, fv, fo, cmd, line;
     byte unsigned b;
     int fi, fvi, fout, r, n, ln;

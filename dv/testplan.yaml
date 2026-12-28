@@ -3128,8 +3128,8 @@ sections:
   - id: EF-08
     kind: proof
     title: "a bitstream on the RTL fabric equals its Verilog for every input sequence (sequential equivalence, unbounded); the proof fails on wrong bitstreams"
-    stimulus: "all six examples; seven one-bit mutants of lock's bitstream (LUT entries, flip-flop init and enable, wire mux selects)"
-    check: "PDR proves every example (configuration folds to about the design's own cells); any mutant whose simulation differs is not proved and has a counterexample; at least 5 of 7 caught"
+    stimulus: "all six examples; nine one-bit mutants of lock's bitstream (LUT entries, flip-flop init and enable, wire mux selects, the output enable of a used and of an unused pad)"
+    check: "PDR proves every example (configuration folds to about the design's own cells); any mutant whose simulation differs is not proved and has a counterexample; the pads' output enables must be exactly the design's output pads; at least 7 of 9 caught"
     no_bins: "formal proof"
     tests: [py/efpga/dv/test_ef.py::test_prove_example, py/efpga/dv/test_ef.py::test_prove_catches_mutants]
     status: covered
@@ -3140,6 +3140,14 @@ sections:
     check: "bytes sent exact; errors raised with the right text"
     no_bins: "unit test"
     tests: [py/efpga/dv/test_ef.py::test_host_program_bytes]
+    status: covered
+  - id: EF-11
+    kind: feature
+    title: "readback pauses a running design and leaves it as it was, at every phase of the fabric clock; no fabric flip-flop ever loads within 4 clocks of ghigh falling or of its last load (what the XDC's multicycle assumes); the pins hold still during readback"
+    stimulus: "ef_board_tb: knight running, 'R' sent div+1 times at different fabric clock phases (the test checks every phase was hit); the timing checks run in every board test"
+    check: "readback bytes equal the payload; every fabric flip-flop equal before and after each readback; pins unchanged during it; status still configured"
+    no_bins: "directed + bench assertions"
+    tests: [py/efpga/dv/test_ef.py::test_board_readback_pauses]
     status: covered
   - id: EF-10
     kind: system

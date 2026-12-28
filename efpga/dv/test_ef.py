@@ -219,7 +219,7 @@ def _in_word(vec, pins):
     return w
 
 
-def _run_board(exe, work, name, script, vec=None):
+def _run_board(exe, work, name, script, vec=None, log=None):
     d = os.path.join(work, 'board_' + name)
     os.makedirs(d, exist_ok=True)
     with open(f'{d}/script.txt', 'w') as f:
@@ -231,6 +231,8 @@ def _run_board(exe, work, name, script, vec=None):
         cmd.append(f'+vec={d}/vec.txt')
     p = subprocess.run(cmd, capture_output=True, text=True)
     assert p.returncode == 0 and 'fatal' not in p.stdout.lower(), p.stdout[-3000:] + p.stderr[-2000:]
+    if log is not None:
+        log.extend(p.stdout.splitlines())
     return open(f'{d}/out.txt').read().split()
 
 
@@ -305,6 +307,23 @@ def test_board_errors(work, board_exe):
     _run_board(board_exe, work, 'errors', '\n'.join(sc) + '\n')
 
 
+def test_board_readback_pauses(work, board_exe):
+    """Readback while a design runs pauses it and leaves it as it was, whatever the phase of the
+    fabric clock when 'R' arrives (the bench checks every fabric flip-flop before and after, and
+    that no flip-flop loads within 4 clocks of ghigh falling: the XDC's multicycle)."""
+    r = flow('knight', work)
+    nb = r.dev.nbits // 8
+    pl = hexs(r.file[bitstream.HDR.size:bitstream.HDR.size + nb])
+    sc = ['tx 50 ' + hexs(r.file), 'rx 4b', 'in 000001', 'wait 3000']
+    for i in range(r.div + 1):                  # 'R' at each phase of the fabric clock
+        sc += [f'wait {1 + i}', 'tx 52', 'rx 52', 'rx ' + pl, 'wait 200']
+    sc += ['tx 53', f'rx 53 01 08 08 06 04 {r.div:02x} 00']
+    log = []
+    _run_board(board_exe, work, 'readback', '\n'.join(sc) + '\n', log=log)
+    ph = {int(ln.split()[5]) for ln in log if ln.startswith('readback at fabric clock phase')}
+    assert ph >= set(range(r.div)), f'readback phases {sorted(ph)}: not every phase tried'
+
+
 # ---------------------------------------------------------------- formal: bitstream == Verilog
 import efprove                      # noqa: E402
 
@@ -323,7 +342,7 @@ def test_prove_example(name, work):
 
 def test_prove_catches_mutants(work):
     """Change one configuration bit of a working bitstream (a LUT entry, a flip-flop's init or
-    enable, a routing mux select). Whenever simulation shows the change matters, the proof must
+    enable, a routing mux select, a pad's output enable). Whenever simulation shows the change matters, the proof must
     fail, with a counterexample; a mutant the proof passes must also pass simulation."""
     import copy
     import random as rnd
@@ -345,6 +364,10 @@ def test_prove_catches_mutants(work):
     for _ in range(2):
         x, y, dd, t = r.rr.wire_loc(rng.choice(used_wires))
         muts.append((f'wire mux select ({x},{y}) side {dd} track {t}', dev.off_omux(x, y, dd, t)))
+    out_pad = r.place.pad[sorted(r.netlist.outputs)[0]]
+    muts.append(('output enable of a used pad', dev.off_pad(out_pad)))
+    muts.append(('output enable of an unused pad', dev.off_pad(next(p for p in range(dev.npad)
+                                                                  if p not in r.place.pad.values()))))
     caught = 0
     for what, bit in muts:
         m = copy.copy(r)
@@ -360,9 +383,10 @@ def test_prove_catches_mutants(work):
         res = efprove.prove([os.path.join(EX, 'lock.v')], m, d)
         assert not (sim_diff and res['proved']), f'{what}: simulation differs but the proof passed'
         if not res['proved']:
-            assert res['cex_frame'] is not None or res.get('loop'), f'{what}: not proved, but no counterexample'
+            assert res['cex_frame'] is not None or res.get('loop') or res.get('oe'), \
+                f'{what}: not proved, but no counterexample'
             caught += 1
-    assert caught >= 5, f'only {caught} of {len(muts)} mutants caught'
+    assert caught >= 7, f'only {caught} of {len(muts)} mutants caught'
 
 
 def test_host_program_bytes(work):

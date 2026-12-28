@@ -77,8 +77,9 @@ set_false_path -to   [get_ports {LED[*] LED16_G LED16_R CA CB CC CD CE CF CG DP 
 ##    ghigh too, which changes only while ce is held off and the divider counter restarts;
 ##  - the configuration chain only changes while the design is held (gsr) and every wire is held
 ##    at 0 (ghigh), so paths from it into the design are false (the chain to itself is timed);
-##  - the pins' output registers sample the pads every clock but only drive LEDs and the display:
-##    a transition caught a few nanoseconds early or late is invisible.
+##  - the pins' output registers sample the pads every clock (and hold while ghigh is high, during
+##    readback) but only drive LEDs and the display: a transition caught a few nanoseconds early
+##    or late is invisible.
 ## Vivado still breaks the loops somewhere to time what remains, and warns about them
 ## (scripts/build.tcl downgrades the loop DRC to a warning).
 set fab_q   [get_cells -hier -filter {IS_SEQUENTIAL && NAME =~ u_fab/*g_ble*q_reg*}]
@@ -89,4 +90,4 @@ set pin_out [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ LED_reg* || NAME
 set_multicycle_path 4 -setup -from [concat $fab_q $fab_in $ghigh] -to $fab_q
 set_multicycle_path 3 -hold  -from [concat $fab_q $fab_in $ghigh] -to $fab_q
 set_false_path -from $fab_cfg -to [concat $fab_q $pin_out]
-set_false_path -from [concat $fab_q $fab_in] -to $pin_out
+set_false_path -from [concat $fab_q $fab_in $ghigh] -to $pin_out

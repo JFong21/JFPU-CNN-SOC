@@ -46,6 +46,8 @@ module ef_loader #(
     localparam int TO_CLKS = TIMEOUT_BITS * BIT_CLKS;
     localparam int DRAIN_CLKS = 1000 * BIT_CLKS;
     localparam int TW = $clog2(TO_CLKS + 1);
+    // quiet saturates at TO_CLKS: a drain longer than the timeout would never end
+    if (TIMEOUT_BITS < 1000) $error("ef_loader: TIMEOUT_BITS must be at least the 1000-bit drain");
 
     // CRC-32 (zlib's: reflected, polynomial 0xEDB88320) of one more byte
     function automatic [31:0] crc_byte(input [31:0] c0, input [7:0] d);
@@ -84,12 +86,14 @@ module ef_loader #(
     wire [15:0] hdiv  = {hdr[9], hdr[8]};
     wire [31:0] hbits = {hdr[15], hdr[14], hdr[13], hdr[12]};
 
-    // fabric clock enable
+    // fabric clock enable. 'R' raises hold and ghigh at the end of this clock, so no enable may
+    // be issued in it either: the flip-flops would load in the next clock with every wire at 0.
+    wire rb_start = st == S_IDLE && rx_v && rx_d == "R";
     always_ff @(posedge clk or negedge rst_n)
         if (!rst_n) begin dcnt <= '0; ce <= 1'b0; end
         else begin
             ce <= 1'b0;
-            if (!done || hold) dcnt <= '0;
+            if (!done || hold || rb_start) dcnt <= '0;
             else if (dcnt == div - 16'd1) begin dcnt <= '0; ce <= 1'b1; end
             else dcnt <= dcnt + 16'd1;
         end

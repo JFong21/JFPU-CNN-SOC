@@ -80,10 +80,14 @@ module nexys_a7_ef_top #(
             seg_p[i] = !pad_oe[pad_at(2, i, 0, 1)] || pad_out[pad_at(2, i, 0, 1)];
         end
     end
+    // During readback (DONE, but ghigh holds every wire at 0 while the chain rotates) the pins
+    // keep their last values: the design is paused, not off.
     always_ff @(posedge clk) begin
-        LED <= done ? led_p : '0;
-        AN  <= done ? an_p : '1;
-        {DP, CG, CF, CE, CD, CC, CB, CA} <= done ? seg_p : '1;
+        if (!done) begin
+            LED <= '0; AN <= '1; {DP, CG, CF, CE, CD, CC, CB, CA} <= '1;
+        end else if (!ghigh) begin
+            LED <= led_p; AN <= an_p; {DP, CG, CF, CE, CD, CC, CB, CA} <= seg_p;
+        end
         LED16_G <= done;
         LED16_R <= failed;
     end

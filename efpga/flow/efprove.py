@@ -67,6 +67,15 @@ def gate_module(r):
 
 def prove(srcs, r, workdir, timeout=600):
     nl = r.netlist
+    # The miter compares pad values, but the board drives a pin from its pad only when the pad's
+    # output-enable bit is set: those bits must be exactly the design's output pads.
+    pad = r.place.pad
+    want = {pad[b] for b in nl.outputs if b in pad}
+    have = {p for p in range(r.dev.npad) if r.bits[r.dev.off_pad(p)]}
+    if want != have:
+        msg = (f'output enables differ from the design\'s output pads: missing {sorted(want - have)}, '
+               f'extra {sorted(have - want)}')
+        return {'proved': False, 'oe': msg, 'cex_frame': None, 'gate_cells': None, 'log': msg}
     # A configuration that closes a combinational loop is no circuit at all (it may oscillate);
     # the fabric model finds such loops, and Yosys's AIGER writer can't take them.
     from fabsim import FabSim

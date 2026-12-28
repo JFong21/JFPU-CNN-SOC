@@ -71,7 +71,7 @@ so in the coverage column.
 
 ## Summary
 
-326 scenarios: 20 closed, 285 covered, 21 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+327 scenarios: 20 closed, 286 covered, 21 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -101,7 +101,7 @@ so in the coverage column.
 | [LA](#la) On-chip logic analyzer (drops into a board top; in the console with LA=1) | 7 | 6 | 0 | 1 | 0 |
 | [DN](#dn) Noise-removing microphone (separate top) | 7 | 6 | 0 | 1 | 0 |
 | [WG](#wg) WireGuard endpoint (WG=1, slot 8) | 9 | 8 | 0 | 1 | 0 |
-| [EF](#ef) FPGA inside the FPGA (separate top) and its open-source flow | 10 | 9 | 0 | 1 | 0 |
+| [EF](#ef) FPGA inside the FPGA (separate top) and its open-source flow | 11 | 10 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -821,8 +821,9 @@ designs and random designs are listed per test.
 | EF-05 | feature | bitstream file (header, payload, CRC-32) and the board pin map | a real bitstream, single-byte corruptions, a truncated file; every board pin | round trip exact; every corruption refused; 53 pins on distinct pads that decode back to themselves | _unit tests_ | `py/efpga/dv/test_ef.py::test_bitstream_file`<br>`py/efpga/dv/test_ef.py::test_pin_map_is_complete` | covered |
 | EF-06 | system | board top from the pins: unconfigured outputs off, status, 'P' + file over the UART at 1 Mbaud, DONE LED, the design running from the switches and buttons through the input register, unused display pins held off by the pad output enables, readback over the UART, unknown command | ef_board_tb script: hexcount, 400 random cycles aligned to the fabric clock enable | replies byte-exact; LED/anode/segment pins equal Icarus every fabric cycle (one cycle of input delay); readback equals the payload | _reference simulation_ | `py/efpga/dv/test_ef.py::test_board_program_and_run` | covered |
 | EF-07 | error | loader refusals and recovery: CRC mismatch, a bitstream for another fabric, a divider below 4, bad magic, a file that stops arriving; outputs stay off and LED16 red; the rest of a refused file is drained; a good file afterwards works; 'G' restarts the design from its initial values | ef_board_tb script with knight | E + code for each, status byte with the code, pins dark, then K and knight's initial LED, and again after G | _directed_ | `py/efpga/dv/test_ef.py::test_board_errors` | covered |
-| EF-08 | proof | a bitstream on the RTL fabric equals its Verilog for every input sequence (sequential equivalence, unbounded); the proof fails on wrong bitstreams | all six examples; seven one-bit mutants of lock's bitstream (LUT entries, flip-flop init and enable, wire mux selects) | PDR proves every example (configuration folds to about the design's own cells); any mutant whose simulation differs is not proved and has a counterexample; at least 5 of 7 caught | _formal proof_ | `py/efpga/dv/test_ef.py::test_prove_example`<br>`py/efpga/dv/test_ef.py::test_prove_catches_mutants` | covered |
+| EF-08 | proof | a bitstream on the RTL fabric equals its Verilog for every input sequence (sequential equivalence, unbounded); the proof fails on wrong bitstreams | all six examples; nine one-bit mutants of lock's bitstream (LUT entries, flip-flop init and enable, wire mux selects, the output enable of a used and of an unused pad) | PDR proves every example (configuration folds to about the design's own cells); any mutant whose simulation differs is not proved and has a counterexample; the pads' output enables must be exactly the design's output pads; at least 7 of 9 caught | _formal proof_ | `py/efpga/dv/test_ef.py::test_prove_example`<br>`py/efpga/dv/test_ef.py::test_prove_catches_mutants` | covered |
 | EF-09 | flow | PC programmer: status check, 'P' + file, error codes decoded, wrong fabric refused before sending | efpga/host/efprog.py on a fake serial port | bytes sent exact; errors raised with the right text | _unit test_ | `py/efpga/dv/test_ef.py::test_host_program_bytes` | covered |
+| EF-11 | feature | readback pauses a running design and leaves it as it was, at every phase of the fabric clock; no fabric flip-flop ever loads within 4 clocks of ghigh falling or of its last load (what the XDC's multicycle assumes); the pins hold still during readback | ef_board_tb: knight running, 'R' sent div+1 times at different fabric clock phases (the test checks every phase was hit); the timing checks run in every board test | readback bytes equal the payload; every fabric flip-flop equal before and after each readback; pins unchanged during it; status still configured | _directed + bench assertions_ | `py/efpga/dv/test_ef.py::test_board_readback_pauses` | covered |
 | EF-10 | system | on the board: Vivado resources and timing of the fabric (with its loop DRC downgraded and the multicycle/false-path constraints), a bitstream loaded from the PC with efprog.py, the examples on the switches, LEDs and display | make -C efpga bit; efpga/host/efprog.py --port COM6 program build/<example>.jfb | WNS/WHS >= 0; DONE LED; each example behaves as on its comment | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source estimate in docs/learn/63-fpga-in-an-fpga.md) |
 
 ## Test reference forms

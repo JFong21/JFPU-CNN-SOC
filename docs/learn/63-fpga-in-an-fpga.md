@@ -201,7 +201,19 @@ The loader on the board does what a real FPGA's configuration logic does:
 5. If not, the fabric stays dark and LED16 turns red.
 
 `'R'` reads the configuration back by rotating the chain once (bit 0 out and back in at the top)
-while the design pauses, `'S'` reports status, `'G'` pulses GSR to restart the design.
+while the design pauses: no fabric clock enable, GHIGH on while the chain moves, the pins
+frozen at their last values. `'S'` reports status, `'G'` pulses GSR to restart the design.
+
+The review of this loader found a one-clock race in the pause. The clock enable is a register,
+so it is decided a clock ahead. When `'R'` arrived in the very clock the divider fired, the
+enable was already on its way while GHIGH went up in the same clock: one clock later every
+flip-flop loaded its LUT's value with every wire held at 0, and the paused design came back
+corrupted (and that load broke the 4-clock timing the XDC promises Vivado). It hit one
+readback in `div`. The original test did one readback at the end and never looked at the
+design afterwards. The fix holds the enable off in the clock `'R'` arrives, and the board
+bench now checks on every clock of every test that no fabric flip-flop loads within 4 clocks
+of GHIGH falling, plus a test that reads back at every phase of the fabric clock and compares
+all 256 flip-flops before and after.
 `efpga/host/efprog.py` is the PC side: about 20 ms per bitstream at 1 Mbaud.
 
 Inputs pass through a two-flop synchronizer and then an input register that loads with the
@@ -237,8 +249,11 @@ The first version of the proof passed everything, including a deliberately broke
 The miter's assertion was being dropped on the way to ABC, so ABC proved a circuit with nothing
 in it. A proof that passes is not evidence until you have seen it fail. So the tests flip single
 configuration bits of a working bitstream (a LUT entry, a flip-flop's init and enable, a routing
-select); whenever simulation sees a difference the proof must fail with a counterexample, and
-`efprove.py` refuses a miter that folds to nothing.
+select, a pad's output enable); whenever simulation sees a difference the proof must fail with
+a counterexample, and `efprove.py` refuses a miter that folds to nothing. The miter compares
+pad values, which the board shows only where the pad's output-enable bit is set, so the proof
+also requires those bits to be exactly the design's output pads (a mutant that cleared one
+passed the fabric model, which ignores those bits, and the old proof).
 
 ## 63.9 Size and timing of the fabric itself (estimates, no Vivado)
 
