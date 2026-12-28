@@ -1273,7 +1273,7 @@ sections:
     stimulus: "model Lepton streaming sar/lepton.py frames"
     check: "tile table equals sar/lepton.py tile_stats; segment mask F; no errors"
     bins: ["soc:sar:th:clean", "soc:sar:th:off"]
-    tests: [dv/sar::test_thermal_frames, formal/vospi/vospi.sby:prove, formal/vospi/vospi.sby:cover]
+    tests: [dv/sar::test_thermal_frames, dv/thermal_stats::test_back_to_back, formal/vospi/vospi.sby:prove, formal/vospi/vospi.sby:cover]
     status: closed
     closed_by: "bins added to dv/tb/fcov.py (hit but never scored before)"
   - id: SAR-03
