@@ -26,6 +26,7 @@ weights (`mem/dn_params.npz`, `mem/dn_w.hex`, `mem/dn_b.hex`).
 | noise | ESC-50: 2,000 five-second environmental clips, 50 classes, 44.1 kHz | CC BY-NC 3.0 (Piczak 2015; per-clip attributions in its LICENSE file) | `https://github.com/karolpiczak/ESC-50` |
 | noise | Speech Commands `_background_noise_`: white, pink, dishes, exercise bike, miaowing, running tap | CC BY 4.0 | in the Speech Commands archive |
 
+The committed weights were trained on ESC-50, so treat them as non-commercial too.
 ESC-50 is non-commercial: fine for this learning project; a product would need other noise
 recordings (for example ESC-50's CC BY ESC-10 subset, or MUSAN / DEMAND, which the cloud
 container couldn't download: openslr.org and zenodo.org are not on its allowed hosts).
@@ -40,7 +41,9 @@ They were not reachable from the container (same reason).
   so validation and test speakers never appear in training: 1,734 / 219 / 213 speakers kept.
 - Clean speech only: a clip is kept if its loud part is >= 30 dB above its quiet part and it
   isn't clipped (82,541 of 105,829). At most 8 sentences per speaker.
-- Noises: ESC-50 folds 1-3 train, 4 validation, 5 test, without the human vocal classes
+- Noises: ESC-50 folds 1-3 train, 4 validation, 5 test (ESC-50 keeps clips cut from one source
+  recording in one fold; the only exceptions pair folds 2-3 and 4-5, so no test recording is in
+  training; the test clips are new recordings of the same 44 kinds of sound, not new kinds), without the human vocal classes
   (crying baby, sneezing, breathing, coughing, laughing, snoring: a denoiser should keep a
   voice). The running-tap recording is test only; the other background recordings train.
 
@@ -60,3 +63,13 @@ input and hidden weights share one so they add in one accumulator), biases to in
 accumulator's scale. Activations are Q14, pre-activations Q10 clamped to 18 bits, tanh and
 sigmoid are 4096-entry tables. `make eval` scores the float network and the integer chain side
 by side.
+
+## The classical baseline (dn_classic.py)
+
+Wiener gain with a decision-directed a priori SNR and a minimum-statistics noise estimate, on the
+same STFT as the network. Its two knobs were tuned on the **validation** set
+(`dn_eval.py --tune-classic`, which uses `val` unless `--split` says otherwise). Checked in review
+on 280 validation sentences: over noise bias B 1.5..6 and gain floor -10..-25 dB, PESQ is flat at
+1.70-1.74, best 1.740 (B 6, -15 dB); the setting used (B 3, -15 dB) gives 1.736. So the baseline
+is not held back by its tuning; a stronger classical method (log-MMSE, better noise tracking)
+could still do somewhat better.

@@ -49,7 +49,9 @@ def make_set(data, split, n, seed=7):
         lvl = 32768 * 10 ** (rng.uniform(-35, -20) / 20)
         s = s / math.sqrt((s ** 2).mean()) * lvl
         c = nz[nidx[i % len(nz)]].astype(np.float64)
-        c = np.tile(c, L // len(c) + 1)[:L]
+        if not np.any(c[:L]):                  # a clip silent for longer than the sentence (a few
+            c = c[np.argmax(c != 0):]          # ESC-50 clips start with seconds of zeros): start at
+        c = np.tile(c, L // len(c) + 1)[:L]    # its sound, else the mix is NaN and drops out of the means
         snr = SNRS[i % len(SNRS)] if i < n else None
         w = c / math.sqrt((c ** 2).mean()) * lvl * 10 ** (-snr / 20) if snr is not None else 0 * c
         w = w + rng.standard_normal(L) * 32768 * 10 ** (-70 / 20)
@@ -144,14 +146,14 @@ def main():
     ap.add_argument("--ckpt")
     ap.add_argument("--n", type=int, default=TEST_N)
     ap.add_argument("--params", help="integer network (.npz): adds the bit-exact chain nn_int")
-    ap.add_argument("--split", default="test")
+    ap.add_argument("--split", help="default: val with --tune-classic (never tune on test), else test")
     ap.add_argument("--tune-classic", action="store_true")
     ap.add_argument("--json")
     ap.add_argument("--md")
     a = ap.parse_args()
-    items = make_set(a.data, a.split, a.n)
+    items = make_set(a.data, a.split or ("val" if a.tune_classic else "test"), a.n)
     if a.tune_classic:
-        for b in (1.5, 2.0, 3.0):
+        for b in (1.5, 2.0, 3.0, 4.0, 6.0):
             for gm in (-10, -15, -20, -25):
                 fn = lambda X, x, L, b=b, gm=gm: istft(apply(X, C.wiener_gains(X, b, gm)), L)
                 r, _ = run_methods(items, {"w": fn})

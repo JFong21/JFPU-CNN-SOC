@@ -34,7 +34,7 @@ licenses and how to retrain: [ml/README.md](ml/README.md).
 | RTL | done: `rtl/dn_fft.sv`, `dn_nn.sv`, `dn_engine.sv`, `dn_core.sv`, `dn_mem.sv`; board top `board/nexys_a7_dn_top.sv` |
 | Simulation | `make test` (~1 min): network gains, engine samples (3 switch settings), the board top from the PDM pin to the audio pin's delta-sigma bits, all bit exact; the delay |
 | Quality | **simulation only**, held-out speakers and noises: [docs/eval.md](docs/eval.md) |
-| Size / timing | open-source estimate only (3.0k LUT, 2.5k FF, 21 DSP, 27+5 BRAM; worst path 8.55 ns est, nextpnr 79-80 MHz) |
+| Size / timing | open-source estimate only (3.0k LUT, 2.5k FF, 21 DSP, 27+5 BRAM; worst path 8.55 ns est, nextpnr 79-80 MHz). nextpnr alone would say 100 MHz fails; it has read 30-45% slow here (the synth: 82-86 MHz in nextpnr, +0.92 ns slack in Vivado), so 100 MHz is likely but unproven |
 | Vivado 100 MHz | **not run yet** |
 | Hardware | **not tried yet**; the real mic's level and channel are guesses |
 | Coverage | not measured |

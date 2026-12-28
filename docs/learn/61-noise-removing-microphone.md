@@ -93,7 +93,8 @@ part): 82,541 kept. ESC-50 is non-commercial: fine for learning, not for a produ
 
 **Fair testing means nothing in the test set was heard in training.** Speakers: Speech Commands
 ships its own split by speaker, so the 213 test speakers are never in training. Noises: ESC-50
-comes in 5 folds; folds 1-3 train, 4 validates, 5 tests; the running-tap recording is test only.
+comes in 5 folds; folds 1-3 train, 4 validates, 5 tests (new recordings of the same 44 kinds of
+sound, not new kinds); the running-tap recording is test only.
 ESC-50's human sounds (coughing, laughing, crying baby, sneezing, breathing, snoring) are left out:
 a voice is what we keep.
 
