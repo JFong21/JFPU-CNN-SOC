@@ -10,17 +10,21 @@
 # Uses the synthesizer's PS/2 receiver and audio output (../synth/rtl).
 # -la 1: with the on-chip logic analyzer on the USB-UART (../la, docs/learn/60); bitstream
 # nexys_a7_gb_la.bit, outputs in gb/build/la/.
+# -synth_xdc 0 applies the XDC only after synthesis: Vivado 2023.2 on the build PC crashes in
+# synth_design (EXCEPTION_ACCESS_VIOLATION after RTL Optimization Phase 1) with it read first.
 
 set part xc7a100tcsg324-1
 set top  nexys_a7_gb_top
 set root [file normalize [file dirname [info script]]/..]
 set rom  $root/demo/catcher.hex
 set la   0
+set synth_xdc 1
 for {set i 0} {$i < [llength $argv]} {incr i 2} {
     switch -- [lindex $argv $i] {
         -rom    { set rom  [file normalize [lindex $argv [expr {$i + 1}]]] }
         -part   { set part [lindex $argv [expr {$i + 1}]] }
         -la     { set la   [lindex $argv [expr {$i + 1}]] }
+        -synth_xdc { set synth_xdc [lindex $argv [expr {$i + 1}]] }
         default { puts "ignoring unknown option [lindex $argv $i]" }
     }
 }
@@ -36,11 +40,14 @@ foreach list {gb.f gb_board.f} {
     close $fh
 }
 read_verilog -sv $root/board/$top.sv
-read_xdc $root/constraints/nexys_a7_gb.xdc
+set xdcs [list $root/constraints/nexys_a7_gb.xdc]
+if {$la} { lappend xdcs $root/constraints/nexys_a7_gb_la.xdc }
+if {$synth_xdc} { foreach x $xdcs { read_xdc $x } }
 synth_design -top $top -part $part -include_dirs [list $root/rtl $root/../synth/rtl] \
     -generic "ROM_INIT=\"$rom\"" -generic LA=$la
 write_checkpoint -force $outdir/post_synth.dcp
 report_utilization -file $outdir/utilization_synth.rpt
+if {!$synth_xdc} { foreach x $xdcs { read_xdc $x } }
 
 opt_design
 place_design

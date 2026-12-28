@@ -82,12 +82,17 @@ set_false_path -to   [get_ports {LED[*] LED16_G LED16_R CA CB CC CD CE CF CG DP 
 ##    or late is invisible.
 ## Vivado still breaks the loops somewhere to time what remains, and warns about them
 ## (scripts/build.tcl downgrades the loop DRC to a warning).
+## XDC accepts only a few Tcl commands (set, list, expr, ...; not concat, if or llength: Vivado
+## drops such a line with [Designutils 20-1307]), so the source and target sets that span several
+## groups are one get_cells each, with the patterns of the groups or'ed together.
 set fab_q   [get_cells -hier -filter {IS_SEQUENTIAL && NAME =~ u_fab/*g_ble*q_reg*}]
-set fab_in  [get_cells -hier -filter {IS_SEQUENTIAL && NAME =~ in_q_reg*}]
-set ghigh   [get_cells -hier -filter {IS_SEQUENTIAL && NAME =~ u_loader/ghigh_reg*}]
 set fab_cfg [get_cells -hier -filter {IS_SEQUENTIAL && NAME =~ u_fab/cfg_reg*}]
 set pin_out [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ LED_reg* || NAME =~ AN_reg* || NAME =~ CA_reg* || NAME =~ CB_reg* || NAME =~ CC_reg* || NAME =~ CD_reg* || NAME =~ CE_reg* || NAME =~ CF_reg* || NAME =~ CG_reg* || NAME =~ DP_reg*)}]
-set_multicycle_path 4 -setup -from [concat $fab_q $fab_in $ghigh] -to $fab_q
-set_multicycle_path 3 -hold  -from [concat $fab_q $fab_in $ghigh] -to $fab_q
-set_false_path -from $fab_cfg -to [concat $fab_q $pin_out]
-set_false_path -from [concat $fab_q $fab_in $ghigh] -to $pin_out
+# fab_q + the input register in_q + u_loader/ghigh
+set fab_src [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ u_fab/*g_ble*q_reg* || NAME =~ in_q_reg* || NAME =~ u_loader/ghigh_reg*)}]
+# fab_q + pin_out
+set cfg_dst [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ u_fab/*g_ble*q_reg* || NAME =~ LED_reg* || NAME =~ AN_reg* || NAME =~ CA_reg* || NAME =~ CB_reg* || NAME =~ CC_reg* || NAME =~ CD_reg* || NAME =~ CE_reg* || NAME =~ CF_reg* || NAME =~ CG_reg* || NAME =~ DP_reg*)}]
+set_multicycle_path 4 -setup -from $fab_src -to $fab_q
+set_multicycle_path 3 -hold  -from $fab_src -to $fab_q
+set_false_path -from $fab_cfg -to $cfg_dst
+set_false_path -from $fab_src -to $pin_out
