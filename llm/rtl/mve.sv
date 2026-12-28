@@ -153,16 +153,22 @@ module mve #(
     end
 
     // M buffer: the CPU writes, the requantize stage reads one multiplier a row
-    logic signed [15:0] mmem [MB];
+    // stored as 32-bit words, two multipliers each, with a write enable per half: one write
+    // port, so Vivado can map it to block RAM (two 16-bit writes a cycle it can't)
+    logic [31:0]        mmem [MB / 2];
     logic [MA-1:0]      m_ra;
+    logic [31:0]        m_w;
+    logic               m_hi;
     logic signed [15:0] m_q;
     always_ff @(posedge clk) begin
         if (stb && we && in_m) begin
-            if (sel[0] || sel[1]) mmem[{adr[MA:2], 1'b0}] <= dat_w[15:0];
-            if (sel[2] || sel[3]) mmem[{adr[MA:2], 1'b1}] <= dat_w[31:16];
+            if (sel[0] || sel[1]) mmem[adr[MA:2]][15:0]  <= dat_w[15:0];
+            if (sel[2] || sel[3]) mmem[adr[MA:2]][31:16] <= dat_w[31:16];
         end
-        m_q <= mmem[m_ra];
+        m_w  <= mmem[m_ra[MA-1:1]];
+        m_hi <= m_ra[0];
     end
+    assign m_q = m_hi ? m_w[31:16] : m_w[15:0];
 
     logic        rd_y_q;
     logic [31:0] reg_q;

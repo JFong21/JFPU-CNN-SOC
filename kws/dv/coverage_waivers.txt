@@ -9,6 +9,7 @@ fir_dc.sv:* v_ .*  # (same)
 # ---- spectro's FFT: closed by make -C spectro cov ----
 sp_fft.sv:105-125 v_line ^case$  # default of a 3-state enum in 2 bits: the fourth code is never assigned (spectro waives the same)
 sp_fft.sv:* v_toggle ^rd_addr\[8\]$  # the power pass reads bins 0..255 only (the upper half mirrors them for a real input)
+sp_fft.sv:220-235 v_branch ^else$  # sp_ram's read enable, which the FFT ties high; the spectrogram's colour RAM (sp_vga) drives it and spectro's coverage takes both sides
 
 # ---- kws_engine: unreachable by construction ----
 kws_engine.sv:250-260 v_line ^case$  # FSM default: 15 states in 4 bits, the sixteenth code is never assigned

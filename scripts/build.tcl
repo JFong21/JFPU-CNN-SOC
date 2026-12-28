@@ -99,9 +99,18 @@ if {$wmem && !$det_top} { error "-wmem 1 needs -top nexys_a7_det_top" }
 set gfx_top [expr {$top eq "nexys_a7_gfx_top"}]
 set llm_top [expr {$top eq "nexys_a7_llm_top"}]
 if {$llm_top && $prog ne "llmchat"} { error "-top nexys_a7_llm_top runs the chat program: add -prog llmchat" }
-if {$wmem || $gfx_top || $llm_top} {
+set use_mig [expr {$wmem || $gfx_top || $llm_top}]
+if {$use_mig} {
     set ::mig_part $part
     source $root/scripts/mig/mig_ddr2.tcl
+    # Vivado 2023.2 crashes in synth_design (EXCEPTION_ACCESS_VIOLATION right after "Finished RTL
+    # Optimization Phase 1", the same spot as the clock-constraint crash below) when the MIG IP is
+    # part of the synthesis run. So synthesize against its stub and drop its out-of-context
+    # netlist into the black box afterwards, with the MIG's own pin and placement constraints.
+    set mig_base [file rootname [get_property IP_FILE [get_ips mig_ddr2]]]
+    set mig_xdc  [file dirname $mig_base]/mig_ddr2/user_design/constraints/mig_ddr2.xdc
+    remove_files [get_files -quiet $mig_base.xci]
+    read_verilog ${mig_base}_stub.v
 }
 
 # Vivado 2023.2 crashes (EXCEPTION_ACCESS_VIOLATION after "Finished RTL Optimization
@@ -148,6 +157,37 @@ synth_design -top $top -part $part \
     {*}[expr {$det_top ? [list -generic WMEM=$wmem] : {}}] \
     {*}[expr {$baud ne "" ? [list -generic UART_BAUD=$baud] : {}}] \
     {*}[expr {$prog in {sar rtos} ? [list -generic MEM_WORDS=8192] : {}}]
+if {$use_mig} {
+    set mig_cell [get_cells -hierarchical -filter {REF_NAME == mig_ddr2}]
+    # The MIG has its own I/O buffers, but synthesis saw a black box and put an OBUF on each of
+    # its output ports too. opt_design merges most of them away, not the clock pair's (its
+    # OBUFDS output stays unrouted), and an IO_BUFFER_TYPE constraint can't be given to synthesis
+    # (any XDC there crashes it). So take those OBUFs out here and wire the MIG to the ports.
+    foreach buf [get_cells -quiet -filter {REF_NAME == OBUF} -of [get_nets -of [get_ports ddr2_*]]] {
+        set port_net [get_nets -of [get_pins $buf/O]]
+        set mig_net  [get_nets -of [get_pins $buf/I]]
+        set mig_pin  [get_pins -of $mig_net -filter {DIRECTION == OUT}]
+        remove_cell $buf
+        disconnect_net -net $mig_net -objects $mig_pin
+        connect_net -hierarchical -net $port_net -objects $mig_pin
+    }
+    read_checkpoint -cell $mig_cell $mig_base.dcp
+    # The checkpoint brings the MIG's XDC along, scoped to the cell. Scoped, its lines for the
+    # output-only pins (address, bank, command, clock, ...) land on the cell's pins instead of the
+    # top's ports and are lost, so set those ports again here, unscoped (the names match). Ports
+    # that already have their constraints are left alone: setting their LOC twice crashes Vivado.
+    set fh [open $mig_xdc r]
+    set lines {}
+    foreach c [split [read $fh] "\n"] {
+        if {[regexp {get_ports \{?([A-Za-z0-9_]+(\[[0-9]+\])?)\}?\]} $c -> port]
+            && [llength [set p [get_ports -quiet -filter "NAME == $port"]]]
+            && [get_property PACKAGE_PIN $p] eq ""} { lappend lines $c }
+    }
+    close $fh
+    set fh [open $outdir/mig_pins.xdc w]; puts $fh [join $lines "\n"]; close $fh
+    puts "MIG: [llength $lines] port constraints added at the top"
+    read_xdc $outdir/mig_pins.xdc
+}
 # apply the XDC before writing the checkpoint, so post_synth.dcp opens with its clock
 # and pins (otherwise the GUI reports "no timing constraints")
 if {!$synth_xdc} { read_xdc $xdcs }

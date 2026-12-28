@@ -35,7 +35,6 @@ module sp_vga import sp_pkg::*; #(
     localparam int V_VIS = 480, V_FP = 10, V_SY = 2,  V_TOT = 525;
     localparam int SPEC_W = 1 << CL;
 
-    logic [7:0]  colram [2 ** (CL + 8)];
     logic [11:0] cmap [256];
     initial $readmemh(CMAP_INIT, cmap);
 
@@ -79,10 +78,8 @@ module sp_vga import sp_pkg::*; #(
     logic [11:0] cq;
     logic        vis1, spec1, hs1, vs1, vis2, spec2, hs2, vs2;
     logic [6:0]  bar1, bar2;
-    always_ff @(posedge clk) begin
-        if (wr_en) colram[wr_addr] <= wr_data;
-        if (ce) ram_q <= colram[{col, bin}];
-    end
+    sp_ram #(.AW(CL + 8), .DW(8)) u_colram (
+        .clk, .we(wr_en), .wa(wr_addr), .wd(wr_data), .re(ce), .ra({col, bin}), .rq(ram_q));
     always_ff @(posedge clk) begin
         if (ce) begin
             vis1 <= vis; spec1 <= spec; hs1 <= hs; vs1 <= vs; bar1 <= bar;
