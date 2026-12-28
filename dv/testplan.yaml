@@ -837,6 +837,14 @@ sections:
     no_bins: "mutation score"
     tests: [py/dv/scripts/mutate.py, py/formal/mutate.py]
     status: covered
+  - id: BASE-35
+    kind: proof
+    title: "registered RAM reads in the learning and language-model builds (soc_fabric RD_REG, guide 58): a read of the accelerator's four memories, the image ROM or slot 8's engine is answered from a flop and acked on the second cycle; writes and every other slave still on the first"
+    stimulus: "any bus master behaviour, one request at a time (solver), the LLM and LEARN maps"
+    check: "fabric_formal's own map of the slow reads (written from soc_pkg's windows, not read from the RTL): every request acked exactly then (p_ack_lat, p_slaves, p_agree); covers a slow read of every registered slave; mutants bus_rdreg_snd_fast, bus_rdreg_odl_fast, bus_rdreg_rom_fast caught; make learn-test and make llm-test produce the same results with the extra cycle"
+    no_bins: "formal"
+    tests: [formal/bus/fabric.sby:prove_llm, formal/bus/fabric.sby:prove_learn, formal/bus/fabric.sby:cover_llm, formal/bus/fabric.sby:cover_learn, make/learn-test, make/llm-test]
+    status: covered
 
 # ==================================================================================================
 - id: DET

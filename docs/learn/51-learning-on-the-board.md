@@ -17,7 +17,7 @@ Nearly everything in the guide is about what sits around the engine, not the eng
 $ python host/draw_digit.py
   (draw a 5 that the board reads as 8, press 5: "Taught as 5: the board read it as 8. 1 digits kept.")
   (teach 19 more, press L)
-  Learned: 500 steps in 439524 cycles (4.4 ms).
+  Learned: 500 steps in 439527 cycles (4.4 ms).
   Your 20 digits: 14 right before, 20 after.
   Saved to jfpu_learned_digits.npz.
 ```
@@ -174,13 +174,16 @@ Every number is compared with the Python model of the engine (`learn/model/odl_r
 tests know the board's answers before it gives them. From the board-top run:
 
 ```
-board top: probe (a 5) read as 8, after learning 5; learned 400 steps in 351624 cycles;
+board top: probe (a 5) read as 8, after learning 5; learned 400 steps in 351627 cycles;
 reset forgot, upload restored, BTNC forgot; BTNU 100/100
 ```
 
 400 steps (30 rehearsal + 10 taught, 10 passes) take 3.5 ms at 100 MHz.
 
 ## 51.7 Does it fit, and does it make 100 MHz?
+
+> Update: Vivado later said no, by 0.795 ns, on a path from a peripheral's block RAM into the
+> CPU. Guide 58 removes it and the next four; its numbers replace the estimates below.
 
 `study/timing/learn/run_learn_top.sh` puts the whole board top through Yosys and guide 31's path
 estimate (about 3 minutes; results in `study/timing/results/learn_top_stat_flat.txt` and

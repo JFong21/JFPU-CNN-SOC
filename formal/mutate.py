@@ -80,14 +80,14 @@ MUTANTS = {
         "bus/fabric.sby:prove"),
     # wait states (PR 34): only a read of a big memory in the detector build waits a cycle
     "bus_bias_read_fast": ("accel/accel_top.sv",
-        "bias_ack  <= (bias_stb && (we || !BIG)) || bias_rd_q;", "bias_ack  <= bias_stb || bias_rd_q;",
+        "bias_ack  <= (bias_stb && (we || !BUS_REG)) || bias_rd_q;", "bias_ack  <= bias_stb || bias_rd_q;",
         "bus/fabric.sby:prove_big"),
     "bus_tx_ram_read_fast": ("video_eth.sv",
         "assign ram_rd = (sel_frame || sel_rx || sel_tx) && !we;", "assign ram_rd = (sel_frame || sel_rx) && !we;",
         "bus/fabric.sby:prove_big"),
     "bus_act_write_slow": ("accel/act_buf.sv",
-        "ack     <= (stb && (we || !RD_REG)) || rd_q;\n            rd_q    <= stb && !we && RD_REG;",
-        "ack     <= (stb && !RD_REG) || rd_q;\n            rd_q    <= stb && RD_REG;",
+        "ack     <= (stb && (we || !A_REG)) || rd_q;\n            rd_q    <= stb && !we && A_REG;",
+        "ack     <= (stb && !A_REG) || rd_q;\n            rd_q    <= stb && A_REG;",
         "bus/fabric.sby:prove_big"),
     # a fast register window starts waiting, and a big memory acks its read twice
     "bus_eth_regs_slow": ("video_eth.sv",
@@ -95,9 +95,20 @@ MUTANTS = {
         "assign ram_rd = (sel_frame || sel_rx || sel_tx || sel_regs) && !we;",
         "bus/fabric.sby:prove_big"),
     "bus_wbuf_double_ack": ("accel/accel_top.sv",
-        "wbuf_rd_q <= wbuf_stb && !we && BIG;",
-        "wbuf_rd_q <= (wbuf_stb && !we && BIG) || (wbuf_rd_q && !wbuf_ack);",
+        "wbuf_rd_q <= wbuf_stb && !we && BUS_REG;",
+        "wbuf_rd_q <= (wbuf_stb && !we && BUS_REG) || (wbuf_rd_q && !wbuf_ack);",
         "bus/fabric.sby:prove_big"),
+    # registered RAM reads in the learning and language-model builds (guide 58): the map
+    # forgetting slot 8, or a slave answering on the first cycle, must fail
+    "bus_rdreg_snd_fast": ("soc_bus.sv",
+        "((LLM || LEARN) && hit[S_SND])));", "1'b0));",
+        "bus/fabric.sby:prove_llm"),
+    "bus_rdreg_odl_fast": ("../learn/rtl/odl.sv",
+        "ack  <= (stb && we) || rd_q;", "ack  <= stb;",
+        "bus/fabric.sby:prove_learn"),
+    "bus_rdreg_rom_fast": ("image_rom.sv",
+        "ack  <= (stb && (we || !RD_REG)) || rd_q;", "ack  <= stb || rd_q;",
+        "bus/fabric.sby:prove_llm"),
     "uart_short_bit": ("uart.sv",
         "                tx_cnt <= CW'(DIV - 1);", "                tx_cnt <= CW'(DIV - 2);",
         "uart/uart.sby:prove"),
@@ -271,7 +282,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "sboot"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",

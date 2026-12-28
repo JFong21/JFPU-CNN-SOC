@@ -8,13 +8,15 @@
 //   logical order; writes take 8 consecutive bytes. Logical byte i sits in bank
 //   (a+i)%BANKS; bank b uses row (a/BANKS) + (b < a%BANKS). Read data comes back one cycle
 //   later, two with RD_REG. wmask[i] gates logical byte i.
-// RD_REG also registers port A's read data, and a bus read is then acked on the second cycle
-// after its request instead of the first (the core waits a cycle for it, docs/learn/26). A
-// write is still acked on the next cycle.
+// A_REG (RD_REG unless set) registers port A's read data, and a bus read is then acked on the
+// second cycle after its request instead of the first (the core waits a cycle for it,
+// docs/learn/26). A write is still acked on the next cycle. The learning and language-model
+// builds set A_REG without RD_REG: their engine keeps the one-cycle port B (guide 58).
 module act_buf #(
     parameter int BANKS  = 8,
     parameter int AW     = 13,
     parameter bit RD_REG = 0,
+    parameter bit A_REG  = RD_REG,
     localparam int LB    = $clog2(BANKS)
 )(
     input  logic        clk,
@@ -78,15 +80,15 @@ module act_buf #(
 
     // port A read data and ack
     logic [LB-3:0] a_grp_q;
-    logic          rd_q;                 // RD_REG: a read whose data is a cycle away
+    logic          rd_q;                 // A_REG: a read whose data is a cycle away
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ack     <= 1'b0;
             rd_q    <= 1'b0;
             a_grp_q <= '0;
         end else begin
-            ack     <= (stb && (we || !RD_REG)) || rd_q;
-            rd_q    <= stb && !we && RD_REG;
+            ack     <= (stb && (we || !A_REG)) || rd_q;
+            rd_q    <= stb && !we && A_REG;
             // only on a strobe: the address bus holds other things (the core's ALU results)
             // while the read data is on its way
             if (stb) a_grp_q <= a_grp;
@@ -97,7 +99,7 @@ module act_buf #(
         for (int b = 0; b < 4; b++)
             a_mux[8*b +: 8] = bank_a_q[{a_grp_q, 2'(b)}];
     end
-    if (RD_REG) begin : g_a_reg
+    if (A_REG) begin : g_a_reg
         always_ff @(posedge clk) dat_r <= a_mux;
     end else begin : g_a_comb
         assign dat_r = a_mux;

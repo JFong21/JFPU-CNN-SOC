@@ -159,6 +159,9 @@ baud rate) instead, so between them every step is covered once.
 
 ## 47.7 Does it fit, and does it make 100 MHz?
 
+> Update: Vivado later said no, by 0.789 ns, on a path from the engine's Y buffer into the CPU.
+> Guide 58 removes it and the next four; its numbers replace the estimates below.
+
 `study/timing/llm/run_llm_top.sh` puts the whole board top through Yosys and guide 31's path
 estimate, with the MIG replaced by a stub (Vivado will add its ~6k LUTs, 1 MMCM/PLL and the
 PHY's IO resources):

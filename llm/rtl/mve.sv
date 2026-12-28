@@ -60,6 +60,7 @@
 // reset (the debugger's ndmreset) are counted on the bridge's own reset (ddr_link_rst_n) and a
 // new op waits for them to drain, so their answers can't be taken for the new op's.
 module mve #(
+    parameter bit RD_REG = 0,       // reads answered from a flop, acked on the second cycle (guide 58)
     parameter int AW   = 23,
     parameter int MAXF = 48,
     parameter int XB   = 4096,      // X buffer bytes
@@ -174,11 +175,10 @@ module mve #(
     logic [31:0] reg_q;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            ack <= 1'b0; rd_y_q <= 1'b0; reg_q <= '0;
+            rd_y_q <= 1'b0; reg_q <= '0;
             op_q <= 1'b0; base_q <= '0; stride_q <= '0; rows_q <= '0; cols_q <= '0;
             xoff_q <= '0; yoff_q <= '0; moff_q <= '0; am_q <= '0; k_q <= '0; scale_q <= 1'b0; relu_q <= 1'b0;
         end else begin
-            ack    <= stb;
             rd_y_q <= stb && !we && in_y;
             if (stb && we && adr[15:12] == 0 && !busy)
                 case (adr[5:2])
@@ -216,7 +216,25 @@ module mve #(
                 endcase
         end
     end
-    assign dat_r = rd_y_q ? y_q : reg_q;
+    // RD_REG (soc_fabric, for 100 MHz, guide 58): every read is answered a clock later, from a
+    // flop, so the Y buffer's block RAM clock-to-out stops at that flop instead of running on
+    // through the bus into the CPU. soc_bus slow_rd acks slot 8's reads on the second cycle then
+    if (RD_REG) begin : g_rd_reg
+        logic rd_q;
+        always_ff @(posedge clk or negedge rst_n) begin
+            if (!rst_n) begin ack <= 1'b0; rd_q <= 1'b0; end
+            else begin
+                ack  <= (stb && we) || rd_q;
+                rd_q <= stb && !we;
+            end
+        end
+        always_ff @(posedge clk) dat_r <= rd_y_q ? y_q : reg_q;
+    end else begin : g_rd_now
+        always_ff @(posedge clk or negedge rst_n)
+            if (!rst_n) ack <= 1'b0;
+            else        ack <= stb;
+        assign dat_r = rd_y_q ? y_q : reg_q;
+    end
     assign go = stb && we && adr[15:12] == 0 && adr[5:2] == 4'h0 && dat_w[0] && st == S_IDLE && !go_q;
 
     // ---- reads in flight (reset with the bridge, not with the engine) -------------------------

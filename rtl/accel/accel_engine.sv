@@ -154,6 +154,10 @@ module accel_engine #(
     logic [7:0]  khkw;
     logic [16:0] k_len;
     logic [16:0] p_len;                    // PIPE: tile period, max(k_len, P_MIN)
+    // k_len - 1 and p_len - 1, set in CFG2 (a cycle after the lengths): the tile-end compares
+    // then need no subtractor in front, which was a 10.5-11 ns (estimated) path into next_tile()'s
+    // resets in the small builds (guide 58)
+    logic [16:0] k_last, p_last;
     logic [23:0] in_bytes, out_bytes;
     logic [5:0]  n_nt;                     // column tiles = ceil(cout / COLS)
     logic [22:0] w_end;
@@ -872,6 +876,8 @@ module accel_engine #(
                 st       <= CFG2;
             end
             CFG2: begin
+                k_last    <= k_len - 17'd1;
+                p_last    <= p_len - 17'd1;
                 out_bytes <= 24'(howo) * 24'(cfg_cout);
                 w_end     <= 23'(cfg_w_base) + 23'(k_len) * 23'(n_nt);
                 st        <= CFG3;
@@ -953,7 +959,7 @@ module accel_engine #(
                     s <= s + 4'd1;
                 end
                 // after the counter updates above, so next_tile()'s restart wins
-                if (k == k_len - 17'd1) begin
+                if (k == k_last) begin
                     wcnt <= '0;
                     if (!PIPE)               st <= WAIT;
                     else if (p_len != k_len) st <= PAD;
@@ -975,7 +981,7 @@ module accel_engine #(
             end
             PAD: begin                   // PIPE, K < P_MIN: zeros until the period is up
                 k <= k + 17'd1;
-                if (k == p_len - 17'd1) next_tile();
+                if (k == p_last) next_tile();
             end
             PUSH: begin                  // PIPE: a FIRST with no data closes the last tile
                 wcnt <= '0;
