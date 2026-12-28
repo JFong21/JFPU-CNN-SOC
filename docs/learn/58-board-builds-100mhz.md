@@ -56,8 +56,9 @@ The rule from guide 34 still holds: **a slave whose latency changes must change 
 `rtl/soc_bus.sv` and in `formal/bus/fabric_formal.sv`**. The formal harness keeps its own map of
 which reads are slow, written from `soc_pkg`'s windows rather than copied from the RTL, so a
 slave that answers on the wrong clock fails the proof (`p_ack_lat`, `p_agree`, `p_slaves`).
-Three new mutants check that it does: slot 8 left out of the map, `odl` acking early, the image
-ROM acking early (`formal/mutate.py bus_rdreg_*`).
+Five new mutants check that it does: slot 8 left out of the map, `odl` acking early, `mve`
+acking early, the image ROM acking early, and the small accelerator's activation buffers left
+unregistered (`formal/mutate.py bus_rdreg_*`).
 
 ## 58.3 Four more paths
 
@@ -120,7 +121,7 @@ clocks for a whole training run. Everything else is identical, text and weights 
 How it was checked:
 
 - `formal/bus/fabric.sby`: every build's prove and cover task passes, including `prove_llm` and
-  `prove_learn` with the new map; 7 bus mutants caught, including the three new ones.
+  `prove_learn` with the new map; 9 bus mutants caught, including the five new ones.
 - `formal/odl/odl.sby` (the harness now tells `run`, the engine working, from `busy`, which
   includes the waiting clock) and `formal/accel_engine/accel_engine.sby` (new invariant
   `h_last`: the precomputed ends equal the lengths minus one from `CFG3` on) prove.
