@@ -1,0 +1,7 @@
+`verilator_config
+// Trace only what the ce check in dv/test_gb.py (test_board_ce) reads: the console, the
+// cartridge ROM and the top level's ce.
+tracing_off -scope "*"
+tracing_on -scope "gb_board_tb.dut.u_gb*"
+tracing_on -scope "gb_board_tb.dut.u_rom*"
+tracing_on -scope "gb_board_tb.dut" -levels 1

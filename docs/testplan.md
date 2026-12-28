@@ -47,6 +47,7 @@ so in the coverage column.
 | `learn` | on-device learning: the MNIST-size SoC with the learning engine odl in slot 8 (64 sample slots of 400 features, int16 master weights of the last layer in one RAM per class, 10 multiply lanes, a softmax sequencer with a 2^-x table and one divider); the accelerator still runs conv1/conv2, the engine runs fc and trains it (forward, softmax, cross-entropy gradient, SGD update) so the chip adapts to one person's handwriting; fw/odl_sw.h does the same step on the CPU for comparison | BIG=0, LEARN=1, MEM_WORDS=8192, IMAGE_WORDS=25480 (mem/learn/images.hex: the 100 test images + 30 rehearsal digits); PROG=learn (fw/learn.c); make learn-test; board top board/nexys_a7_learn_top.sv (make learn-board-test) |
 | `sboot` | secure boot: the cached one-hart SoC with the secure boot unit sbu in slot 10 (SHA-256 engine, LMS chain mode, KEYHASH/MIN_SVN parameters standing in for fuses, a boot lock that holds until reset) and fw/sboot.c, a boot ROM that starts a DDR2 program only if its LMS/HSS signature (RFC 8554) verifies under the trusted key; JTAG held off until a signed image allows it | SECURE=1 (one hart, ICACHE_SETS=DCACHE_SETS=256, SB_KEYHASH = the TEST key's hash, SB_MIN_SVN); PROG=sboot (fw/sboot.c) or sboot_sw (software SHA-256); make sb-test |
 | `gps` | GPS L1 C/A receiver: the MNIST-size SoC with gps_unit in slot 8 (UDP sample input on the netstack stack, a 16 ms snapshot and a 128-lane acquisition engine, 12 code/carrier tracking channels sharing one loop engine with a 20 ms bit loop, nav-bit records, 1 s measurement latches); fw/gps.c decodes the navigation message and solves the position in double precision | BIG=0, GPS=1, MEM_WORDS=16384; PROG=gps (fw/gps.c); +define+GPS_FILE_SRC feeds a recording from a file in simulation (GPS_FILE=...), GPS_ETH=1 builds it with the Ethernet input; board top board/nexys_a7_gps_top.sv |
+| `gb` | stand-alone handheld game console compatible with the original monochrome Game Boy (DMG): SM83 CPU, pixel-FIFO picture unit, 4-channel sound, timer, joypad, serial, OAM DMA, MBC1/3/5 cartridge mappers; a USB keyboard as the buttons, 3x scaled VGA, the audio jack, cartridges loaded over the USB-UART; no RISC-V CPU | gb/ (separate top gb/board/nexys_a7_gb_top.sv; synth/rtl for the PS/2 receiver and audio output) |
 
 ## How to read the tables
 
@@ -66,7 +67,7 @@ so in the coverage column.
 
 ## Summary
 
-285 scenarios: 20 closed, 250 covered, 15 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+293 scenarios: 20 closed, 256 covered, 17 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -92,6 +93,7 @@ so in the coverage column.
 | [ODL](#odl) On-device learning (LEARN build): the last layer trained on the chip | 14 | 13 | 0 | 1 | 0 |
 | [SYN](#syn) Music synthesizer (separate top) | 9 | 8 | 0 | 1 | 0 |
 | [GPS](#gps) GPS receiver build (GPS=1) | 12 | 11 | 0 | 1 | 0 |
+| [GB](#gb) Handheld game console (separate top) | 8 | 6 | 0 | 2 | 0 |
 
 ## Gaps
 
@@ -134,6 +136,8 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | ODL-11 | on the board: nexys_a7_learn_top through Vivado at 100 MHz; digits drawn with host/draw_digit.py taught and learned, saved, the board power-cycled, restored | gap | the board top, firmware and PC tools are written and simulated (ODL-12..14); Vivado and the board need Joseph's PC (open-source size/timing estimate in guide 51) |
 | SYN-09 | on the board: timing closure at 100 MHz, resource use, a real USB keyboard through the PIC24, loudness into headphones, the board filter's cutoff | gap | not built or run: Vivado and the board need Joseph's PC (open-source estimate in synth/README.md) |
 | GPS-12 | on the board: timing at 100 MHz, resources, a PC streaming a recording over the Ethernet port in real time, a real (not simulated) recording | gap | Vivado and the board need Joseph's PC (open-source size/timing estimate in gps/README.md); no public real recording in this 2-bit 2.048 MHz form was used yet |
+| GB-06 | remaining timing details: mode 3 length with sprites and fine scroll, LCD switch-on timing, STAT/LYC when the LCD is switched, VBlank STAT interrupt, serial clock phase after boot; MBC2; MBC3 clock | gap | 7 mooneye tests fail (fine PPU/serial timing), MBC2 and the MBC3 real-time clock are not built; commercial games are not used to check them |
+| GB-07 | on the board: timing at 100 MHz, resources, a real USB keyboard, a monitor, headphones | gap | Vivado and the board need Joseph's PC (open-source size/timing estimate in gb/README.md) |
 
 ## CORE
 
@@ -696,6 +700,28 @@ of its own; line and toggle coverage not measured yet.
 | GPS-10 | perf | weak signals: acquisition sensitivity (4/8/16 ms), cold-start fixes vs C/N0, tracking and fixes through fades to 32..20 dB-Hz with and without the bit loop | gps/model/weak.py on the bit-exact model (independent noise per level) | results in gps/docs/weak.md: the 16 ms pass finds what the 4 ms pass misses down to ~35 dB-Hz; the bit loop keeps lock and fixes several dB below the 1 ms loops | _study_ | `py/gps/model/weak.py::main` | covered |
 | GPS-11 | feature | board top: the SoC with GPS = 1, MMCM clocks and the PHY reference, MDIO buffer, pins; lint | board/nexys_a7_gps_top.sv with dv/tb/xilinx_stubs.sv | elaborates and lints without errors | _lint_ | `py/gps/dv/test_gps.py::test_board_lint` | covered |
 | GPS-12 | system | on the board: timing at 100 MHz, resources, a PC streaming a recording over the Ethernet port in real time, a real (not simulated) recording | Vivado (scripts/build.tcl -top nexys_a7_gps_top -prog gps), gps/host/gps_stream.py | WNS/WHS >= 0; fixes on the UART near the recording's position | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source size/timing estimate in gps/README.md); no public real recording in this 2-bit 2.048 MHz form was used yet |
+
+## GB
+
+**Handheld game console (separate top)** (builds: gb)
+
+A DMG-compatible console written from public hardware documentation, checked against free
+(MIT) test suites fetched by gb/scripts/fetch_tests.sh: SingleStepTests/sm83 for the CPU,
+mooneye-test-suite for timing and hardware details, dmg-acid2 for the picture unit, plus the
+repo's own demo cartridges (gb/demo). No commercial games and no boot ROM: the console starts
+in the post-boot state. No functional bins of its own; the suites' pass/fail and pixel-exact
+pictures measure it. Line and toggle coverage not measured yet.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| GB-01 | feature | CPU: every SM83 opcode but HALT and STOP (all 245 + 256 CB), 1000 random states each: registers, flags, memory, and the bus address/data/kind on every M-cycle | SingleStepTests/sm83 v1 through gb/dv/cpu/tb_cpu.cpp (the CPU alone, state loaded through st_ld) | 498,000 of 498,000 cases pass; a flag mutant fails 2116 | _reference test vectors_ | `py/gb/dv/test_gb.py::test_cpu_singlestep` | covered |
+| GB-02 | feature | timing and hardware details: instruction/interrupt timing, EI/DI/HALT, IE push, DAA, OAM DMA timing and bus conflicts, timer (DIV/TIMA edge cases), post-boot registers and DIV phase, unused register bits, PPU interrupt timing, MBC1/MBC5 banking | mooneye-test-suite (79 DMG tests) on the whole console bench gb/dv/tb/gb_tb.sv | the test's Fibonacci register pass pattern at its LD B,B | _reference test ROMs_ | `py/gb/dv/test_gb.py::test_mooneye` | covered |
+| GB-03 | feature | picture unit: background, window (including its first tile and WX/WY edge cases), 8x8 and 8x16 sprites, priorities, palettes, sprite limit per line, tile data addressing modes | dmg-acid2 on gb_tb | the frame equals the reference picture pixel for pixel | _reference picture_ | `py/gb/dv/test_gb.py::test_dmg_acid2` | covered |
+| GB-04 | feature | the repo's own cartridges: Star Catcher (MBC1 + battery RAM, sprites, window status bar, music and sound effects, buttons) and hello (serial port text, square and wave channel tones) | gb/demo built with RGBDS; a button script; gb_tb serial and audio capture | title and play pictures pixel exact vs dv/golden, the ship follows left/right; serial text exact; tones at 439.8 and 662.0 Hz within 0.5 Hz | _end-to-end checks_ | `py/gb/dv/test_gb.py::test_catcher_play`<br>`py/gb/dv/test_gb.py::test_hello_serial_and_tones` | covered |
+| GB-05 | system | board top at 100 MHz: T-cycle enable, PS/2 keyboard to buttons, UART cartridge load with checksum reply, console serial bytes back on the UART, triple-buffered 3x VGA, audio pin | gb/dv/tb/gb_board_tb.sv: Enter and left-arrow make/break codes, hello.gb sent over the UART, VGA, LCD and audio pin captured | buttons follow the keys; reply K then the serial text; every VGA frame is a console frame scaled 3x in the border; both tones on the pin within 3 Hz | _end-to-end checks_ | `py/gb/dv/test_gb.py::test_board` | covered |
+| GB-08 | system | board top: every console register (and the block RAM read registers) changes only right after ce, which the 4-clock multicycle constraint in gb/constraints/nexys_a7_gb.xdc needs | gb/dv/tb/gb_board_tb.sv traced for its first 30 ms (gb/dv/tb/gb_trace.vlt: the console, the cartridge ROM, ce): reset, the demo starting with the LCD off, then running | no signal under u_gb or u_rom changes except at the edge where ce rises, the edge that samples it, or the next one; three hand-made mutants (T-cycle counter, sound timers, dot counter on every clock) fail | _trace check_ | `py/gb/dv/test_gb.py::test_board_ce` | covered |
+| GB-06 | feature | remaining timing details: mode 3 length with sprites and fine scroll, LCD switch-on timing, STAT/LYC when the LCD is switched, VBlank STAT interrupt, serial clock phase after boot; MBC2; MBC3 clock | mooneye ppu/* and serial/boot_sclk_align (run as expected failures) | the suite's pass pattern | _reference test ROMs_ | `py/gb/dv/test_gb.py::test_mooneye` | gap: 7 mooneye tests fail (fine PPU/serial timing), MBC2 and the MBC3 real-time clock are not built; commercial games are not used to check them |
+| GB-07 | system | on the board: timing at 100 MHz, resources, a real USB keyboard, a monitor, headphones | Vivado (make -C gb bit) and the board; gb/host/gb_load.py | WNS/WHS >= 0; the demo plays and sounds right; a loaded ROM runs | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source size/timing estimate in gb/README.md) |
 
 ## Test reference forms
 

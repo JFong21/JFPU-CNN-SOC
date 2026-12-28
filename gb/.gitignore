@@ -1,0 +1,7 @@
+dv/build/
+build/
+__pycache__/
+dv/ext/
+demo/*.o
+demo/*.map
+demo/*.sym
