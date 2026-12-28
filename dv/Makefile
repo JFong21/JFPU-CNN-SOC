@@ -13,6 +13,7 @@
 #   make -C dv snd_ring        the same with the circular mic array (72 beams, 360 degrees)
 #   make -C dv stepper         the stepper pan drive on its own
 #   make -C dv sar             the search-and-rescue payload slot (Lepton, MAVLink UART, drop, beacon)
+#   make -C dv thermal_stats   its tile statistics on their own, a pixel every clock (the stage's alignment)
 #   make -C dv vga | cam | video_sys   the smart camera's VGA output, camera input, and both on
 #                              the frame RAM with Ethernet
 #   make -C dv board            the Nexys A7 tops' clocking / reset / pins (board_base,
@@ -37,7 +38,7 @@
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
 , := ,
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_pipe accel_big_load accel_ddr wcache video_eth video_eth_50 vga cam video_sys snd snd_ring stepper sar \
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big accel_big_pipe accel_big_load accel_ddr wcache video_eth video_eth_50 vga cam video_sys snd snd_ring stepper sar thermal_stats \
           bus_big bus_kws fabric_big board_base board_mmcm board_det board_pins
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
@@ -181,6 +182,11 @@ sar:
 	$(call run,sar_err,sar_io_tb,test_sar_io,$(SAR_SRCS),--timing,\
 		TESTCASE=test_thermal_errors \
 		PLUSARGS="+LEP=$(abspath build/sar/errors.hex) +LEP_SYNC=$(abspath build/sar/errors_sync.txt)")
+
+# thermal_stats alone: pixels every clock, seg_end with the last pixel (sar can't show a
+# misaligned pixel stage, lepton_vospi spaces pixels 16 SPI clocks apart)
+thermal_stats:
+	$(call run,thermal_stats,thermal_stats,test_thermal_stats,rtl/thermal_stats.sv,--timing)
 
 bus_big:
 	$(call run,bus_big,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv,-GBIG=1)

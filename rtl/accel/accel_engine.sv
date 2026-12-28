@@ -190,7 +190,9 @@ module accel_engine #(
     logic        load;
     logic        first_issue;              // PIPE: FIRST goes out with this cycle's read
 
-    logic signed [31:0] bias_reg [COLS];
+    // keep: one copy in fabric. Left free, Vivado copies it into every PE's DSP C register, and
+    // the bias RAM's output then has to reach 64 DSPs across the chip in one clock (-0.84 ns)
+    (* keep = "true" *) logic signed [31:0] bias_reg [COLS];
 
     // ---- feed pipeline ----------------------------------------------------------
     logic        feed;                     // a read issued this cycle
