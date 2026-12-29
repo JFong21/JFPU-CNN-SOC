@@ -2,7 +2,8 @@
 // Key presses only: a release (F0 xx) is skipped; a held key repeats (the keyboard resends it).
 //
 //   arrows  move the cursor          Enter / Space  pick up / put down (promote to a queen)
-//   Esc     drop the picked piece    Backspace      take back a move
+//   Esc     drop the picked piece (in PC link mode: play on from the keyboard)
+//   Backspace  take back a move
 //   Q R B N promote to that piece (instead of Enter)
 //   F1 new game   F2 swap sides   F3 engine moves now (takes over the side to move)
 //   F4 turn the board around

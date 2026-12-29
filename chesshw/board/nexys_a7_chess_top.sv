@@ -12,7 +12,8 @@
 module nexys_a7_chess_top #(
     parameter int CLK_HZ   = 100_000_000,
     parameter int BAUD_DIV = 100,
-    parameter int DEB      = 1_000_000              // button debounce, clocks (10 ms)
+    parameter int DEB      = 1_000_000,             // button debounce, clocks (10 ms)
+    parameter int THINK_Q  = CLK_HZ / 4             // think time at SW[2:0] = 0, clocks
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,
@@ -90,7 +91,12 @@ module nexys_a7_chess_top #(
     logic [39:0] cycles, pcount;
     logic [63:0] tgt;
     logic [7:0]  nlegal;
-    logic        thinking, perft_m;
+    logic        thinking, perft_m, sr_mv_v;
+    move_t       sr_move;
+    logic signed [15:0] sr_score;
+    logic [5:0]  sr_depth;
+    logic [31:0] sr_nodes;
+    logic [39:0] sr_cycles;
     pos_t        root;
 
     ch_link #(.DIV (BAUD_DIV)) u_link (
@@ -99,11 +105,12 @@ module nexys_a7_chess_top #(
         .stop (lk_stop), .info_v (lk_info_v), .done (lk_done), .perft_m, .res_move,
         .res_mv_v, .res_score, .res_depth, .nodes, .cycles, .pcount, .active (lk_act));
 
-    ch_game #(.CLK_HZ (CLK_HZ)) u_game (
+    ch_game #(.CLK_HZ (CLK_HZ), .THINK_Q (THINK_Q)) u_game (
         .clk, .rst_n, .key_v, .key, .level (sw2[2:0]), .demo (sw2[15]), .lk_pos_v, .lk_pos, .lk_go,
         .lk_perft, .lk_depth, .lk_nodes, .lk_cycles, .lk_stop, .lk_busy, .lk_info_v, .lk_done,
         .res_move, .res_mv_v, .res_score, .res_depth, .nodes, .cycles, .pcount, .eng_busy, .root,
-        .cursor, .sel_v, .sel, .tgt, .last_v, .last, .flip, .human, .link_mode, .chk, .over, .nlegal, .thinking, .perft_m);
+        .cursor, .sel_v, .sel, .tgt, .last_v, .last, .flip, .human, .link_mode, .chk, .over, .nlegal, .thinking, .perft_m, .idle (),
+        .sr_move, .sr_mv_v, .sr_score, .sr_depth, .sr_nodes, .sr_cycles);
 
     // ---------------- display
     logic [19:0] knps_bcd;
@@ -111,7 +118,7 @@ module nexys_a7_chess_top #(
     ch_vga #(.CE_DIV (CLK_HZ / 25_000_000), .CLK_HZ (CLK_HZ)) u_vga (
         .clk, .rst_n, .root, .cursor, .sel_v, .sel, .tgt, .last_v, .last, .flip, .human, .link_mode,
         .demo (sw2[15]), .chk, .over, .thinking,
-        .depth (res_depth), .score (res_score), .nodes, .cycles, .level (sw2[2:0]),
+        .depth (sr_depth), .score (sr_score), .nodes (sr_nodes), .cycles (sr_cycles), .level (sw2[2:0]),
         .vga_r (VGA_R), .vga_g (VGA_G), .vga_b (VGA_B), .vga_hs (VGA_HS), .vga_vs (VGA_VS),
         .knps_bcd, .depth_bcd);
 

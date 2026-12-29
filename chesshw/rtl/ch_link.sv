@@ -93,14 +93,6 @@ module ch_link #(parameter int DIV = 100) (
         end else begin
             f_we <= 1'b0;
             if (f_we) wp <= wp + 9'd1;
-            // latch the engine's report the clock it comes
-            if (done || info_v) begin
-                rq_res <= 1'b1;
-                res_b  <= done;
-                res_r  <= done && perft_m;
-                l_mv_v <= res_mv_v; l_move <= res_move; l_score <= res_score; l_depth <= res_depth;
-                l_nodes <= nodes; l_cycles <= cycles; l_pcount <= pcount;
-            end
             if (pk_busy) begin
                 f_we <= 1'b1;
                 f_wd <= pk[8*pi[3:0] +: 8];
@@ -145,6 +137,15 @@ module ch_link #(parameter int DIV = 100) (
                     pk <= {32'd0, "1SSEHC-UPFJV"};           // "VJFPU-CHESS1", V first
                     pn <= 5'd12; pi <= '0; pk_busy <= 1'b1;
                 end
+            end
+            // latch the engine's report the clock it comes (after the packer: a report that
+            // comes the clock the previous one is taken must not be lost)
+            if (done || info_v) begin
+                rq_res <= 1'b1;
+                res_b  <= done;
+                res_r  <= done && perft_m;
+                l_mv_v <= res_mv_v; l_move <= res_move; l_score <= res_score; l_depth <= res_depth;
+                l_nodes <= nodes; l_cycles <= cycles; l_pcount <= pcount;
             end
             if (rx_ok_k) rq_k <= 1'b1;
             if (rx_bad)  rq_e <= 1'b1;

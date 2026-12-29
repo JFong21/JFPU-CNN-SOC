@@ -9,7 +9,8 @@
 // The UART link (ch_link) can also use the engine: it sets the position (the board then
 // shows it and stops playing by itself: "link mode", until F1), asks for searches and perft.
 module ch_game #(
-    parameter int CLK_HZ = 100_000_000
+    parameter int CLK_HZ  = 100_000_000,
+    parameter int THINK_Q = CLK_HZ / 4      // think time at level 0, clocks
 )(
     input  logic          clk,
     input  logic          rst_n,
@@ -53,13 +54,21 @@ module ch_game #(
     output logic          over,             // no legal move (chk: mate, else stalemate)
     output logic [7:0]    nlegal,
     output logic          thinking,         // the engine is choosing its own move
-    output logic          perft_m           // the engine's current request is a perft
+    output logic          perft_m,          // the engine's current request is a perft
+    output logic          idle,             // waiting for a key or a command
+    // the latest search (kept while perft runs), live counts while searching
+    output ch_pkg::move_t sr_move,
+    output logic          sr_mv_v,
+    output logic signed [15:0] sr_score,
+    output logic [5:0]    sr_depth,
+    output logic [31:0]   sr_nodes,
+    output logic [39:0]   sr_cycles
 );
     import ch_pkg::*;
     localparam logic [3:0] K_UP = 4'd1, K_DOWN = 4'd2, K_LEFT = 4'd3, K_RIGHT = 4'd4, K_ENTER = 4'd5,
                            K_ESC = 4'd6, K_BACK = 4'd7, K_Q = 4'd8, K_R = 4'd9, K_B = 4'd10, K_N = 4'd11,
                            K_NEW = 4'd12, K_SWAP = 4'd13, K_GO = 4'd14, K_FLIP = 4'd15;
-    localparam logic [39:0] QUARTER = 40'(CLK_HZ / 4);
+    localparam logic [39:0] QUARTER = 40'(THINK_Q);
 
     function automatic pos_t start_pos();
         pos_t p;
@@ -126,6 +135,7 @@ module ch_game #(
     assign h_we      = gs == G_APPLY;
 
     assign thinking = gs == G_THINK;
+    assign idle     = gs == G_IDLE && !eng_busy && !go_p && !perft_p && !pos_p;
     assign perft_m  = e_mode;
     wire my_turn = !link_mode && !demo && root.stm == human && !over;
 
@@ -136,9 +146,15 @@ module ch_game #(
             over <= 1'b0; nlegal <= '0; from_m <= '0; scan <= '0; hn <= '0; mv_in <= '0;
             go_p <= 1'b0; perft_p <= 1'b0; pos_p <= 1'b0; pos_in <= '0; owner_link <= 1'b0; undo2 <= 1'b0; ld <= '0; ln <= '0; lc <= '0;
             e_start <= 1'b0; e_mode <= 1'b0; e_depth <= '0; e_nodes <= '0; e_cyc <= '0;
+            sr_move <= '0; sr_mv_v <= 1'b0; sr_score <= '0; sr_depth <= '0; sr_nodes <= '0; sr_cycles <= '0;
         end else begin
             e_start <= 1'b0;
             if (l_we) from_m[l_mv.f] <= 1'b1;
+            if (eng_busy && !e_mode) begin sr_nodes <= nodes; sr_cycles <= cycles; end
+            if ((e_info || e_done) && !e_mode) begin
+                sr_move <= res_move; sr_mv_v <= res_mv_v; sr_score <= res_score; sr_depth <= res_depth;
+                sr_nodes <= nodes; sr_cycles <= cycles;
+            end
 
             // link requests are queued here
             if (lk_go)    begin go_p <= 1'b1; ld <= lk_depth; ln <= lk_nodes; lc <= lk_cycles; end
@@ -227,7 +243,11 @@ module ch_game #(
                                 sel_v <= 1'b1; sel <= cursor; tgt <= '0; scan <= '0; gs <= G_TGT;
                             end
                         end
-                        K_ESC:  sel_v <= 1'b0;
+                        K_ESC:  begin
+                            sel_v <= 1'b0;
+                            // leave PC link mode: the keyboard takes the side to move
+                            if (link_mode) begin link_mode <= 1'b0; human <= root.stm; gs <= G_LIST; end
+                        end
                         K_NEW:  begin
                             root <= start_pos(); human <= 1'b0; link_mode <= 1'b0; hn <= '0;
                             last_v <= 1'b0; sel_v <= 1'b0; cursor <= 6'd12; gs <= G_LIST;
