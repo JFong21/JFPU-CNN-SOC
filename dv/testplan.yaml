@@ -3106,11 +3106,11 @@ sections:
     status: covered
   - id: EF-05
     kind: feature
-    title: "bitstream file (header, payload, CRC-32) and the board pin map"
-    stimulus: "a real bitstream, single-byte corruptions, a truncated file; every board pin"
-    check: "round trip exact; every corruption refused; 53 pins on distinct pads that decode back to themselves"
+    title: "bitstream file (header, payload, CRC-32), the board pin map, and the bitstream as Vivado case analysis (casefile.py for fabric_sta.tcl)"
+    stimulus: "a real bitstream, single-byte corruptions, a truncated file; every board pin; hexcount's bitstream through casefile.py"
+    check: "round trip exact; every corruption refused; 53 pins on distinct pads that decode back to themselves; case file bit i = chain bit i, div and estimated period carried over"
     no_bins: "unit tests"
-    tests: [py/efpga/dv/test_ef.py::test_bitstream_file, py/efpga/dv/test_ef.py::test_pin_map_is_complete]
+    tests: [py/efpga/dv/test_ef.py::test_bitstream_file, py/efpga/dv/test_ef.py::test_pin_map_is_complete, py/efpga/dv/test_ef.py::test_casefile]
     status: covered
   - id: EF-06
     kind: system
@@ -3146,7 +3146,7 @@ sections:
     status: covered
   - id: EF-11
     kind: feature
-    title: "readback pauses a running design and leaves it as it was, at every phase of the fabric clock; no fabric flip-flop ever loads within 4 clocks of ghigh falling or of its last load (what the XDC's multicycle assumes); the pins hold still during readback"
+    title: "readback pauses a running design and leaves it as it was, at every phase of the fabric clock; no fabric flip-flop ever loads within div clocks of ghigh falling or of its last load (what the fabric's timing assumes: sta.py's div, fabric_sta.tcl's multicycle); the pins hold still during readback"
     stimulus: "ef_board_tb: knight running, 'R' sent div+1 times at different fabric clock phases (the test checks every phase was hit); the timing checks run in every board test"
     check: "readback bytes equal the payload; every fabric flip-flop equal before and after each readback; pins unchanged during it; status still configured"
     no_bins: "directed + bench assertions"
@@ -3154,13 +3154,13 @@ sections:
     status: covered
   - id: EF-10
     kind: system
-    title: "on the board: Vivado resources and timing of the fabric (with its loop DRC downgraded and the multicycle/false-path constraints), a bitstream loaded from the PC with efprog.py, the examples on the switches, LEDs and display"
-    stimulus: "make -C efpga bit; efpga/host/efprog.py --port COM6 program build/<example>.jfb"
-    check: "WNS/WHS >= 0; DONE LED; each example behaves as on its comment"
+    title: "on the board: Vivado resources and timing of the fabric (with its loop DRC downgraded and fabric setup a false path), each example's bitstream timed by Vivado (fabric_sta.tcl), a bitstream loaded from the PC with efprog.py, the examples on the switches, LEDs and display"
+    stimulus: "make -C efpga bit; make -C efpga examples fabric-sta; efpga/host/efprog.py --port COM6 program build/<example>.jfb"
+    check: "WNS/WHS >= 0; FABRIC STA PASS for every example; DONE LED; each example behaves as on its comment"
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado and the board need Joseph's PC (open-source estimate in docs/learn/63-fpga-in-an-fpga.md)"
+    open: "Vivado build done (PR #86: WNS +1.669, WHS +0.028 at 100 MHz); fabric_sta.tcl not run yet; the board needs Joseph's PC"
 
 # ==================================================================================================
 - id: DFL
