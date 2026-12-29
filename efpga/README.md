@@ -60,7 +60,7 @@ LED16 is green when the fabric is configured and red when the last bitstream was
 
 ## Examples
 
-| example | what | BLEs | wires | estimate x 1.25 | div | fabric clock | Vivado (2026-12-28) |
+| example | what | BLEs | wires | estimate x 1.25 | div | fabric clock | Vivado, first run (2026-12-28, old route) |
 |---|---|---|---|---|---|---|---|
 | blinky | 20-bit counter on LED7..0, SW0 pauses, BTNC clears | 35 | 50 | 87.9 ns | 9 | 11.1 MHz | 68.7 ns |
 | adder | 4-bit sum, difference, compare from the switches (no clock) | 17 | 106 | - | 4 | (25 MHz) | - |

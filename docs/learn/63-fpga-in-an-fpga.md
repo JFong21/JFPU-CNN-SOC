@@ -175,7 +175,10 @@ miss was almost all in the wires. A hop between tiles in the real chip is a LUT6
 *and* a long net, because Vivado spreads the 64 tiles over most of the die. A least-squares fit
 to the 30 slowest endpoints gives wire 4.03 ns and input mux + LUT 4.68 ns, which is the table
 now. A fit is not a bound: with it, those endpoints are 0.90x to 1.14x the estimate. So the
-margin of 1.25 covers the worst of them with 9% to spare. `flow/calibrate.py` redoes the fit
+margin of 1.25 covers the worst of them with 9% to spare. That is measured on the same
+paths the fit came from, on one route of the board: a new route (the loader change below forces
+one) or a new design can come out differently, so a bitstream's clock is only checked once
+`make fabric-sta` has passed on it. `flow/calibrate.py` redoes the fit
 from new Vivado results.
 
 Why not let Vivado time it? Vivado sees the fabric, not your design: every wire mux can select
@@ -199,7 +202,7 @@ For one bitstream Vivado *can* time the fabric: fix every configuration flip-flo
 with `set_case_analysis` and the mux graph collapses into exactly your routed design.
 `scripts/fabric_sta.tcl` does that on the routed board (`make -C efpga fabric-sta` after
 `make bit` and `make examples`; `flow/casefile.py` turns a `.jfb` into the constants). It times
-the paths into every flip-flop the bitstream enables against `div` host clocks, with Vivado's
+the paths into every input pin (D, and CE/R/S if Vivado moved logic there) of every flip-flop the bitstream enables against `div` host clocks, with Vivado's
 post-route delays, and writes Vivado's arrival next to the flow's estimate for every used BLE
 (`<name>.fabric_ends.csv`, which `flow/calibrate.py` reads). Two lessons from its first run:
 
@@ -213,7 +216,10 @@ post-route delays, and writes Vivado's arrival next to the flow's estimate for e
 
 The script refuses to say PASS if any loop is left (a sign that some bit didn't become a
 constant), if an endpoint isn't found, or if an enabled flip-flop has no path where the flow
-has one. This is how eFPGA IP and FPGA overlays are built: the host tool signs off the fabric,
+has one. What it does not time: paths to output pins. The pin registers load every host clock,
+so an LED can show a half-settled value for a few host clocks after a fabric clock, or after a
+readback ends (the ghigh paths), which no eye sees. A design with no flip-flops at all (adder,
+mult) has nothing to time, and the result line says so. This is how eFPGA IP and FPGA overlays are built: the host tool signs off the fabric,
 the fabric's own flow signs off the designs in it.
 
 Without carry chains, a 20-bit counter's carry ripples through LUTs. Real FPGAs add a dedicated

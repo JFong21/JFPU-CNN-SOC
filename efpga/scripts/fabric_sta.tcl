@@ -29,6 +29,11 @@
 #  - paths from ghigh (u_loader/ghigh_reg, which gates every wire): it falls only at the end of
 #    configuration or readback, and the loader then waits SETTLE host clocks before the divider
 #    starts (ef_loader SETTLE, a restart too), so they get settle + div clocks, reported apart.
+#  - not timed: paths to output pins (the pin registers load every host clock while ghigh is
+#    low; LEDs and the display are slow, so a pin settles a few host clocks late, also for
+#    ~ghigh-path time after a readback ends), and the loader's own ce/gsr/ghigh into control
+#    pins, which the board run times at 10 ns. A design with no flip-flops (adder, mult) has
+#    nothing timed and says so.
 # PASS: no timing loops are left (so case analysis really reduced the mux graph to the design),
 # every enabled flip-flop's setup and hold are met with Vivado's delays, and so are the ghigh
 # paths. INCONCLUSIVE: loops are left, an endpoint cell was not found, or no path was found where
@@ -113,11 +118,15 @@ foreach e $ef_ends {
     lassign $e x y k ff est
     set c [get_cells -quiet "u_fab/g_y\[$y\].g_x\[$x\].u_tile/g_ble\[$k\].q_reg"]
     if {[llength $c] != 1} { incr missing; continue }
-    lappend ends [list $x $y $k $ff $est [get_pins $c/D]]
+    # every data/control input, not only D: if Vivado moved part of the BLE's logic onto the
+    # flip-flop's CE, R or S pin, paths into it still count (sources are fabric cells only, so
+    # the loader's ce and gsr into those pins stay out of this check; the board run times them)
+    lappend ends [list $x $y $k $ff $est [get_pins -of_objects $c -filter {DIRECTION == IN && !IS_CLOCK}]]
 }
 set used_d {}
-foreach e $ends { if {[lindex $e 3]} { lappend used_d [lindex $e 5] } }
-puts "fabric_sta: [llength $ends] used BLEs, [llength $used_d] with their flip-flop, $missing not found"
+set nff 0
+foreach e $ends { if {[lindex $e 3]} { set used_d [concat $used_d [lindex $e 5]]; incr nff } }
+puts "fabric_sta: [llength $ends] used BLEs, $nff with their flip-flop, $missing not found"
 
 set fh [open $outdir/$ef_name.fabric_ends.csv w]
 puts $fh "x,y,k,ff,est_ns,vivado_ns,slack,levels,ghigh_ns,ghigh_slack"
@@ -160,5 +169,6 @@ if {$loops != 0 || $missing || $no_path} {
 }
 set line "FABRIC STA $ef_name: $verdict slack $slack hold $hslack ghigh $gslack div $ef_div ([expr {$ef_div * $host_ns}] ns) vivado $wdly estimate $ef_period loops $loops"
 if {$missing || $no_path} { append line " (missing endpoints $missing, enabled flip-flops without a path $no_path)" }
+if {![llength $used_d]} { append line " (no enabled flip-flops: nothing timed; paths to output pins are never checked here)" }
 puts $line
 set fh [open $outdir/$ef_name.fabric_sta.txt w]; puts $fh $line; close $fh
