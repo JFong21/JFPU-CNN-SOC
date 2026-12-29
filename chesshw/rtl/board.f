@@ -4,6 +4,7 @@ ch_make.sv
 ch_iter.sv
 ch_gen.sv
 ch_eval.sv
+ch_dead.sv
 ch_engine.sv
 ch_uart.sv
 ch_keys.sv

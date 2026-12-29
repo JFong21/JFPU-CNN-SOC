@@ -11,6 +11,11 @@
 // moves, quiet moves), make it, wait 2 clocks for the attack matrix of the new position,
 // drop it if it leaves the mover's king attacked, else count the node and go down.
 // Depth 0 drops into quiescence search: stand pat on the evaluation, captures only.
+// Every node but the root first checks for a draw (ch_model.Search.is_draw): halfmove clock
+// at 100, a dead position (ch_dead), or a repetition of an earlier position. The candidates
+// are 4, 6, ... plies back, no further than the halfmove clock: on the line from the root
+// (the board stack) and then in the game before the root (gh_*: the game's history memory,
+// read one clock after the address), two clocks per candidate.
 //
 // mode 0: search with iterative deepening, limits max_depth, node_lim, cyc_lim (0 = none;
 //         active from iteration 2) and stop; an info pulse per finished iteration.
@@ -26,6 +31,12 @@ module ch_engine (
     input  logic [31:0]   node_lim,
     input  logic [39:0]   cyc_lim,
     input  logic          stop,
+    // the game before the root: gh_n positions, the latest at gh_wp - 1 (8-bit index wraps)
+    input  logic [7:0]    gh_n,
+    input  logic [7:0]    gh_wp,
+    output logic          gh_re,
+    output logic [7:0]    gh_ra,
+    input  ch_pkg::pos_t  gh_q,            // the position at gh_ra, one clock after gh_re
     output logic          busy,
     output logic          done,
     output ch_pkg::move_t res_move,
@@ -62,7 +73,7 @@ module ch_engine (
     } frame_t;
 
     typedef enum logic [3:0] {
-        S_IDLE, S_ITER, S_ENTER, S_SEL, S_WAITC, S_WAITI, S_MAKE, S_LEGAL, S_PUSH,
+        S_IDLE, S_ITER, S_ENTER, S_REP, S_SEL, S_WAITC, S_WAITI, S_MAKE, S_LEGAL, S_PUSH,
         S_NODEDONE, S_RET, S_UPD, S_ITDONE, S_ABORT, S_FIN
     } st_t;
     st_t st;
@@ -79,6 +90,14 @@ module ch_engine (
     logic [31:0] nlim;
     logic [39:0] clim;
     logic [5:0]  maxd;
+    // draw check
+    logic        rchk, rph, rsrc, dead_c, dead_r;
+    logic [7:0]  rd;                       // plies back of the candidate
+    pos_t        rep_q;                    // the candidate from the board stack
+    wire  [7:0]  rd_g = rd - 8'(ply);      // ... or this many plies before the root
+    wire         rd_ok = rd <= {1'b0, pos.hm} && (rd <= 8'(ply) || rd_g <= gh_n);
+    assign gh_re = st == S_REP && !rph;
+    assign gh_ra = gh_wp - rd_g;
 
     // ---------------- position logic
     logic [63:0] by_r [2];
@@ -96,6 +115,8 @@ module ch_engine (
         .it_last (fr.last), .it_q, .it_quiet, .it_done, .it_found, .it_key);
     ch_eval u_eval (.clk, .p (pos), .by_r, .ev);
     ch_make u_make (.p (pos), .m (cand), .q (made));
+    ch_dead u_dead (.bd (pos.bd), .dead (dead_c));
+    always_ff @(posedge clk) dead_r <= dead_c;
 
     // ---------------- stacks (distributed RAM: written in one clock, read without a clock)
     pos_t   bstk [MAXPLY];
@@ -155,6 +176,7 @@ module ch_engine (
             pos <= '0; stab <= '0; fr <= '0; ply <= '0; d <= '0; perft_m <= 1'b0; armed <= 1'b0;
             stop_q <= 1'b0; it_have <= 1'b0; pvm <= '0; pvv <= 1'b0; it_best <= '0; cand <= '0;
             it_score <= '0; ret_v <= '0; nlim <= '0; clim <= '0; maxd <= '0; kv1 <= '0; kv2 <= '0;
+            rchk <= 1'b0; rph <= 1'b0; rsrc <= 1'b0; rd <= '0; rep_q <= '0;
             res_move <= '0; res_mv_v <= 1'b0; res_score <= '0; res_depth <= '0; res_chk <= 1'b0;
             nodes <= '0; cycles <= '0; pcount <= '0; list_idx <= '0; list_mv <= '0;
         end else begin
@@ -188,10 +210,21 @@ module ch_engine (
                 fr.first <= 1'b1;
                 armed    <= !perft_m && d > 6'd1;
                 it_have  <= 1'b0;
+                rchk     <= 1'b0;
                 st       <= S_ENTER;
             end
 
-            S_ENTER: if (stab >= 3'd4) begin
+            S_ENTER: if (stab >= 3'd4 && !perft_m && ply != 6'd0 && !rchk) begin
+                // draw check first (once per node)
+                if (pos.hm >= 7'd100 || dead_r) begin
+                    ret_v <= '0;
+                    st    <= S_RET;
+                end else begin
+                    rd  <= 8'd4;
+                    rph <= 1'b0;
+                    st  <= S_REP;
+                end
+            end else if (stab >= 3'd4) begin
                 if (ply == 6'd0) res_chk <= chk_r[pos.stm];
                 fr.first <= 1'b1;
                 if (perft_m) begin
@@ -222,6 +255,26 @@ module ch_engine (
                         fr.best  <= -INF;
                         fr.phase <= (ply == 6'd0 && pvv) ? PH_PV : PH_CAP;
                         st <= S_SEL;
+                    end
+                end
+            end
+
+            S_REP: begin
+                if (!rph) begin
+                    if (!rd_ok) begin              // no more candidates: not a draw
+                        rchk <= 1'b1;
+                        st   <= S_ENTER;
+                    end else begin
+                        rep_q <= bstk[ply - rd[5:0]];
+                        rsrc  <= rd <= 8'(ply);
+                        rph   <= 1'b1;
+                    end
+                end else begin
+                    rph <= 1'b0;
+                    rd  <= rd + 8'd2;
+                    if (same_pos(rsrc ? rep_q : gh_q, pos)) begin
+                        ret_v <= '0;
+                        st    <= S_RET;
                     end
                 end
             end
@@ -311,6 +364,7 @@ module ch_engine (
 
             S_PUSH: begin                      // fstk[ply] <= fr happens this clock
                 ply      <= ply + 6'd1;
+                rchk     <= 1'b0;
                 fr       <= '0;
                 fr.depth <= fr.depth - 8'sd1;
                 fr.alpha <= -fr.beta;

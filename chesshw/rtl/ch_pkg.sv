@@ -27,7 +27,15 @@ package ch_pkg;
         logic [3:0]   castle;      // 1 WK, 2 WQ, 4 BK, 8 BQ
         logic         ep_v;        // en passant square valid
         logic [5:0]   ep;
+        logic [6:0]   hm;          // halfmove clock: plies since a capture or pawn move (saturates)
     } pos_t;
+
+    // the same position for the repetition rules: everything but the halfmove clock (the en
+    // passant square only counts when it is valid)
+    function automatic logic same_pos(input pos_t a, input pos_t b);
+        return a.bd == b.bd && a.stm == b.stm && a.castle == b.castle && a.ep_v == b.ep_v &&
+               (!a.ep_v || a.ep == b.ep);
+    endfunction
 
     function automatic logic [3:0] pc_at(input logic [255:0] bd, input logic [5:0] s);
         return bd[{s, 2'b00} +: 4];

@@ -78,13 +78,14 @@ module nexys_a7_chess_top #(
     wire [3:0] key   = kk_v ? kk : bk;
 
     // ---------------- link
-    logic        lk_pos_v, lk_go, lk_perft, lk_stop, lk_busy, lk_info_v, lk_done, lk_act;
+    logic        lk_pos_v, lk_hist_v, lk_go, lk_perft, lk_stop, lk_busy, lk_info_v, lk_done, lk_act;
     pos_t        lk_pos;
     logic [5:0]  lk_depth;
     logic [31:0] lk_nodes;
     logic [39:0] lk_cycles;
     move_t       res_move, last;
     logic        res_mv_v, eng_busy, sel_v, last_v, flip, human, link_mode, chk, over;
+    logic [1:0]  drawr;
     logic signed [15:0] res_score;
     logic [5:0]  res_depth, cursor, sel;
     logic [31:0] nodes;
@@ -100,16 +101,16 @@ module nexys_a7_chess_top #(
     pos_t        root;
 
     ch_link #(.DIV (BAUD_DIV)) u_link (
-        .clk, .rst_n, .rxd (UART_TXD_IN), .txd (UART_RXD_OUT), .pos_v (lk_pos_v), .pos (lk_pos),
+        .clk, .rst_n, .rxd (UART_TXD_IN), .txd (UART_RXD_OUT), .pos_v (lk_pos_v), .hist_v (lk_hist_v), .pos (lk_pos),
         .go (lk_go), .perft (lk_perft), .depth (lk_depth), .nodes_lim (lk_nodes), .cyc_lim (lk_cycles),
         .stop (lk_stop), .info_v (lk_info_v), .done (lk_done), .perft_m, .res_move,
         .res_mv_v, .res_score, .res_depth, .nodes, .cycles, .pcount, .active (lk_act));
 
     ch_game #(.CLK_HZ (CLK_HZ), .THINK_Q (THINK_Q)) u_game (
-        .clk, .rst_n, .key_v, .key, .level (sw2[2:0]), .demo (sw2[15]), .lk_pos_v, .lk_pos, .lk_go,
+        .clk, .rst_n, .key_v, .key, .level (sw2[2:0]), .demo (sw2[15]), .lk_pos_v, .lk_hist_v, .lk_pos, .lk_go,
         .lk_perft, .lk_depth, .lk_nodes, .lk_cycles, .lk_stop, .lk_busy, .lk_info_v, .lk_done,
         .res_move, .res_mv_v, .res_score, .res_depth, .nodes, .cycles, .pcount, .eng_busy, .root,
-        .cursor, .sel_v, .sel, .tgt, .last_v, .last, .flip, .human, .link_mode, .chk, .over, .nlegal, .thinking, .perft_m, .idle (),
+        .cursor, .sel_v, .sel, .tgt, .last_v, .last, .flip, .human, .link_mode, .chk, .over, .drawr, .nlegal, .thinking, .perft_m, .idle (),
         .sr_move, .sr_mv_v, .sr_score, .sr_depth, .sr_nodes, .sr_cycles);
 
     // ---------------- display
@@ -117,7 +118,7 @@ module nexys_a7_chess_top #(
     logic [7:0]  depth_bcd;
     ch_vga #(.CE_DIV (CLK_HZ / 25_000_000), .CLK_HZ (CLK_HZ)) u_vga (
         .clk, .rst_n, .root, .cursor, .sel_v, .sel, .tgt, .last_v, .last, .flip, .human, .link_mode,
-        .demo (sw2[15]), .chk, .over, .thinking,
+        .demo (sw2[15]), .chk, .over, .drawr, .thinking,
         .depth (sr_depth), .score (sr_score), .nodes (sr_nodes), .cycles (sr_cycles), .level (sw2[2:0]),
         .vga_r (VGA_R), .vga_g (VGA_G), .vga_b (VGA_B), .vga_hs (VGA_HS), .vga_vs (VGA_VS),
         .knps_bcd, .depth_bcd);

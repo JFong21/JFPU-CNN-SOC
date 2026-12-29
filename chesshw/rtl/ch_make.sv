@@ -2,6 +2,7 @@
 // piece from a few cases: the from square empties, the to square gets the mover (or the
 // promotion piece), an en passant victim disappears, a castling rook jumps over the king.
 // Castling rights drop when a king or rook leaves, or anything lands on, a corner/king square.
+// The halfmove clock restarts after a capture or a pawn move, else counts up (to 127).
 module ch_make (
     input  ch_pkg::pos_t  p,
     input  ch_pkg::move_t m,
@@ -53,5 +54,6 @@ module ch_make (
         q.ep_v = dbl;
         q.ep   = dbl ? 6'((7'(m.f) + 7'(m.t)) >> 1) : 6'd0;
         q.stm  = !p.stm;
+        q.hm   = (typ == T_P || p.bd[{m.t, 2'b00} +: 3] != T_E) ? 7'd0 : (p.hm == 7'd127 ? 7'd127 : p.hm + 7'd1);
     end
 endmodule

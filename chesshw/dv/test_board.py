@@ -91,10 +91,16 @@ class Script:
         return self
 
 
-def pos_packet(fen):
+def pos_packet(fen, cmd=b"P"):
     p = M.from_fen(fen)
     body = bytes(p.b) + bytes([p.stm | (p.castle << 1), (0x80 | p.ep) if p.ep >= 0 else 0])
-    return b"P" + body + bytes([sum(body) & 0xFF])
+    if cmd == b"P":
+        body += bytes([p.hm])
+    return cmd + body + bytes([sum(body) & 0xFF])
+
+
+def hist_packets(fens):
+    return b"".join(pos_packet(f, b"H") for f in fens)
 
 
 def go_packet(depth, nodes=0, cyc256=0):
@@ -135,7 +141,7 @@ def parse_dump(f):
 
 
 def dump_fen(d):
-    p = M.Pos(d["board"], d["stm"], d["castle"], d["ep"])
+    p = M.Pos(d["board"], d["stm"], d["castle"], d["ep"], int(d.get("hm", 0)))
     return M.to_fen(p)
 
 
@@ -283,3 +289,56 @@ def test_promotion_mate_screen():
     # flipped board: the top-left square is h1 (light) and holds nothing at its corner
     assert px(50, 60) == (0xEE, 0xDD, 0xBB)
     assert px(50 + 48, 60) == (0xBB, 0x88, 0x55)
+
+
+def rescue_game():
+    """a queen for a rook down, white has played Kh2 Qc5 Kh1 Qc4: Kh2 repeats"""
+    p = M.from_fen("7k/8/8/8/2q5/8/8/R6K w - - 0 1")
+    game = [p]
+    for m in ((7, 15, 0), (26, 34, 0), (15, 7, 0), (34, 26, 0)):
+        game.append(M.make(game[-1], m))
+    return M.to_fen(game[-1]), [M.to_fen(q) for q in game[:-1]]
+
+
+def test_draw_rules():
+    """draws on the board: threefold repetition, fifty-move rule, dead position (screen and
+    game over); the engine uses the game history sent with H packets; and the link: a stop
+    that comes while a search waits to start, a command cut short (dropped after the byte
+    timeout, the next command works)"""
+    fen, hist = rescue_game()
+    s = Script().idle()
+    # the same position three times: the root and 4 and 8 plies back
+    three = hist + [fen]
+    g = [M.from_fen(three[0])]
+    for m in ((7, 15, 0), (26, 34, 0), (15, 7, 0), (34, 26, 0)) * 2:
+        g.append(M.make(g[-1], m))
+    s.uart(hist_packets([M.to_fen(q) for q in g[:-1]]) + pos_packet(M.to_fen(g[-1]))).idle().dump()
+    s.uart(pos_packet("7k/8/8/8/8/8/8/R6K w - - 100 80")).idle().dump()        # fifty moves
+    s.uart(pos_packet("7k/8/8/8/8/8/8/R6K w - - 99 80")).idle().dump()         # not yet
+    s.uart(pos_packet("7k/8/8/8/8/8/2B5/6K1 w - - 0 80")).idle().dump()        # KB v K
+    # the engine with and without the history: the repetition saves white
+    s.uart(hist_packets(hist) + pos_packet(fen)).idle().dump()
+    s.uart(go_packet(4)).idle()
+    s.uart(pos_packet(fen)).idle()
+    s.uart(go_packet(4)).idle()
+    # stop while queued: a long perft runs, a search is asked for, then stopped before it starts
+    s.uart(pos_packet(KIWI)).idle()
+    s.uart(perft_packet(3) + go_packet(0) + b"S").idle()
+    # a 'P' cut short, a pause longer than the byte timeout, then V
+    s.uart(pos_packet(KIWI)[:20]).wait(1_000_200).uart(b"V").wait(20000)
+    rx, dumps, _ = run_board("draws", s)
+    d0, d1, d2, d3, d4 = dumps
+    assert d0["over"] == "1" and d0["drawr"] == "1" and d0["nlegal"] != "0" and d0["hval"] == "8"
+    assert d1["over"] == "1" and d1["drawr"] == "2"
+    assert d2["over"] == "0" and d2["drawr"] == "0" and d2["hm"] == "99"
+    assert d3["over"] == "1" and d3["drawr"] == "3"
+    assert d4["over"] == "0" and d4["hval"] == "4" and d4["hm"] == "4"      # twice is not yet a draw
+    pk = [x for x in parse_packets(rx) if x[0] in "BRV"]
+    with_h, without = pk[0], pk[1]
+    want = fast().search(fen, 4, 0, hist)
+    assert (M.uci_str(M.from_fen(fen), with_h[5][:3]), with_h[2], with_h[1], with_h[3]) == want
+    assert with_h[2] == 0 and with_h[5][:3] == (7, 15, 0)
+    assert without[2] < -300
+    assert pk[2][0] == "R" and pk[2][1] == 97862
+    assert pk[3][0] == "B" and pk[3][5][3] == 1 and pk[3][1] <= 2        # stopped right after it started
+    assert pk[4] == ("V", "VJFPU-CHESS1")

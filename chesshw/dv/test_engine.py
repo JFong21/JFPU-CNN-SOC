@@ -20,7 +20,7 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
-from positions import PERFT, random_fens, fast, M      # noqa: E402
+from positions import PERFT, random_fens, shuffle_games, fast, M      # noqa: E402
 
 BUILD = os.path.join(HERE, "build")
 VCOV = os.environ.get("CH_VCOV") == "1"
@@ -48,10 +48,15 @@ def build(top, srcs, tag=""):
     return exe
 
 
-def req(fen, mode, depth, nodes=0, cycles=0):
+def pos_fields(p):
+    return "%s %d %d %d %d" % ("".join("%x" % v for v in p.b), p.stm, p.castle, 1 if p.ep >= 0 else 0, max(p.ep, 0))
+
+
+def req(fen, mode, depth, nodes=0, cycles=0, hist=()):
+    """one request (and its game history lines, FENs oldest first)"""
     p = M.from_fen(fen)
-    return "%s %d %d %d %d %d %d %d %d" % ("".join("%x" % v for v in p.b), p.stm, p.castle,
-                                         1 if p.ep >= 0 else 0, max(p.ep, 0), mode, depth, nodes, cycles)
+    return "\n".join(["%s %d %d %d %d %d %d" % (pos_fields(p), mode, depth, nodes, cycles, p.hm, len(hist))] +
+                     [pos_fields(M.from_fen(h)) for h in hist])
 
 
 def run_rtl(name, reqs):
@@ -168,3 +173,27 @@ def test_cycle_limit():
         # stops within one node's work after the limit (unless iteration 1 alone took longer)
         it1 = o["info"][0][3] if o["info"] else 0
         assert r["cycles"] < max(lim, it1) + 200, (fen, r["cycles"])
+
+
+@pytest.mark.parametrize("seed,n,depth,limit", [(27, 80, 4, 0), (28, 40, 9, 3000)])
+def test_search_draws(seed, n, depth, limit):
+    """searches with a game history (repetitions in the line and before the root, the
+    fifty-move rule, dead positions) against the model, node for node"""
+    games = shuffle_games(n, seed=seed)
+    outs = run_rtl("draws_%d" % seed, [req(f, 0, depth, limit, 0, h) for f, h in games])
+    for (fen, hist), o in zip(games, outs):
+        r = o["res"]
+        got = (uci(fen, r["mv_v"], r["move"]), r["score"], r["depth"], r["nodes"])
+        assert got == fast().search(fen, depth, limit, hist), (fen, hist)
+
+
+def test_search_repetition_rescue():
+    """a queen for a rook down, white repeats the position from before the root: score 0"""
+    p = M.from_fen("7k/8/8/8/2q5/8/8/R6K w - - 0 1")
+    game = [p]
+    for m in ((7, 15, 0), (26, 34, 0), (15, 7, 0), (34, 26, 0)):
+        game.append(M.make(game[-1], m))
+    fen, hist = M.to_fen(game[-1]), [M.to_fen(q) for q in game[:-1]]
+    o = run_rtl("rescue", [req(fen, 0, 4, 0, 0, hist), req(fen, 0, 4)])
+    assert o[0]["res"]["score"] == 0 and o[0]["res"]["move"] == (7, 15, 0)
+    assert o[1]["res"]["score"] < -300

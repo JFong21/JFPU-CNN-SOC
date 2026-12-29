@@ -28,6 +28,7 @@ module ch_vga #(
     input  logic          demo,
     input  logic          chk,
     input  logic          over,
+    input  logic [1:0]    drawr,           // over by a draw: 1 repetition, 2 fifty moves, 3 dead position
     input  logic          thinking,
     input  logic [5:0]    depth,
     input  logic signed [15:0] score,
@@ -186,6 +187,9 @@ module ch_vga #(
         case (row)
             4'd0: return str12("JFPU CHESS  ", col);
             4'd2: begin
+                if (over && drawr == 2'd1) return str12("DRAW 3-FOLD ", col);
+                if (over && drawr == 2'd2) return str12("DRAW 50 MOVE", col);
+                if (over && drawr == 2'd3) return str12("DRAW PIECES ", col);
                 if (over && chk)  return str12(root.stm ? "WHITE WINS  " : "BLACK WINS  ", col);
                 if (over)         return str12("STALEMATE   ", col);
                 if (thinking)     return str12("THINKING    ", col);

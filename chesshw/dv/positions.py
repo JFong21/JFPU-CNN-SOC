@@ -41,6 +41,42 @@ def random_fens(n, seed=1, plies=(4, 120)):
     return out
 
 
+def shuffle_games(n, seed=1):
+    """(fen, [history fens, oldest first]) from random games that end with a run of quiet
+    piece moves, so the halfmove clock is high and positions repeat in the history and in the
+    search (draws by repetition, the fifty-move rule, dead positions). The history is the
+    game's positions since its last capture or pawn move."""
+    rng = random.Random(seed)
+    out = []
+    while len(out) < n:
+        p = M.from_fen(M.START_FEN)
+        game = [p]
+        for _ in range(rng.randint(10, 90)):
+            ms = M.legal_moves(p)
+            if not ms:
+                break
+            caps = [m for m in ms if M.order_key(p, m)[0] < 5]
+            m = rng.choice(caps) if caps and rng.random() < 0.5 else rng.choice(ms)
+            p = M.make(p, m)
+            game.append(p)
+        # quiet piece moves, often straight back (a shuffle), so that positions repeat
+        last = {}
+        for _ in range(rng.randint(0, 40)):
+            ms = [m for m in M.legal_moves(p) if M.order_key(p, m)[0] == 5 and p.b[m[0]] & 7 != M.P]
+            if not ms:
+                break
+            back = [m for m in ms if last.get(p.stm) == (m[1], m[0])]
+            m = back[0] if back and rng.random() < 0.6 else rng.choice(ms)
+            last[p.stm] = m
+            p = M.make(p, m)
+            game.append(p)
+        if rng.random() < 0.15:
+            p.hm = min(M.HM_MAX, p.hm + rng.choice([60, 90, 97, 98]))   # near the fifty-move rule
+        hist = game[-1 - min(p.hm, len(game) - 1):-1]
+        out.append((M.to_fen(p), [M.to_fen(q) for q in hist]))
+    return out
+
+
 class Fast:
     """ch_fast serve, one process"""
     def __init__(self):
@@ -65,8 +101,8 @@ class Fast:
     def moves(self, fen):
         return self._ask("moves|" + fen)
 
-    def search(self, fen, depth, nodes=0):
-        r = self._ask("search|%s|%d|%d" % (fen, depth, nodes))
+    def search(self, fen, depth, nodes=0, hist=()):
+        r = self._ask("search|%s|%d|%d" % (fen, depth, nodes) + ("|" + ";".join(hist) if hist else ""))
         return (r[1], int(r[2]), int(r[3]), int(r[4]))
 
 

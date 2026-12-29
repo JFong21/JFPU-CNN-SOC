@@ -22,7 +22,8 @@ typedef uint64_t u64;
 enum { EMPTY, P, N, B, R, Q, K };
 #define BLACK 8
 
-typedef struct { uint8_t b[64]; int stm, castle, ep; } Pos;
+typedef struct { uint8_t b[64]; int stm, castle, ep, hm; } Pos;   /* hm: halfmove clock, max 127 */
+#define HM_MAX 127
 typedef struct { int f, t, pr; } Move;           /* f < 0: none */
 
 static u64 KN_ATT[64], KG_ATT[64], PW_ATT[64], PB_ATT[64];
@@ -89,6 +90,9 @@ static int from_fen(const char *fen, Pos *p) {
         p->castle |= *s == 'K' ? 1 : *s == 'Q' ? 2 : *s == 'k' ? 4 : *s == 'q' ? 8 : 0;
     while (*s == ' ') s++;
     if (*s >= 'a' && *s <= 'h' && s[1] >= '1' && s[1] <= '8') p->ep = (s[0] - 'a') + 8 * (s[1] - '1');
+    while (*s && *s != ' ') s++;
+    while (*s == ' ') s++;
+    if (*s >= '0' && *s <= '9') { p->hm = atoi(s); if (p->hm > HM_MAX) p->hm = HM_MAX; }
     return 0;
 }
 
@@ -201,6 +205,23 @@ static void make(const Pos *p, Move m, Pos *q) {
     for (int i = 0; i < 6; i++) if (f == CS[i] || t == CS[i]) q->castle &= ~CB[i];
     q->ep = (typ == P && abs(t - f) == 16) ? (f + t) / 2 : -1;
     q->stm = s ^ 1;
+    q->hm = (typ == P || p->b[t] != 0) ? 0 : (p->hm < HM_MAX ? p->hm + 1 : HM_MAX);
+}
+
+/* see ch_model.dead_position */
+static int dead_position(const Pos *p) {
+    int n = 0, light = 0, dark = 0;
+    for (int s = 0; s < 64; s++) {
+        int t = p->b[s] & 7;
+        if (t == P || t == R || t == Q) return 0;
+        if (t == N) n++;
+        else if (t == B) { if (((s >> 3) + s) & 1) light++; else dark++; }
+    }
+    return n + light + dark <= 1 || (n == 0 && (light == 0 || dark == 0));
+}
+
+static int same_pos(const Pos *a, const Pos *b) {
+    return !memcmp(a->b, b->b, 64) && a->stm == b->stm && a->castle == b->castle && a->ep == b->ep;
 }
 
 static u64 perft(const Pos *p, int d) {
@@ -250,8 +271,23 @@ typedef struct {
     u64 nodes, node_limit; int armed, max_depth;
     Move killers[CH_MAXPLY][2];
     Move it_best; int it_score, it_have;
+    Pos path[CH_MAXPLY];                 /* the position at each ply of the current line */
+    const Pos *hist; int nhist;          /* game positions before the root, oldest first */
     jmp_buf abort;
 } Srch;
+
+/* see ch_model.Search.is_draw */
+static int is_draw(Srch *S, const Pos *p, int ply) {
+    if (p->hm >= 100 || dead_position(p)) return 1;
+    for (int d = 4; d <= p->hm; d += 2) {
+        const Pos *q;
+        if (d <= ply) q = &S->path[ply - d];
+        else if (d - ply <= S->nhist) q = &S->hist[S->nhist - (d - ply)];
+        else break;
+        if (same_pos(q, p)) return 1;
+    }
+    return 0;
+}
 
 static int meq(Move a, Move b) { return a.f == b.f && a.t == b.t && a.pr == b.pr; }
 static const Move NOMOVE = {-1, 0, 0};
@@ -262,6 +298,8 @@ static void count(Srch *S) {
 }
 
 static int qsearch(Srch *S, const Pos *p, int alpha, int beta, int ply) {
+    S->path[ply] = *p;
+    if (is_draw(S, p, ply)) return 0;
     Att a; attacks(p, &a);
     int stand = evaluate(p, &a);
     if (ply >= CH_MAXPLY - 1 || stand >= beta) return stand;
@@ -281,6 +319,8 @@ static int qsearch(Srch *S, const Pos *p, int alpha, int beta, int ply) {
 
 static int negamax(Srch *S, const Pos *p, int depth, int alpha, int beta, int ply, Move pv, Move *bmo) {
     *bmo = NOMOVE;
+    S->path[ply] = *p;
+    if (ply > 0 && is_draw(S, p, ply)) return 0;
     Att a; attacks(p, &a);
     if (ply >= CH_MAXPLY - 1) return evaluate(p, &a);
     int chk = in_check_a(&a, p->stm);
@@ -345,9 +385,10 @@ static void mstr(const Pos *p, Move m, char *o) {
     if (is_promo(p, m.f, m.t)) { o[4] = "qnrb"[m.pr]; o[5] = 0; }
 }
 
-static Result search(const Pos *root, int max_depth, u64 node_limit, int verbose) {
+static Result search(const Pos *root, int max_depth, u64 node_limit, int verbose, const Pos *hist, int nhist) {
     static Srch S;                       /* static: jmp_buf and killers */
     memset(&S, 0, sizeof S);
+    S.hist = hist; S.nhist = nhist;
     for (int i = 0; i < CH_MAXPLY; i++) S.killers[i][0] = S.killers[i][1] = NOMOVE;
     S.node_limit = node_limit;
     if (max_depth > CH_MAXDEPTH) max_depth = CH_MAXDEPTH;
@@ -384,23 +425,31 @@ int main(int argc, char **argv) {
     }
     if (argc >= 5 && !strcmp(argv[1], "search")) {
         if (from_fen(argv[2], &p)) return 2;
-        Result r = search(&p, atoi(argv[3]), strtoull(argv[4], 0, 10), 1);
+        Result r = search(&p, atoi(argv[3]), strtoull(argv[4], 0, 10), 1, 0, 0);
         char b[8]; mstr(&p, r.move, b);
         printf("best %s %d %d %llu\n", b, r.score, r.depth, (unsigned long long)r.nodes);
         return 0;
     }
     if (argc >= 2 && !strcmp(argv[1], "serve")) {
-        /* lines: "search|<fen>|<depth>|<nodes>" -> "best <move> <score> <depth> <nodes>"
+        /* lines: "search|<fen>|<depth>|<nodes>[|<fen>;<fen>;...]" -> "best <move> <score> <depth> <nodes>"
+                  (the optional last field: the game positions before <fen>, oldest first)
                   "perft|<fen>|<depth>"         -> "<count>"
                   "eval|<fen>"                  -> "<score>"
                   "moves|<fen>"                 -> pseudo-legal moves in order, then legal flags */
-        char line[512];
+        static char line[1 << 16];
+        static Pos hist[256];
         while (fgets(line, sizeof line, stdin)) {
-            char *f[4] = {0}; int n = 0; char *s = strtok(line, "|\n");
-            while (s && n < 4) { f[n++] = s; s = strtok(0, "|\n"); }
+            char *f[5] = {0}; int n = 0; char *s = strtok(line, "|\n");
+            while (s && n < 5) { f[n++] = s; s = strtok(0, "|\n"); }
             if (n < 2 || from_fen(f[1], &p)) { printf("error\n"); fflush(stdout); continue; }
-            if (!strcmp(f[0], "search") && n == 4) {
-                Result r = search(&p, atoi(f[2]), strtoull(f[3], 0, 10), 0);
+            if (!strcmp(f[0], "search") && (n == 4 || n == 5)) {
+                int nh = 0;
+                if (n == 5) {
+                    char *save = 0;
+                    for (char *h = strtok_r(f[4], ";", &save); h && nh < 256; h = strtok_r(0, ";", &save))
+                        if (!from_fen(h, &hist[nh])) nh++;
+                }
+                Result r = search(&p, atoi(f[2]), strtoull(f[3], 0, 10), 0, hist, nh);
                 char b[8]; mstr(&p, r.move, b);
                 printf("best %s %d %d %llu\n", b, r.score, r.depth, (unsigned long long)r.nodes);
             } else if (!strcmp(f[0], "perft") && n == 3) {

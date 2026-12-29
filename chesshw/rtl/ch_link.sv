@@ -2,7 +2,11 @@
 //
 // PC -> board: a command letter, a fixed payload, then the sum of the payload bytes (mod 256)
 //   'P' 64 x piece code (a1..h8), flags (bit 0 black to move, bits 4..1 castling), ep (bit 7
-//       valid, bits 5..0 square), sum            -> 'K' (or 'E': bad sum). Sets the position.
+//       valid, bits 5..0 square), halfmove clock (0..127), sum
+//                                              -> 'K' (or 'E': bad sum). Sets the position.
+//   'H' 64 x piece code, flags, ep, sum         no answer ('E': bad sum). A position of the game
+//       before the next 'P', oldest first (the board needs those since the last capture or
+//       pawn move, for the repetition rule).
 //   'G' depth, nodes (4 bytes, LE), cycles/256 (4 bytes, LE), sum
 //       -> 'I' packets (one per finished iteration), then 'B' (the move)
 //   'T' depth, sum                             -> 'R' perft count
@@ -13,12 +17,15 @@
 //       promo << 12 | valid << 15), sum of the 14 bytes after the letter
 //   'R' count (5), cycles (5), sum
 // Replies queue in a 512-byte FIFO; an 'I' that doesn't fit is dropped (never a 'B').
-module ch_link #(parameter int DIV = 100) (
+// A command whose bytes stop coming for TO_CLK clocks is dropped (so a lost byte can't
+// leave the link reading the next command as payload); any other byte is ignored.
+module ch_link #(parameter int DIV = 100, parameter int TO_CLK = DIV * 10000) (
     input  logic          clk,
     input  logic          rst_n,
     input  logic          rxd,
     output logic          txd,
     output logic          pos_v,
+    output logic          hist_v,          // pos is a history position ('H')
     output ch_pkg::pos_t  pos,
     output logic          go,
     output logic          perft,
@@ -156,23 +163,28 @@ module ch_link #(parameter int DIV = 100) (
     // ---------------- commands in
     logic [7:0] cmd, sum;
     logic [6:0] cnt, need;
-    logic [7:0] buf_ [67];
+    logic [7:0] buf_ [68];
+    logic [$clog2(TO_CLK + 1)-1:0] idle;
     logic       rx_ok_k, rx_bad, rx_ver;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            cmd <= '0; sum <= '0; cnt <= '0; need <= '0; pos_v <= 1'b0; pos <= '0; go <= 1'b0;
+            cmd <= '0; sum <= '0; cnt <= '0; need <= '0; pos_v <= 1'b0; hist_v <= 1'b0; pos <= '0; go <= 1'b0; idle <= '0;
             perft <= 1'b0; depth <= '0; nodes_lim <= '0; cyc_lim <= '0; stop <= 1'b0;
             rx_ok_k <= 1'b0; rx_bad <= 1'b0; rx_ver <= 1'b0; active <= 1'b0;
         end else begin
-            pos_v <= 1'b0; go <= 1'b0; perft <= 1'b0; stop <= 1'b0;
+            pos_v <= 1'b0; hist_v <= 1'b0; go <= 1'b0; perft <= 1'b0; stop <= 1'b0;
             rx_ok_k <= 1'b0; rx_bad <= 1'b0; rx_ver <= 1'b0;
+            if (rx_v || cmd == 8'd0) idle <= '0;
+            else if (idle == $bits(idle)'(TO_CLK)) cmd <= '0;     // the rest never came
+            else idle <= idle + 1'b1;
             if (rx_v) begin
                 active <= !active;
                 if (cmd == 8'd0) begin
                     cnt <= '0;
                     sum <= '0;
                     case (rx_d)
-                        "P": begin cmd <= rx_d; need <= 7'd67; end
+                        "P": begin cmd <= rx_d; need <= 7'd68; end
+                        "H": begin cmd <= rx_d; need <= 7'd67; end
                         "G": begin cmd <= rx_d; need <= 7'd10; end
                         "T": begin cmd <= rx_d; need <= 7'd2; end
                         "S": stop <= 1'b1;
@@ -187,14 +199,16 @@ module ch_link #(parameter int DIV = 100) (
                         cmd <= '0;
                         if (sum != rx_d) rx_bad <= 1'b1;
                         else case (cmd)
-                            "P": begin
+                            "P", "H": begin
                                 for (int s = 0; s < 64; s++) pos.bd[4*s +: 4] <= buf_[s][3:0];
                                 pos.stm    <= buf_[64][0];
                                 pos.castle <= buf_[64][4:1];
                                 pos.ep_v   <= buf_[65][7];
                                 pos.ep     <= buf_[65][5:0];
-                                pos_v      <= 1'b1;
-                                rx_ok_k    <= 1'b1;
+                                pos.hm     <= cmd == "P" ? buf_[66][6:0] : 7'd0;
+                                pos_v      <= cmd == "P";
+                                hist_v     <= cmd == "H";
+                                rx_ok_k    <= cmd == "P";
                             end
                             "G": begin
                                 depth     <= buf_[0][5:0];

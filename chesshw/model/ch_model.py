@@ -35,6 +35,7 @@ MATE = 30000
 INF = 32000
 MAXPLY = 64                             # search stack depth (plies)
 MAXDEPTH = 48                           # deepest iteration
+HM_MAX = 127                            # the halfmove clock saturates here (7 bits)
 
 FILES = "abcdefgh"
 FEN_PC = {"P": P, "N": N, "B": B, "R": R, "Q": Q, "K": K}
@@ -53,18 +54,20 @@ def sqparse(t):
 # ---------------------------------------------------------------------------------------
 # Position
 class Pos:
-    __slots__ = ("b", "stm", "castle", "ep")
+    __slots__ = ("b", "stm", "castle", "ep", "hm")
 
-    def __init__(self, b=None, stm=0, castle=0, ep=-1):
+    def __init__(self, b=None, stm=0, castle=0, ep=-1, hm=0):
         self.b = list(b) if b else [0] * 64
         self.stm = stm
         self.castle = castle
         self.ep = ep
+        self.hm = hm               # halfmove clock: plies since the last capture or pawn move (max HM_MAX)
 
     def copy(self):
-        return Pos(self.b, self.stm, self.castle, self.ep)
+        return Pos(self.b, self.stm, self.castle, self.ep, self.hm)
 
     def key(self):
+        """what makes two positions the same for repetition (not the halfmove clock)"""
         return (tuple(self.b), self.stm, self.castle, self.ep)
 
 
@@ -84,6 +87,7 @@ def from_fen(fen):
     for ch in f[2] if len(f) > 2 else "-":
         p.castle |= {"K": WK_C, "Q": WQ_C, "k": BK_C, "q": BQ_C}.get(ch, 0)
     p.ep = sqparse(f[3]) if len(f) > 3 and f[3] != "-" else -1
+    p.hm = min(int(f[4]), HM_MAX) if len(f) > 4 and f[4].isdigit() else 0
     return p
 
 
@@ -102,7 +106,7 @@ def to_fen(p):
             s += ch if v < BLACK else ch.lower()
         rows.append(s + (str(e) if e else ""))
     cs = "".join(ch for bit, ch in ((WK_C, "K"), (WQ_C, "Q"), (BK_C, "k"), (BQ_C, "q")) if p.castle & bit)
-    return "%s %s %s %s 0 1" % ("/".join(rows), "wb"[p.stm], cs or "-", sqname(p.ep) if p.ep >= 0 else "-")
+    return "%s %s %s %s %d 1" % ("/".join(rows), "wb"[p.stm], cs or "-", sqname(p.ep) if p.ep >= 0 else "-", p.hm)
 
 
 def color(v):
@@ -297,7 +301,27 @@ def make(p, m):
             q.castle &= ~bit
     q.ep = (f + t) // 2 if typ == P and abs(t - f) == 16 else -1
     q.stm = s ^ 1
+    q.hm = 0 if typ == P or p.b[t] != 0 else min(p.hm + 1, HM_MAX)
     return q
+
+
+def dead_position(p):
+    """neither side can ever mate: no pawns, rooks or queens, and either at most one knight or
+    bishop on the board, or only bishops, all on squares of one colour (a subset of FIDE's
+    dead positions; python-chess calls all of these insufficient material)"""
+    n = light = dark = 0
+    for s, v in enumerate(p.b):
+        t = v & 7
+        if t in (P, R, Q):
+            return False
+        if t == N:
+            n += 1
+        elif t == B:
+            if ((s >> 3) + s) & 1:
+                light += 1
+            else:
+                dark += 1
+    return n + light + dark <= 1 or (n == 0 and (light == 0 or dark == 0))
 
 
 def legal_after(q):
@@ -478,13 +502,23 @@ def evaluate(p, att=None):
 #     A stopped iteration still counts if at least one root move finished: its best move so
 #     far is played (the previous iteration's best is tried first, so this is never worse
 #     informed). A stopped iteration's depth isn't reported as completed.
+#   - draws: every node but the root (main search and quiescence) first checks, before
+#     anything else, whether its position is a draw and if so scores 0 with no moves made:
+#     the halfmove clock has reached 100 (fifty-move rule), it is a dead position
+#     (dead_position), or it repeats an earlier position. Earlier positions are the line from
+#     the root and then the game before the root (hist, oldest first); only those 4, 6, ...
+#     plies back and no further back than the halfmove clock can be the same (an
+#     irreversible move lies in between otherwise); "the same" is Pos.key(). One repetition
+#     counts as a draw, as in most engines (the repeating side can always repeat again).
 class Abort(Exception):
     pass
 
 
 class Search:
-    def __init__(self, p, max_depth=MAXDEPTH, node_limit=0, info=None):
+    def __init__(self, p, max_depth=MAXDEPTH, node_limit=0, info=None, hist=None):
         self.root = p
+        self.hist = list(hist or [])   # game positions before the root, oldest first
+        self.path = [None] * MAXPLY    # the position at each ply of the current line
         self.max_depth = min(max_depth, MAXDEPTH)
         self.node_limit = node_limit
         self.nodes = 0
@@ -498,7 +532,27 @@ class Search:
             raise Abort()
         self.nodes += 1
 
+    def is_draw(self, p, ply):
+        if p.hm >= 100 or dead_position(p):
+            return True
+        k = p.key()
+        d = 4
+        while d <= p.hm:
+            if d <= ply:
+                q = self.path[ply - d]
+            elif d - ply <= len(self.hist):
+                q = self.hist[len(self.hist) - (d - ply)]
+            else:
+                break
+            if q.key() == k:
+                return True
+            d += 2
+        return False
+
     def qsearch(self, p, alpha, beta, ply):
+        self.path[ply] = p
+        if self.is_draw(p, ply):
+            return 0
         att = attacks(p)
         stand = evaluate(p, att)
         if ply >= MAXPLY - 1 or stand >= beta:
@@ -543,6 +597,9 @@ class Search:
                 yield m, True
 
     def negamax(self, p, depth, alpha, beta, ply, pv=None):
+        self.path[ply] = p
+        if ply > 0 and self.is_draw(p, ply):
+            return 0, None
         if ply >= MAXPLY - 1:
             return evaluate(p), None
         att = attacks(p)
@@ -598,8 +655,8 @@ class Search:
         return dict(move=best, score=score, depth=depth, nodes=self.nodes, iters=iters)
 
 
-def search(p, max_depth=MAXDEPTH, node_limit=0, info=None):
-    return Search(p, max_depth, node_limit, info).run()
+def search(p, max_depth=MAXDEPTH, node_limit=0, info=None, hist=None):
+    return Search(p, max_depth, node_limit, info, hist).run()
 
 
 if __name__ == "__main__":

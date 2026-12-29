@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "model"))
 import ch_model as M      # noqa: E402
-from positions import PERFT, random_fens, fast   # noqa: E402
+from positions import PERFT, random_fens, shuffle_games, fast   # noqa: E402
 
 chess = pytest.importorskip("chess")
 
@@ -70,3 +70,53 @@ def test_fast_equals_python_search(seed, depth, limit):
         r = M.search(M.from_fen(fen), max_depth=depth, node_limit=limit)
         want = (M.uci_str(M.from_fen(fen), r["move"]), r["score"], r["depth"], r["nodes"])
         assert f.search(fen, depth, limit) == want, fen
+
+
+@pytest.mark.parametrize("seed,depth,limit", [(17, 3, 0), (18, 5, 4000)])
+def test_fast_equals_python_draws(seed, depth, limit):
+    """searches with a game history: repetitions, fifty-move rule, dead positions"""
+    f = fast()
+    for fen, hist in shuffle_games(60, seed=seed):
+        r = M.search(M.from_fen(fen), max_depth=depth, node_limit=limit, hist=[M.from_fen(h) for h in hist])
+        want = (M.uci_str(M.from_fen(fen), r["move"]), r["score"], r["depth"], r["nodes"])
+        assert f.search(fen, depth, limit, hist) == want, (fen, hist)
+
+
+def test_dead_position_vs_python_chess():
+    """every dead position of the model is insufficient material for python-chess"""
+    rng = random.Random(19)
+    for _ in range(3000):
+        b = chess.Board(None)
+        sq = rng.sample(range(64), 6)
+        b.set_piece_at(sq[0], chess.Piece(chess.KING, chess.WHITE))
+        b.set_piece_at(sq[1], chess.Piece(chess.KING, chess.BLACK))
+        for s in sq[2:2 + rng.randint(0, 4)]:
+            b.set_piece_at(s, chess.Piece(rng.choice([chess.KNIGHT, chess.BISHOP, chess.BISHOP, chess.ROOK, chess.PAWN]),
+                                          rng.choice([chess.WHITE, chess.BLACK])))
+        p = M.from_fen(b.fen())
+        if M.dead_position(p):
+            assert b.is_insufficient_material(), b.fen()
+
+
+def test_draw_rules_in_search():
+    """the search sees a repetition with the game before the root, the fifty-move rule and a
+    dead position, in both models"""
+    f = fast()
+    # KB vs K: a dead position after any move -> 0
+    assert M.search(M.from_fen("8/8/8/4k3/8/8/2B5/4K3 w - - 0 1"), 3)["score"] == 0
+    # fifty-move rule: with the clock at 99 every move but a capture or pawn move draws
+    assert M.search(M.from_fen("7k/8/8/8/8/8/8/R6K w - - 99 1"), 3)["score"] == 0
+    assert M.search(M.from_fen("7k/8/8/8/8/8/8/R6K w - - 0 1"), 3)["score"] > 300
+    # repetition: white, a queen for a rook down, has played Kh2 Qc5 Kh1 Qc4; Kh2 again repeats
+    p = M.from_fen("7k/8/8/8/2q5/8/8/R6K w - - 0 1")
+    game = [p]
+    for m in ((7, 15, 0), (26, 34, 0), (15, 7, 0), (34, 26, 0)):
+        game.append(M.make(game[-1], m))
+    root, hist = game[-1], game[:-1]
+    assert root.hm == 4 and root.key() == p.key()
+    lost = M.search(root, 4)
+    assert lost["score"] < -300
+    r = M.search(root, 4, hist=hist)
+    assert r["score"] == 0 and r["move"] == (7, 15, 0)
+    want = (M.uci_str(root, r["move"]), r["score"], r["depth"], r["nodes"])
+    assert f.search(M.to_fen(root), 4, 0, [M.to_fen(q) for q in hist]) == want
