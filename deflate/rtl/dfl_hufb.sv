@@ -36,7 +36,7 @@ module dfl_hufb #(
     // sort arrays (ping-pong) of {key, symbol}, the key array for Moffat
     logic [KW+8:0] sa [512];
     logic [KW+8:0] sb [512];
-    logic [KW-1:0] K  [512];
+    // K (Moffat's keys) is read at four addresses at once: one LUT RAM copy per reader (below)
     logic          ping;             // 1: the data is in sb
     logic [8:0]    m;                // entries
     logic [8:0]    i, a, aend, b, bend, o, w, first_sym;
@@ -53,17 +53,14 @@ module dfl_hufb #(
     logic [9:0]    root, leaf, nxt;  // root goes to -1 at the end (signed in the last phase)
     logic [KW-1:0] t;
     logic [9:0]    avbl, used, dpth;
-    logic [KW-1:0] kr, kl, kn;
-    assign kr = K[root[8:0]];
-    assign kl = K[leaf[8:0]];
-    assign kn = K[K[nxt[8:0]][8:0]];
+    logic [KW-1:0] kr, kl, kp, kn;   // K[root], K[leaf] (K[i] while counting), K[nxt], K[K[nxt]]
 
     // length counts
     logic [9:0]  num [32];
     logic [24:0] total;
     logic [4:0]  j;
     logic [4:0]  kd;                 // a depth, clamped to maxlen
-    assign kd = (K[i] > KW'(maxlen)) ? 5'(maxlen) : 5'(K[i]);
+    assign kd = (kl > KW'(maxlen)) ? 5'(maxlen) : 5'(kl);
     logic [KW+8:0] srt;              // the sorted array, read at i
     assign srt = ping ? sb[i] : sa[i];
 
@@ -94,7 +91,7 @@ module dfl_hufb #(
                 sa_we = ping; sb_we = !ping; sa_wa = o; sa_wd = take_a ? ra : rb;
             end
             H_COPY: begin k_we = 1'b1; k_wa = i; k_wd = srt[KW+8:9]; end
-            H_M0:   begin k_we = 1'b1; k_wa = '0; k_wd = K[0] + K[1]; end
+            H_M0:   begin k_we = 1'b1; k_wa = '0; k_wd = kr + kl; end   // root 0, leaf 1
             H_MA:   k_we = leaf >= {1'b0, m} || kr < kl;
             H_MB:   k_we = leaf >= {1'b0, m} || (root < nxt && kr < kl);
             H_MC:   begin k_we = 1'b1; k_wa = nxt[8:0]; k_wd = t; end
@@ -107,8 +104,15 @@ module dfl_hufb #(
     always_ff @(posedge clk) begin
         if (sa_we) sa[sa_wa] <= sa_wd;
         if (sb_we) sb[o] <= sb_wd;
-        if (k_we)  K[k_wa] <= k_wd;
     end
+    dfl_lram #(.W (KW)) u_kr (.clk, .we (k_we), .waddr (k_wa), .wdata (k_wd),
+        .raddr (root[8:0]), .rdata (kr));
+    dfl_lram #(.W (KW)) u_kl (.clk, .we (k_we), .waddr (k_wa), .wdata (k_wd),
+        .raddr (st == H_CNT ? i : leaf[8:0]), .rdata (kl));
+    dfl_lram #(.W (KW)) u_kp (.clk, .we (k_we), .waddr (k_wa), .wdata (k_wd),
+        .raddr (nxt[8:0]), .rdata (kp));
+    dfl_lram #(.W (KW)) u_kn (.clk, .we (k_we), .waddr (k_wa), .wdata (k_wd),
+        .raddr (kp[8:0]), .rdata (kn));
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -171,6 +175,7 @@ module dfl_hufb #(
                 end
                 H_COPY: begin
                     i <= i + 9'd1;
+                    root <= '0; leaf <= 10'd1;       // H_M0 adds K[0] and K[1]
                     if (i == m - 9'd1) st <= H_M0;
                 end
                 // Moffat-Katajainen, first phase: K[next] = sum of the two lightest

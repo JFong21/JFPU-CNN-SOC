@@ -156,6 +156,7 @@ SIM_PARAMS = -GWEIGHT_INIT='"$(ROOT)/$(MEMDIR)/weights.hex"' -GBIAS_INIT='"$(ROO
              $(if $(filter learn,$(PROG)),$(LEARN_PARAMS)) \
              $(if $(filter gps,$(PROG)),$(GPS_PARAMS)) \
              $(if $(filter wg wg_sim,$(PROG)),$(WG_PARAMS)) \
+             $(if $(filter wg50 wg50_sim,$(PROG)),$(WG_PARAMS) -GCLK_HZ=50000000) \
              $(if $(filter 2,$(ISSUE)),-GISSUE=2 -GDEBUG=0) \
              $(if $(filter 1,$(OOO)),-GOOO=1 -GDEBUG=0) \
              -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
@@ -199,6 +200,9 @@ RUN_ARGS_gps := +sw=5 +cycles=2000000000
 # memory. wg_sim's timers run 100x fast (fw/Makefile WG_TDIV); +tap=NAME puts it on a Linux TAP
 WG_PARAMS = -GWG=1 -GMEM_WORDS=8192
 RUN_ARGS_wg_sim := +cycles=200000000
+# wg50_sim: the 50 MHz board build (-clk_mhz 50): CLK_HZ 50 MHz in the SoC and the firmware, and
+# the model run with +eth1x (eth_clk = clk); make wg-soc-test-50
+RUN_ARGS_wg50_sim := +cycles=200000000 +eth1x
 
 # the sound tracker's filter and delay tables (detector build only)
 SND_PARAMS = -GSND_COEF='"$(ROOT)/beamformer/mem/fir_coef.hex"' -GSND_DELAY='"$(ROOT)/beamformer/mem/delay_tab.hex"'
@@ -281,6 +285,10 @@ wg-test:
 wg-soc-test: fw
 	$(MAKE) sim PROG=wg_sim
 	python3 wg/dv/wg_soc_test.py $(SIM_DIR)/wg_sim/Vsoc_top
+# the same test on the 50 MHz board build: system clock = Ethernet clock, firmware for 50 MHz
+wg-soc-test-50: fw
+	$(MAKE) sim PROG=wg50_sim
+	python3 wg/dv/wg_soc_test.py $(SIM_DIR)/wg50_sim/Vsoc_top +eth1x
 
 gps-eth-test: fw
 	$(MAKE) sim PROG=gps GPS_ETH=1
@@ -634,5 +642,5 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test wg-test wg-soc-test sb-sim sb-test gdb-test learn-test learn-board-test gps-test gps-soc-test gps-eth-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test xv6-board-image xv6-board-sim xv6-board-test xv6-board-run \
+.PHONY: fw sim run test wg-test wg-soc-test wg-soc-test-50 sb-sim sb-test gdb-test learn-test learn-board-test gps-test gps-soc-test gps-eth-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test xv6-board-image xv6-board-sim xv6-board-test xv6-board-run \
         sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run xv6-net-sim xv6-net-test xv6-net-run nic-test

@@ -23,7 +23,13 @@ module ef_loader #(
     parameter int NB = 17408,
     parameter int DIV_MIN = 4,
     parameter int BIT_CLKS = 100,              // clocks per UART bit (timeouts are in bit times)
-    parameter int TIMEOUT_BITS = 100000        // 0.1 s at 1 Mbaud
+    parameter int TIMEOUT_BITS = 100000,       // 0.1 s at 1 Mbaud
+    // host clocks the fabric gets to settle after ghigh falls (configured, end of readback) or a
+    // restart before its first clock enable (then div more): paths from ghigh, which gates every
+    // wire, are longer than the design's own, and a restart reloads every flip-flop at any
+    // divider phase. Must match flow/device.py's settle (scripts/fabric_sta.tcl times ghigh paths
+    // against settle + div clocks).
+    parameter int SETTLE = 1024
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -89,11 +95,14 @@ module ef_loader #(
     // fabric clock enable. 'R' raises hold and ghigh at the end of this clock, so no enable may
     // be issued in it either: the flip-flops would load in the next clock with every wire at 0.
     wire rb_start = st == S_IDLE && rx_v && rx_d == "R";
+    logic [$clog2(SETTLE + 1)-1:0] scnt;     // settle countdown, restarted by ghigh and gsr
     always_ff @(posedge clk or negedge rst_n)
-        if (!rst_n) begin dcnt <= '0; ce <= 1'b0; end
+        if (!rst_n) begin dcnt <= '0; ce <= 1'b0; scnt <= ($bits(scnt))'(SETTLE); end
         else begin
             ce <= 1'b0;
-            if (!done || hold || rb_start) dcnt <= '0;
+            if (ghigh || gsr) scnt <= ($bits(scnt))'(SETTLE);
+            else if (scnt != '0) scnt <= scnt - 1'b1;
+            if (!done || hold || rb_start || gsr || scnt != '0) dcnt <= '0;
             else if (dcnt == div - 16'd1) begin dcnt <= '0; ce <= 1'b1; end
             else dcnt <= dcnt + 16'd1;
         end
