@@ -31,10 +31,9 @@ python3 manycore/formal/mutate.py # 7 broken routers + 6 broken interfaces, each
 make -C manycore est              # open-source size/timing estimate (ESTIMATES, guide 31)
 ```
 
-Status: Vivado 2023.2 built the first version (33c64c3): 53,475 LUTs (84%), 33,904 FF, 104 BRAM,
-64 DSP, 50 MHz met (WNS +5.045, WHS +0.024 ns), slices 97.4% full. Board: not run yet. Current
-version not yet through Vivado (estimate ~47.8k Yosys LUTs
-with the tiles' registers in LUT RAM (`RF_RESET=0`), ~60-70% of the part by this repo's
-Vivado/Yosys ratios; worst path ~11.4 ns est at a 50 MHz clock).
+Status: Vivado 2023.2 builds fit and meet 50 MHz. At 7335416 (`RF_RESET=0`): 53,486 LUTs (84%),
+33,904 FF, 104 BRAM, 64 DSP, WNS +5.908 / WHS +0.036 ns, slices 96.6% full; the first
+version was the same size. Vivado still builds the register files from flip-flops, so the lower
+Yosys estimate (~47.8k LUTs) does not apply to Vivado yet (guide 66.9). Board: not run yet.
 Tools: Verilator 5.020, riscv64-unknown-elf-gcc, pytest (+ pytest-xdist), formal/setup.sh, and
 a yosys-abc from a Yosys >= 0.60 build (study/timing/setup.sh) for the PDR proofs.

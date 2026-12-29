@@ -353,28 +353,31 @@ muxes, about 1,200 LUTs and 990 flip-flops in every tile, because every register
 reset, and a memory with a reset can't be built from LUT RAM. The RISC-V spec doesn't require
 that reset (crt0 sets sp and gp, and compiled code never reads a register it hasn't written), so
 the core has an `RF_RESET` parameter, and the tiles set it to 0: the registers become 32 x 32
-LUT RAM (a few dozen LUTs). That took ~1,100 LUTs and ~990 flip-flops out of every tile. The
-demo test runs the chip with every uninitialised flop and memory random to check nothing relied
-on zeros. Now the estimate is 38,000 to 44,000 real LUTs, 60% to 70% of the part. If it still
-doesn't fit, a 4 x 3 grid is one Vivado option away (`-tclargs -h 3`). The worst estimated path
+LUT RAM (a few dozen LUTs). In Yosys that took ~1,100 LUTs and ~990 flip-flops out of every
+tile. The demo test runs the chip with every uninitialised flop and memory random to check
+nothing relied on zeros. **Vivado did not follow** (table below): with the reset written the
+way it is, Vivado still builds the register file from flip-flops, so the Yosys figure for this
+version is not a prediction of the Vivado size (the blind spot in guide 31, the other way
+round). A fix to how the core writes that reset is under review. If space gets tight, a 4 x 3 grid is one Vivado option away (`-tclargs -h 3`). The worst estimated path
 is ~11.4 ns, inside one router (header -> route -> arbiter -> crossbar -> the next router's
 buffer), so the board top runs everything at 50 MHz from an MMCM, with room to spare.
 
-**Vivado 2023.2, first version (commit 33c64c3, before `RF_RESET=0`), after placement and routing:**
+**Vivado 2023.2, after placement and routing:**
 
-| | LUTs | flip-flops | DSP | block RAM | 50 MHz |
-|---|---|---|---|---|---|
-| whole chip, 4 x 4 | 53,475 (84%) | 33,904 | 64 | 104 | met: WNS +5.045 ns, WHS +0.024 ns |
-| one tile | ~3,000 | | 4 | | |
-| the mesh (16 routers) | ~6,600 | | 0 | 0 | |
+| | LUTs | flip-flops | DSP | block RAM | slices | 50 MHz |
+|---|---|---|---|---|---|---|
+| whole chip, first version (33c64c3) | 53,475 (84%) | 33,904 | 64 | 104 | 97.4% | met: WNS +5.045 ns, WHS +0.024 ns |
+| whole chip, `RF_RESET=0` (7335416) | 53,486 (84%) | 33,904 | 64 | 104 | 96.6% | met: WNS +5.908 ns, WHS +0.036 ns |
+| one tile (first version) | ~3,000 | | 4 | | | |
+| the mesh (16 routers) | ~6,600 | | 0 | 0 | | |
 
-No critical warnings. Slices are 97.4% occupied, so that version fills the part: there is
+No critical warnings in either. The two builds are the same size: the register files are
+still flip-flops (33,904 in both). Slices are ~97% occupied, so the chip fills the part: there is
 almost no room to grow it. Compared with the estimate for the same commit (~63,100 Yosys LUTs,
 38,700 flip-flops), Vivado came out at 0.85x the LUTs and 0.88x the flip-flops, inside the
 0.79-0.93x range above. Worst path: +5.045 ns of slack on a 20 ns clock means the slowest path
 takes about 15 ns once routed, slower than the ~11.5 ns estimate (which leaves out most
-routing delay), but with room to spare at 50 MHz. The current version (tile
-registers in LUT RAM) should be smaller still, but it hasn't been through Vivado yet.
+routing delay), but with room to spare at 50 MHz.
 
 `board/nexys_a7_mc_top.sv`: the console on the USB-UART at 1 Mbaud, one LED per tile (lit while
 that core works on something: watch the Mandelbrot spread across the board), CPU_RESET starts
