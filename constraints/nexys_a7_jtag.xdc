@@ -11,3 +11,6 @@ set_property -dict { PACKAGE_PIN E18 IOSTANDARD LVCMOS33 PULLUP   TRUE } [get_po
 set_property -dict { PACKAGE_PIN G17 IOSTANDARD LVCMOS33 } [get_ports JA_TDO]
 set_false_path -from [get_ports {JA_TCK JA_TMS JA_TDI}]
 set_false_path -to   [get_ports JA_TDO]
+## the debug transport's synchronizer flops on these pins (rv32i_dtm in the core: tck_s, tms_s,
+## tdi_s): keep each chain's flops together, as RTL ASYNC_REG would (the core repo is untouched)
+set_property ASYNC_REG TRUE [get_cells -quiet -hier -filter {NAME =~ *u_dtm/tck_s_reg* || NAME =~ *u_dtm/tms_s_reg* || NAME =~ *u_dtm/tdi_s_reg*}]

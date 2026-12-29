@@ -125,7 +125,7 @@ module nexys_a7_xv6_top #(
     );
 
     // reset synchronizer: async assert, sync release
-    logic [3:0] rst_sr;
+    (* ASYNC_REG = "TRUE" *) logic [3:0] rst_sr;
     logic       rst_n;
     always_ff @(posedge clk or negedge CPU_RESETN or negedge locked) begin
         if (!CPU_RESETN || !locked) rst_sr <= '0;

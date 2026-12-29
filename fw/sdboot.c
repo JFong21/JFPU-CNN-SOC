@@ -12,7 +12,7 @@
 //
 // It prints what it does on the UART (the board's console, which xv6 then uses) and on the
 // simulation console. LEDs: 0x1 card start-up, 0x2 reading the card (LED15..8 count 64 KiB),
-// 0x4 starting, 0x8 waiting on the UART, 0x10 the card failed.
+// 0x4 starting, 0x8 waiting on the UART, 0x10 the card failed, 0x20 waiting for DDR2 to calibrate.
 // A read error is retried (five tries a sector, the card restarted after a timeout), like the
 // kernel's driver.
 //
@@ -237,6 +237,13 @@ void main(void) {
     }
     UART_IRQ_EN = 0;                         // xv6 turns on what it wants
     out_s("\nsdboot: JFPU xv6 board boot loader\n");
+    // DDR2 first: until the MIG has calibrated, the bridge holds every request and the first
+    // access to DDR2 never finishes, so say so before trying (the UART sends on by itself while
+    // the CPU waits). A board stuck here shows this line last and LED 0x20.
+    out_s("sdboot: waiting for DDR2 (stuck here = the DDR2 controller did not calibrate)\n");
+    LEDS = 0x20;
+    (void)*(const volatile uint32_t *)DDR_IMG;        // a cache miss: a read from DDR2
+    out_s("sdboot: DDR2 ready\n");
     if (load_from_card() == 0) {
         out_s("sdboot: kernel from the card\n");
     } else if (image_ok()) {

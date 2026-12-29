@@ -103,8 +103,11 @@ after xv6 has run, since the kernel writes to its own data section and that chan
 It is there for programs that don't.
 
 The loader prints each step on the UART, so on the board you can see where it stopped. The LEDs
-show the step too (0x1 waking the card, 0x2 reading, with LED15..8 counting 64 KiB blocks, 0x4
-starting, 0x18 waiting on the UART).
+show the step too (0x20 waiting for DDR2, 0x1 waking the card, 0x2 reading, with LED15..8
+counting 64 KiB blocks, 0x4 starting, 0x18 waiting on the UART). The first thing it does is read
+DDR2 once, after printing `sdboot: waiting for DDR2`: until the MIG has calibrated, that read never
+finishes, so a board whose DDR2 never comes up stops on that line (and LED 0x20) instead of
+hanging with nothing on the screen.
 
 **Speed.** The card clock is the SoC clock divided by 4: 12.5 MHz at 50 MHz. A 512-byte sector
 plus its command, CRC and gaps is about 4,300 bits, so ~0.35 ms. The kernel image is ~1.1 MB

@@ -49,8 +49,9 @@ module gpio #(
     logic [31:0] leds_r, seg7_r, cycles;
     logic [31:0] cnt [5];               // icache access, icache miss, dcache access, miss, write-back
     logic [7:0]  blank_r;
-    logic [15:0] sw_s1, sw_s2;
-    logic [4:0]  btn_s1, btn_s2, btn_db, btn_sticky;
+    (* ASYNC_REG = "TRUE" *) logic [15:0] sw_s1, sw_s2;      // two-flop synchronizers
+    (* ASYNC_REG = "TRUE" *) logic [4:0]  btn_s1, btn_s2;
+    logic [4:0]  btn_db, btn_sticky;
 
     function automatic logic [31:0] merge(logic [31:0] old, logic [31:0] d, logic [3:0] s);
         for (int i = 0; i < 4; i++) if (s[i]) old[8*i +: 8] = d[8*i +: 8];
