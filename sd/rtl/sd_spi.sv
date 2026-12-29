@@ -144,6 +144,10 @@ module sd_spi
             dcnt    <= 8'd0;
             miso_q  <= 1'b1;
         end else begin
+            // One flop, on purpose: MISO is not asynchronous. The card changes it only after the
+            // falling SCK edge this block drives, and rx_sh takes miso_q at the next falling edge,
+            // at least 3 clks later (constraints/nexys_a7_sd.xdc spells out the budget), so it has
+            // long settled when sampled. A second flop would add a clk and change nothing.
             miso_q  <= sd_miso;
             xb_done <= 1'b0;
             if (abort || !pwr) begin              // (an ABORT waits for !xb_busy)

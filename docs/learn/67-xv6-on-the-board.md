@@ -178,9 +178,25 @@ and `sim/tb_xv6_board.cpp` driving everything else at the pins:
 It takes about 25 minutes (most of it is xv6 booting twice in a cycle-accurate model) and needs
 root for the TAP device.
 
-## 67.5 Size and timing (estimates)
+## 67.5 Size and timing
 
-These come from the open-source flow of guide 31 (`study/timing/xv6/run_xv6_top.sh`: Yosys
+**Vivado 2023.2** (build of the merged design, 2026-12-29, MIG included): timing met at 50 MHz.
+
+| | Vivado | XC7A100T has |
+|---|---|---|
+| LUTs | 25,681 | 63,400 |
+| flip-flops | 16,621 | 126,800 |
+| DSP48 | 49 | 240 |
+| block RAM tiles | 57 | 135 |
+| setup slack (WNS) | +1.316 ns | |
+| hold slack (WHS) | +0.037 ns | |
+
+There is 1.3 ns to spare at 50 MHz; 100 MHz was not tried. Vivado's clock-crossing report on the first build found three things, all fixed before this
+build: the Ethernet MDIO input was captured by one flop (now two), the DDR2 controller's reset
+went through a gate into the bridge's asynchronous clear (now a single flop), and some
+synchronizers lacked the ASYNC_REG mark.
+
+**Open-source estimate** (before Vivado). These come from the open-source flow of guide 31 (`study/timing/xv6/run_xv6_top.sh`: Yosys
 plus the calibrated logic-depth estimate), not from Vivado, and the MIG's own ~6k LUTs are not
 counted:
 
@@ -195,7 +211,8 @@ counted:
 The worst paths are the CPU's own (the ID/EX register into the forwarding and branch logic, the
 debug module's bus port into slot enables), the same family guides 34, 52 and 64 chipped at; the
 card and Ethernet controllers are not near the top. At ~10.5 ns, 100 MHz is unlikely without more
-of that work, which is why the default is 50. Vivado has the final word; build it with
+of that work, which is why the default is 50. The estimate plus the MIG's ~6k LUTs lands
+close to Vivado's 25.7k; Yosys's DSP count (96 vs 49) is not a useful guide. Build it with
 
 ```
 vivado -mode batch -source scripts/build.tcl -tclargs -top nexys_a7_xv6_top -prog sdboot
