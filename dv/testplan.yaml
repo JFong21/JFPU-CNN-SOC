@@ -185,6 +185,9 @@ builds:
   efpga:
     what: "stand-alone FPGA inside the FPGA: an 8x8 fabric of tiles with four 4-input LUT + flip-flop cells each, unidirectional length-1 wires (6 per tile side) through configurable muxes, 192 edge pads on the board's switches, buttons, LEDs and display; a 17,600-bit configuration chain loaded over the USB-UART with a header and CRC check; no CPU. Designs for it go through efpga/flow (Yosys, own packer, annealing placer, PathFinder router, timing, bitstream)"
     select: "efpga/ (separate top efpga/board/nexys_a7_ef_top.sv; la/rtl/la_uart.sv for the UART)"
+  deflate:
+    what: "stand-alone gzip compressor: netstack on the RMII pins, a UDP file service (dfl_udp) and a DEFLATE compressor in RTL (dfl_gzip: greedy hash-chain LZ77 with a 32 KiB history, stored / fixed / dynamic Huffman blocks built in hardware, CRC-32, gzip framing); no CPU. PC side deflate/host/gz_send.py"
+    select: "deflate/ (separate top deflate/board/nexys_a7_gzip_top.sv)"
 
 sections:
 
@@ -3158,3 +3161,80 @@ sections:
     tests: []
     status: gap
     open: "Vivado build done (PR #86: WNS +1.669, WHS +0.028 at 100 MHz); fabric_sta.tcl not run yet; the board needs Joseph's PC"
+
+# ==================================================================================================
+- id: DFL
+  title: "Hardware gzip compressor (separate top)"
+  builds: [deflate]
+  about: |
+    deflate/dv/test_deflate.py (the compressor alone) and deflate/dv/test_board.py (the whole board
+    top with a PC on its RMII pins). The reference is deflate/model/dfl_model.py, which every
+    .gz must equal byte for byte; Python's gzip module and stock gunzip must give the input back.
+    No functional bins: the bit-exact model, the corpus and Verilator code coverage (make -C
+    deflate cov) stand in for them.
+  scenarios:
+  - id: DFL-01
+    kind: feature
+    title: "LZ77 match finder: literals, matches 3-258 long, overlapping copies (runs), the farthest distance (32,256: matched; 32,257: not), hash collisions, chains cut at MAXCHAIN, NICE, positions past 64 KiB (16-bit tags wrap), the end of the input (fewer than 3 bytes left)"
+    stimulus: "corpus (far, wrap, abab, zeros200k, run258, words, netstack_rtl, readme), random files; WB 13 / HB 12, MAXCHAIN 2 / NICE 16, MAXCHAIN 64"
+    check: ".gz byte exact = dfl_model.gzip; gunzip and zlib restore the input"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/deflate/dv/test_deflate.py::test_corpus, py/deflate/dv/test_deflate.py::test_params, py/deflate/dv/test_deflate.py::test_random_files, make/deflate:model]
+    status: covered
+  - id: DFL-02
+    kind: feature
+    title: "blocks: stored (noise), fixed (tiny inputs), dynamic (text) chosen by exact bit count; block ends at SYMMAX symbols and at RAWLIM raw bytes; an empty last block when the input ends on a full block; empty input"
+    stimulus: "random40k, mixed, exact_end (SYMMAX literals with no 3-byte repeat), empty/one/two/three; SYMMAX 64 / RAWLIM 300 and SYMMAX 32 / RAWLIM 100 for many block boundaries"
+    check: "byte exact with the model (its block kinds counted: stored blocks for noise, dynamic for text); gunzip restores"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/deflate/dv/test_deflate.py::test_corpus, py/deflate/dv/test_deflate.py::test_params, py/deflate/dv/test_deflate.py::test_random_files]
+    status: covered
+  - id: DFL-03
+    kind: feature
+    title: "dynamic codes in RTL: fewer than two symbols used (padding symbol), lengths over 15 / 7 limited, run-length coded lengths (16/17/18 runs, runs across the literal/distance boundary), HLIT/HDIST/HCLEN trimming, canonical codes"
+    stimulus: "corpus and random files (single-symbol runs, two-letter alphabets, skewed text), tiny blocks"
+    check: "byte exact with the model's code_lengths/rle/canonical; zlib and gunzip accept every code"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/deflate/dv/test_deflate.py::test_corpus, py/deflate/dv/test_deflate.py::test_params, py/deflate/dv/test_deflate.py::test_random_files]
+    status: covered
+  - id: DFL-04
+    kind: concurrency
+    title: "handshakes: gaps on the input, stalls on the output at every stage (packer, block send, stored bytes), files back to back (hash table cleared per file)"
+    stimulus: "IN_GAP 30-70%, STALL 10-40%, two seeds; 20+ files in one run"
+    check: "byte exact, no lost or doubled byte"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/deflate/dv/test_deflate.py::test_gaps_and_stalls, py/deflate/dv/test_deflate.py::test_random_files]
+    status: covered
+  - id: DFL-05
+    kind: system
+    title: "the board top in simulation: ARP, files of every kind compressed over UDP through netstack, one job after another, a 260 KB file with the input FIFO full ('full' replies, polls draining the output)"
+    stimulus: "nexys_a7_gzip_top + Xilinx stubs, a Python PC (dv/simpc.py) on the RMII pins through tb/net_dpi.c, host/gz_send.py's client unchanged"
+    check: ".gz byte exact with the model, gunzip restores; no bad FCS; job counter"
+    no_bins: "bit-exact model"
+    tests: [py/deflate/dv/test_board.py::test_files, py/deflate/dv/test_board.py::test_big_file]
+    status: covered
+  - id: DFL-06
+    kind: error
+    title: "protocol: datagrams lost, repeated and delayed both ways (resends answered from the saved reply, byte for byte), a late 'full' reply after the piece's resend was taken (the reply's taken bit stops the PC sending the piece twice), an abandoned job replaced by a new one, a repeated start not restarting a running job, a finished job's id starting a new job, other job ids, stale sequence numbers, short datagrams, other ports ignored"
+    stimulus: "scripted drop/dup/late plus 5% random loss and duplication; junk datagrams"
+    check: ".gz still byte exact; resend counter; nothing answered to junk"
+    no_bins: "directed"
+    tests: [py/deflate/dv/test_board.py::test_lost_and_repeated, py/deflate/dv/test_board.py::test_jobs_and_strays, py/deflate/dv/test_board.py::test_late_full_reply, py/deflate/dv/test_board.py::test_same_id_again]
+    status: covered
+  - id: DFL-07
+    kind: system
+    title: "Linux as the PC (TAP device): ping, host/gz_send.py as a separate program on a real UDP socket, gunzip on the resulting files"
+    stimulus: "sudo make -C deflate tap"
+    check: "ping answered; the .gz files byte exact with the model; gunzip restores them"
+    no_bins: "directed (needs root; skipped otherwise)"
+    tests: [py/deflate/dv/test_board.py::test_tap]
+    status: covered
+  - id: DFL-08
+    kind: system
+    title: "on the board: Vivado timing and resources, a real PC over the cable"
+    stimulus: "deflate/scripts/build.tcl in Vivado; gz_send.py on a PC at 192.168.7.1"
+    check: "WNS/WHS >= 0; gunzip opens the files; throughput measured"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~8.1k LUT + ~680 RAM64M, 51 RAMB36, worst path ~16.6 ns of 20)"
