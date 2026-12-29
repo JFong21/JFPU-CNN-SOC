@@ -196,6 +196,64 @@ def test_casefile(work):
     assert v['ef_dims'] == '{8 8 6 4}' and float(v['ef_period']) > 0
     with pytest.raises(ValueError):
         casefile.case_tcl('bad', r.file[:-1] + bytes([r.file[-1] ^ 1]))
+    # the endpoints: from the bits alone, every BLE whose flip-flop is enabled; with the flow's
+    # ends.csv also the plain-LUT BLEs (ff 0, calibration only), each with its estimate
+    nff = sum(b.ff for b in r.packed.bles)
+    eps = re.findall(r'\{(\d+) (\d+) (\d+) ([01]) (-?[0-9.]+)\}', v['ef_ends'])
+    assert len(eps) == nff and all(e[3] == '1' and e[4] == '-1.000' for e in eps)
+    assert v['ef_settle'] == str(r.dev.settle)
+    ends = casefile.read_ends(efflow.ends_csv(r.timing))
+    text = casefile.case_tcl('hexcount', r.file, None, ends)
+    eps = re.findall(r'\{(\d+) (\d+) (\d+) ([01]) (-?[0-9.]+)\}', re.search(r'^set ef_ends (.*)$', text, re.M).group(1))
+    assert len(eps) == len(r.packed.bles) and sum(e[3] == '1' for e in eps) == nff
+    for x, y, k, ff, est in eps:
+        assert r.bits[r.dev.off_ble(int(x), int(y), int(k)) + 16] == (ff == '1')
+        assert abs(float(est) - r.timing['ends'][(int(x), int(y), int(k))][0]) < 1e-3
+    (x, y, k), (t, ff, c) = next(iter(r.timing['ends'].items()))
+    ends[(x, y, k)] = (not ff, t)
+    with pytest.raises(ValueError):
+        casefile.case_tcl('hexcount', r.file, None, ends)
+
+
+def test_timing_margin_and_calibration(work):
+    """sta.py: the divider covers the estimate x Device.margin; each endpoint's estimate is the
+    sum of what its slowest path is made of (the counts flow/calibrate.py fits to); calibrate.py
+    gets the delays back from arrivals made with known ones."""
+    import math
+    import dataclasses
+    import calibrate
+    r = flow('knight', work)
+    tm, dev = r.timing, r.dev
+    assert r.div == max(dev.div_min, math.ceil(tm['period_ns'] * dev.margin / 10.0 - 1e-9))
+    assert r.div * 10.0 >= tm['period_ns'] * dev.margin
+    for t, ff, c in tm['ends'].values():
+        cd = dict(zip(('clk_q', 'pad_in', 'wire', 'ipin', 'lut'), c))
+        assert abs(calibrate.estimate(cd, dev.delays) - t) < 1e-6
+    # fake Vivado results: arrivals with wire 5.0 and ipin + lut 5.2, in the files' own format
+    ends = os.path.join(work, 'knight_cal.ends.csv')
+    with open(ends, 'w') as f:
+        f.write(efflow.ends_csv(tm))
+    true = dataclasses.replace(dev.delays, wire=5.0, ipin=2.8, lut=2.4)
+    rows = ['x,y,k,ff,est_ns,vivado_ns,slack,levels,ghigh_ns,ghigh_slack']
+    for (x, y, k), (t, ff, c) in tm['ends'].items():
+        cd = dict(zip(('clk_q', 'pad_in', 'wire', 'ipin', 'lut'), c))
+        rows.append(f'{x},{y},{k},{int(ff)},{t},{calibrate.estimate(cd, true):.4f},0,0,-1,')
+    fe = os.path.join(work, 'knight_cal.fabric_ends.csv')
+    with open(fe, 'w') as f:
+        f.write('\n'.join(rows) + '\n')
+    got = calibrate.rows_for(fe)
+    assert len(got) == len(tm['ends'])
+    w, b = calibrate.fit(got)
+    assert abs(w - 5.0) < 1e-3 and abs(b - 5.2) < 1e-3
+
+
+def test_settle_matches_rtl():
+    """ef_loader's SETTLE (host clocks between ghigh falling or a restart and the divider
+    starting) is the settle scripts/fabric_sta.tcl budgets ghigh paths with (device.py)."""
+    import re
+    with open(os.path.join(EF, 'rtl', 'ef_loader.sv')) as f:
+        m = re.search(r'parameter int SETTLE = (\d+)', f.read())
+    assert m and int(m.group(1)) == Device().settle
 
 
 def test_pin_map_is_complete():

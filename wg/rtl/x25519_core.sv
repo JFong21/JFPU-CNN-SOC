@@ -158,7 +158,7 @@ module x25519_core (
     logic [5:0]   mc;
     logic [15:0]  dsel;
     logic [39:0]  pp [11];
-    logic [271:0] pe, po;
+    logic [279:0] pe, po;        // pp[10] lands on bits 279..240; its top 8 bits are 0 (a < 2^256)
     logic [271:0] prod;
     logic [272:0] s;
     logic [255:0] acc;
@@ -242,7 +242,7 @@ module x25519_core (
                 default: begin                 // OP_MUL
                     dsel <= opb[16 * (4'd15 - mc[4:1]) +: 16];
                     for (int j = 0; j < 11; j++) pp[j] <= opa_x[24 * j +: 24] * dsel;
-                    prod <= pe + po;
+                    prod <= 272'(pe + po);
                     if (mc == 6'd0) acc <= '0;
                     if (mc >= 6'd3 && mc <= 6'd33 && mc[0])  s <= {1'b0, acc, 16'd0} + {1'b0, prod};
                     if (mc >= 6'd4 && mc <= 6'd34 && !mc[0]) acc <= {1'b0, s[254:0]} + 256'(s[272:255]) * 256'd19;

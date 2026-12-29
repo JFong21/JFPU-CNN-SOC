@@ -1,6 +1,6 @@
 // Verilator testbench for the whole SoC running real firmware.
 //   soc_sim [+cycles=N] [+sw=0xHHHH] [+trace] [+pty] [+tcp=PORT] [+udp=PORT] [+uart_div=N]
-//           [+uart_loop] [+cov=FILE]
+//           [+uart_loop] [+cov=FILE] [+eth1x]
 // +pty connects the SoC's UART to a pseudo-terminal and prints its path, so a real
 // host program (host/cnn_host.py --port /dev/pts/N) can talk to the simulated board.
 // +tcp=PORT does the same on a TCP socket at 127.0.0.1:PORT (pyserial "socket://..."), for
@@ -9,7 +9,8 @@
 // 127.0.0.1:PORT; scripts/sys_test.py drives both.
 // uart_div must match the UART_DIV the model was built with (the Makefile uses 16).
 // +uart_loop sends every byte the SoC transmits straight back to it (fw/systest.c).
-// A clause 22 PHY model answers MDIO reads (MdioModel). eth_clk runs at half the clock.
+// A clause 22 PHY model answers MDIO reads (MdioModel). eth_clk runs at half the clock, or at the
+// clock with +eth1x (the 50 MHz WireGuard board build, make wg-soc-test-50).
 // +cov=FILE writes Verilator coverage there when the model was built with VCOV=1.
 // +pdm=FILE plays a PDM microphone on pdm_dat[0] (the keyword spotter's mic, PROG=kws): one hex
 // digit per mic clock, bit 0 = the line while pdm_clk is high, bit 1 = while it is low, each
@@ -85,6 +86,7 @@ int main(int argc, char **argv) {
     JtagBitbang jtag;
     VgaGrab vga;
     bool max_set = false;
+    bool eth1x = false;                         // +eth1x: eth_clk = clk (a 50 MHz board build, -clk_mhz 50)
     for (int i = 1; i < argc; i++) {
         if (!strncmp(argv[i], "+jtag=", 6))   jtag.listen_on(atoi(argv[i] + 6));
         if (!strncmp(argv[i], "+pdm=", 5))    { if (!pdm.open(argv[i] + 5)) return 2; pdm_on = true; }
@@ -94,6 +96,7 @@ int main(int argc, char **argv) {
         if (!strncmp(argv[i], "+cycles=", 8)) { max_cycles = strtoull(argv[i] + 8, nullptr, 0); max_set = true; }
         if (!strncmp(argv[i], "+sw=", 4))     sw = strtoul(argv[i] + 4, nullptr, 0);
         if (!strcmp(argv[i], "+trace"))       trace = true;
+        if (!strcmp(argv[i], "+eth1x"))       eth1x = true;
         if (!strcmp(argv[i], "+pty"))         uart.fd = 0;
         if (!strncmp(argv[i], "+uart_div=", 10)) uart.div = atoi(argv[i] + 10);
         if (!strcmp(argv[i], "+uart_loop"))   uart.loop = true;
@@ -145,21 +148,23 @@ int main(int argc, char **argv) {
         else if (eth.rst) top->rst_n = 0;
         top->btn = eth.btn_hold > 0 ? (eth.btn_hold--, eth.btn) : 0;
         if (eth.sw >= 0) { top->sw = eth.sw; eth.sw = -1; }
-        top->eth_clk = !(cyc & 1);             // 50 MHz, rising with every other clk edge
+        // 50 MHz: rising with every other clk edge, or with every one (+eth1x: clk is 50 MHz too)
+        const bool eth_edge = eth1x || !(cyc & 1);
+        top->eth_clk = eth_edge;
         if (eth.fd < 0 && eth.tap < 0) {             // no host: a few preamble-only dibits (no SFD, so no frame), then idle
             top->rmii_crs_dv = cyc >= 100 && cyc < 120;
             top->rmii_rxd = (cyc >= 100 && cyc < 120) ? ((cyc & 2) ? 1 : 2) : 0;
         }
         ui_until(cyc * 10000ULL);
         top->clk = 1; top->eval();
-        if (!(cyc & 1)) eth.tx_sample(top->rmii_tx_en, top->rmii_txd);
+        if (eth_edge) eth.tx_sample(top->rmii_tx_en, top->rmii_txd);
         vga.tick(cyc, top->vga_sof, top->vga_r, top->vga_g, top->vga_b);
 #if VM_TRACE
         if (tfp) tfp->dump(ctx->time());
 #endif
         ctx->timeInc(5);
         ui_until(cyc * 10000ULL + 5000);
-        top->clk = 0; top->eval();
+        top->clk = 0; if (eth1x) top->eth_clk = 0; top->eval();
 #if VM_TRACE
         if (tfp) tfp->dump(ctx->time());
 #endif
@@ -173,7 +178,7 @@ int main(int argc, char **argv) {
         }
         if (eth.fd >= 0 || eth.tap >= 0) {
             // RMII inputs change between eth_clk rising edges
-            if (cyc & 1) {
+            if (eth1x || (cyc & 1)) {
                 uint8_t d = 0;
                 if (!eth.rxq.empty()) { d = eth.rxq.front(); eth.rxq.pop_front(); }
                 top->rmii_crs_dv = d >> 2;

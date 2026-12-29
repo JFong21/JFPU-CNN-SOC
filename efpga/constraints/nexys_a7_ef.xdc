@@ -70,12 +70,12 @@ set_false_path -to   [get_ports {LED[*] LED16_G LED16_R CA CB CC CD CE CF CG DP 
 ## netlist Vivado sees is full of combinational loops (a wire mux can select a wire that, through
 ## other muxes, leads back to itself). Only the bitstream decides which paths exist, and Vivado
 ## never sees the bitstream: it cannot time a design inside the fabric. The fabric's own flow
-## does that (efpga/flow/sta.py, with delays from efpga/scripts/est.sh) and chooses the loader's
+## does that (efpga/flow/sta.py, with delays fitted to scripts/fabric_sta.tcl runs) and chooses the loader's
 ## clock divider, which is never below 4 (ef_loader DIV_MIN). So here:
 ##  - every path that starts and ends at a fabric clock edge is not setup-timed here: the BLE
 ##    flip-flops (g_ble[*].q) and the input register in_q load only when ce is high, once every
 ##    div clocks, and the fabric's flow picks div from its own timing of the loaded design (ghigh
-##    too, which changes only while ce is held off and the divider counter restarts). A 4-clock
+##    too: after it falls the loader waits SETTLE clocks before the divider starts). A 4-clock
 ##    multicycle was tried: through the unbroken mux graph Vivado finds 5,600-LUT paths (-3,600 ns)
 ##    that no bitstream can make, and phys_opt_design crashed chasing them. Hold stays timed at
 ##    the default edge, which holds for any div. So this run's WNS says nothing about a design

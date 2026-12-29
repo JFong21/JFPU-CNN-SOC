@@ -3048,20 +3048,20 @@ sections:
   - id: WG-08
     kind: system
     title: "whole chip against unmodified wireguard-go over a TAP device: handshake both ways, ping/UDP echo in RTL, the firmware's status line, replayed/forged/truncated/malformed data, replayed/forged/low-order initiations, wireguard-go's rekey at 120 s, the chip's own rekey at 120 board seconds"
-    stimulus: "wg/dv/wg_soc_test.py on sim/obj/wg_sim (fw timers 100x fast), root"
+    stimulus: "wg/dv/wg_soc_test.py on sim/obj/wg_sim (fw timers 100x fast), root; wg-soc-test-50: the 50 MHz board build (CLK_HZ 50 MHz, fw/hex/wg50_sim.hex, eth_clk = clk via +eth1x)"
     check: "26 steps: replies arrive; refusals counted (replay +8, auth +6, bad +8) or logged; endpoint unmoved; every ping (114-115 per run) across wireguard-go's rekey"
     no_bins: "interop"
-    tests: [make/wg-soc-test]
+    tests: [make/wg-soc-test, make/wg-soc-test-50]
     status: covered
   - id: WG-09
     kind: system
     title: "on the board: Vivado timing and resources at 100 MHz, the real PHY, a PC running wg-quick against the board"
-    stimulus: "a board top with WG=1 (not written yet)"
+    stimulus: "board/nexys_a7_wg_top.sv (WG=1) in scripts/build.tcl"
     check: "WNS/WHS >= 0; ping through the tunnel"
     no_bins: "lab"
     tests: []
     status: gap
-    open: "no WG board top yet; Vivado and the board need Joseph's PC (open-source estimate in docs/learn/62-wireguard-vpn.md)"
+    open: "Vivado: 100 MHz misses by 3.4 ns (X25519 fold); 50 MHz closes (WNS +2.904, WHS +0.026); the board needs Joseph's PC"
 
 - id: EF
   title: "FPGA inside the FPGA (separate top) and its open-source flow"
@@ -3109,9 +3109,9 @@ sections:
     status: covered
   - id: EF-05
     kind: feature
-    title: "bitstream file (header, payload, CRC-32), the board pin map, and the bitstream as Vivado case analysis (casefile.py for fabric_sta.tcl)"
-    stimulus: "a real bitstream, single-byte corruptions, a truncated file; every board pin; hexcount's bitstream through casefile.py"
-    check: "round trip exact; every corruption refused; 53 pins on distinct pads that decode back to themselves; case file bit i = chain bit i, div and estimated period carried over"
+    title: "bitstream file (header, payload, CRC-32), the board pin map, and the bitstream as Vivado case analysis (casefile.py for fabric_sta.tcl) with only the enabled flip-flops as endpoints"
+    stimulus: "a real bitstream, single-byte corruptions, a truncated file; every board pin; hexcount's bitstream through casefile.py, with and without the flow's ends.csv, and with an ends.csv that disagrees with the bits"
+    check: "round trip exact; every corruption refused; 53 pins on distinct pads that decode back to themselves; case file bit i = chain bit i, div, estimated period and settle carried over; endpoints = exactly the BLEs whose flip-flop the bits enable (plus plain-LUT BLEs marked ff 0 with ends.csv), each with the flow's estimate; a disagreeing ends.csv refused"
     no_bins: "unit tests"
     tests: [py/efpga/dv/test_ef.py::test_bitstream_file, py/efpga/dv/test_ef.py::test_pin_map_is_complete, py/efpga/dv/test_ef.py::test_casefile]
     status: covered
@@ -3147,9 +3147,17 @@ sections:
     no_bins: "unit test"
     tests: [py/efpga/dv/test_ef.py::test_host_program_bytes]
     status: covered
+  - id: EF-12
+    kind: flow
+    title: "fabric clock divider from timing calibrated to Vivado: delays fitted to fabric_sta.tcl's post-route results, divider covers the estimate x 1.25, per-endpoint estimates made of the path's elements, calibrate.py refits; loader SETTLE matches the flow's ghigh budget"
+    stimulus: "knight through the flow; fake Vivado arrivals made with known delays in fabric_ends.csv format; ef_loader.sv's SETTLE"
+    check: "div = max(4, ceil(period x margin / 10 ns)); every endpoint's estimate = its counts x Delays; calibrate.py recovers the known wire and ipin + lut delays; SETTLE == device.settle"
+    no_bins: "unit tests"
+    tests: [py/efpga/dv/test_ef.py::test_timing_margin_and_calibration, py/efpga/dv/test_ef.py::test_settle_matches_rtl]
+    status: covered
   - id: EF-11
     kind: feature
-    title: "readback pauses a running design and leaves it as it was, at every phase of the fabric clock; no fabric flip-flop ever loads within div clocks of ghigh falling or of its last load (what the fabric's timing assumes: sta.py's div, fabric_sta.tcl's multicycle); the pins hold still during readback"
+    title: "readback pauses a running design and leaves it as it was, at every phase of the fabric clock; no fabric flip-flop ever loads within SETTLE + div clocks of ghigh falling or a restart, or within div clocks of its last load, a restart included (what the fabric's timing assumes: sta.py's div, fabric_sta.tcl's multicycles); the pins hold still during readback"
     stimulus: "ef_board_tb: knight running, 'R' sent div+1 times at different fabric clock phases (the test checks every phase was hit); the timing checks run in every board test"
     check: "readback bytes equal the payload; every fabric flip-flop equal before and after each readback; pins unchanged during it; status still configured"
     no_bins: "directed + bench assertions"
