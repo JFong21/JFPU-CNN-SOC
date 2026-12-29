@@ -3310,4 +3310,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate after RF_RESET=0: ~47.8k Yosys LUTs incl. LUT RAM (Vivado 0.79-0.93x in this repo: ~60-70% of the part), 22.2k FF, 64 DSP, 96 RAMB36 + 16 RAMB18, worst path ~11.4 ns est); fallback 4x3 (-tclargs -h 3)"
+    open: "board not run. Vivado 2023.2 on 33c64c3 (before RF_RESET=0): fits, 53,475 LUT (84%), 33,904 FF, 104 BRAM, 64 DSP, 50 MHz met WNS +5.045 / WHS +0.024 ns, slices 97.4%. Current RTL not rebuilt (open-source estimate after RF_RESET=0: ~47.8k Yosys LUTs incl. LUT RAM (Vivado 0.79-0.93x in this repo: ~60-70% of the part), 22.2k FF, 64 DSP, 96 RAMB36 + 16 RAMB18, worst path ~11.4 ns est); fallback 4x3 (-tclargs -h 3)"

@@ -18,7 +18,7 @@ fw/                 mc.h (library), demo.c (ping map, Mandelbrot and heat speed-
 model/mc_model.py   the demo's results in Python
 dv/                 test_noc.py (random traffic on meshes, scoreboard), test_demo.py (whole chip)
 formal/             router + network interface proofs, mesh bounded checks, cdg.py (no deadlock), mutate.py
-scripts/build.tcl   Vivado build (never run yet), constraints/ the XDC
+scripts/build.tcl   Vivado build, constraints/ the XDC
 ```
 
 ```
@@ -31,7 +31,9 @@ python3 manycore/formal/mutate.py # 7 broken routers + 6 broken interfaces, each
 make -C manycore est              # open-source size/timing estimate (ESTIMATES, guide 31)
 ```
 
-Status: simulation and proofs only. Vivado and the board: not yet (estimate ~47.8k Yosys LUTs
+Status: Vivado 2023.2 built the first version (33c64c3): 53,475 LUTs (84%), 33,904 FF, 104 BRAM,
+64 DSP, 50 MHz met (WNS +5.045, WHS +0.024 ns), slices 97.4% full. Board: not run yet. Current
+version not yet through Vivado (estimate ~47.8k Yosys LUTs
 with the tiles' registers in LUT RAM (`RF_RESET=0`), ~60-70% of the part by this repo's
 Vivado/Yosys ratios; worst path ~11.4 ns est at a 50 MHz clock).
 Tools: Verilator 5.020, riscv64-unknown-elf-gcc, pytest (+ pytest-xdist), formal/setup.sh, and

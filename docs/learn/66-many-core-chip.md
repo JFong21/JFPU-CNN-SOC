@@ -15,8 +15,9 @@ What you'll meet:
 - proving a router correct with assume-guarantee reasoning, and what the proof does *not* cover
 - measuring parallel speed-up, and why talking costs more than computing
 
-Everything here is simulated and checked; nothing has been built in Vivado or run on the board
-yet (section 66.9). Size and speed figures are open-source **estimates** (guide 31).
+Everything here is simulated and checked. The first version has been built in Vivado (it fits
+and meets 50 MHz, section 66.9); nothing has run on the board yet. Size and speed figures marked
+"est" are open-source **estimates** (guide 31).
 
 ## 66.1 Why a network?
 
@@ -359,9 +360,25 @@ doesn't fit, a 4 x 3 grid is one Vivado option away (`-tclargs -h 3`). The worst
 is ~11.4 ns, inside one router (header -> route -> arbiter -> crossbar -> the next router's
 buffer), so the board top runs everything at 50 MHz from an MMCM, with room to spare.
 
+**Vivado 2023.2, first version (commit 33c64c3, before `RF_RESET=0`), after placement and routing:**
+
+| | LUTs | flip-flops | DSP | block RAM | 50 MHz |
+|---|---|---|---|---|---|
+| whole chip, 4 x 4 | 53,475 (84%) | 33,904 | 64 | 104 | met: WNS +5.045 ns, WHS +0.024 ns |
+| one tile | ~3,000 | | 4 | | |
+| the mesh (16 routers) | ~6,600 | | 0 | 0 | |
+
+No critical warnings. Slices are 97.4% occupied, so that version fills the part: there is
+almost no room to grow it. Compared with the estimate for the same commit (~63,100 Yosys LUTs,
+38,700 flip-flops), Vivado came out at 0.85x the LUTs and 0.88x the flip-flops, inside the
+0.79-0.93x range above. Worst path: +5.045 ns of slack on a 20 ns clock means the slowest path
+takes about 15 ns once routed, slower than the ~11.5 ns estimate (which leaves out most
+routing delay), but with room to spare at 50 MHz. The current version (tile
+registers in LUT RAM) should be smaller still, but it hasn't been through Vivado yet.
+
 `board/nexys_a7_mc_top.sv`: the console on the USB-UART at 1 Mbaud, one LED per tile (lit while
 that core works on something: watch the Mandelbrot spread across the board), CPU_RESET starts
-over. `scripts/build.tcl` and the XDC are written but have **never been run**.
+over. `scripts/build.tcl` and the XDC built the table above; the board itself hasn't run the demo yet.
 
 ## 66.10 Things to try
 
