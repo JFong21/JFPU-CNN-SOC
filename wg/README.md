@@ -9,8 +9,8 @@ the RISC-V core only runs the handshake and the timers. Guide:
 **A learning build, with public test keys and a weak random number source. Do not use it to
 protect anything.** What it does not protect against is listed at the end of this page.
 
-**Simulation only.** Vivado has not been run and nothing has been tried on a board. Sizes and
-timing below are open-source estimates (guide 31).
+**Not tried on a board.** Vivado builds it at 50 MHz, not 100 (below); the other sizes and
+timing are open-source estimates (guide 31).
 
 ```
               Nexys A7 (soc WG=1)                                          PC
@@ -91,8 +91,11 @@ up with 100 Mbit/s Ethernet in both directions (ping echo decrypts then encrypts
 
 Size and timing (open-source estimate, guide 31; `study/timing/wg/run_wg.sh`): wg_unit
 13.6k LUT, 14.2k FF, 29 DSP, 4 BRAM. Worst system-clock path ~11.5 ns est (256-bit carry chains
-in X25519), so not shown to make 100 MHz; details in the guide's section 62.9. Unconfirmed by
-Vivado.
+in X25519), so not shown to make 100 MHz; details in the guide's section 62.9.
+Vivado 2023.2 (board/nexys_a7_wg_top.sv, whole chip): 100 MHz misses by 3.4 ns (the
+multiplier's fold, 64 CARRY4); 50 MHz closes, WNS +2.904 / WHS +0.026, 29.0k LUT, 22.0k FF,
+60.5 BRAM, 65 DSP. Build: `vivado -mode batch -source scripts/build.tcl -tclargs -top
+nexys_a7_wg_top -prog wg -clk_mhz 50`, after `make -C fw clean all CLK_MHZ=50`.
 
 ## Register map (slot 8, 0x1800_0000)
 
@@ -152,4 +155,4 @@ from a real random source and kept out of the bitstream; none of that is done.
   persistent keepalives are not implemented.
 - **The FPGA itself.** No bitstream encryption or authentication; JTAG can read and change
   everything.
-- **Hardware.** Nothing here has run on a Nexys A7; Vivado timing is unconfirmed.
+- **Hardware.** Nothing here has run on a Nexys A7; Vivado closes timing at 50 MHz only.

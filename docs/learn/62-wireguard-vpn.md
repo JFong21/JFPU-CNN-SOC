@@ -7,8 +7,8 @@ WireGuard that happens once every two minutes, the handshake. It also covers how
 cryptography is right (published test vectors, then a real WireGuard implementation, not only
 our own model) and, plainly, what a learning build like this does not protect against.
 
-Files: `wg/` ([README](../../wg/README.md)), `fw/wg.c`. **Simulation only.** Vivado has not been
-run and nothing has been tried on a board; size and timing are open-source estimates (guide 31).
+Files: `wg/` ([README](../../wg/README.md)), `fw/wg.c`. **Not tried on a board.** Vivado builds it
+at 50 MHz (62.9); the other sizes and timing are open-source estimates (guide 31).
 **Test keys only, and a weak random number source** (62.10).
 
 ```
@@ -262,8 +262,13 @@ Three changes, all checked by the same tests, brought the system-clock paths to 
 What is left over 10 ns is single 256-bit carry chains in X25519 (an addition mod p, and the
 multiplier's fold), estimated at 11.4-11.5 ns. Splitting each into two 128-bit halves would
 close it at the cost of two more clocks a digit. The netstack side runs on the 50 MHz RMII clock
-(worst ~12.2 ns of 20). **None of this is confirmed by Vivado**: with the core's ~10 ns paths
-(guide 34) the whole WG build is probably a 90 MHz design until those adds are split.
+(worst ~12.2 ns of 20). With the core's ~10 ns paths (guide 34) the whole WG build looked like
+a 90 MHz design until those adds are split, and Vivado agrees: the multiplier's fold, from its
+x19 DSP through 64 CARRY4, is 12.8 ns, so 100 MHz misses by 3.4 ns.
+Vivado 2023.2 (board/nexys_a7_wg_top.sv, whole chip): 100 MHz misses by 3.4 ns (the
+multiplier's fold, 64 CARRY4); 50 MHz closes, WNS +2.904 / WHS +0.026, 29.0k LUT, 22.0k FF,
+60.5 BRAM, 65 DSP. Build: `vivado -mode batch -source scripts/build.tcl -tclargs -top
+nexys_a7_wg_top -prog wg -clk_mhz 50`, after `make -C fw clean all CLK_MHZ=50`.
 
 ## 62.10 What this does not protect against
 
@@ -293,7 +298,7 @@ does harm:
 - **Not implemented**: more than one peer, IPv6, inner fragments, persistent keepalive, the
   "no reply for 15 s" handshake timer (62.7). Inner packets with IP options pass the
   allowed-IPs check and then go to the firmware, which ignores them.
-- **Not tried on hardware**: Vivado timing and the real PHY are unconfirmed.
+- **Not tried on hardware**: the real PHY is unconfirmed, and Vivado closes timing at 50 MHz only.
 
 ## Exercises
 
