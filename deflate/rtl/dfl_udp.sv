@@ -4,11 +4,14 @@
 //
 // Requests (UDP to PORT), replies (from PORT to the request's source):
 //   'Z' 'S' sid(2)                       start job sid: the compressor starts afresh
-//   'z' 'S' sid(2) 1                     (a start for the job already running only answers)
+//   'z' 'S' sid(2) 1                     (a start for the job already running only answers;
+//                                        once a job is done, its id starts a new job)
 //   'Z' 'D' sid(2) seq(2) flags [data]   the next piece of the file; flags bit 0: the last one
 //   'z' 'D' sid(2) seq(2) status [gz]    status bit 0 accepted (else full: send it again later),
-//                                        bit 1 done (these are the last .gz bytes); then up to
-//                                        MAXOUT bytes of the .gz file (none with "full")
+//                                        bit 1 done (these are the last .gz bytes), bit 2 the
+//                                        request's piece was taken (it had data or the last
+//                                        flag: not a poll); then up to MAXOUT bytes of the .gz
+//                                        file (none with "full")
 // All numbers big endian. The first 'D' of a job has seq 0, each next one seq + 1; after the
 // last piece the PC keeps sending empty 'D's (polls), new seq each, until a reply says done.
 //
@@ -20,6 +23,11 @@
 // and tries the data again with the next seq. A request with seq = the one before is a resend (its reply
 // was lost): the same reply again, the same bytes, nothing else changes. Anything else is
 // ignored.
+//
+// A poll and a piece can share a seq (the piece got "full", the PC then polls with that seq).
+// If the piece was sent again and that resend was taken (its "full" reply came late), the poll
+// is a resend of the piece and gets the piece's reply: status bit 2 tells the PC that the piece
+// went in, so it moves on to the next piece instead of sending this one twice.
 module dfl_udp #(
     parameter int PORT     = 5005,
     parameter int MAXOUT   = 1400,       // .gz bytes a reply (7 + MAXOUT <= 1472)
@@ -103,6 +111,7 @@ module dfl_udp #(
     logic [7:0]  op;
     logic [15:0] r_sid, r_seq;
     logic        r_last;
+    logic        r_took;             // the 'D' has data or the last flag (not a poll)
     logic        mine;               // this datagram is for PORT
     logic [31:0] r_ip;
     logic [15:0] r_port;
@@ -177,7 +186,7 @@ module dfl_udp #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ph <= P_RX; act <= A_NONE; bi <= '0; op <= '0; r_sid <= '0; r_seq <= '0;
-            r_last <= 1'b0; mine <= 1'b0; r_ip <= '0; r_port <= '0; have <= 1'b0; sid <= '0;
+            r_last <= 1'b0; r_took <= 1'b0; mine <= 1'b0; r_ip <= '0; r_port <= '0; have <= 1'b0; sid <= '0;
             exp <= '0; L <= '0; last_st <= '0; eof_in <= 1'b0; tb <= '0; tl <= '0; t_st <= '0;
             head <= '0; tail <= '0; fin_head <= '0; fin <= 1'b0; c_rst_n <= 1'b1; rst_seq <= '0;
             job <= 1'b0; bytes_out <= '0; n_jobs <= '0; n_req <= '0; n_resend <= '0;
@@ -209,10 +218,11 @@ module dfl_udp #(
                         default: ;
                     endcase
                     if (bi == 11'd3 && mine && op == 8'h53)
-                        act <= (have && {r_sid[15:8], m_tdata} == sid && exp != '0) ? A_SDUP : A_START;
+                        act <= (have && {r_sid[15:8], m_tdata} == sid && job) ? A_SDUP : A_START;
                     if (bi == 11'd6 && mine && op == 8'h44) begin
                         act    <= dec;
                         r_last <= m_tdata[0];
+                        r_took <= dlen != '0 || m_tdata[0];
                         // the PC has the reply to exp - 1: release its bytes
                         if (dec == A_NEW || dec == A_FULL) begin
                             tail <= tail + (RW+1)'(L);
@@ -225,7 +235,7 @@ module dfl_udp #(
                         a = act;
                         if (bi == '0 || !mine) a = A_NONE;
                         else if (bi == 11'd3 && op == 8'h53)
-                            a = (have && {r_sid[15:8], m_tdata} == sid && exp != '0) ? A_SDUP : A_START;
+                            a = (have && {r_sid[15:8], m_tdata} == sid && job) ? A_SDUP : A_START;
                         else if (bi == 11'd6 && op == 8'h44) a = dec;
                         else if (op == 8'h53 && bi != 11'd3) a = A_NONE;
                         else if (op == 8'h44 && bi < 11'd6) a = A_NONE;
@@ -253,7 +263,8 @@ module dfl_udp #(
                         A_NEW: begin
                             exp <= exp + 16'd1;
                             tl <= tl_new; L <= tl_new;
-                            t_st <= {6'd0, job_done, 1'b1}; last_st <= {6'd0, job_done, 1'b1};
+                            t_st    <= {5'd0, r_took, job_done, 1'b1};
+                            last_st <= {5'd0, r_took, job_done, 1'b1};
                             if (job_done && job) begin job <= 1'b0; n_jobs <= n_jobs + 16'd1; end
                         end
                         A_FULL: begin

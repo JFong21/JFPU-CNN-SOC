@@ -26,7 +26,7 @@ host tool compresses files over a real UDP socket. Vivado and a real board are s
 | blocks | up to 8192 symbols or 16 KiB of input; each sent stored, with the fixed code or with dynamic codes, whichever is smallest by exact bit count |
 | dynamic codes | counted while matching; merge sort, Moffat-Katajainen code lengths, limited to 15 bits (7 for the code-length code), canonical codes, run-length coded tree, all in RTL |
 | ratio | 22.6% of the input on the model's test set, against 21.6% for `gzip -6` (text and source: 27-44%; noise: stored, +0.6%) |
-| speed | ~6-8 clocks a byte on text and source, ~7 on noise; at the board's 50 MHz that's ~6-8 MB/s for the compressor (the network protocol's own rate isn't measured on a board yet) |
+| speed | ~6.4-8.4 clocks a byte on text and source, ~8.5 on noise (corpus test, `dv/build/corpus/speed.txt`), plus 32,768 clocks per file to clear the hash table; at the board's 50 MHz that's ~6-8 MB/s for the compressor (the network protocol's own rate isn't measured on a board yet) |
 | protocol | UDP port 5005, stop-and-wait driven by the PC, lost datagrams either way fixed by resending (see `rtl/dfl_udp.sv`) |
 | board | IP 192.168.7.10 (or .SW[7:0]), answers ping; LEDs and 7-segment as in `board/nexys_a7_gzip_top.sv` |
 | size (estimate) | board top with netstack: ~8.1k LUTs of logic + ~680 RAM64M (LUT RAM), ~4.2k flip-flops, 51 RAMB36 + 5 RAMB18, 2 DSP (Yosys counts LUTs ~20% high); worst path ~16.6 ns estimated against 20 ns |

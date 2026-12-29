@@ -3215,11 +3215,11 @@ sections:
     status: covered
   - id: DFL-06
     kind: error
-    title: "protocol: datagrams lost, repeated and delayed both ways (resends answered from the saved reply, byte for byte), an abandoned job replaced by a new one, a repeated start not restarting a running job, other job ids, stale sequence numbers, short datagrams, other ports ignored"
+    title: "protocol: datagrams lost, repeated and delayed both ways (resends answered from the saved reply, byte for byte), a late 'full' reply after the piece's resend was taken (the reply's taken bit stops the PC sending the piece twice), an abandoned job replaced by a new one, a repeated start not restarting a running job, a finished job's id starting a new job, other job ids, stale sequence numbers, short datagrams, other ports ignored"
     stimulus: "scripted drop/dup/late plus 5% random loss and duplication; junk datagrams"
     check: ".gz still byte exact; resend counter; nothing answered to junk"
     no_bins: "directed"
-    tests: [py/deflate/dv/test_board.py::test_lost_and_repeated, py/deflate/dv/test_board.py::test_jobs_and_strays]
+    tests: [py/deflate/dv/test_board.py::test_lost_and_repeated, py/deflate/dv/test_board.py::test_jobs_and_strays, py/deflate/dv/test_board.py::test_late_full_reply, py/deflate/dv/test_board.py::test_same_id_again]
     status: covered
   - id: DFL-07
     kind: system

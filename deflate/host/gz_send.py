@@ -19,7 +19,7 @@ import sys
 import time
 
 PORT = 5005
-ST_ACCEPTED, ST_DONE = 1, 2
+ST_ACCEPTED, ST_DONE, ST_TOOK = 1, 2, 4
 
 
 class UdpLink:
@@ -91,14 +91,14 @@ class GzClient:
                 continue
             out += rep[7:]
             seq += 1
-            if poll:
-                poll = False
-                if len(rep) == 7:
-                    time.sleep(0.0005)   # nothing came out yet: give it a moment
-            else:
+            # the reply says whether the board took a piece or a poll: a poll can get the reply
+            # of the piece sent with the same seq (a late "full" made the PC poll, but the
+            # piece's resend had already gone in), so go by the reply, not by what was sent
+            if st & ST_TOOK:
                 k += 1
-            if k >= len(pieces) and len(rep) == 7 and not st & ST_DONE:
-                time.sleep(0.0005)
+            poll = False
+            if len(rep) == 7 and not st & (ST_TOOK | ST_DONE):
+                time.sleep(0.0005)       # a poll and nothing came out yet: give it a moment
             if st & ST_DONE:
                 if k < len(pieces):
                     raise RuntimeError("done before the whole file was sent")

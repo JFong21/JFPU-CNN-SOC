@@ -211,3 +211,62 @@ def test_tap():
     finally:
         board.p.terminate()
         board.p.wait(timeout=30)
+
+
+class LateFullLink(simpc.SimLink):
+    """holds back the first "full" reply until the PC has timed out and sent the same piece
+    again, then hands it over just before the reply to that resend (a late datagram)"""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.held_rx, self.queue = None, []
+        self.done = False
+
+    def recv(self, timeout):
+        if self.queue:
+            return self.queue.pop(0)
+        r = super().recv(timeout)
+        if r is None:
+            return None
+        if not self.done and len(r) == 7 and r[:2] == b"zD" and not r[6] & 1:
+            if self.held_rx is None:
+                self.held_rx = r             # the PC times out and sends the piece again
+                return None
+        if self.held_rx is not None and r[:6] == self.held_rx[:6]:
+            self.queue.append(r)             # the late "full" first, then this reply
+            r, self.held_rx, self.done = self.held_rx, None, True
+        return r
+
+
+def test_late_full_reply():
+    """a "full" reply that arrives after the PC sent the same piece again, and that resend was
+    accepted: the PC's poll then gets the resend's reply again. The reply says the piece was
+    taken, so the PC doesn't send it a second time (it would end up twice in the file)"""
+    name = "board_latefull"
+    board = Board(name, "unix:" + os.path.join(BUILD, name, "cable"))
+    link = LateFullLink(os.path.join(BUILD, name, "cable"))
+    cli = gz_send.GzClient(link, timeout=2.0, tries=20)
+    c = corpus()
+    data = (c["random40k"] + c["words"])[:60000]
+    try:
+        check(data, cli.compress(data, sid=0x4242))
+    finally:
+        link.close()
+    assert link.done, "no full reply happened"
+    n = board.counters()
+    assert n[3] == 1
+
+
+def test_same_id_again():
+    """two jobs one after the other with the same job id (the host tool picks ids at random, so
+    this happens): once the first job is done, the start begins a new one instead of being
+    taken for a repeat"""
+    board, link = sim_pc("board_sameid")
+    cli = gz_send.GzClient(link, timeout=5.0, tries=3)
+    try:
+        check(b"first file " * 300, cli.compress(b"first file " * 300, sid=0x0777))
+        check(b"second file, same id " * 200, cli.compress(b"second file, same id " * 200, sid=0x0777))
+    finally:
+        link.close()
+    n = board.counters()
+    assert n[3] == 2

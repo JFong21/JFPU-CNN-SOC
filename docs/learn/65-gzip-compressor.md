@@ -200,8 +200,15 @@ Two cases needed care:
   and stop the compressor, which stops draining the input: a deadlock (found by the first
   incompressible test file). Fix: after "full", the PC sends an empty request (a *poll*), which
   is always accepted and whose reply drains the output.
-- **A stray start.** A repeated start for the running job only answers; a start with a new id
-  resets the compressor through a one-clock soft reset.
+- **A late "full".** The poll uses the same sequence number as the piece that got "full". If
+  that "full" reply was slow, the PC may already have sent the piece again and the board taken
+  it; the poll is then a resend of the piece and gets the piece's reply. So a reply says (status
+  bit 2) whether it took a piece or a poll, and the PC moves to the next piece only on that
+  bit, not on what it thinks it sent. Without it the piece went into the file twice, and the
+  .gz was valid, with the wrong contents (found in review, `test_late_full_reply`).
+- **A stray start.** A repeated start for the running job only answers; a start with a new id,
+  or with the id of a job that is already done, resets the compressor through a one-clock soft
+  reset.
 
 ## 65.8 How it's tested
 
@@ -223,7 +230,7 @@ what is being tested.
 | | |
 |---|---|
 | ratio | 22.6% on the model's test set; `gzip -6` gets 21.6% (zlib also does lazy matching: it checks whether the match at the next byte is longer before taking one) |
-| speed | ~6-8 clocks a byte on text (~6-8 MB/s at 50 MHz); 32,768 clocks to clear the hash table per file |
+| speed | ~6.4-8.4 clocks a byte on text, ~8.5 on noise (~6-8 MB/s at 50 MHz); 32,768 clocks to clear the hash table per file |
 | size | ~8.1k LUTs of logic and ~680 LUT-RAM blocks, ~4.2k flip-flops, 51 RAMB36 + 5 RAMB18 for the board top with the stack (Yosys; Vivado typically counts ~20% fewer LUTs) |
 | timing | worst path ~16.6 ns estimated (symbol buffer -> length code -> code table -> packer) against 20 ns at 50 MHz |
 
