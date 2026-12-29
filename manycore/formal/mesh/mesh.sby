@@ -1,0 +1,37 @@
+# noc_mesh end to end (mesh_formal.sv, docs/learn/66): the real mesh, every router and link,
+# against free network-interface stand-ins, for any length of run (ABC PDR)
+#   prove_2x2   M1 + M2: packets arrive at their node whole and alone; any chosen flit arrives
+#               unchanged, in order, after exactly the flits sent before it on that pair
+#   prove_3x2   the same on six routers (two of them with four links)
+#   live_2x2    M3 too: with packets <= 3 flits and tiles reading at least 1 cycle in 2, any
+#               chosen flit is out within BL cycles and no source waits BI cycles
+#   cover       a chosen flit gets across; every node sends and receives in the same cycle
+[tasks]
+prove_2x2
+prove_3x2
+live_2x2
+cover
+
+[options]
+prove_2x2: mode prove
+prove_3x2: mode prove
+live_2x2: mode prove
+cover: mode cover
+cover: depth 14
+
+[engines]
+cover: smtbmc yices
+~cover: abc pdr
+
+[script]
+prove_2x2: read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv noc_mesh.sv mesh_formal.sv --top mesh_formal -G W=2 -G H=2
+prove_3x2: read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv noc_mesh.sv mesh_formal.sv --top mesh_formal -G W=3 -G H=2
+live_2x2:  read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv noc_mesh.sv mesh_formal.sv --top mesh_formal -G W=2 -G H=2 -G LIVE=1
+cover:     read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv noc_mesh.sv mesh_formal.sv --top mesh_formal -G W=2 -G H=2
+prep -top mesh_formal
+
+[files]
+../../rtl/noc_pkg.sv
+../../rtl/noc_router.sv
+../../rtl/noc_mesh.sv
+mesh_formal.sv
