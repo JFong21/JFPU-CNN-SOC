@@ -173,8 +173,10 @@ Why not let Vivado time it? Vivado sees the fabric, not your design: every wire 
 a wire that leads back to itself through other muxes, so the netlist is full of combinational
 loops, and which paths exist depends on bits Vivado never sees. So the XDC tells Vivado only
 what is true for every bitstream: every fabric path starts and ends at an enabled fabric clock
-edge, at least 4 host clocks apart (`DIV_MIN`), and the configuration never changes while the
-design runs. The fabric's own timing has to come from the fabric's own flow. This is exactly
+edge, `div` host clocks apart, with `div` chosen by the fabric's flow (so Vivado checks only
+hold on those paths, not setup), and the configuration never changes while the design runs. A
+4-clock multicycle (`DIV_MIN`) looks tempting, but through the mux graph Vivado finds paths of
+5,600 LUTs that no bitstream can build and fails them by 3.6 microseconds. The fabric's own timing has to come from the fabric's own flow. This is exactly
 how eFPGA IP and FPGA overlays are built.
 
 Without carry chains, a 20-bit counter's carry ripples through LUTs. Real FPGAs add a dedicated
