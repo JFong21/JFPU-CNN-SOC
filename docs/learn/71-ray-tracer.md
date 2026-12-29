@@ -264,6 +264,13 @@ precomputing the camera products in rt_scene, and keeping the delay lines' first
 stages in flip-flops (`srl_style`) took it down. nextpnr-xilinx says 76-81 MHz, but it has
 read 30-45% slow against Vivado on this repository, so only Vivado will tell.
 
+Vivado 2023.2 did tell (commit 55281f5, default effort): 100 MHz met with 0.297 ns to spare
+(hold +0.013 ns), 7,886 LUTs (1,607 of them as shift registers and LUT RAM), 8,733 flip-flops,
+61 block RAMs and 83 DSP48s. The slowest paths aren't in the tracer at all: they are the
+framebuffer's registered address bits fanning out to the block RAMs, with no logic between and
+almost all of the delay in the wires. The tracing pipeline isn't in the worst 20. If a change ever
+pushes those over, the fix is one more copy of the address register per group of RAMs.
+
 ## 71.9 Things to try
 
 - Add a light colour, or a second light (a second shadow ray per hit).

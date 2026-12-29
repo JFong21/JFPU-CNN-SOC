@@ -3615,4 +3615,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built yet"
+    open: "Vivado 2023.2 at 55281f5 meets 100 MHz (WNS +0.297 ns, WHS +0.013 ns); board not run yet"
