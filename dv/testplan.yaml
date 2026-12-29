@@ -3237,4 +3237,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "first Vivado build met 50 MHz (WNS +0.204, WHS +0.071) but at 23.6k LUT / 19.3k FF because K and rle became flip-flops; fixed with one LUT-RAM copy per reader (open-source estimate ~8.2k LUT + ~670 RAM64M, 51 RAMB36), Vivado rebuild and the board still to do"
+    open: "Vivado done: 50 MHz met (WNS +0.091, WHS +0.022), 10,085 LUT (2,848 LUTRAM), 4,231 FF, 53.5 BRAM after the LUT-RAM fix (first build 23.6k LUT / 19.3k FF); the board and a real PC still to do"

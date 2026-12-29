@@ -29,7 +29,7 @@ host tool compresses files over a real UDP socket. Vivado and a real board are s
 | speed | ~6.4-8.4 clocks a byte on text and source, ~8.5 on noise (corpus test, `dv/build/corpus/speed.txt`), plus 32,768 clocks per file to clear the hash table; at the board's 50 MHz that's ~6-8 MB/s for the compressor (the network protocol's own rate isn't measured on a board yet) |
 | protocol | UDP port 5005, stop-and-wait driven by the PC, lost datagrams either way fixed by resending (see `rtl/dfl_udp.sv`) |
 | board | IP 192.168.7.10 (or .SW[7:0]), answers ping; LEDs and 7-segment as in `board/nexys_a7_gzip_top.sv` |
-| size | first Vivado build: 23,629 LUTs, 19,324 FFs, 53.5 BRAM tiles, timing met at 50 MHz (WNS +0.204 ns), because two arrays (`K` in `dfl_hufb`, `rle` in `dfl_block`) became flip-flops; now fixed (`rtl/dfl_lram.sv`, one LUT-RAM copy per reader), rebuild pending. Open-source estimate after the fix: ~8.2k LUTs of logic + ~670 RAM64M, ~4.2k FFs, 51 RAMB36 + 5 RAMB18, 2 DSP; worst path ~17 ns estimated against 20 ns. Guide 65.9 explains why the estimate missed it |
+| size | Vivado: 10,085 LUTs (2,848 LUT RAM), 4,231 FFs, 53.5 BRAM tiles, no DSPs; 50 MHz met (WNS +0.091 ns, WHS +0.022 ns). The first build was 23,629 LUTs / 19,324 FFs because two arrays (`K` in `dfl_hufb`, `rle` in `dfl_block`) became flip-flops, fixed with `rtl/dfl_lram.sv` (one LUT-RAM copy per reader). Open-source estimate: ~8.2k LUTs + ~670 RAM64M, ~4.2k FFs, worst path ~17 ns est. Guide 65.9 explains the miss |
 
 ## Files
 
