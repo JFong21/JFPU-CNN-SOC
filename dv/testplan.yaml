@@ -188,6 +188,9 @@ builds:
   deflate:
     what: "stand-alone gzip compressor: netstack on the RMII pins, a UDP file service (dfl_udp) and a DEFLATE compressor in RTL (dfl_gzip: greedy hash-chain LZ77 with a 32 KiB history, stored / fixed / dynamic Huffman blocks built in hardware, CRC-32, gzip framing); no CPU. PC side deflate/host/gz_send.py"
     select: "deflate/ (separate top deflate/board/nexys_a7_gzip_top.sv)"
+  xv6board:
+    what: "xv6 on the board: the MNIST-size SoC with the MMU core (MMU = A_EXT = 1), 4 KiB caches, DDR2 behind the MIG, the microSD controller on the slot's pins (SD = 1, SD_MODEL = 0) and the CPU's Ethernet controller on the LAN8720A (NIC = 1); fw/sdboot.c reads the kernel off the card's 0x7F partition into DDR2; 50 MHz SoC clock by default"
+    select: "board/nexys_a7_xv6_top.sv; build.tcl -top nexys_a7_xv6_top -prog sdboot; make xv6-board-test (sim/xv6_board_tb.sv + sim/tb_xv6_board.cpp)"
 
 sections:
 
@@ -2063,7 +2066,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (Yosys estimate for sd_spi: ~700 LUT, ~500 FF, buffer in LUTRAM, worst path ~5.7 ns est of 10)"
+    open: "not built or run yet: no Vivado or board in the cloud container; board/nexys_a7_xv6_top.sv runs xv6 from the card in simulation (XB-01..04), the board itself is XB-05 (Yosys estimate for sd_spi: ~700 LUT, ~500 FF, buffer in LUTRAM, worst path ~5.7 ns est of 10)"
 
 # ==================================================================================================
 - id: NIC
@@ -2152,7 +2155,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (open-source estimate in nic/README.md)"
+    open: "not built or run yet: no Vivado or board in the cloud container; board/nexys_a7_xv6_top.sv runs xv6 with the NIC in simulation (XB-02), the board itself is XB-05 (open-source estimate in nic/README.md)"
 
   - id: NIC-10
     kind: concurrency
@@ -3238,3 +3241,56 @@ sections:
     tests: []
     status: gap
     open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~8.1k LUT + ~680 RAM64M, 51 RAMB36, worst path ~16.6 ns of 20)"
+# ==================================================================================================
+- id: XB
+  title: "xv6 on the board top: boot from the microSD card, Ethernet (guide 66)"
+  builds: [xv6board]
+  about: |
+    The board top through its pins only (sim/tb_xv6_board.cpp): Xilinx primitives and the MIG
+    stubbed (dv/tb/xilinx_stubs.sv, DDR2 model empty at power-up), the SD card model
+    (sd/model/sd_card.sv) on the slot's pins, a Linux TAP device behind the PHY's RMII pins clocked
+    by the FPGA's ETH_REFCLK, the PC's UART. scripts/xv6_board_sim.py drives the shell and Linux.
+    The chip-level behaviour (the card driver, the NIC, xv6) is planned in SD and NIC; this section
+    is what only the board top adds: the boot loader, the card layout, the clocks and pins, reset.
+  scenarios:
+  - id: XB-01
+    kind: flow
+    title: "power-up from the card: fw/sdboot.c's SPI start-up, the MBR's 0x7F kernel partition, the image header, 2,128 sectors into empty DDR2 through the write-back data cache, the checksum, fence.i, the jump; xv6 finds the 0xDA file system partition after it and the NIC"
+    stimulus: "make xv6-board-test, boot 1: a fresh copy of os/xv6/build/sd_board.img (os/xv6/mksdimg.py --kernel)"
+    check: "the boot loader's console lines, xv6's sd: line (file system at sector 10240) and nic: line, the shell prompt"
+    no_bins: "system test"
+    tests: [make/xv6-board-test]
+    status: covered
+  - id: XB-02
+    kind: system
+    title: "xv6 working on the board top: the shell steps on the card (files, pipes, fork, stressfs), UDP xv6 -> Linux and back (ARP), Linux pings xv6 (64 and 1472 bytes), udpecho, xv6 pings Linux"
+    stimulus: "make xv6-board-test, boot 1, after the prompt"
+    check: "each command's output; Linux ping's counts; the echoed datagrams equal what Linux sent"
+    no_bins: "system test"
+    tests: [make/xv6-board-test]
+    status: covered
+  - id: XB-03
+    kind: reset
+    title: "the CPU reset button with DDR2 and the MIG still running: the boot loader reads the card again, xv6 comes back, a file written before the reset is there, the NIC and PHY answer again; the card image is a clean file system afterwards"
+    stimulus: "make xv6-board-test: CPU_RESETN low for 10 us after the network steps; then os/xv6/fsck.py on the card image"
+    check: "'kernel from the card' after the reset, cat shows the file, Linux ping 3/3; fsck clean, the file's text on the image"
+    no_bins: "system test"
+    tests: [make/xv6-board-test]
+    status: covered
+  - id: XB-04
+    kind: error
+    title: "an empty slot: the boot loader reports no card and waits for the kernel on the UART"
+    stimulus: "make xv6-board-test, boot 2: +nocard (card detect high, the card unpowered)"
+    check: "'no card in the slot' then 'waiting on the UART'"
+    no_bins: "system test"
+    tests: [make/xv6-board-test]
+    status: covered
+  - id: XB-05
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz (and a try at 100), a real microSD card written from Windows, the LAN8720A and a PC on the cable"
+    stimulus: "build.tcl -top nexys_a7_xv6_top -prog sdboot; /mnt/project-files/xv6-board/pc-steps.md"
+    check: "WNS/WHS >= 0; the board boots to the shell from the card; files survive a reset and a power cycle; ping both ways"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate, MIG not counted: ~19.5k Yosys LUTs, 12.2k FF, 96 DSP, ~44 RAMB36; worst path ~10.5 ns est, so 50 MHz by default)"
