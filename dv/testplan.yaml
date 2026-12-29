@@ -3045,10 +3045,10 @@ sections:
   - id: WG-08
     kind: system
     title: "whole chip against unmodified wireguard-go over a TAP device: handshake both ways, ping/UDP echo in RTL, the firmware's status line, replayed/forged/truncated/malformed data, replayed/forged/low-order initiations, wireguard-go's rekey at 120 s, the chip's own rekey at 120 board seconds"
-    stimulus: "wg/dv/wg_soc_test.py on sim/obj/wg_sim (fw timers 100x fast), root"
+    stimulus: "wg/dv/wg_soc_test.py on sim/obj/wg_sim (fw timers 100x fast), root; wg-soc-test-50: the 50 MHz board build (CLK_HZ 50 MHz, fw/hex/wg50_sim.hex, eth_clk = clk via +eth1x)"
     check: "26 steps: replies arrive; refusals counted (replay +8, auth +6, bad +8) or logged; endpoint unmoved; every ping (114-115 per run) across wireguard-go's rekey"
     no_bins: "interop"
-    tests: [make/wg-soc-test]
+    tests: [make/wg-soc-test, make/wg-soc-test-50]
     status: covered
   - id: WG-09
     kind: system

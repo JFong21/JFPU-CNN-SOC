@@ -88,6 +88,9 @@ Costs at 100 MHz (simulation clock counts): handshake as responder 1.39 M clocks
 X25519 on the engine 0.51 M, BLAKE2s and AEAD in software the rest); initiation 0.64 M; taking
 a response 0.75 M. Transport: a 1,440-byte packet is sealed in 3,636 clocks, so the engine keeps
 up with 100 Mbit/s Ethernet in both directions (ping echo decrypts then encrypts).
+On the 50 MHz board build every clock count takes twice as long: a responder handshake is 27.8 ms,
+and echo traffic (a decrypt and an encrypt of each packet, 7,272 clocks per 1,440 bytes, before
+the copies in and out) stays below ~79 Mbit/s of payload, under the line rate.
 
 Size and timing (open-source estimate, guide 31; `study/timing/wg/run_wg.sh`): wg_unit
 13.6k LUT, 14.2k FF, 29 DSP, 4 BRAM. Worst system-clock path ~11.5 ns est (256-bit carry chains
@@ -95,7 +98,9 @@ in X25519), so not shown to make 100 MHz; details in the guide's section 62.9.
 Vivado 2023.2 (board/nexys_a7_wg_top.sv, whole chip): 100 MHz misses by 3.4 ns (the
 multiplier's fold, 64 CARRY4); 50 MHz closes, WNS +2.904 / WHS +0.026, 29.0k LUT, 22.0k FF,
 60.5 BRAM, 65 DSP. Build: `vivado -mode batch -source scripts/build.tcl -tclargs -top
-nexys_a7_wg_top -prog wg -clk_mhz 50`, after `make -C fw clean all CLK_MHZ=50`.
+nexys_a7_wg_top -prog wg -clk_mhz 50`; at 50 MHz the script loads `fw/hex/wg50.hex`, the
+firmware built for that clock (its timers and handshake timestamps count CPU clocks). `make
+wg-soc-test-50` runs the chip test on that build: system clock = Ethernet clock, firmware for 50 MHz.
 
 ## Register map (slot 8, 0x1800_0000)
 
@@ -149,7 +154,7 @@ from a real random source and kept out of the bitstream; none of that is done.
   timestamp it accepted, so an old initiation captured before the reset is answered again (it
   can't be completed without the PC's private key, as in WireGuard).
 - **Load.** No cookie replies, no rate limiting of handshakes: a flood of valid-mac1 initiations
-  keeps the CPU busy (13.9 ms each). mac1 still stops initiations from anyone who doesn't know
+  keeps the CPU busy (13.9 ms each at 100 MHz, 27.8 ms on the 50 MHz board build). mac1 still stops initiations from anyone who doesn't know
   the board's public key.
 - **More than one peer**, IPv6, inner fragments (passed to the CPU and dropped), and
   persistent keepalives are not implemented.

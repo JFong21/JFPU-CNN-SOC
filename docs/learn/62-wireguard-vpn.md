@@ -268,7 +268,12 @@ x19 DSP through 64 CARRY4, is 12.8 ns, so 100 MHz misses by 3.4 ns.
 Vivado 2023.2 (board/nexys_a7_wg_top.sv, whole chip): 100 MHz misses by 3.4 ns (the
 multiplier's fold, 64 CARRY4); 50 MHz closes, WNS +2.904 / WHS +0.026, 29.0k LUT, 22.0k FF,
 60.5 BRAM, 65 DSP. Build: `vivado -mode batch -source scripts/build.tcl -tclargs -top
-nexys_a7_wg_top -prog wg -clk_mhz 50`, after `make -C fw clean all CLK_MHZ=50`.
+nexys_a7_wg_top -prog wg -clk_mhz 50`; at 50 MHz the script loads `fw/hex/wg50.hex`, the
+firmware built for that clock (its timers and handshake timestamps count CPU clocks). `make
+wg-soc-test-50` runs the chip test on that build: system clock = Ethernet clock, firmware for 50 MHz.
+At 50 MHz every clock count in this guide takes twice as long: a responder handshake is 27.8 ms,
+and the engine, which decrypts and then encrypts each echoed packet (7,272 clocks per 1,440
+bytes, before the copies in and out), echoes less than ~79 Mbit/s of payload, below the line rate.
 
 ## 62.10 What this does not protect against
 
@@ -292,7 +297,7 @@ does harm:
   and the board forgets the newest timestamp it accepted (a recorded initiation gets an answer,
   though it can't be finished without the peer's key).
 - **Denial of service.** No cookies or rate limits: each valid-looking initiation costs 13.9 ms
-  of CPU.
+  of CPU at 100 MHz (27.8 ms on the 50 MHz board build).
 - **The FPGA.** No bitstream encryption or authentication (guide 49's secure boot checks the
   firmware, not the bitstream); JTAG reaches everything.
 - **Not implemented**: more than one peer, IPv6, inner fragments, persistent keepalive, the

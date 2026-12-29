@@ -28,7 +28,8 @@
 # CPU memory. No DDR2. After programming: python gps/host/gps_stream.py rec.bin plays a recording
 # to 192.168.7.20:1575; the fixes come out on the USB-UART.
 # The WireGuard endpoint (guide 62): -top nexys_a7_wg_top -prog wg -clk_mhz 50 (100 MHz misses by
-# 3.4 ns in X25519), after make -C fw clean all CLK_MHZ=50. The MNIST-size SoC with wg_unit in slot 8.
+# 3.4 ns in X25519); at 50 MHz it loads fw/hex/wg50.hex, the firmware built for that clock. The
+# MNIST-size SoC with wg_unit in slot 8.
 # The detector top's microphones: -mics ring (default: circular array, 72 beams, for the
 # 360-degree stepper pan head) or -mics line (straight array, 37 beams, for the servo).
 #
@@ -84,6 +85,9 @@ if {$gps_top && $clk_mhz != 100} { error "nexys_a7_gps_top runs at 100 MHz only 
 set wg_top [expr {$top eq "nexys_a7_wg_top"}]
 if {$wg_top != ($prog eq "wg")} { error "-top nexys_a7_wg_top and -prog wg go together" }
 if {$wg_top && $clk_mhz ni {100 50}} { error "nexys_a7_wg_top runs at 100 or 50 MHz (its MMCM also makes the 50 MHz Ethernet clocks)" }
+# fw/wg.c's timers and handshake timestamps count CPU clocks: at 50 MHz it gets the copy built for
+# 50 MHz (fw/hex/wg50.hex, committed), so the committed hex/ needs no rebuild
+if {$wg_top && $clk_mhz == 50} { set fw_hex $root/fw/hex/wg50.hex }
 # the GPS and WireGuard tops: the MNIST-size SoC, JTAG on Pmod JA and the Ethernet PHY
 set eth_top [expr {$gps_top || $wg_top}]
 # the learning build's image ROM has the 30 rehearsal digits after the 100 test images
