@@ -43,7 +43,7 @@ ENG_ST = ['IDLE', 'HDR', 'COPY', 'PAY', 'PATCH', 'SEND', 'DELIV_F', 'DELIV_V', '
 # every transition the FSM can make (IDLE>IDLE is the ARP reply that is only learned)
 ENG_TRANS = ['IDLE>PAY', 'IDLE>SINK', 'IDLE>HDR', 'IDLE>DELIV_F', 'HDR>COPY', 'HDR>PATCH',
              'HDR>SEND', 'COPY>PATCH', 'PAY>HDR', 'PATCH>SEND', 'SEND>IDLE', 'DELIV_F>DELIV_V',
-             'DELIV_V>DELIV_F', 'DELIV_V>IDLE', 'SINK>IDLE']
+             'DELIV_V>IDLE', 'SINK>IDLE']
 KINDS = {1: 'arp_req', 2: 'arp_rep', 3: 'icmp', 4: 'udp', 5: 'tcp'}
 
 

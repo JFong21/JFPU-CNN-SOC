@@ -72,7 +72,7 @@ The engine's states:
 | `PAY` | UDP out: takes the app's bytes into the TX buffer at offset 42, summing them, until `tlast` |
 | `PATCH` | writes the two checksums it summed into bytes 24-25 and 36-37 (ICMP) or 40-41 (UDP) |
 | `SEND` | waits until rmii_tx is free, starts it, swaps TX buffer halves |
-| `DELIV_F`, `DELIV_V` | UDP in: reads the payload out of the RX buffer to the app, a byte every 2 clocks |
+| `DELIV_F`, `DELIV_V` | UDP in: reads the payload out of the RX buffer to the app, a byte every clock (`DELIV_F` waits one clock for the first byte; on each taken byte `rb_addr` already points at the next one) |
 | `SINK` | the app's datagram has nowhere to go (no ARP answer): read and drop it |
 
 Notice that building a frame **writes the headers before the checksums are known** and then

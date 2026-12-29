@@ -191,6 +191,9 @@ builds:
   xv6board:
     what: "xv6 on the board: the MNIST-size SoC with the MMU core (MMU = A_EXT = 1), 4 KiB caches, DDR2 behind the MIG, the microSD controller on the slot's pins (SD = 1, SD_MODEL = 0) and the CPU's Ethernet controller on the LAN8720A (NIC = 1); fw/sdboot.c reads the kernel off the card's 0x7F partition into DDR2; 50 MHz SoC clock by default"
     select: "board/nexys_a7_xv6_top.sv; build.tcl -top nexys_a7_xv6_top -prog sdboot; make xv6-board-test (sim/xv6_board_tb.sv + sim/tb_xv6_board.cpp)"
+  mde:
+    what: "stand-alone market data engine: netstack on the RMII pins with a MoldUDP64 / ITCH 5.0-style feed parser (md_rx: sequence numbers, gaps, re-requests), order books (md_book: 1,024 x 4-way hash table of orders, 1,024-level ladders with two-level bitmaps per stock and side) and a top-of-book publisher with wire-to-wire latency counters (md_engine); no CPU; synthetic feed only. PC side mde/host/md_feed.py, md_watch.py"
+    select: "mde/ (separate top mde/board/nexys_a7_mde_top.sv)"
 
 sections:
 
@@ -3375,3 +3378,80 @@ sections:
     tests: []
     status: gap
     open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate, MIG not counted: ~19.5k Yosys LUTs, 12.2k FF, 96 DSP, ~44 RAMB36; worst path ~10.5 ns est, so 50 MHz by default)"
+# ==================================================================================================
+- id: MDE
+  title: "Market data engine: feed in, order books, top of book out (separate top, guide 69)"
+  builds: [mde]
+  about: |
+    mde/dv/test_mde.py (the engine alone, mde/dv/tb/md_tb.sv emulating the stack's handshakes with
+    random gaps and stalls and checking its contract every clock; RAMs start as random noise) and
+    mde/dv/test_board.py (the whole board top, mde/dv/simnet.py as exchange and PC on the RMII
+    pins). The reference is mde/model/md_model.py: every datagram the engine sends must equal the
+    model's byte for byte, and every counter must match. Formal: mde/formal (md_rx k-induction,
+    md_book BMC).
+  scenarios:
+  - id: MDE-01
+    kind: feature
+    title: "ITCH book messages A F E C X D U into the books: levels adding up, partial and over-size executions, the best level emptying (next best found through the bitmap, across words), replace to a new price and out of the window, rejected adds (side, zero shares, below base, off the cent grid, past the window), unknown references, other symbols, other message types skipped"
+    stimulus: "long synthetic feeds for 2-8 symbols from the model's Exchange; hand-made cases; 1 slot x 32 levels, 2 x 64, 8 x 1024"
+    check: "every top-of-book update and every counter = md_model.Engine; the model's books = the exchange's resting orders (make model)"
+    no_bins: "bit-exact model + code coverage"
+    tests: [py/mde/dv/test_mde.py::test_feed, py/mde/dv/test_mde.py::test_book_semantics, py/mde/dv/test_mde.py::test_share_wrap, py/mde/dv/test_mde.py::test_small, py/mde/dv/test_mde.py::test_one_word, make/mde:model]
+    status: covered
+  - id: MDE-02
+    kind: feature
+    title: "MoldUDP64 sequencing: duplicates and partial duplicates skipped, overlapping repacked re-sends, heartbeats, end of session, another session's packets, a gap (packet dropped, re-request for the missing range, asked again only when expected moved or REQ_WAIT passed, or every time with REQ_WAIT 0), a gap seen only through a heartbeat, no request server configured"
+    stimulus: "packets reordered, lost, repeated; answers repacked, some lost again, some late"
+    check: "re-requests and updates byte exact with the model; gaps/requests/dup/bad_session counters; the book exact after recovery"
+    no_bins: "bit-exact model"
+    tests: [py/mde/dv/test_mde.py::test_sequence, py/mde/dv/test_mde.py::test_gaps, py/mde/dv/test_mde.py::test_gap_tail, py/mde/dv/test_mde.py::test_request_every_gap, py/mde/dv/test_mde.py::test_no_request_server]
+    status: covered
+  - id: MDE-03
+    kind: error
+    title: "malformed input: short datagrams, ending inside a length or a message, zero-length and short messages, unknown types, other ports, bad control datagrams; a full order-table bucket"
+    stimulus: "hand-made bad datagrams between good ones; a 16-bucket x 2-way table"
+    check: "malformed / table_full counters = model; later packets still exact"
+    no_bins: "bit-exact model"
+    tests: [py/mde/dv/test_mde.py::test_malformed, py/mde/dv/test_mde.py::test_table_full]
+    status: covered
+  - id: MDE-04
+    kind: flow
+    title: "control: 'C' configures slots, publish and request addresses and starts books, counters and the session over (also in the middle of a feed); 'Q' returns the 35 counters"
+    stimulus: "'C' before and during a feed, 'Q' at the end"
+    check: "'c' / 'q' replies = model (latency fields excluded); updates after the 'C' exact"
+    no_bins: "bit-exact model"
+    tests: [py/mde/dv/test_mde.py::test_reconfigure, py/mde/dv/test_mde.py::test_feed]
+    status: covered
+  - id: MDE-05
+    kind: flow
+    title: "stack contract and conflation: the parser never waits for the output inside a datagram; updates fold datagrams together while the previous one waits, each exact for the feed_seq it carries; replies pending until the output is free"
+    stimulus: "handshake gaps and output stalls; datagrams back to back"
+    check: "per-clock contract checks in md_tb.sv; check_updates against the model's book at each feed_seq"
+    no_bins: "testbench assertions"
+    tests: [py/mde/dv/test_mde.py::test_handshakes, py/mde/dv/test_mde.py::test_back_to_back]
+    status: covered
+  - id: MDE-06
+    kind: system
+    title: "the whole board top: ARP, multicast feed at full line rate with no stack drops (netstack delivering 1 byte per clock), paced packets, 10% loss recovered by re-requests; wire-to-wire latency from the stack's timestamps"
+    stimulus: "make -C mde board: simnet.py exchange + PC on the RMII pins"
+    check: "updates consistent with the exchange at each feed_seq; no gaps at line rate; the board's latency counters = the testbench's wire timestamps"
+    no_bins: "system test"
+    tests: [py/mde/dv/test_board.py::test_board_feed, py/mde/dv/test_board.py::test_board_paced, py/mde/dv/test_board.py::test_board_loss]
+    status: covered
+  - id: MDE-07
+    kind: feature
+    title: "formal: md_rx hands each message over once and in sequence order, expected only moves forward, holds a datagram only for the book (k-induction); md_book bitmap, summary, table entries and tops consistent (BMC depth 20, small configuration: every sequence of at most 2 messages; longer ones rest on MDE-02..04 simulation)"
+    stimulus: "make -C mde formal"
+    check: "rx prove PASS, book bmc PASS"
+    no_bins: "formal"
+    tests: [make/mde:formal]
+    status: covered
+  - id: MDE-08
+    kind: system
+    title: "on the board: Vivado timing and resources, a PC running md_feed.py and md_watch.py over the cable"
+    stimulus: "mde/scripts/build.tcl in Vivado; mde/host tools on a PC at 192.168.7.1"
+    check: "WNS/WHS >= 0; updates on the PC; counters and latency read back"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado done (55cdc70): 50 MHz met (WNS +1.885, WHS +0.015), 7,681 LUT, 9,425 FF, 32.5 BRAM, 12 DSP; PC tools run unchanged on Linux's network stack against the simulated board (sudo make -C mde tap: TAP device, 10% loss caught up, every update received); the board, Windows and the real cable still to do"

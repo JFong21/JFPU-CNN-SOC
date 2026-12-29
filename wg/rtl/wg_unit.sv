@@ -92,7 +92,7 @@ module wg_unit #(
         .tx_ts_v, .tx_ts,
         .tm_tvalid, .tm_tready (1'b1), .tm_tdata, .tm_tlast, .tm_tuser,
         .ts_tvalid (1'b0), .ts_tready, .ts_tdata (8'd0), .ts_tlast (1'b0), .ts_tuser ('0),
-        .stats, .tcp_rx, .tcp_tx
+        .stats, .tcp_rx, .tcp_tx, .rx_pend ()
     );
 
     // ---- received datagrams: metadata bytes, then the payload, into the FIFO ---------------

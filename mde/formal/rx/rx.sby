@@ -1,0 +1,24 @@
+# md_rx: the parser never waits for the output inside a datagram, and hands the book each
+# message once, in sequence order (k-induction)
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 70
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL net_pkg.sv md_pkg.sv md_rx.sv rx_formal.sv --top rx_formal
+prep -top rx_formal
+
+[files]
+../../../netstack/rtl/net_pkg.sv
+../../rtl/md_pkg.sv
+../../rtl/md_rx.sv
+rx_formal.sv
