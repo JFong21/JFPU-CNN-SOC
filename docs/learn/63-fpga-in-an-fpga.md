@@ -168,16 +168,32 @@ clocks, and the flow writes `div` into the bitstream.
 Where do the delays come from? `efpga/scripts/est.sh` synthesizes one of each element between
 flip-flops with Yosys for the Artix-7 and measures it with this repo's depth estimator
 (docs/learn/31). They are estimates, and a real hop between tiles also pays for a longer net.
+No margin is added on top: `div` is the estimated period rounded up to whole host clocks, so
+lock's 45.1 ns gets 50 ns and hexcount's 108 ns gets 110 ns.
 
 Why not let Vivado time it? Vivado sees the fabric, not your design: every wire mux can select
 a wire that leads back to itself through other muxes, so the netlist is full of combinational
-loops, and which paths exist depends on bits Vivado never sees. So the XDC tells Vivado only
-what is true for every bitstream: every fabric path starts and ends at an enabled fabric clock
-edge, `div` host clocks apart, with `div` chosen by the fabric's flow (so Vivado checks only
-hold on those paths, not setup), and the configuration never changes while the design runs. A
-4-clock multicycle (`DIV_MIN`) looks tempting, but through the mux graph Vivado finds paths of
-5,600 LUTs that no bitstream can build and fails them by 3.6 microseconds. The fabric's own timing has to come from the fabric's own flow. This is exactly
-how eFPGA IP and FPGA overlays are built.
+loops, and which paths exist depends on bits Vivado never sees. So the board's XDC tells Vivado
+only what is true for every bitstream: hold is checked on every fabric path (a flip-flop's new
+value must not race into its neighbour in the same clock), but setup between fabric flip-flops
+is a false path, because a fabric path gets `div` host clocks and `div` comes from the loaded
+design. A 4-clock multicycle (`DIV_MIN`) looks tempting, but through the mux graph Vivado finds
+paths of 5,600 LUTs that no bitstream can build and fails them by 3.6 microseconds. The board's
+WNS (+1.669 ns at 100 MHz) is about the loader, the UART and the pins; it says nothing about the
+design you load. What holds the fabric's flip-flops to `div` is the loader: a flip-flop loads
+only on `ce`, once every `div` host clocks, and never sooner than `div` clocks after `ghigh`
+falls (the board bench checks both on every clock of every test).
+
+For one bitstream Vivado *can* time the fabric: fix every configuration flip-flop to its bit
+with `set_case_analysis` and the mux graph collapses into exactly your routed design.
+`scripts/fabric_sta.tcl` does that on the routed board (`make -C efpga fabric-sta` after
+`make bit` and `make examples`; `flow/casefile.py` turns a `.jfb` into the constants), times
+every fabric flip-flop path against `div` host clocks with Vivado's post-route delays, and
+reports the ratio to the flow's estimate, which is how `device.Delays` can be calibrated. It
+refuses to say PASS if any loop is left (a sign that some bit didn't become a constant). It has
+not been run yet. Until it has, a fabric design's clock rests on the estimates alone. This is
+how eFPGA IP and FPGA overlays are built: the host tool signs off the fabric, the fabric's own
+flow signs off the designs in it.
 
 Without carry chains, a 20-bit counter's carry ripples through LUTs. Real FPGAs add a dedicated
 carry chain (CARRY4 in the Artix-7) next to each LUT for this reason.
@@ -278,10 +294,12 @@ area is routing.
 
 ## 63.10 What's left
 
-- Vivado and the board (testplan EF-10): the loop DRC is downgraded in `scripts/build.tcl`, and
-  the constraints are written but unchecked; the board run needs Joseph's PC.
-- Timing is an estimate per element; measuring a few paths on the board (a ring oscillator in
-  the fabric, counted by the host) would calibrate it.
+- The board (testplan EF-10): Vivado 2023.2 builds the fabric at 100 MHz (WNS +1.669 ns, WHS
+  +0.028 ns, 23,812 LUTs, 17,364 flip-flops; synthesis not timing driven, the XDC read after
+  it); nobody has loaded a design on the board yet.
+- Timing is an estimate per element with no margin. `make fabric-sta` (Vivado's post-route
+  delays for each example's bitstream) checks and calibrates it; measuring a few paths on the
+  board (a ring oscillator in the fabric, counted by the host) would too.
 - Carry chains, longer wires (length 2 or 4), clusters with local crossbars, block RAM tiles,
   timing-driven placement: each is a step toward a real architecture and a good next exercise.
 

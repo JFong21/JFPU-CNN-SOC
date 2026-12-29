@@ -70,7 +70,10 @@ LED16 is green when the fabric is configured and red when the last bitstream was
 | mult | 8 x 8 multiplier, switches to LEDs | 160 | 431 | (25 MHz) |
 
 Fabric clocks come from the flow's delay estimates (flow/device.py `Delays`, from
-`scripts/est.sh`), not from a board measurement.
+`scripts/est.sh`), rounded up to whole host clocks with no margin, not from a board measurement.
+The board's Vivado run doesn't time paths inside the fabric (setup between fabric flip-flops is a
+false path in the XDC); `make fabric-sta` times each example's bitstream with Vivado's post-route
+delays (scripts/fabric_sta.tcl, not run yet).
 
 ## Files
 
@@ -97,7 +100,9 @@ one-bit mutants show it fails when it should. Testplan section EF in `docs/testp
 
 ## Status
 
-Simulation and formal only. Vivado and the board have not been run (EF-10 in the testplan):
-the fabric's routing is combinational loops by construction, which Vivado reports
-(`scripts/build.tcl` downgrades that check), and Vivado cannot time a design inside the fabric;
-the flow's own timing and the loader's divider do that.
+Simulation and formal, plus a Vivado 2023.2 build of the fabric itself at 100 MHz (WNS +1.669 ns,
+WHS +0.028 ns, 23,812 LUTs; PR #86). No design has been loaded on the board yet (EF-10 in the
+testplan). The fabric's routing is combinational loops by construction, which Vivado reports
+(`scripts/build.tcl` downgrades that check), and the board's timing can't cover a design
+inside the fabric: the flow's own estimates and the loader's divider do that, and
+`make fabric-sta` checks one bitstream against Vivado's delays.

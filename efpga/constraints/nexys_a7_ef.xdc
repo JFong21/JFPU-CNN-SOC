@@ -78,7 +78,8 @@ set_false_path -to   [get_ports {LED[*] LED16_G LED16_R CA CB CC CD CE CF CG DP 
 ##    too, which changes only while ce is held off and the divider counter restarts). A 4-clock
 ##    multicycle was tried: through the unbroken mux graph Vivado finds 5,600-LUT paths (-3,600 ns)
 ##    that no bitstream can make, and phys_opt_design crashed chasing them. Hold stays timed at
-##    the default edge, which holds for any div;
+##    the default edge, which holds for any div. So this run's WNS says nothing about a design
+##    loaded into the fabric: scripts/fabric_sta.tcl times one bitstream with Vivado's delays;
 ##  - the configuration chain only changes while the design is held (gsr) and every wire is held
 ##    at 0 (ghigh), so paths from it into the design are false (the chain to itself is timed);
 ##  - the pins' output registers sample the pads every clock (and hold while ghigh is high, during
