@@ -94,6 +94,12 @@ samples around where the second long symbol must end (found from when the 64-sam
 autocorrelation P64 starts to repeat). The highest peak in the window is the timing; a check
 that it is at least 1/4 of the signal's size rejects false alarms.
 
+The correlation is done in four 16-sample pieces whose magnitudes are added, not as one
+64-sample sum. The CFO isn't removed yet at this point, and 230 kHz turns the phase by 0.74 of a
+turn over 64 samples: the pieces of one long sum then partly cancel, and the peak used to land
+up to 6 samples late (into the next symbol) for 1 packet in 15 at 54 Mbit/s. Over 16 samples
+the turn is small, and adding magnitudes doesn't care about it.
+
 The long symbols are 64 samples apart, so angle(P64) / 64 measures the CFO 4 times more
 finely than P16 could, but it can only tell offsets apart within +-156 kHz. The front end
 combines them: the coarse estimate picks the right turn, the fine one gives the digits.
@@ -118,6 +124,14 @@ estimate absorbs):
 5. **Pilot phase**: the 4 pilots should be known values times a +-1 sequence. What they share
    is a common rotation (left-over CFO, phase noise); one CORDIC measures it and every
    subcarrier of the symbol is turned back.
+6. **Sample clock offset**: the transmitter's and receiver's sample clocks differ too (the
+   standard allows +-20 ppm at each end, from the same crystal as the carrier). At 40 ppm the
+   symbols drift 4.4 samples through the windows over a 4095-byte frame at 6 Mbit/s; a
+   drift of tau samples turns subcarrier k by 2 pi k tau / 64. The pilots at -21/+21 and -7/+7
+   show that slope (a second CORDIC angle per symbol); a small loop tracks the drift D and its
+   rate, every subcarrier is turned by its share of D, and when D passes half a sample the
+   windows move by a whole one (`wf_model.Sco`). Without it, 1500-byte frames at 6 Mbit/s
+   failed at 20 ppm and every 4095-byte frame at 10 ppm.
 
 ## 72.6 QAM and soft bits
 
@@ -205,7 +219,11 @@ Tests (`make -C wifi model | units | test | board`):
   estimate from -230 to +230 kHz, no detections in 600,000 samples of plain noise
 - the front end and the FFT against the model
 - the whole core at all 8 rates; weak packets (bad SIGNAL, bad FCS, missed packets, all exactly
-  as in the model); 1- to 4095-byte frames; packets 50 samples apart; a slow reader
+  as in the model); 1- to 4095-byte frames; packets 50 samples apart; a slow reader; +-40 ppm
+  sample clock offsets with the windows slipping both ways. These compare every soft value the
+  engine writes, not just the decoded bytes: the pilots correct many small errors before they
+  reach a byte (comparing soft values found the SIGNAL of a packet being demapped with the
+  previous packet's constellation)
 - the whole board with a Python PC on its Ethernet pins (72.10)
 
 Model results (200-byte packets, none of 30 lost): 6 Mbit/s works down to about 5 dB SNR (10
@@ -276,7 +294,5 @@ python3 wifi/host/wf_send.py --rate 54 --snr 18         # watch frames fail as t
 python3 wifi/host/wf_send.py --stats
 ```
 
-Ideas to go further: put the pilot phase tracking on a per-symbol slope too (sampling clock
-offset makes long frames at 54 Mbit/s fail, about 10% at 20 ppm and 1000 bytes); smooth the
-channel estimate over neighbouring subcarriers; add the transmitter in RTL and loop the board
+Ideas to go further: smooth the channel estimate over neighbouring subcarriers; add the transmitter in RTL and loop the board
 to itself; a real radio front end on a Pmod.

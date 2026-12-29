@@ -105,3 +105,16 @@ def test_model_cfo_estimate():
         y = T.Channel(snr_db=30, cfo_hz=f, rng=rng).apply(T.transmit(psdu, 12), lead=400, trail=800)
         r = M.Receiver(T.to_int8(y)).run()
         assert len(r) == 1 and r[0].status == 0 and abs(M.cfo_hz(r[0].cfo) - f) < 3e3, (f, r)
+
+
+@pytest.mark.parametrize("rate,length,ppm", [(6, 4095, 40.0), (6, 4095, -40.0), (54, 4095, 40.0), (24, 1500, -40.0)])
+def test_model_clock_offset(rate, length, ppm):
+    """the standard allows +-20 ppm at each end, carrier and sample clock from one crystal: 40 ppm
+    at 5.8 GHz is 232 kHz and 4.4 samples of drift over a 4095-octet frame at 6 Mbit/s. Without
+    tracking, 1500 octets at 6 Mbit/s already failed at 20 ppm and every 4095-octet frame at 10"""
+    rng = np.random.default_rng(abs(int(ppm)) * 2 + (ppm < 0) + rate)
+    for _ in range(3):
+        psdu = T.make_psdu(bytes(rng.integers(0, 256, length - 4, dtype=np.uint8)))
+        ch = T.Channel(snr_db=25, cfo_hz=ppm * 5.8e3, sco_ppm=ppm, taps=T.exp_taps(50e-9, rng), rng=rng)
+        r = M.Receiver(T.to_int8(ch.apply(T.transmit(psdu, rate), lead=400, trail=800))).run()
+        assert len(r) == 1 and r[0].status == 0 and r[0].psdu == psdu, (rate, length, ppm)

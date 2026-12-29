@@ -38,7 +38,7 @@ PORT, CPORT = 28100, 28101
 MAX_SAMPLES = 732                         # (1472 - 8) / 2: one datagram in a 1500-byte frame
 STATUS = {0: "ok", 1: "bad FCS", 2: "bad SIGNAL", 3: "bad SIGNAL"}
 STATS = ("samples", "preambles", "false_alarms", "bad_signal", "frames_ok", "bad_fcs", "datagrams",
-         "datagrams_lost", "datagrams_dropped", "bad_datagrams", "frames_sent", "zero")
+         "datagrams_lost", "datagrams_dropped", "bad_datagrams", "frames_sent", "datagrams_late")
 FS = 20e6
 
 

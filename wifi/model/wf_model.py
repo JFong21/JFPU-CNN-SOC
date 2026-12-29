@@ -38,12 +38,24 @@ XW = 12             # ...and the cross-correlation peak is searched within +-XW 
 CFO_LAG = 16        # fine CFO: P64 this many samples before the peak (clear of SIGNAL)
 SRCH_MAX = 400      # give up this many samples after the short training ended
 XC_NUM, XC_DEN = 1, 4       # a real long training: M >= 1/4 of its L1 norm (else a false alarm)
+XC_SEG = 4          # the cross-correlation's pieces (see Front)
 BACKOFF = 3         # FFT windows start this many samples early, inside the cyclic prefix
 RING = 1024         # sample ring (the RTL's limit on how far the front end runs ahead)
 TB_D, TB_B = 96, 96         # Viterbi traceback: training depth, bits out per traceback
 PM_W = 12           # path metric width (wraps; compared by the sign of the difference)
 SOFT_W = 6          # soft bits: -31..31
 MAX_LEN = 4095
+# sample clock offset (SCO) tracking: the transmitter's and receiver's sample clocks differ by up
+# to +-40 ppm (the standard's +-20 ppm at each end), so the symbols drift through the FFT windows,
+# up to 4.4 samples over a 4095-octet frame at 6 Mbit/s. The drift D (samples, SCO_F fraction
+# bits) and its rate per symbol R are tracked from the pilots' phase slope across the band; each
+# symbol is rotated by the slope the residual drift r = D - slip makes, and the windows move
+# ("slip") a whole sample at a time, at most SMAX
+SCO_F = 16
+SMAX = 8
+SCO_KP, SCO_KI = 3, 7       # loop gains: D += R + e >> KP, R += e >> KI
+D_LIM, R_LIM = 1 << 20, 1 << 14
+PQ_SH, PQ_W = 7, 11         # pilots for the slope: >> PQ_SH, saturated to PQ_W bits
 
 # rate code (the SIGNAL field's R1..R4 read as bits 0..3, R1 = bit 0) -> Mbit/s, bits/subcarrier, k/n
 RATE_TABLE = {0b1011: (6, 1, 1, 2), 0b1111: (9, 1, 3, 4), 0b1010: (12, 2, 1, 2), 0b1110: (18, 2, 3, 4),
@@ -344,16 +356,27 @@ class Front:
         i64, q64 = dl(xi, 64), dl(xq, 64)
         self.p64r = movsum(xi * i64 + xq * q64, 64)
         self.p64i = movsum(xq * i64 - xi * q64, 64)
-        # cross-correlation X[n] = sum_k x[n-63+k] * (a_k - j b_k)
+        # cross-correlation with the long training, in XC_SEG pieces of 64 / XC_SEG taps added
+        # by magnitude: X_g[n] = sum over taps k of piece g of x[n-63+k] * (a_k - j b_k),
+        # mx = sum_g mag(X_g). (One 64-tap sum loses its peak to a carrier offset: 230 kHz turns
+        # the phase 0.74 turn over 64 samples, and the timing then landed up to 6 samples late)
         sg = xc_signs()
         xr = np.zeros(n, np.int64)
         xim = np.zeros(n, np.int64)
-        for k, (a, b) in enumerate(sg):
-            d = 63 - k
-            xr += a * dl(xi, d) + b * dl(xq, d)
-            xim += a * dl(xq, d) - b * dl(xi, d)
-        ax, bx = np.abs(xr), np.abs(xim)
-        self.mx = np.maximum(ax, bx) + (np.minimum(ax, bx) >> 1)
+        self.mx = np.zeros(n, np.int64)
+        tps = 64 // XC_SEG
+        for g in range(XC_SEG):
+            gr = np.zeros(n, np.int64)
+            gi = np.zeros(n, np.int64)
+            for k in range(g * tps, (g + 1) * tps):
+                a, b = sg[k]
+                d = 63 - k
+                gr += a * dl(xi, d) + b * dl(xq, d)
+                gi += a * dl(xq, d) - b * dl(xi, d)
+            ax, bx = np.abs(gr), np.abs(gi)
+            self.mx += np.maximum(ax, bx) + (np.minimum(ax, bx) >> 1)
+            xr += gr
+            xim += gi
         self.M = self.mx + dl(self.mx, 64)
         s1 = movsum(np.abs(xi) + np.abs(xq), 64)
         self.S = s1 + dl(s1, 64)
@@ -479,36 +502,72 @@ class Receiver:
         A = {k: H[k][0] ** 2 + H[k][1] ** 2 for k in USED}
         asum = sum(A.values()) >> 6
         p = asum.bit_length() - 1 if asum > 0 else 0
-        r = max(p - 12, 0)
-        dbg.update(H=H, r=r, y1=y1, y2=y2)
+        r_sh = max(p - 12, 0)
+        dbg.update(H=H, r=r_sh, y1=y1, y2=y2)
         pol = polarity()
 
-        def symbol(start, n, nbpsc):
-            """soft bits of one OFDM symbol, in subcarrier order: list of 48 lists of nbpsc"""
+        def rot(zr, zi, ph):
+            """z times exp(j 2 pi ph / 2^24), Q11 table, rounded"""
+            idx = trig_index24(ph & 0xFFFFFF)
+            c, s = COS[idx], SIN[idx]
+            return rshr(zr * c - zi * s, 11), rshr(zr * s + zi * c, 11)
+
+        def symbol(start, n, nbpsc, r):
+            """soft bits of one OFDM symbol (list of 48 lists of nbpsc, in subcarrier order) and
+            the CORDIC angle of the pilots' phase slope. r: residual drift (samples, SCO_F
+            fraction bits); subcarrier k is turned by 2 pi k r / 64 (4 k r in 2^-24 turn)"""
             Y = window(start)
             if Y is None:
-                return None
+                return None, None
             Z = {}
             for k in USED:
                 yr, yi = Y[k]
                 hr, hi = H[k]
                 zr, zi = yr * hr + yi * hi, yi * hr - yr * hi
-                Z[k] = (sat(zr >> r, ZS_W), sat(zi >> r, ZS_W))
+                Z[k] = (sat(zr >> r_sh, ZS_W), sat(zi >> r_sh, ZS_W))
+            P = {}
             pr = pi_ = 0
             for k, b in zip(PILOTS, PILOT_BASE):
                 sg = b * pol[n % 127]
-                pr += sg * Z[k][0]
-                pi_ += sg * Z[k][1]
+                vr, vi = rot(Z[k][0], Z[k][1], 4 * k * r)
+                P[k] = (sg * vr, sg * vi)
+                pr += sg * vr
+                pi_ += sg * vi
             th = cordic_angle(pr, pi_)
-            idx = ((-(th << 8)) & 0xFFFFFF)
-            c, s = COS[trig_index24(idx)], SIN[trig_index24(idx)]
+            q = {k: (sat(v[0] >> PQ_SH, PQ_W), sat(v[1] >> PQ_SH, PQ_W)) for k, v in P.items()}
+            cr = ci = 0
+            for kp, km in ((21, -21), (7, -7)):           # q(k) conj(q(-k)): angle -2 pi 2k e / 64
+                cr += q[kp][0] * q[km][0] + q[kp][1] * q[km][1]
+                ci += q[kp][1] * q[km][0] - q[kp][0] * q[km][1]
+            slope = cordic_angle(cr, ci)
             out = []
             for k in DATA:
                 zr, zi = Z[k]
-                rr, ri = rshr(zr * c - zi * s, 11), rshr(zr * s + zi * c, 11)
-                a = min(A[k] >> r, (1 << ZS_W) - 1)
+                rr, ri = rot(zr, zi, -(th << 8) + 4 * k * r)
+                a = min(A[k] >> r_sh, (1 << ZS_W) - 1)
                 out.append(demap(rr, ri, (a * K16) >> 15, (a * K64) >> 15, nbpsc))
-            return out
+            return out, slope
+
+        class Sco:
+            """the drift tracker: symbol w's window starts slip(w) = S[w - 2] samples late"""
+            def __init__(self):
+                self.D = self.R = 0
+                self.S = []                              # S[n]: decided after symbol n
+
+            def slip(self, w):
+                return self.S[w - 2] if w >= 2 else 0
+
+            def resid(self, w):
+                return self.D - (self.slip(w) << SCO_F)
+
+            def update(self, slope):
+                e = -(slope << 1)                        # ~ the residual drift, SCO_F fraction bits
+                self.D = max(-D_LIM, min(D_LIM, self.D + self.R + (e >> SCO_KP)))
+                self.R = max(-R_LIM, min(R_LIM, self.R + (e >> SCO_KI)))
+                tgt = (self.D + self.R + (1 << (SCO_F - 1))) >> SCO_F
+                prev = self.S[-1] if self.S else 0
+                nxt = prev + (1 if tgt > prev else -1 if tgt < prev else 0)
+                self.S.append(max(-SMAX, min(SMAX, nxt)))
 
         def decode(softs, nbpsc, kn, T):
             """softs: per symbol 48 x nbpsc soft bits -> T decoded bits"""
@@ -532,9 +591,11 @@ class Receiver:
             return v.bits
 
         # SIGNAL
-        sig_soft = symbol(s0 + 144, 0, 1)
+        sco = Sco()
+        sig_soft, slope = symbol(s0 + 144, 0, 1, 0)
         if sig_soft is None:
             return None, None
+        dbg["softs"] = [sig_soft]
         sb = decode([sig_soft], 1, (1, 2), 24)
         sig = sum(b << i for i, b in enumerate(sb))
         code = sig & 15
@@ -548,12 +609,16 @@ class Receiver:
         ndbps = 48 * nbpsc * kk // nn
         T = 16 + 8 * length + 6
         nsym = -(-T // ndbps)
+        sco.update(slope)
         softs = []
         for i in range(nsym):
-            s = symbol(s0 + 144 + 80 * (i + 1), i + 1, nbpsc)
+            w = i + 1
+            s, slope = symbol(s0 + 144 + 80 * w + sco.slip(w), w, nbpsc, sco.resid(w))
             if s is None:
                 return None, None
+            sco.update(slope)
             softs.append(s)
+        dbg["slips"] = list(sco.S)
         bits = decode(softs, nbpsc, (kk, nn), T)
         dbg["softs"] = [sig_soft] + softs
         # descramble: the first 7 SERVICE bits were zero, so they are the scrambler's sequence
@@ -565,7 +630,8 @@ class Receiver:
         ok = length >= 4 and zlib.crc32(psdu[:-4]) == int.from_bytes(psdu[-4:], "little")
         self.stats["ok" if ok else "fcs_bad"] += 1
         dbg.update(bits=bits, service=d[:16])
-        return Report(npk, ST_OK if ok else ST_FCS, mbps, length, cfo, psdu, sig, dbg), sig_end + 80 * nsym
+        return Report(npk, ST_OK if ok else ST_FCS, mbps, length, cfo, psdu, sig, dbg), \
+            sig_end + 80 * nsym + SMAX
 
 
 def receive(x):

@@ -45,7 +45,7 @@ module wf_rx_tb;
     end
     bit dump_on;
     initial dump_on = $test$plusargs("dump");
-    always @(posedge clk) if (dump_on) begin
+    always @(posedge clk) if (dump_on && rst_n) begin
         if (dut.u_eng.q6_v) $display("S %0d %0d %09x", dut.u_eng.s_wbank, dut.u_eng.q6_d, dut.u_eng.q6_w);
         if (dut.u_dec.bit_we) $display("B %0d %0d %0d", dut.u_dec.bit_wa, dut.u_dec.bit_wd, dut.u_dec.mode);
         if (dut.u_dec.o_go && dut.u_dec.mode == 2) $display("R %0d %0d %0d %0d", dut.u_dec.o, dut.u_dec.ob, dut.u_dec.done_to, dut.u_dec.xbit);

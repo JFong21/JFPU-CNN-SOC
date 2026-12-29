@@ -2,7 +2,7 @@
 
 The whole receive chain of 802.11a/g OFDM (the 20 MHz, 6 to 54 Mbit/s modes) in RTL, no CPU:
 packet detection, timing, carrier frequency offset correction, 64-point FFT, channel estimation
-and equalization, pilot phase tracking, soft demapping (BPSK to 64-QAM), deinterleaving,
+and equalization, pilot phase tracking, sample clock offset tracking (+-40 ppm), soft demapping (BPSK to 64-QAM), deinterleaving,
 depuncturing, a K=7 soft Viterbi decoder, descrambling and the CRC-32 frame check. The Nexys A7
 has no radio, so the PC plays one: it sends 8-bit baseband I/Q samples over Ethernet (UDP) and
 the board sends back every frame it decodes. Learning guide:
@@ -31,7 +31,7 @@ signals belong on this receiver: don't feed it captures of other people's traffi
 |---|---|
 | samples to port 28100 | `'W' 'I'`, flags (16 bits, bit 0 = new stream), sequence number (32), then int8 I, Q pairs (at most 732 pairs) |
 | frames back, from 28100 to the samples' sender | `'W' 'R'`, status (0 ok, 1 bad FCS, 2 bad SIGNAL), Mbit/s, length (16), offset (16), start sample (32), CFO (32, 2^-24 cycles per sample), frame number (32), SIGNAL bits (24), flags (bit 0 = last piece); then up to 1024 PSDU bytes |
-| `'Q'` to port 28101 | answered with `'W' 'S'` and 12 counters (32 bits): samples, preambles, false alarms, bad SIGNAL, frames ok, bad FCS, datagrams, datagrams lost (sequence gaps), datagrams dropped (FIFO full), bad datagrams, frames sent, 0 |
+| `'Q'` to port 28101 | answered with `'W' 'S'` and 12 counters (32 bits): samples, preambles, false alarms, bad SIGNAL, frames ok, bad FCS, datagrams, datagrams lost (sequence gaps), datagrams dropped (FIFO full), bad datagrams, frames sent, datagrams late (reordered or duplicated: dropped) |
 
 A datagram is taken whole into a 4096-sample FIFO or dropped whole (counted). The board sends a
 frame only when the stack holds no received datagram for it and the last frame has left the
@@ -46,7 +46,9 @@ real time (a real radio delivers 20 Msample/s), limited by the cable, not the re
 
 **Sensitivity** (model, 200-byte packets, 0 of 30 lost): 6 Mbit/s at 5 dB SNR (AWGN) / 10 dB
 (50 ns multipath), 24 Mbit/s at 14 / about 19 dB, 54 Mbit/s at 21 / 30 dB. No detections in
-400,000 samples of noise alone at three levels.
+400,000 samples of noise alone at three levels. Carrier offsets to +-232 kHz and sample clock
+offsets to +-40 ppm (the standard's +-20 ppm crystals at both ends, 5.8 GHz): 4095-octet frames
+at 6 and 54 Mbit/s decode with the windows slipping up to 4 samples.
 
 Open-source estimate (study/timing flow, `make -C wifi est`; not sign-off): Yosys 15.4k LUTs (it runs about 20% high), 7.8k flip-flops, 193 LUT-RAM cells, 414 SRLs, 55 DSPs, 7 RAMB36 + 4 RAMB18; worst path estimate 12.0 ns (equalizer stage 5) against the 20 ns of 50 MHz; nextpnr-xilinx 47.6 / 47.2 MHz on two seeds (it reads 30-45% slow against Vivado). A first run showed the front end's stall decision (a 32-bit counter compare) feeding every pipeline register's clock enable (nextpnr 32-38 MHz); that compare is now registered.
 

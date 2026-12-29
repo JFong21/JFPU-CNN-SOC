@@ -3669,7 +3669,7 @@ sections:
     kind: error
     title: "weak and odd packets: bad SIGNAL fields (parity, rate, length), bad FCS, missed packets, PSDUs of 1..5 octets (no room for an FCS), 1500 and 4095 octets, packets 50 samples apart, a slow reader of the reports"
     stimulus: "24 packets at 1..14 dB SNR with offsets and multipath; length edge cases back to back"
-    check: "same reports and counters as the model, including every failure"
+    check: "same reports, counters and every soft value as the model, including every failure"
     no_bins: "bit-exact model"
     tests: [py/wifi/dv/test_rx.py::test_rx_low_snr_mixed, py/wifi/dv/test_rx.py::test_rx_lengths_and_back_to_back]
     status: covered
@@ -3683,11 +3683,19 @@ sections:
     status: covered
   - id: WIFI-07
     kind: system
-    title: "the whole board top with a PC on the RMII pins: ARP, sample datagrams into the FIFO, frame reports in 1024-byte pieces back to the sender, statistics query, sequence gaps (lost), wrong magic (bad), another port (ignored), many short frames at line rate without a stack drop"
+    title: "the whole board top with a PC on the RMII pins: ARP, sample datagrams into the FIFO, frame reports in 1024-byte pieces back to the sender, statistics query, sequence gaps (lost), wrong magic (bad), duplicated / reordered (late, dropped), another port (ignored), many short frames at line rate without a stack drop"
     stimulus: "make -C wifi board: 3 streams of 4..16 packets as datagrams at line rate (host/wf_send.py packing), one datagram removed, two foreign ones"
     check: "frames == model on the samples that arrived; IP/UDP checksums; counters exact; stack rx_drop 0; no ARP from the board"
     no_bins: "system test"
     tests: [py/wifi/dv/test_board.py::test_board_frames, py/wifi/dv/test_board.py::test_board_lost_and_bad, py/wifi/dv/test_board.py::test_board_many_short]
+    status: covered
+  - id: WIFI-09
+    kind: feature
+    title: "sample clock offset tracking: pilot phase slope, drift loop, window slips both ways, up to +-40 ppm with the matching carrier offset; 1500..4095-octet frames"
+    stimulus: "model: 4 rate/length/+-40 ppm points x 3 frames; core: 4 long frames at +-20..40 ppm, 232 kHz, multipath"
+    check: "every frame decoded; core reports and every soft value == model; slips reach +4 and -1"
+    no_bins: "bit-exact model"
+    tests: [py/wifi/dv/test_model.py::test_model_clock_offset, py/wifi/dv/test_rx.py::test_rx_clock_offset]
     status: covered
   - id: WIFI-08
     kind: system

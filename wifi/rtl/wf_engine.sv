@@ -17,6 +17,12 @@
 //            the pilots' sum (times their signs) gives the common phase (CORDIC); every data
 //            subcarrier is rotated back by it, and demapped against thresholds made from
 //            |H|^2 >> r; six 6-bit soft values per subcarrier into the soft RAM (2 banks x 48).
+//   sco      sample clock offset tracking (wf_model.Sco): subcarrier k of each SIGNAL/DATA
+//            symbol is also turned by 2 pi k r / 64, r = D - slip the residual drift; the pilots'
+//            phase slope (a second CORDIC angle) updates D and its rate R after the symbol, and
+//            decides the slip S[n] (whole samples, +-1 a symbol) of window n + 2. With two
+//            result banks window n + 2 can't start before symbol n is done, so which slip a
+//            window gets never depends on timing. Two slots S_hist[n & 1].
 module wf_engine import wf_pkg::*; (
     input  logic               clk,
     input  logic               rst_n,
@@ -75,6 +81,13 @@ module wf_engine import wf_pkg::*; (
     logic [1:0]          s_free;              // soft banks free
     logic [2:0]          nbpsc;
     logic                post_idle;
+    // sample clock offset: the slips (S_hist[n & 1] = S[n], for window n + 2), the slip of the
+    // last SIGNAL/DATA window issued, and the slip each window in flight got
+    logic signed [4:0]   s_hist [2];
+    logic signed [4:0]   slip_last, slip_w;
+    logic signed [1:0]   slip_d;
+    logic signed [4:0]   q_slip [2];
+    logic                q_par  [2];          // the symbol number's parity (S slot)
     // descriptors of the windows in flight (FFT + eq), oldest first
     logic [1:0]          q_kind [2];
     logic [6:0]          q_pol  [2];
@@ -82,7 +95,11 @@ module wf_engine import wf_pkg::*; (
     logic [1:0]          q_n;
 
     logic avail, can_go;
-    assign avail  = (n_acc - wstart) >= SW'(64) && !((n_acc - wstart) >> (SW - 1));
+    // one sample more than the window: it may still slip a sample later when it starts
+    assign avail  = (n_acc - wstart) >= SW'(65) && !((n_acc - wstart) >> (SW - 1));
+    // window n (SIGNAL 0, DATA wdata_i + 1) starts S[n - 2] samples late (SIGNAL: 0)
+    assign slip_w = (wkind == W_DATA) ? s_hist[!wdata_i[0]] : 5'sd0;
+    assign slip_d = 2'(slip_w - slip_last);          // -1, 0 or +1 (S moves a sample a symbol)
     assign can_go = avail && f_cnt == 6'(64 - LATD) && y_free != 0 && q_n != 2'd2 &&
                     (wkind == W_LTS1 || wkind == W_LTS2 || s_free != 0);
 
@@ -126,7 +143,8 @@ module wf_engine import wf_pkg::*; (
             wdata_i <= '0; nsym <= '0; wpol <= '0; wk <= '0; y_free <= 2'd2; s_free <= 2'd2;
             nbpsc <= 3'd1; pkt_ready <= 1'b0; end_valid <= 1'b0; end_idx <= '0;
             dec_start <= 1'b0; dec_npk <= '0; dec_cfo <= '0; q_wp <= 1'b0; q_n <= '0;
-            for (int k = 0; k < 2; k++) begin q_kind[k] <= '0; q_pol[k] <= '0; end
+            for (int k = 0; k < 2; k++) begin q_kind[k] <= '0; q_pol[k] <= '0; q_slip[k] <= '0; q_par[k] <= 1'b0; end
+            slip_last <= '0;
         end else begin
             pkt_ready <= 1'b0;
             end_valid <= 1'b0;
@@ -139,13 +157,22 @@ module wf_engine import wf_pkg::*; (
                     m   <= pkt_npk - SW'(127 + BACKOFF);
                     ph  <= '0; wkind <= W_LTS1; wdata_i <= '0;
                     dec_start <= 1'b1; dec_npk <= pkt_npk; dec_cfo <= pkt_cfo;
+                    slip_last <= '0;
+                    nbpsc <= 3'd1;            // the SIGNAL symbol is BPSK (not the last packet's constellation)
                     fst <= F_NEXT;
                 end
                 F_NEXT: if (can_go) begin
                     fst <= F_RUN; wk <= '0;
                     q_kind[q_wp] <= wkind;
                     q_pol[q_wp]  <= (wkind == W_DATA) ? wpol : 7'd0;
+                    q_slip[q_wp] <= slip_w;
+                    q_par[q_wp]  <= (wkind == W_DATA) ? !wdata_i[0] : 1'b0;
                     q_wp <= !q_wp;
+                    // move the window by the change of slip (and its NCO phase with it)
+                    m      <= m + SW'(slip_d);
+                    wstart <= wstart + SW'(slip_d);
+                    ph     <= (slip_d == 2'sd1) ? ph - 24'(cfo) : (slip_d == -2'sd1) ? ph + 24'(cfo) : ph;
+                    slip_last <= slip_w;
                 end
                 F_RUN: begin
                     m  <= m + 1'b1;
@@ -174,7 +201,7 @@ module wf_engine import wf_pkg::*; (
                     end_valid <= 1'b1;
                     if (sig_ok) begin
                         nbpsc   <= sig_nbpsc; nsym <= sig_nsym;
-                        end_idx <= npk + SW'(80) + SW'(80) * SW'(sig_nsym);
+                        end_idx <= npk + SW'(80) + SW'(80) * SW'(sig_nsym) + SW'(SMAX);
                         fst     <= F_NEXT;
                     end else begin
                         end_idx <= npk + SW'(80);
@@ -232,7 +259,7 @@ module wf_engine import wf_pkg::*; (
     logic signed [16:0] h_i [64];
     logic [1:0]         n_done;               // windows whose results are complete, not yet eq'd
     logic               yr_bank;              // the bank the eq works on
-    typedef enum logic [3:0] {E_IDLE, E_LTS1, E_H, E_HSUM, E_PIL, E_PIL2, E_CORD, E_TRIG, E_DATA, E_WAIT, E_FIN} est_t;
+    typedef enum logic [3:0] {E_IDLE, E_LTS1, E_H, E_HSUM, E_PIL, E_PIL2, E_CORD, E_CORD2, E_TRIG, E_DATA, E_WAIT, E_FIN} est_t;
     est_t               est;
     logic [6:0]         ei;                   // bin / step counter
     logic [39:0]        asum;
@@ -242,16 +269,27 @@ module wf_engine import wf_pkg::*; (
     logic signed [20:0] psum_r, psum_i;
     logic               cor_start, cor_done;
     logic signed [15:0] cor_a;
-    logic signed [11:0] rc, rs;               // the rotation back (cos, sin)
+    logic [23:0]        rbase;                // the symbol's common rotation (2^-24 turn): 0 for the pilots, -th for the data
+    logic signed [23:0] sco_d;                // drift D (SCO_F fraction bits)
+    logic signed [15:0] sco_r;                // its rate per symbol R
+    logic signed [4:0]  s_last;               // S of the last symbol
+    logic signed [23:0] r_cur;                // this symbol's residual drift D - slip
+    logic signed [15:0] slope;                // the pilots' phase slope angle
+    logic               cor_sel;              // CORDIC input: 0 = pilot sum, 1 = slope product
+    logic [2:0]         pcnt;                 // pilots collected
+    logic signed [10:0] pq_r [4];
+    logic signed [10:0] pq_i [4];
+    logic signed [23:0] c_r, c_i;
     logic               eq_issue;             // a bin goes into the eq pipeline this clock
     logic [5:0]         eq_bin;
     logic               eq_pilot;             // ... and it is a pilot
     logic               eq_neg;               // pilot sign negative
+    logic [1:0]         eq_pidx;              // pilot number
     logic [5:0]         eq_d;                 // data subcarrier number
     logic               s_wbank;              // soft bank being written
 
-    wf_cordic u_cordic (.clk, .rst_n, .start (cor_start), .x_in (24'(psum_r)), .y_in (24'(psum_i)),
-                        .done (cor_done), .angle (cor_a));
+    wf_cordic u_cordic (.clk, .rst_n, .start (cor_start), .x_in (cor_sel ? c_r : 24'(psum_r)),
+                        .y_in (cor_sel ? c_i : 24'(psum_i)), .done (cor_done), .angle (cor_a));
 
     assign kind_now = q_kind[q_rp];
     assign pol_now  = q_pol[q_rp];
@@ -275,6 +313,11 @@ module wf_engine import wf_pkg::*; (
     // eq pipeline, stage 1: read Y and H
     logic               q1_v, q1_pil, q1_neg;
     logic [5:0]         q1_d;
+    logic [1:0]         q1_pidx, q2_pidx, q3_pidx, q4_pidx, q5_pidx;
+    logic               q4_pil, q4_neg, q5_pil, q5_neg;
+    logic signed [29:0] q1_kr;                // k r
+    logic [9:0]         q2_tidx;              // the subcarrier's rotation, table index
+    logic signed [11:0] q3_rc, q3_rs;
     logic signed [15:0] q1_yr, q1_yi;
     logic signed [16:0] q1_hr, q1_hi;
     // stage 2: products
@@ -318,31 +361,38 @@ module wf_engine import wf_pkg::*; (
         if (!rst_n) begin
             q1_v <= 1'b0; q2_v <= 1'b0; q3_v <= 1'b0; q4_v <= 1'b0; q5_v <= 1'b0; q6_v <= 1'b0;
         end else begin
-            q1_v <= eq_issue; q2_v <= q1_v; q3_v <= q2_v; q4_v <= q3_v && !q3_pil; q5_v <= q4_v; q6_v <= q5_v;
+            q1_v <= eq_issue; q2_v <= q1_v; q3_v <= q2_v; q4_v <= q3_v; q5_v <= q4_v; q6_v <= q5_v && !q5_pil;
         end
     end
     always_ff @(posedge clk) begin
         // 1
-        q1_pil <= eq_pilot; q1_neg <= eq_neg; q1_d <= eq_d;
+        q1_pil <= eq_pilot; q1_neg <= eq_neg; q1_d <= eq_d; q1_pidx <= eq_pidx;
+        q1_kr <= 30'($signed(eq_bin)) * 30'(r_cur);   // the bin read as signed 6 bits is k
         q1_yr <= y_r[{yr_bank, eq_bin}]; q1_yi <= y_i[{yr_bank, eq_bin}];
         q1_hr <= h_r[eq_bin]; q1_hi <= h_i[eq_bin];
         // 2: Z = Y conj(H), A = |H|^2
-        q2_pil <= q1_pil; q2_neg <= q1_neg; q2_d <= q1_d;
+        q2_pil <= q1_pil; q2_neg <= q1_neg; q2_d <= q1_d; q2_pidx <= q1_pidx;
+        begin
+            logic [23:0] ph2;
+            ph2 = rbase + 24'(q1_kr <<< 2);              // + 4 k r
+            q2_tidx <= 10'((ph2 + 24'd8192) >> 14);
+        end
         q2_zr <= 34'(q1_yr * q1_hr) + 34'(q1_yi * q1_hi);
         q2_zi <= 34'(q1_yi * q1_hr) - 34'(q1_yr * q1_hi);
         q2_a  <= 34'(q1_hr * q1_hr) + 34'(q1_hi * q1_hi);
         // 3: >> r
-        q3_pil <= q2_pil; q3_neg <= q2_neg; q3_d <= q2_d;
+        q3_pil <= q2_pil; q3_neg <= q2_neg; q3_d <= q2_d; q3_pidx <= q2_pidx;
+        q3_rc <= COS_T[q2_tidx]; q3_rs <= SIN_T[q2_tidx];
         q3_zr <= sat18(q2_zr >>> rsh);
         q3_zi <= sat18(q2_zi >>> rsh);
         q3_a  <= ((q2_a >> rsh) > 34'd262143) ? 18'd262143 : 18'(q2_a >> rsh);
         // 4: rotate back by the common phase; thresholds
-        q4_d  <= q3_d;
-        q4_p1 <= q3_zr * rc; q4_p2 <= q3_zi * rs; q4_p3 <= q3_zr * rs; q4_p4 <= q3_zi * rc;
+        q4_d  <= q3_d; q4_pil <= q3_pil; q4_neg <= q3_neg; q4_pidx <= q3_pidx;
+        q4_p1 <= q3_zr * q3_rc; q4_p2 <= q3_zi * q3_rs; q4_p3 <= q3_zr * q3_rs; q4_p4 <= q3_zi * q3_rc;
         q4_t16 <= 34'(q3_a) * 34'(K16);
         q4_t64 <= 34'(q3_a) * 34'(K64);
         // 5
-        q5_d   <= q4_d;
+        q5_d   <= q4_d; q5_pil <= q4_pil; q5_neg <= q4_neg; q5_pidx <= q4_pidx;
         q5_r   <= 20'((31'(q4_p1) - 31'(q4_p2) + 31'sd1024) >>> 11);
         q5_i   <= 20'((31'(q4_p3) + 31'(q4_p4) + 31'sd1024) >>> 11);
         q5_a16 <= 20'(q4_t16 >> 15);
@@ -373,7 +423,7 @@ module wf_engine import wf_pkg::*; (
 
     // eq sequencer
     always_comb begin
-        eq_issue = 1'b0; eq_bin = '0; eq_pilot = 1'b0; eq_neg = 1'b0; eq_d = '0;
+        eq_issue = 1'b0; eq_bin = '0; eq_pilot = 1'b0; eq_neg = 1'b0; eq_d = '0; eq_pidx = ei[1:0];
         if (est == E_PIL && ei < 7'd4) begin
             eq_issue = 1'b1; eq_pilot = 1'b1; eq_bin = PILOT_BIN[ei[1:0]];
             eq_neg   = PILOT_NEG[ei[1:0]] ^ POL_NEG[pol_now];
@@ -386,10 +436,16 @@ module wf_engine import wf_pkg::*; (
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             est <= E_IDLE; ei <= '0; asum <= '0; rsh <= '0; n_done <= '0; yr_bank <= 1'b0; q_rp <= 1'b0;
-            psum_r <= '0; psum_i <= '0; cor_start <= 1'b0; rc <= '0; rs <= '0; y_release2 <= 1'b0; y_release1 <= 1'b0;
+            psum_r <= '0; psum_i <= '0; cor_start <= 1'b0; y_release2 <= 1'b0; y_release1 <= 1'b0;
             eq_done_sym <= 1'b0; sym_valid <= 1'b0; sym_bank <= 1'b0; s_wbank <= 1'b0;
+            rbase <= '0; sco_d <= '0; sco_r <= '0; s_last <= '0; r_cur <= '0; slope <= '0; cor_sel <= 1'b0; pcnt <= '0;
+            c_r <= '0; c_i <= '0; s_hist[0] <= '0; s_hist[1] <= '0;
+            for (int k = 0; k < 4; k++) begin pq_r[k] <= '0; pq_i[k] <= '0; end
         end else begin
             cor_start <= 1'b0; y_release2 <= 1'b0; y_release1 <= 1'b0; eq_done_sym <= 1'b0; sym_valid <= 1'b0;
+            if (pkt_ready) begin              // a new packet (the eq is idle): drift tracking from 0
+                sco_d <= '0; sco_r <= '0; s_last <= '0; s_hist[0] <= '0; s_hist[1] <= '0;
+            end
             n_done <= n_done + (win_done ? 2'd1 : 2'd0) - ((est == E_IDLE && n_done != 0) ? 2'd1 : 2'd0);
             case (est)
                 E_IDLE: if (n_done != 0) begin
@@ -397,7 +453,10 @@ module wf_engine import wf_pkg::*; (
                     case (kind_now)
                         W_LTS1:  est <= E_LTS1;
                         W_LTS2:  est <= E_H;
-                        default: begin est <= E_PIL; psum_r <= '0; psum_i <= '0; end
+                        default: begin
+                            est <= E_PIL; psum_r <= '0; psum_i <= '0; pcnt <= '0; rbase <= '0;
+                            r_cur <= sco_d - (24'(q_slip[q_rp]) <<< SCO_F);
+                        end
                     endcase
                 end
                 E_LTS1: begin                  // keep its bank for long training 2
@@ -425,20 +484,35 @@ module wf_engine import wf_pkg::*; (
                     q_rp <= !q_rp;
                     est <= E_IDLE;
                 end
-                E_PIL: begin
+                E_PIL: begin                   // the pilots, turned by 4 k r, come out of stage 5
                     if (ei < 7'd4) ei <= ei + 1'b1;
-                    if (q3_v && q3_pil) begin
-                        psum_r <= q3_neg ? psum_r - 21'(q3_zr) : psum_r + 21'(q3_zr);
-                        psum_i <= q3_neg ? psum_i - 21'(q3_zi) : psum_i + 21'(q3_zi);
-                        if (ei == 7'd4 && !q2_v) est <= E_PIL2;
+                    if (q5_v && q5_pil) begin
+                        automatic logic signed [19:0] vr = q5_neg ? -q5_r : q5_r;
+                        automatic logic signed [19:0] vi = q5_neg ? -q5_i : q5_i;
+                        automatic logic signed [19:0] sr = vr >>> PQ_SH, si = vi >>> PQ_SH;
+                        psum_r <= psum_r + 21'(vr);
+                        psum_i <= psum_i + 21'(vi);
+                        pq_r[q5_pidx] <= (sr > 20'sd1023) ? 11'sd1023 : (sr < -20'sd1024) ? -11'sd1024 : 11'(sr);
+                        pq_i[q5_pidx] <= (si > 20'sd1023) ? 11'sd1023 : (si < -20'sd1024) ? -11'sd1024 : 11'(si);
+                        pcnt <= pcnt + 1'b1;
+                        if (pcnt == 3'd3) est <= E_PIL2;
                     end
                 end
-                E_PIL2: begin est <= E_CORD; cor_start <= 1'b1; end     // (psum has all four now)
-                E_CORD: if (cor_done) est <= E_TRIG;
+                E_PIL2: begin                  // psum has all four: its angle; the slope product
+                    // pilots 0..3 are subcarriers -21, -7, 7, 21: q(21) conj(q(-21)) + q(7) conj(q(-7))
+                    est <= E_CORD; cor_start <= 1'b1; cor_sel <= 1'b0;
+                    c_r <= 24'(pq_r[3] * pq_r[0]) + 24'(pq_i[3] * pq_i[0]) + 24'(pq_r[2] * pq_r[1]) + 24'(pq_i[2] * pq_i[1]);
+                    c_i <= 24'(pq_i[3] * pq_r[0]) - 24'(pq_r[3] * pq_i[0]) + 24'(pq_i[2] * pq_r[1]) - 24'(pq_r[2] * pq_i[1]);
+                end
+                E_CORD: if (cor_done) begin
+                    rbase <= -(24'(cor_a) <<< 8);
+                    est <= E_CORD2; cor_start <= 1'b1; cor_sel <= 1'b1;
+                end
+                E_CORD2: if (cor_done) begin
+                    slope <= cor_a; cor_sel <= 1'b0;
+                    est <= E_TRIG;
+                end
                 E_TRIG: begin
-                    automatic logic [23:0] idx = -(24'(cor_a) <<< 8);
-                    automatic logic [9:0]  ti  = 10'((idx + 24'd8192) >> 14);
-                    rc <= COS_T[ti]; rs <= SIN_T[ti];
                     est <= E_DATA; ei <= '0;
                 end
                 E_DATA: begin
@@ -450,6 +524,21 @@ module wf_engine import wf_pkg::*; (
                 end
                 E_FIN: begin
                     if (kind_now != W_LTS1) y_release1 <= 1'b1;    // (long training 1's bank waits for H)
+                    if (kind_now == W_SIG || kind_now == W_DATA) begin
+                        // the drift loop (wf_model.Sco.update); S[n] goes to slot n & 1
+                        automatic logic signed [24:0] e  = -(25'(slope) <<< 1);
+                        automatic logic signed [24:0] dn = 25'(sco_d) + 25'(sco_r) + (e >>> SCO_KP);
+                        automatic logic signed [24:0] rn = 25'(sco_r) + (e >>> SCO_KI);
+                        automatic logic signed [24:0] tg;
+                        automatic logic signed [5:0]  sn;
+                        dn = (dn > 25'(D_LIM)) ? 25'(D_LIM) : (dn < -25'(D_LIM)) ? -25'(D_LIM) : dn;
+                        rn = (rn > 25'(R_LIM)) ? 25'(R_LIM) : (rn < -25'(R_LIM)) ? -25'(R_LIM) : rn;
+                        tg = (dn + rn + 25'(1 << (SCO_F - 1))) >>> SCO_F;
+                        sn = 6'(s_last) + ((tg > 25'(s_last)) ? 6'sd1 : (tg < 25'(s_last)) ? -6'sd1 : 6'sd0);
+                        sn = (sn > 6'(SMAX)) ? 6'(SMAX) : (sn < -6'(SMAX)) ? -6'(SMAX) : sn;
+                        sco_d <= 24'(dn); sco_r <= 16'(rn); s_last <= 5'(sn);
+                        s_hist[q_par[q_rp]] <= 5'(sn);
+                    end
                     eq_done_sym <= 1'b1;
                     yr_bank <= !yr_bank;
                     q_rp <= !q_rp;

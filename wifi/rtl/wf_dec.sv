@@ -131,10 +131,13 @@ module wf_dec import wf_pkg::*; (
             end
             if (r2_v && r2_q == 2'd0) hold_a <= r2_val;
             if (r2_v && r2_last) bank_free <= 1'b1;
-            if (push) begin fa[fw] <= push_a; fb[fw] <= push_b; fw <= fw + 1'b1; end
+            if (push) fw <= fw + 1'b1;
             if (start || (sig_done && sig_ok)) begin q <= '0; end
         end
     end
+
+    // the FIFO's storage: no reset (inside the reset block it would need set/reset flops)
+    always_ff @(posedge clk) if (push) begin fa[fw] <= push_a; fb[fw] <= push_b; end
 
     // ---- ACS ------------------------------------------------------------------------------------
     localparam int PW = PM_W;

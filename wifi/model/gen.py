@@ -29,7 +29,7 @@ def main():
     for name in ("WIN", "DET_N", "EMIN", "THR_NUM", "THR_DEN", "END_NUM", "END_DEN", "END_N", "R64_NUM",
                  "R64_DEN", "RUN64", "C_OFS", "XW", "CFO_LAG", "SRCH_MAX", "XC_NUM", "XC_DEN", "BACKOFF",
                  "RING", "TB_D", "TB_B", "PM_W", "SOFT_W", "SOFT_MAX", "CORDIC_N", "CORDIC_W", "ZS_W",
-                 "K16", "K64", "PM_INIT"):
+                 "K16", "K64", "PM_INIT", "SCO_F", "SMAX", "SCO_KP", "SCO_KI", "D_LIM", "R_LIM", "PQ_SH", "PQ_W"):
         w("localparam int %s = %d;" % (name, getattr(m, name)))
     w("")
     L += arr("COS_T", "logic signed [11:0]", [s(v, 12) for v in m.COS])

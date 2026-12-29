@@ -29,6 +29,14 @@ localparam int ZS_W = 18;
 localparam int K16 = 20724;
 localparam int K64 = 10112;
 localparam int PM_INIT = -256;
+localparam int SCO_F = 16;
+localparam int SMAX = 8;
+localparam int SCO_KP = 3;
+localparam int SCO_KI = 7;
+localparam int D_LIM = 1048576;
+localparam int R_LIM = 16384;
+localparam int PQ_SH = 7;
+localparam int PQ_W = 11;
 
 localparam logic signed [11:0] COS_T [1024] = '{
     12'sd2047, 12'sd2047, 12'sd2047, 12'sd2047, 12'sd2046, 12'sd2046, 12'sd2046, 12'sd2045, 12'sd2045, 12'sd2044, 12'sd2043, 12'sd2042, 12'sd2041, 12'sd2040, 12'sd2039, 12'sd2038,

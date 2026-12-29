@@ -13,7 +13,9 @@
 // the stack's two receive slots would overflow. And because the stack builds a frame while the
 // last one is still on the wire, then waits (serving nobody) until the wire is free, the next
 // datagram also waits until the last one has nearly gone out (hold: 4 clocks a byte).
-// A jump in the sequence number counts the datagrams lost on the way.
+// A jump in the sequence number counts the datagrams lost on the way; a datagram older than the
+// next one expected (reordered or duplicated on the way) is dropped whole and counted as late,
+// since its samples no longer fit where they belong.
 //
 // Frames out: for each report of the receiver, datagrams to the address and port the samples
 // came from, source port 28100: a 24-byte header and up to 1024 PSDU bytes each.
@@ -102,7 +104,7 @@ module wf_udp import wf_pkg::*; #(
     logic [7:0]  hb [8];
     logic [7:0]  ihold;
     logic        odd;
-    logic [31:0] expect_seq, n_dgram, n_lost, n_bad;
+    logic [31:0] expect_seq, n_dgram, n_lost, n_bad, n_late;
     logic        have_seq;
     logic [31:0] rip, cip;                     // where samples / the last query came from
     logic [15:0] rport, cport;
@@ -114,7 +116,7 @@ module wf_udp import wf_pkg::*; #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             rs <= R_FIRST; hi <= '0; ihold <= '0; odd <= 1'b0; expect_seq <= '0; have_seq <= 1'b0;
-            n_dgram <= '0; n_lost <= '0; n_bad <= '0; n_drop <= '0; rip <= '0; cip <= '0; rport <= '0; cport <= '0;
+            n_dgram <= '0; n_lost <= '0; n_bad <= '0; n_late <= '0; n_drop <= '0; rip <= '0; cip <= '0; rport <= '0; cport <= '0;
             wp <= '0; f_we <= 1'b0; f_wd <= '0; q_req <= 1'b0;
             for (int k = 0; k < 8; k++) hb[k] <= '0;
         end else begin
@@ -140,12 +142,15 @@ module wf_udp import wf_pkg::*; #(
                         hi <= hi + 1'b1;
                         if (hi == 3'd7) begin
                             automatic logic [31:0] sq = {hb[4], hb[5], hb[6], m_tdata};
+                            automatic logic [31:0] gap = sq - expect_seq;   // signed: < 0 = late
+                            automatic logic        track = have_seq && !hb[3][0];
                             if (hb[0] != "W" || hb[1] != "I") begin rs <= R_SKIP; n_bad <= n_bad + 1'b1; end
+                            else if (track && gap[31]) begin rs <= R_SKIP; n_late <= n_late + 1'b1; end
                             else begin
                                 rs <= R_DATA; odd <= 1'b0;
                                 n_dgram <= n_dgram + 1'b1;
                                 rip <= m_tuser.sip; rport <= m_tuser.sport;
-                                if (have_seq && !hb[3][0] && sq != expect_seq) n_lost <= n_lost + (sq - expect_seq);
+                                if (track) n_lost <= n_lost + gap;
                                 expect_seq <= sq + 1'b1; have_seq <= 1'b1;
                             end
                         end
@@ -178,7 +183,7 @@ module wf_udp import wf_pkg::*; #(
     assign ob_raddr = off + 12'(bnext) - 12'd24;
 
     logic [31:0] stv [12];
-    assign stv = '{n_samples, n_det, n_false, n_sig, n_ok, n_fcs, n_dgram, n_lost, n_drop, n_bad, n_frame, 32'd0};
+    assign stv = '{n_samples, n_det, n_false, n_sig, n_ok, n_fcs, n_dgram, n_lost, n_drop, n_bad, n_frame, n_late};
 
     logic [7:0] hdr_b;
     always_comb begin

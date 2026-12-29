@@ -5,8 +5,9 @@
 //   P16  = sum of x[m] conj(x[m-16]) over the last 32 samples   (short training repeats every 16)
 //   E    = sum of |x[m]|^2 over the last 32
 //   P64, E64: the same at lag 64 over the last 64                 (long training repeats every 64)
-//   X    = cross-correlation with the long training, taps conj(sign(L)) (adds only)
-//   M    = mag(X[n]) + mag(X[n-64]),  S = L1 norm of the last 128 samples (two 64-sample sums)
+//   X    = cross-correlation with the long training, taps conj(sign(L)) (adds only), in four
+//          16-tap pieces added by magnitude (mx = sum of mag(X_g): carrier offset tolerant)
+//   M    = mx[n] + mx[n-64],  S = L1 norm of the last 128 samples (two 64-sample sums)
 //   detect: DET_N samples in a row with mag(P16) >= 5/8 E and E >= EMIN
 //   then:   END_N in a row with mag(P16) < 3/8 E (the short training ended), then RUN64 in a row
 //           with mag(P64) >= 3/8 E64 starting at a: the second long training symbol ends near
@@ -149,15 +150,12 @@ module wf_front import wf_pkg::*; (
     logic signed [21:0] p16r, p16i;
     logic signed [22:0] e32, p64r, p64i, e64;
     logic [15:0]        s1;
-    logic signed [15:0] xr, xim, xsr, xsi;
-    always_comb begin
-        xsr = '0; xsi = '0;
-        for (int g = 0; g < 8; g++) begin xsr = xsr + 16'(xpr[g]); xsi = xsi + 16'(xpi[g]); end
-    end
+    logic signed [13:0] xgr [4];              // the four 16-tap pieces of the cross-correlation
+    logic signed [13:0] xgi [4];
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             p16r <= '0; p16i <= '0; e32 <= '0; p64r <= '0; p64i <= '0; e64 <= '0; s1 <= '0;
-            xr <= '0; xim <= '0;
+            for (int g = 0; g < 4; g++) begin xgr[g] <= '0; xgi[g] <= '0; end
         end else if (ce) begin
             if (!flushing) begin
                 p16r <= p16r + 22'(c16r) - 22'(c16r_d[31]);
@@ -168,8 +166,10 @@ module wf_front import wf_pkg::*; (
                 e64  <= e64 + 23'(e0) - 23'(e0_d64[31]);
                 s1   <= s1 + 16'(l1) - 16'(l1_d[63]);
             end
-            xr  <= xsr;
-            xim <= xsi;
+            for (int g = 0; g < 4; g++) begin
+                xgr[g] <= 14'(xpr[2*g]) + 14'(xpr[2*g+1]);
+                xgi[g] <= 14'(xpi[2*g]) + 14'(xpi[2*g+1]);
+            end
         end
     end
 
@@ -183,7 +183,8 @@ module wf_front import wf_pkg::*; (
         if (ce) begin
             m16     <= mag_approx(24'(p16r), 24'(p16i));
             m64     <= mag_approx(24'(p64r), 24'(p64i));
-            mx      <= 17'(mag_approx(24'(xr), 24'(xim)));
+            mx      <= 17'(mag_approx(24'(xgr[0]), 24'(xgi[0]))) + 17'(mag_approx(24'(xgr[1]), 24'(xgi[1])))
+                     + 17'(mag_approx(24'(xgr[2]), 24'(xgi[2]))) + 17'(mag_approx(24'(xgr[3]), 24'(xgi[3])));
             p16r_d  <= p16r; p16i_d <= p16i;
             p64r_dd <= p64r; p64i_dd <= p64i;
             e32_d   <= e32;  e64_d  <= e64;

@@ -75,7 +75,9 @@ def stream(rng, specs, gap=(300, 900), rms=24.0, tail=1500):
         x = T.transmit(psdu, sp.get("rate", 6))
         ch = T.Channel(snr_db=sp.get("snr", 30), cfo_hz=sp.get("cfo", 0.0),
                        taps=T.exp_taps(sp.get("delay", 0.0), rng), sco_ppm=sp.get("sco", 0.0), rng=rng)
-        parts.append(ch.apply(x, lead=int(rng.integers(*gap)), trail=0))
+        # (a sample clock offset resamples with a 33-tap sinc, which eats the last 8 samples:
+        # give it a few zeros so the packet's last symbol survives)
+        parts.append(ch.apply(x, lead=int(rng.integers(*gap)), trail=16 if sp.get("sco") else 0))
         psdus.append(psdu)
     noise_p = np.mean([np.mean(np.abs(p) ** 2) for p in parts]) / 10 ** (min(sp.get("snr", 30) for sp in specs) / 10)
     parts.append(np.sqrt(noise_p / 2) * (rng.standard_normal(tail) + 1j * rng.standard_normal(tail)))

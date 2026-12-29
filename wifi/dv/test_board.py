@@ -12,7 +12,8 @@ sends them at line rate. Checks:
   * the statistics answer (port 28101) counts the samples, datagrams, preambles and frames
   * a missing datagram (sequence number jump) is counted as lost (the packet it cut, and here the
     one after it, are lost too, exactly as in the model), a datagram without the 'W' 'I'
-    magic as bad, one to another port is ignored, and decoding goes on
+    magic as bad, a duplicated or reordered (older) one as late and dropped, one to another
+    port is ignored, and decoding goes on
 """
 import os
 import subprocess
@@ -173,6 +174,9 @@ def test_board_lost_and_bad():
     sent = [(H.PORT, d) for k, d in enumerate(dg) if k != lose]
     sent.insert(3, (H.PORT, b"XX" + dg[3][2:]))  # not ours: dropped whole
     sent.insert(5, (40002, dg[4]))               # another port: the stack has no app there
+    k10 = sent.index((H.PORT, dg[10]))
+    sent.insert(k10 + 1, (H.PORT, dg[10]))       # duplicated on the way: late, dropped whole
+    sent.insert(k10 + 3, (H.PORT, dg[9]))        # an old one arriving late (reordered): dropped
     arrived = np.concatenate([iq[k * H.MAX_SAMPLES:(k + 1) * H.MAX_SAMPLES] for k in range(len(dg)) if k != lose])
     b = Board("board_lost")
     b.send_all(sent)
@@ -185,6 +189,7 @@ def test_board_lost_and_bad():
     assert psdus[0] in ok and psdus[-1] in ok and psdus[1] not in ok
     assert st["samples"] == len(arrived)
     assert st["datagrams"] == len(dg) - 1 and st["datagrams_lost"] == 1 and st["bad_datagrams"] == 1
+    assert st["datagrams_late"] == 2
 
 
 def test_board_many_short():

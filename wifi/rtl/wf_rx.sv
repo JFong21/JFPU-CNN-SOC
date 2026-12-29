@@ -95,14 +95,13 @@ module wf_rx import wf_pkg::*; (
         if (!rst_n) begin
             wb <= 1'b0; rbuf <= 1'b0; nrep <= '0;
         end else begin
-            if (d_rep) begin
-                rq[wb] <= '{d_status, d_mbps, d_len, d_npk, d_cfo, d_signal};
-                wb <= !wb;
-            end
+            if (d_rep) wb <= !wb;
             if (rep_take && nrep != 0) rbuf <= !rbuf;
             nrep <= nrep + (d_rep ? 2'd1 : 2'd0) - ((rep_take && nrep != 0) ? 2'd1 : 2'd0);
         end
     end
+    // the report queue's storage: no reset (inside the reset block it would need set/reset flops)
+    always_ff @(posedge clk) if (d_rep) rq[wb] <= '{d_status, d_mbps, d_len, d_npk, d_cfo, d_signal};
     assign rep_valid  = nrep != 0;
     assign rep_status = rq[rbuf].status;
     assign rep_mbps   = rq[rbuf].mbps;
