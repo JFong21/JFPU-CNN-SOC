@@ -6,6 +6,8 @@ module chess_pty_tb;
     import "DPI-C" function int pty_getc();
     import "DPI-C" function void pty_putc(input int c);
 
+    // the board top's defaults: 75 MHz, so 75 clocks a UART bit and a VGA pixel every 3 clocks
+    localparam int BIT = 75, CE = 3;
     logic clk = 1'b0;
     always #5 clk = !clk;
     logic rstn = 1'b0;
@@ -40,7 +42,7 @@ module chess_pty_tb;
                 fr = {1'b1, 8'(c), 1'b0};
                 for (int i = 0; i < 10; i++) begin
                     utx = fr[i];
-                    repeat (100) @(posedge clk);
+                    repeat (BIT) @(posedge clk);
                 end
                 c = pty_getc();
             end
@@ -51,13 +53,13 @@ module chess_pty_tb;
         logic [7:0] b;
         forever begin
             @(negedge urx);
-            repeat (50) @(posedge clk);
+            repeat (BIT / 2) @(posedge clk);
             if (!urx) begin
                 for (int i = 0; i < 8; i++) begin
-                    repeat (100) @(posedge clk);
+                    repeat (BIT) @(posedge clk);
                     b[i] = urx;
                 end
-                repeat (100) @(posedge clk);
+                repeat (BIT) @(posedge clk);
                 pty_putc(int'(b));
             end
         end

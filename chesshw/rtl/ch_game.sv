@@ -9,7 +9,7 @@
 // The UART link (ch_link) can also use the engine: it sets the position (the board then
 // shows it and stops playing by itself: "link mode", until F1), asks for searches and perft.
 module ch_game #(
-    parameter int CLK_HZ  = 100_000_000,
+    parameter int CLK_HZ  = 75_000_000,
     parameter int THINK_Q = CLK_HZ / 4      // think time at level 0, clocks
 )(
     input  logic          clk,

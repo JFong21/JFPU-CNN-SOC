@@ -43,7 +43,7 @@ def positions(extra=6):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--nodes", type=int, default=20000)
-    ap.add_argument("--clk", type=float, default=100e6)
+    ap.add_argument("--clk", type=float, default=75e6)
     a = ap.parse_args()
     fens = positions()
     outs = run_rtl("nps", [req(f, 0, 48, a.nodes) for f in fens])

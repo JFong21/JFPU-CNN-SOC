@@ -191,7 +191,7 @@ module ch_engine (
                 st       <= S_ENTER;
             end
 
-            S_ENTER: if (stab >= 3'd4) begin
+            S_ENTER: if (stab >= 3'd5) begin
                 if (ply == 6'd0) res_chk <= chk_r[pos.stm];
                 fr.first <= 1'b1;
                 if (perft_m) begin

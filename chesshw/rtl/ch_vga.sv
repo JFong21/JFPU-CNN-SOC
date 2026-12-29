@@ -1,4 +1,4 @@
-// VGA picture of the game, 640 x 480 at 60 Hz (a pixel every 4 clocks of 100 MHz; CE_DIV sets it).
+// VGA picture of the game, 640 x 480 at 60 Hz (a pixel every CE_DIV clocks: 3 at the board's 75 MHz).
 //
 //   board   48-pixel squares at (48, 48), pieces 16 x 16 drawn 3x (gfx/ch_art.py), file letters
 //           under it, rank numbers to its left; turned around when flip is set

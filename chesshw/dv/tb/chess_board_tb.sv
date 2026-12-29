@@ -12,6 +12,8 @@
 // "F <file> <hsyncs> <lines>" after a capture.
 module chess_board_tb;
     import ch_pkg::*;
+    // the board top's defaults: 75 MHz, so 75 clocks a UART bit and a VGA pixel every 3 clocks
+    localparam int BIT = 75, CE = 3;
     logic clk = 1'b0;
     always #5 clk = !clk;
 
@@ -60,7 +62,7 @@ module chess_board_tb;
         fr = {1'b1, b, 1'b0};
         for (int i = 0; i < 10; i++) begin
             utx = fr[i];
-            repeat (100) @(posedge clk);
+            repeat (BIT) @(posedge clk);
         end
     endtask
 
@@ -69,20 +71,20 @@ module chess_board_tb;
         logic [7:0] b;
         forever begin
             @(negedge uart_from_board);
-            repeat (50) @(posedge clk);
+            repeat (BIT / 2) @(posedge clk);
             if (uart_from_board == 1'b0) begin
                 for (int i = 0; i < 8; i++) begin
-                    repeat (100) @(posedge clk);
+                    repeat (BIT) @(posedge clk);
                     b[i] = uart_from_board;
                 end
-                repeat (100) @(posedge clk);
+                repeat (BIT) @(posedge clk);
                 if (fo != 0) $fwrite(fo, "R %02x\n", b);
             end
         end
     end
 
     // ---- VGA capture: from the start of a frame (vsync rising edge), sample each pixel
-    // clock (every 4 clocks) for 800 x 525 positions; keep the visible 640 x 480
+    // clock (every CE clocks) for 800 x 525 positions; keep the visible 640 x 480
     task automatic capture(input string file);
         integer fp, hsn, lines;
         logic hs_q;
@@ -95,11 +97,11 @@ module chess_board_tb;
         for (int l = 0; l < 33 + 480; l++) begin
             @(posedge hs);
             hsn++;
-            repeat (48 * 4 + 2) @(posedge clk);          // back porch; sample in the middle of a pixel
+            repeat (48 * CE + 1) @(posedge clk);          // back porch; sample in the middle of a pixel
             if (l >= 33 - 1 && lines < 480) begin
                 for (int x = 0; x < 640; x++) begin
                     $fwrite(fp, "%c%c%c", {vr, vr}, {vg, vg}, {vb, vb});
-                    repeat (4) @(posedge clk);
+                    repeat (CE) @(posedge clk);
                 end
                 lines++;
             end
@@ -139,7 +141,7 @@ module chess_board_tb;
                 "U": begin n = $fscanf(fi, "%h", v); uart_byte(8'(v)); end
                 "W": begin n = $fscanf(fi, "%d", v); repeat (v) @(posedge clk); end
                 "I": begin
-                    repeat (50) @(posedge clk);
+                    repeat (BIT / 2) @(posedge clk);
                     while (!dut.u_game.idle) @(posedge clk);
                     repeat (20) @(posedge clk);
                 end
