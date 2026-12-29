@@ -3454,4 +3454,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run: Vivado and the board need Joseph's PC"
+    open: "Vivado done (55cdc70): 50 MHz met (WNS +1.885, WHS +0.015), 7,681 LUT, 9,425 FF, 32.5 BRAM, 12 DSP; the board and a real PC still to do"

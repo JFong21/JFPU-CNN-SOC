@@ -6,7 +6,9 @@
 # Outputs in mde/build/: nexys_a7_mde.bit, utilization.rpt, timing.rpt, drc.rpt,
 # timing_summary.txt (one line: WNS / WHS). Everything is clocked at 50 MHz (20 ns), as in
 # netstack/scripts/build.tcl (whose stack this uses, with the same RMII constraints).
-# Not yet run in Vivado.
+# Vivado 2023.2, 2026-12-29 (commit 55cdc70): 50 MHz met (WNS +1.885 ns, WHS +0.015 ns), 7,681 LUT,
+# 9,425 FF, 32.5 BRAM, 12 DSP, no critical warnings. Worst path: order table way RAM read to
+# the next way's write data.
 set part      xc7a100tcsg324-1
 set top       nexys_a7_mde_top
 set synth_xdc 1

@@ -254,7 +254,9 @@ from 561-690 to 522-630 clocks.
 | book message | 6-13 clocks |
 | idle wire-to-wire | 522-630 clocks (10.4-12.6 us), most of it the incoming frame itself |
 | under full load | 671-1,713 clocks wire-to-wire; reaction 192-447 clocks |
-| Vivado | not built yet (builds run on Joseph's PC separately) |
+| Vivado 2023.2 | 50 MHz met: WNS +1.885 ns, WHS +0.015 ns, no critical warnings |
+| size | 7,681 LUTs, 9,425 flip-flops, 32.5 block RAMs, 12 DSPs (stack included); the order table ways, ladders and bitmaps all became block RAM |
+| worst path | an order table way's block RAM read, through the hit compare and the shared write data, to another way's write port |
 
 ## 69.12 On the board
 
