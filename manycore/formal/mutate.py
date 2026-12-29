@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Break the router on purpose and check the proofs (and the random-traffic test) notice.
+"""Break the router (and the network interface) on purpose and check the proofs (and the random-traffic test) notice.
 
     python3 manycore/formal/mutate.py            every mutant
     python3 manycore/formal/mutate.py worm_any   one
@@ -56,6 +56,37 @@ MUTANTS = {
                    "rr[o]       <= (win[o] == 3'd4) ? 3'd0 : win[o] + 3'd1;",
                    "rr[o]       <= 3'd0;",
                    ["router:prove_mid"], []),
+    # ---- the network interface (ni/ni.sby) ----
+    # last set one word early: the packet is cut short and the next one starts mid-packet
+    "ni_last": ("noc_ni.sv",
+                ": {ptr == txn - 1'b1, tx_mem[ptr[TA-1:0]]};",
+                ": {ptr == txn - 2'd2, tx_mem[ptr[TA-1:0]]};",
+                ["ni:prove"], []),
+    # a destination one past the edge accepted (the router would never deliver it: E3 broken)
+    "ni_dest": ("noc_ni.sv",
+                "assign bad_dest = 32'(dat_w[31:28]) >= W ||",
+                "assign bad_dest = 32'(dat_w[31:28]) > W ||",
+                ["ni:prove"], []),
+    # a flit counted as sent whether or not the router took it
+    "ni_noready": ("noc_ni.sv",
+                   "if (busy && inj_ready) begin",
+                   "if (busy) begin",
+                   ["ni:prove"], []),
+    # the header's len one short
+    "ni_len": ("noc_ni.sv",
+               "4'(X), 4'(Y), 8'(txn), dat_w[7:0]};",
+               "4'(X), 4'(Y), 8'(txn - 1'b1), dat_w[7:0]};",
+               ["ni:prove"], []),
+    # the receive FIFO takes a word when full (one is overwritten)
+    "ni_overrun": ("noc_fifo.sv",
+                   "assign do_push = push && !full;",
+                   "assign do_push = push;",
+                   ["ni:prove"], []),
+    # the FIFO's output register refilled while it still holds a word nobody read
+    "ni_refill": ("noc_fifo.sv",
+                  "assign rd      = n != '0 && (!ov || do_pop);",
+                  "assign rd      = n != '0;",
+                  ["ni:prove"], []),
 }
 
 

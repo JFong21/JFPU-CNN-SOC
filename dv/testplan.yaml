@@ -3248,9 +3248,9 @@ sections:
     status: covered
   - id: MC-02
     kind: feature
-    title: "router contract (G1 unchanged/no loss/order, G2 XY turn rule + never off the mesh, G3 wormhole, G4 valid/ready, G5 no idling + round-robin fairness <= 4) for any length of run at a middle, corner, edge and far router, under only the neighbours' guarantees"
+    title: "router contract (G1 unchanged/no loss/order, G2 XY turn rule + never off the mesh, G3 wormhole, G4 valid/ready, G5 no idling + round-robin fairness <= 4) for any length of run at all 16 kinds of position (middle, 4 corners, 4 edges, 1x3 column, 3x1 row, 1x1) plus (15,9) and (15,15) of 16x16, under only the neighbours' guarantees"
     stimulus: "formal/router/router_formal.sv, free inputs under E1-E3 (assume-guarantee); ABC PDR"
-    check: "prove_mid/prove_corner/prove_edge/prove_far PASS; covers (packet end with other outputs busy, all five outputs at once, fairness bound 4 reached)"
+    check: "all 18 prove_* tasks PASS; covers (packet end with other outputs busy, all five outputs at once, fairness bound 4 reached)"
     no_bins: "formal"
     tests: [make/manycore/formal:all, py/manycore/formal/mutate.py]
     status: covered
@@ -3282,9 +3282,25 @@ sections:
     kind: system
     title: "many-core chip running the demo: ping map, Mandelbrot and heat (halo exchange) on 1..15 workers; results identical to the single-core run and to the Python model; more workers always faster"
     stimulus: "fw/demo.c on 2x2 and 4x4 (make -C manycore run)"
-    check: "sums + picture == model/mc_model.py; 'yes' on every run; cycles strictly falling; 15 workers >= 11x on Mandelbrot (12.26x)"
+    check: "sums + picture == model/mc_model.py; 'yes' on every run; cycles strictly falling; 15 workers >= 11x on Mandelbrot (12.25x)"
     no_bins: "self-checking + model"
     tests: [py/manycore/dv/test_demo.py::test_demo, make/manycore:run]
+    status: covered
+  - id: MC-08
+    kind: feature
+    title: "network interface contract: valid/ready on inject, header inside the mesh with own source and len = words appended, packet = words appended in order with last on the final flit only, no gaps once started, SEND outside the mesh sends nothing; receive FIFO returns any chosen flit after exactly the ones before it, none lost or doubled (any length of run)"
+    stimulus: "formal/ni/ni_formal.sv: real noc_ni + noc_fifo, free CPU (stalled request held) and free network; ABC PDR on a 3x2 mesh at (2,1) and 16x16 at (15,15)"
+    check: "ni:prove, ni:prove_16 PASS; covers (full packet out, followed flit read from a full FIFO); mutate.py ni_* 6/6 caught"
+    no_bins: "formal"
+    tests: [make/manycore/formal:all, py/manycore/formal/mutate.py]
+    status: covered
+  - id: MC-09
+    kind: system
+    title: "demo protocol robust to timing: heat strips handed out with a pause, so a neighbour's first edge row arrives before a worker's start message (used to hang at 8 workers); tile registers not reset (RF_RESET=0) with every uninitialised flop and memory random"
+    stimulus: "fw/demo.c built with HEAT_GAP=400 (demo_gap), Verilator --x-initial unique +verilator+rand+reset+2"
+    check: "DONE, heat sum == model, every run 'yes'"
+    no_bins: "self-checking + model"
+    tests: [py/manycore/dv/test_demo.py::test_demo_gap]
     status: covered
   - id: MC-07
     kind: system
@@ -3294,4 +3310,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~63k Yosys LUTs (Yosys ~20% high), 38.7k FF, 64 DSP, 96 RAMB36 + 16 RAMB18, worst path ~11.5 ns est); fallback 4x3 (-tclargs -h 3)"
+    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate after RF_RESET=0: ~47.8k Yosys LUTs incl. LUT RAM (Vivado 0.79-0.93x in this repo: ~60-70% of the part), 22.2k FF, 64 DSP, 96 RAMB36 + 16 RAMB18, worst path ~11.4 ns est); fallback 4x3 (-tclargs -h 3)"

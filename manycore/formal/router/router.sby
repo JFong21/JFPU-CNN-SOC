@@ -1,5 +1,9 @@
 # noc_router: the router's contract (router_formal.sv, docs/learn/66), proven for any length
-# of run (ABC PDR) at every kind of position in a mesh: a corner, an edge, the middle
+# of run (ABC PDR) at every kind of position in a mesh. What a router builds depends only on
+# which of its four links exist (each of x and y is: alone in a 1-wide mesh, low edge, middle,
+# high edge: 16 kinds), so all 16 are proven, plus the far corner and edge of a 16 x 16 mesh
+# (the 4-bit coordinate compares at their limit). prove_mid/corner/edge/far are the four the
+# mutants use; make -C manycore/formal runs them all
 #   prove_*   G1-G5 (ABC PDR): flits unchanged, nothing lost/doubled/reordered, XY turn rule, wormhole,
 #             valid/ready; any input traffic that keeps the link rules
 #   cover     a packet's end on east while local and west take flits; all five outputs at once
@@ -8,6 +12,20 @@ prove_mid
 prove_corner
 prove_edge
 prove_far
+prove_ne
+prove_w
+prove_e
+prove_sw
+prove_s
+prove_se
+prove_col_top
+prove_col_mid
+prove_col_bot
+prove_row_left
+prove_row_mid
+prove_row_right
+prove_one
+prove_far_se
 cover
 
 [options]
@@ -15,6 +33,20 @@ prove_mid: mode prove
 prove_corner: mode prove
 prove_edge: mode prove
 prove_far: mode prove
+prove_ne: mode prove
+prove_w: mode prove
+prove_e: mode prove
+prove_sw: mode prove
+prove_s: mode prove
+prove_se: mode prove
+prove_col_top: mode prove
+prove_col_mid: mode prove
+prove_col_bot: mode prove
+prove_row_left: mode prove
+prove_row_mid: mode prove
+prove_row_right: mode prove
+prove_one: mode prove
+prove_far_se: mode prove
 cover: mode cover
 cover: depth 24
 
@@ -27,6 +59,20 @@ prove_mid:    read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.s
 prove_corner: read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=4 -G MH=4 -G MX=0 -G MY=0
 prove_edge:   read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=4 -G MH=4 -G MX=2 -G MY=0
 prove_far:    read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=16 -G MH=16 -G MX=15 -G MY=9
+prove_ne:          read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=3 -G MX=2 -G MY=0
+prove_w:           read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=3 -G MX=0 -G MY=1
+prove_e:           read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=3 -G MX=2 -G MY=1
+prove_sw:          read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=3 -G MX=0 -G MY=2
+prove_s:           read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=3 -G MX=1 -G MY=2
+prove_se:          read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=3 -G MX=2 -G MY=2
+prove_col_top:     read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=1 -G MH=3 -G MX=0 -G MY=0
+prove_col_mid:     read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=1 -G MH=3 -G MX=0 -G MY=1
+prove_col_bot:     read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=1 -G MH=3 -G MX=0 -G MY=2
+prove_row_left:    read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=1 -G MX=0 -G MY=0
+prove_row_mid:     read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=1 -G MX=1 -G MY=0
+prove_row_right:   read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=1 -G MX=2 -G MY=0
+prove_one:         read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=1 -G MH=1 -G MX=0 -G MY=0
+prove_far_se:      read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=16 -G MH=16 -G MX=15 -G MY=15
 cover:        read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=3 -G MX=1 -G MY=1
 prep -top router_formal
 

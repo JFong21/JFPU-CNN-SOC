@@ -16,8 +16,8 @@ UART_DIV ?= 8
 CORE    := ../ip/riscv-core
 CORE_F  := $(addprefix $(CORE)/,$(shell cat $(CORE)/rv32i_core.f))
 MC_F    := $(addprefix rtl/,$(shell cat rtl/manycore.f))
-OBJ     := build/obj_$(W)x$(H)_$(PROG)
 PROG    ?= demo
+OBJ     := build/obj_$(W)x$(H)_$(PROG)
 HEX     := $(abspath fw/build/$(PROG).hex)
 
 .PHONY: fw run sim test demo-test formal lint est
@@ -25,6 +25,7 @@ fw:
 	$(MAKE) -C fw
 
 $(OBJ)/Vmc_soc: $(MC_F) $(CORE_F) ../rtl/uart.sv dv/tb/tb_mc.cpp
+	@mkdir -p build
 	verilator --cc --exe --build -O3 -j 4 -Wno-fatal -Wno-WIDTH -Wno-UNOPTFLAT --x-assign fast --x-initial fast \
 	    -Mdir $(OBJ) --top-module mc_soc $(VFLAGS) \
 	    -GW=$(W) -GH=$(H) -GUART_DIV=$(UART_DIV) -GHEX='"$(HEX)"' -CFLAGS -DUART_DIV=$(UART_DIV) \

@@ -50,6 +50,9 @@ static void mandel_row(int r, uint32_t *out) {
 #define HC    16
 #define HR    30                        // rows that change (the strips); + 2 fixed edge rows
 #define NSTEP 40
+#ifndef HEAT_GAP
+#define HEAT_GAP 0                      // test build (demo_gap): wait between hand-outs, so neighbours
+#endif                                  // start far apart and early halos really happen
 typedef int32_t hrow_t[HC];
 
 static void heat_init_row(int r, int32_t *row) {          // r = -1 .. HR: -1 and HR are edges
@@ -73,10 +76,23 @@ static hrow_t hbuf[2][HR + 2];
 
 // rows [r0, r0+n) of the grid; neighbours up/dn (tile numbers, 0 = none). Returns which half
 // of hbuf holds the result
+// A neighbour that got its T_HEAT first can send its first halo before ours arrives: the
+// worker loop keeps such halos here (at most one per neighbour, since a neighbour can't get
+// past step 0 without our first halo) and heat_strip takes them as step 0's
+static uint32_t pend_src[2];
+static int32_t  pend[2][HC];
+static int      npend;
+
 static int heat_strip(uint32_t r0, uint32_t n, uint32_t up, uint32_t dn) {
     static int32_t early[2][HC];        // a neighbour's halo for the step after this one
     int has_early[2] = { 0, 0 };
     uint32_t buf[HC];
+    for (int k = 0; k < npend; k++) {
+        int sd = pend_src[k] != up;
+        for (int c = 0; c < HC; c++) early[sd][c] = pend[k][c];
+        has_early[sd] = 1;
+    }
+    npend = 0;
     for (uint32_t i = 0; i < n + 2; i++) {
         heat_init_row((int)(r0 + i) - 1, hbuf[0][i]);
         heat_init_row((int)(r0 + i) - 1, hbuf[1][i]);
@@ -131,6 +147,13 @@ static void worker(void) {
             heat_cur = heat_strip(b[0], b[1], b[2], b[3]);
             mc_send(src, T_HDONE, 0, 0);
             mc_led(0);
+            break;
+        case T_HALO:                     // early: a neighbour started before our T_HEAT came
+            if (npend < 2) {
+                pend_src[npend] = src;
+                for (int c = 0; c < HC; c++) pend[npend][c] = (int32_t)b[c];
+                npend++;
+            }
             break;
         case T_HGET:                     // {i}: send back row i of the strip
             mc_send(src, T_HROW, (const uint32_t *)hbuf[heat_cur][b[0] + 1], HC);
@@ -199,6 +222,7 @@ static uint32_t heat_run(uint32_t nw, uint32_t *sum) {
         uint32_t n = HR / nw + (w <= HR % nw);
         uint32_t m[4] = { r0, n, w > 1 ? w - 1 : 0, w < nw ? w + 1 : 0 };
         mc_send(w, T_HEAT, m, 4);
+        for (volatile int d = 0; d < HEAT_GAP; d++) ;
         r0 += n;
     }
     for (uint32_t k = 0; k < nw; k++) mc_recv(b, HC);    // T_HDONE from each

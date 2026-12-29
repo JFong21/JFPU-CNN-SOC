@@ -17,7 +17,7 @@ board/              Nexys A7 top (50 MHz MMCM, USB-UART, 16 LEDs = 16 tiles)
 fw/                 mc.h (library), demo.c (ping map, Mandelbrot and heat speed-up), nitest.c
 model/mc_model.py   the demo's results in Python
 dv/                 test_noc.py (random traffic on meshes, scoreboard), test_demo.py (whole chip)
-formal/             router proofs, mesh bounded checks, cdg.py (no deadlock), mutate.py
+formal/             router + network interface proofs, mesh bounded checks, cdg.py (no deadlock), mutate.py
 scripts/build.tcl   Vivado build (never run yet), constraints/ the XDC
 ```
 
@@ -26,12 +26,13 @@ make -C manycore run              # the demo on the 4 x 4 chip in Verilator (~1.
 make -C manycore W=2 H=2 run      # another grid;  PROG=nitest for the interface self-test
 make -C manycore test             # random-traffic network tests (~6 min on 4 cores with -n 4)
 make -C manycore demo-test        # the whole chip: nitest on 4 grids, demo on 2 x 2 and 4 x 4
-make -C manycore/formal           # router proofs + mesh checks + link graph (~20 min)
-python3 manycore/formal/mutate.py # 7 broken routers, each must fail a proof
+make -C manycore/formal           # router proofs (16 kinds of position) + interface proof + mesh checks + link graph (~40 min)
+python3 manycore/formal/mutate.py # 7 broken routers + 6 broken interfaces, each must fail a proof
 make -C manycore est              # open-source size/timing estimate (ESTIMATES, guide 31)
 ```
 
-Status: simulation and proofs only. Vivado and the board: not yet (estimate ~63k Yosys LUTs,
-~80% of the part after Yosys' usual ~20% overcount; worst path ~11.5 ns est at a 50 MHz clock).
+Status: simulation and proofs only. Vivado and the board: not yet (estimate ~47.8k Yosys LUTs
+with the tiles' registers in LUT RAM (`RF_RESET=0`), ~60-70% of the part by this repo's
+Vivado/Yosys ratios; worst path ~11.4 ns est at a 50 MHz clock).
 Tools: Verilator 5.020, riscv64-unknown-elf-gcc, pytest (+ pytest-xdist), formal/setup.sh, and
 a yosys-abc from a Yosys >= 0.60 build (study/timing/setup.sh) for the PDR proofs.

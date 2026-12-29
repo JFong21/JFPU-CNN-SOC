@@ -52,7 +52,8 @@ module mc_tile import noc_pkg::*; #(
         .NN_EXT       (1'b0),
         .BTB_ENTRIES  (0),
         .DEBUG        (1'b0),
-        .HART_ID      (Y*W + X)
+        .HART_ID      (Y*W + X),
+        .RF_RESET     (1'b0)             // registers in LUT RAM: ~1,100 LUTs less per tile (guide 66.9)
     ) u_cpu (
         .clk, .rst_n,
         .irq_ext_i   (1'b0),

@@ -160,13 +160,19 @@ Two design choices matter for the network's guarantees:
 
 `fw/mc.h` wraps this in `mc_send(dst, tag, words, n)` and `mc_recv(buf, max)`. The tile is the
 same core as everywhere else in this repo (`rv32i_core`, M extension on, no caches, no branch
-predictor or timer, block-RAM memories), with `HART_ID` set to its number.
+predictor or timer, block-RAM memories), with `HART_ID` set to its number and `RF_RESET = 0`:
+its 31 registers aren't cleared at reset (section 66.9).
 
 ## 66.7 What is proven, and what isn't
 
 **The router's contract**, `formal/router/router_formal.sv`, proven for *any* length of run
-(ABC's PDR engine finds the inductive invariant itself) at four positions: a middle router of a
-3 x 3 mesh, a corner, an edge, and (15, 9) of a 16 x 16 mesh. The inputs are completely free
+(ABC's PDR engine finds the inductive invariant itself) at every kind of position. What a router
+builds depends only on which of its four links exist, and each of x and y can be: alone (a
+1-wide mesh), the low edge, the middle, or the high edge. That makes 16 kinds (the middle, four
+corners, four edges, the three positions of a 1 x 3 column and of a 3 x 1 row, and a 1 x 1
+mesh), and all 16 are proven, plus (15, 9) and (15, 15) of a 16 x 16 mesh, where the 4-bit
+coordinate compares are at their limit. (XY routing is not symmetric under swapping x and y,
+so one corner and one edge would not stand for the others.) The inputs are completely free
 except for what a neighbour guarantees (assumptions):
 
 - E1 valid/ready: a flit that wasn't taken is offered again, unchanged
@@ -185,15 +191,33 @@ and the outputs must keep the router's side of the deal (assertions):
 - G5 no idling (an output with something to send offers it) and fairness (a waiting header goes
   out after at most 4 headers from other inputs; a cover shows 4 really happens)
 
-Since every guarantee is exactly the next router's assumption, routers proven this way can be
-wired into a mesh of any size (assume-guarantee reasoning). Then:
+**The network interface's side**, `formal/ni/ni_formal.sv`: the routers' local inputs assume
+things too, and it's the network interface that has to keep them. Proven for any length of run
+on the real `noc_ni` (and its receive FIFO), against a completely free CPU (any register access
+at any time, only holding a stalled request) and a free network:
 
-- **No corruption, loss or reordering** across the mesh follows from G1-G4 hop by hop.
+- N1 valid/ready on what it injects (E1 for the router)
+- N2 every header names a node of the mesh with this tile as its source, and len = the words
+  appended; a SEND outside the mesh sends nothing (E3)
+- N3 the packet is exactly the words appended, in order, unchanged, `last` on its final flit only
+- N4 no gaps: once the header has gone, the rest follows every cycle the router takes it
+- N5 the receive buffer is a FIFO: a chosen (symbolic) flit from the network is what RXDATA
+  returns after exactly the flits that came before it; none lost or doubled, even when full
+
+Since every guarantee is exactly the next router's assumption, routers proven this way can be
+wired into a mesh of any size (assume-guarantee reasoning). That composition step is argued on
+paper here, not checked by a tool. Then:
+
+- **No corruption, loss or reordering** from one network interface to another follows from
+  N1-N5 at both ends and G1-G4 hop by hop. What is *not* in any proof: the CPU, and the tile's
+  bus decode between them and the interface (those are tested, `fw/nitest.c` and the demo).
 - **No deadlock** follows from G2 + the cycle-free channel dependency graph (`cdg.py`, every
   mesh up to 16 x 16) + Dally and Seitz.
 - **No starvation, and bounded delay**: G5 says a flit waits only for at most 4 packets ahead of
-  it at each router, and those are short (<= 65 flits) and go out without gaps; by induction
-  along the cycle-free order of the links, every flit gets out in bounded time.
+  it at each router, and those are short (<= 65 flits) and go out without gaps (N4); by induction
+  along the cycle-free order of the links, every flit gets out in bounded time, as long as every
+  receive buffer keeps being emptied (below). This liveness step is an argument built on proven
+  safety properties; no tool proves "eventually" here.
 
 A trick in the harness worth knowing: to see which input a flit came from, the environment
 writes the input's number into data bits the router never looks at (header bits 7:5, body bits
@@ -207,20 +231,35 @@ the flits sent before it on its pair. This is only a *bounded* check: 10 cycles 
 3 x 3. The solver slows down about 4x for every extra cycle, and an unbounded proof of the
 whole mesh didn't converge in half an hour. It is a cross-check, not the argument.
 
-**The one assumption.** All of this assumes every tile keeps reading what arrives. If a tile
-stops reading, its buffer fills, the network backs up behind it, and eventually other tiles
-can't send. Worse, software can deadlock itself even with a perfect network: tile A blocks
-sending to B while B blocks sending to A, both receive buffers full, neither reading. This is
-*message-dependent* (protocol) deadlock, and no router proof can rule it out; it's the
-program's job. The demo avoids it by keeping messages few and small relative to the 512-word
-buffers and by always reading before sending more (the heat workers, for example, send their
-two edge rows and then read until they have both neighbours' rows, keeping any early row for
-the next step). Real systems use separate networks or virtual channels for requests and replies.
+**The one assumption.** All of this assumes every tile keeps reading what arrives. Nothing in
+the hardware enforces it. If a tile stops reading, its buffer fills, the network backs up behind
+it, and eventually other tiles can't send. Worse, software can deadlock itself even with a
+perfect network: tile A blocks sending to B while B blocks sending to A, both receive buffers
+full, neither reading. This is *message-dependent* (protocol) deadlock, and no router proof can
+rule it out; it's the program's job. Two ways the demo keeps its side:
+
+- A receive buffer that fills up is fine as long as its tile isn't stuck. In the Mandelbrot run
+  with 15 workers, 30 replies of 18 words (540) can be due at the boss, more than its 513 words
+  of buffer, so a few can wait in the mesh. The boss still never gets stuck: it is at (0,0), so
+  everything it sends goes east and south while every reply comes west and north (XY routing),
+  on different links and buffers, and each worker has at most two small requests waiting.
+- Every message must be expected. The review of this chip found a real hang here: the boss
+  hands out the heat strips one after another, so worker 2 can get its first edge row from
+  worker 1 *before* its own "start" message. The worker loop dropped that row as unknown, and
+  worker 2 then waited for it forever. With the boss's usual timing it never happened; a pause
+  of a few hundred cycles between hand-outs (`demo_gap`, `dv/test_demo.py::test_demo_gap`)
+  hung the 8-worker run every time. The worker loop now keeps such early rows for the strip.
+  Timing that happens to work is not a protocol.
+
+Real systems use separate networks or virtual channels for requests and replies, and protocols
+where every message has a known place to go.
 
 **Checked by mutation.** `formal/mutate.py` breaks the router 7 ways (let go of an output
 mid-packet, Y-first routing, pop a flit that wasn't taken, overrun a full buffer, don't hold
-the winner while waiting, treat body flits as headers, fixed priority instead of round robin).
-Each must make a proof fail, so none of them is vacuous.
+the winner while waiting, treat body flits as headers, fixed priority instead of round robin)
+and the network interface 6 ways (`last` one word early, a destination one past the edge, a flit
+counted as sent without ready, len one short, the receive FIFO overrun, its output register
+refilled while full). Each must make a proof fail, so none of them is vacuous.
 
 **Random traffic.** `dv/test_noc.py` drives whole meshes (1 x 1 to 8 x 8) with random packets
 from every node under six patterns (uniform, transpose, hotspot, bit complement, neighbour,
@@ -241,37 +280,39 @@ make -C manycore/formal           # the proofs
 
 ```
 round trip to each tile, clock cycles (boss at top left):
-    --   266   266   273
-   266   273   273   273
-   273   273   273   273
+    --   273   273   280
+   273   273   280   280
    273   280   280   280
+   280   280   280   280
 
 Mandelbrot 64x32, rows handed out one at a time:
  workers     cycles  speedup  same image
   1 alone    1623382     1.00   (reference)
-       1     1610102    1.00   yes
-       2      808165    2.00   yes
-       4      408963    3.96   yes
-       8      229562    7.07   yes
-      12      147678    10.99   yes
-      15      132402    12.26   yes
+       1     1610326    1.00   yes
+       2      808270    2.00   yes
+       4      409019    3.96   yes
+       8      229590    7.07   yes
+      12      147692    10.99   yes
+      15      132430    12.25   yes
 
 Heat 16x30, 40 steps, strips swap edges every step:
  workers     cycles  speedup  same result
-  1 alone     352593     1.00   (reference)
-       2      214540    1.64   yes
-       4      166610    2.11   yes
-       8      121878    2.89   yes
-      15      100542    3.50   yes
+  1 alone     352605     1.00   (reference)
+       1      353100    0.99   yes
+       2      214564    1.64   yes
+       4      166630    2.11   yes
+       8      121918    2.89   yes
+      12      110575    3.18   yes
+      15      100617    3.50   yes
 ```
 
 What it shows:
 
 - **The network is fast; software is slow.** The hardware adds one cycle per router crossed,
   so the farthest tile (6 hops away) costs 10 cycles more per round trip than a neighbour
-  (5 more hops each way). The
-  ~266 cycles are the two programs writing and polling registers. The steps of 7 are the length
-  of the polling loop: a reply that arrives a few cycles later is noticed one loop later.
+  (5 more hops each way). The ~273 cycles are the two programs writing and polling registers,
+  and the steps of 7 are the length of the polling loop: a reply that arrives a few cycles
+  later is noticed one loop later, so 10 cycles show up as one or two steps.
 - **Mandelbrot scales almost perfectly**: each row is independent, a row's work is far bigger
   than its 18-word message, and handing rows out one at a time balances the load (rows near the
   middle of the picture take much longer). With 15 workers it reaches 12.3x, not 15x, because
@@ -283,24 +324,40 @@ What it shows:
   is the classic surface-to-volume problem of parallel computing: bigger grids per worker would
   scale better. Both programs check every result against the boss's own single-core run, and
   `dv/test_demo.py` checks those against a Python model (`model/mc_model.py`).
+- **The baseline is fair**: "1 alone" is the same core, clock, memories and compiled function
+  running on the boss with no messages at all, timed the same way (`mcycle` on tile 0). The
+  Mandelbrot runs include unpacking results into the picture (the boss does that alone too);
+  the heat runs leave out collecting the result rows afterwards, which the boss alone doesn't
+  need, so heat's speed-up is the computation only.
 
 ## 66.9 Size, speed, and the board
 
 Open-source estimates (`make -C manycore est`, `study/timing/manycore/`; guide 31 for how far
-to trust them):
+to trust them). "LUTs" includes the LUTs used as RAM:
 
 | | Yosys LUTs | flip-flops | DSP | block RAM |
 |---|---|---|---|---|
 | one router (middle) | ~780 | ~390 | 0 | 0 |
-| one tile (core + memories + NI) | ~3,600 | ~2,100 | 4 | 6 RAMB36 + 1 RAMB18 |
-| whole chip, 4 x 4 | ~63,000 | ~38,700 | 64 | 96 RAMB36 + 16 RAMB18 |
+| one tile (core + memories + NI) | ~3,000 | ~1,300 | 4 | 6 RAMB36 + 1 RAMB18 |
+| whole chip, 4 x 4 | ~47,800 | ~22,200 | 64 | 96 RAMB36 + 16 RAMB18 |
 
-The XC7A100T has 63,400 LUTs. Yosys counts about 20% more LUTs than Vivado on this design style
-(guide 31), so the real figure may be around 50,000 (~80%): it should fit, but it is the
-fullest design in this repo and routing may get hard. If it doesn't fit, a 4 x 3 grid is one
-Vivado option away (`-tclargs -h 3`). The worst estimated path is ~11.5 ns, inside one router
-(header -> route -> arbiter -> crossbar -> the next router's buffer), so the board top runs
-everything at 50 MHz from an MMCM, with room to spare.
+The first version was ~63,500 LUTs and ~38,600 flip-flops, and the XC7A100T has 63,400 LUTs.
+Yosys counts more LUTs than Vivado, but by how much depends on the design: in this repo Vivado
+came out 0.79x of the Yosys count on the core and on the FPGA-in-the-FPGA (guide 63) and 0.93x
+on the gzip compressor (guide 65). So the first version would have been 50,000 to 59,000 real
+LUTs, 79% to 93% of the part: maybe fitting, likely hard to route.
+
+The biggest single block was the core's register file: 31 x 32 flip-flops with two 31-to-1 read
+muxes, about 1,200 LUTs and 990 flip-flops in every tile, because every register was cleared at
+reset, and a memory with a reset can't be built from LUT RAM. The RISC-V spec doesn't require
+that reset (crt0 sets sp and gp, and compiled code never reads a register it hasn't written), so
+the core has an `RF_RESET` parameter, and the tiles set it to 0: the registers become 32 x 32
+LUT RAM (a few dozen LUTs). That took ~1,100 LUTs and ~990 flip-flops out of every tile. The
+demo test runs the chip with every uninitialised flop and memory random to check nothing relied
+on zeros. Now the estimate is 38,000 to 44,000 real LUTs, 60% to 70% of the part. If it still
+doesn't fit, a 4 x 3 grid is one Vivado option away (`-tclargs -h 3`). The worst estimated path
+is ~11.4 ns, inside one router (header -> route -> arbiter -> crossbar -> the next router's
+buffer), so the board top runs everything at 50 MHz from an MMCM, with room to spare.
 
 `board/nexys_a7_mc_top.sv`: the console on the USB-UART at 1 Mbaud, one LED per tile (lit while
 that core works on something: watch the Mandelbrot spread across the board), CPU_RESET starts

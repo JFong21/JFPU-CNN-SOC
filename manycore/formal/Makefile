@@ -1,6 +1,6 @@
 # Proofs for the many-core chip's network (docs/learn/66).
 #
-#   make -C manycore/formal          everything below, 4 at a time, then a summary (~20 min)
+#   make -C manycore/formal          everything below, 4 at a time, then a summary (~40 min)
 #   make -C manycore/formal cdg      the link graph has no cycle, every mesh 1x1..16x16 (seconds)
 #   python3 mutate.py                break the router 7 ways; each must be caught (~30 min)
 #
@@ -9,8 +9,9 @@
 # this uses the native Yosys 0.60 build from study/timing/setup.sh ($(ABC)).
 ABC   ?= $(HOME)/fpga-tools/yosys/yosys-abc
 ABCD  := $(CURDIR)/.abcbin
-TASKS := router/router.sby:prove_mid router/router.sby:prove_corner router/router.sby:prove_edge \
-         router/router.sby:prove_far router/router.sby:cover \
+RKINDS := mid corner edge far ne w e sw s se col_top col_mid col_bot row_left row_mid row_right one far_se
+TASKS := $(RKINDS:%=router/router.sby:prove_%) router/router.sby:cover \
+         ni/ni.sby:prove ni/ni.sby:prove_16 ni/ni.sby:cover \
          mesh/mesh.sby:bmc_2x2 mesh/mesh.sby:bmc_3x3 mesh/mesh.sby:cover
 
 .PHONY: all cdg

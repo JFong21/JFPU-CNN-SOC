@@ -23,8 +23,9 @@ sys.path.insert(0, os.path.join(ROOT, "model"))
 import mc_model as M      # noqa: E402
 
 
-def run(w, h, prog):
-    r = subprocess.run(["make", "-s", "-C", ROOT, "W=%d" % w, "H=%d" % h, "PROG=" + prog, "run"],
+def run(w, h, prog, plusargs="", make_args=()):
+    r = subprocess.run(["make", "-s", "-C", ROOT, "W=%d" % w, "H=%d" % h, "PROG=" + prog, "run",
+                        "PLUSARGS=" + plusargs] + list(make_args),
                        capture_output=True, text=True, timeout=3600)
     assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
     return r.stdout.replace("\r", "")
@@ -66,3 +67,17 @@ def test_demo(w, h):
         assert all(a > b for a, b in zip(cyc, cyc[1:])), "more workers must be faster: %s" % rows
     if nt == 16:
         assert table(out, "Mandelbrot 64x32")[-1][2] >= 1100      # 15 workers: at least 11x
+
+
+def test_demo_gap():
+    """demo built with a pause between the boss's heat hand-outs (fw/demo.c HEAT_GAP): a worker
+    then gets its first halo from a neighbour before its own T_HEAT. That halo used to be dropped
+    by the worker loop, and the run hung forever at 8 workers.
+    Also run with every uninitialised flop and memory random (Verilator --x-initial unique): the
+    tiles' registers have no reset (mc_tile RF_RESET=0), so nothing may rely on them being 0"""
+    out = run(4, 4, "demo_gap", "+cycles=30000000 +verilator+rand+reset+2 +verilator+seed+5",
+              ["VFLAGS=--x-initial unique", "OBJ=build/obj_4x4_demo_gap_rand"])   # ~7.2M cycles when it works
+    assert "DONE" in out, out[-2000:]
+    assert "heat sum %d" % M.heat() in out
+    rows = table(out, "Heat 16x30")
+    assert all(r[3] in ("yes", "(reference)") for r in rows), rows
