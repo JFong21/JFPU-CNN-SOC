@@ -3245,4 +3245,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~8.1k LUT + ~680 RAM64M, 51 RAMB36, worst path ~16.6 ns of 20)"
+    open: "Vivado done: 50 MHz met (WNS +0.091, WHS +0.022), 10,085 LUT (2,848 LUTRAM), 4,231 FF, 53.5 BRAM after the LUT-RAM fix (first build 23.6k LUT / 19.3k FF); the board and a real PC still to do"

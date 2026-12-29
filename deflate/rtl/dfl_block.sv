@@ -94,8 +94,10 @@ module dfl_block #(
         .wdata ({s_lit, s_data, s_dist}), .raddr (sb_ra), .rdata (sb_q));
 
     // ---- run-length coded code lengths --------------------------------------------------------
-    logic [11:0]   rle [512];        // {symbol 5, extra 7}
+    // written in B_FL at nr, read at i (its own LUT RAM: an array written inside the reset
+    // process below would be built from flip-flops by Vivado)
     logic [8:0]    nr;
+    logic [11:0]   rle_q;            // {symbol 5, extra 7} at i
 
     // ---- the Huffman builder ---------------------------------------------------------------------
     logic          hb_start, hb_done, hb_we;
@@ -175,6 +177,8 @@ module dfl_block #(
         else if (rr >= 9'd3)     begin fl_sym = 5'd16; fl_ext = 7'(rk16 - 9'd3); fl_used = rk16; end
         else                     begin fl_sym = 5'(cv); fl_ext = '0;            fl_used = 9'd1; end
     end
+    dfl_lram #(.W (12)) u_rle (.clk, .we (st == B_FL), .waddr (nr), .wdata ({fl_sym, fl_ext}),
+        .raddr (i[8:0]), .rdata (rle_q));
     function automatic logic [2:0] cl_ebits(input logic [4:0] s);
         return s == 5'd18 ? 3'd7 : s == 5'd17 ? 3'd3 : s == 5'd16 ? 3'd2 : 3'd0;
     endfunction
@@ -251,9 +255,9 @@ module dfl_block #(
                 p_valid = 1'b1; p_bits = {29'd0, len_q[2:0]}; p_len = 6'd3;
             end
             B_DRLE: begin
-                len_ra = 9'(T_CL) + 9'(rle[i[8:0]][11:7]); code_ra = len_ra;
-                p_valid = 1'b1; p_len = 6'(len_q) + 6'(cl_ebits(rle[i[8:0]][11:7]));
-                p_bits = {17'd0, 15'(code_q)} | ({25'd0, rle[i[8:0]][6:0]} << len_q);
+                len_ra = 9'(T_CL) + 9'(rle_q[11:7]); code_ra = len_ra;
+                p_valid = 1'b1; p_len = 6'(len_q) + 6'(cl_ebits(rle_q[11:7]));
+                p_bits = {17'd0, 15'(code_q)} | ({25'd0, rle_q[6:0]} << len_q);
             end
             B_P1: begin
                 len_ra = cur[23] ? {1'b0, cur[22:15]} : 9'd257 + 9'(ol.code); code_ra = len_ra;
@@ -363,7 +367,6 @@ module dfl_block #(
                     end else st <= B_FL;
                 end
                 B_FL: begin
-                    rle[nr] <= {fl_sym, fl_ext};
                     nr <= nr + 9'd1;
                     extra_cl <= extra_cl + CW'(cl_ebits(fl_sym));
                     if (cv != '0) nzf <= 1'b1;
