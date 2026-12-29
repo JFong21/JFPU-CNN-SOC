@@ -46,8 +46,8 @@ formal:
 
 lint:
 	verilator --lint-only -Wall -Wno-DECLFILENAME -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY \
-	    $(CORE_F) ../rtl/uart.sv $(MC_F) board/nexys_a7_mc_top.sv --top-module nexys_a7_mc_top 2>&1 \
-	    | grep -v 'ip/riscv-core\|rtl/uart.sv' | grep '%' || true
+	    $(CORE_F) ../rtl/uart.sv $(MC_F) board/nexys_a7_mc_top.sv ../netstack/dv/xilinx_stubs.sv --top-module nexys_a7_mc_top 2>&1 \
+	    | grep -v 'ip/riscv-core\|rtl/uart.sv\|xilinx_stubs' | grep '%' || true
 
 est:
 	bash ../study/timing/manycore/run_manycore.sh

@@ -52,6 +52,7 @@ module noc_ni import noc_pkg::*; #(
 
     logic [2:0] off;
     assign off = adr[4:2];
+    wire unused_adr = &{1'b0, adr[1:0]};   // word registers
 
     // ---- transmit -----------------------------------------------------------------------
     logic [31:0]   tx_mem [TXW];
