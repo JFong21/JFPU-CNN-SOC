@@ -38,6 +38,7 @@ module dfl_block #(
     input  logic [14:0]   s_dist,
     input  logic          s_eof,
     output logic          hold,
+    output logic          hold_now,  // hold, or the symbol being taken now ends the block
     input  logic          hold_ack,
     output logic [WB-1:0] h_addr,
     input  logic [7:0]    h_data,
@@ -148,6 +149,9 @@ module dfl_block #(
     logic take;
     assign take    = st == B_COL && s_valid && s_ready && !s_eof;
     assign s_ready = st == B_COL && !dpend;
+    logic ends;                          // the symbol taken now ends the block
+    assign ends     = nsym + 1'b1 == (SB+1)'(SYMMAX) || raw_n >= 17'(RAWLIM);
+    assign hold_now = hold || (take && ends);
 
     // the symbol going out
     lcode_t ol;
@@ -234,7 +238,10 @@ module dfl_block #(
             B_BHDR: begin p_valid = 1'b1; p_bits = {29'd0, kind, last}; p_len = 6'd3; end
             B_SALIGN, B_TALIGN: begin p_valid = 1'b1; p_align = 1'b1; end
             B_SLEN: begin p_valid = 1'b1; p_bits = {~raw[15:0], raw[15:0]}; p_len = 6'd32; end
-            B_SPUT: begin p_valid = 1'b1; p_bits = {24'd0, h_data}; p_len = 6'd8; end
+            B_SPUT: begin
+                p_valid = 1'b1; p_bits = {24'd0, h_data}; p_len = 6'd8;
+                h_addr = WB'(bstart + {15'd0, si} + (p_ready ? 32'd1 : 32'd0));   // the next byte
+            end
             B_DHDR: begin
                 p_valid = 1'b1; p_len = 6'd14;
                 p_bits = {18'd0, 4'(hclen - 5'd4), 5'(hdist - 9'd1), 5'(hlit - 9'd257)};
@@ -323,7 +330,7 @@ module dfl_block #(
                             dpend_c <= sd.code;
                             extra   <= extra + CW'(sl.nbits) + CW'(sd.nbits);
                         end
-                        if (nsym + 1'b1 == (SB+1)'(SYMMAX) || raw_n >= 17'(RAWLIM)) begin
+                        if (ends) begin
                             hold <= 1'b1; st <= B_END;
                         end
                     end
@@ -434,7 +441,7 @@ module dfl_block #(
                 B_SRD: st <= B_SPUT;
                 B_SPUT: if (p_ready) begin
                     si <= si + 17'd1;
-                    st <= (si + 17'd1 == raw) ? B_NEXT : B_SRD;
+                    if (si + 17'd1 == raw) st <= B_NEXT;
                 end
                 B_DHDR: if (p_ready) begin i <= '0; st <= B_DCL; end
                 B_DCL: if (p_ready) begin

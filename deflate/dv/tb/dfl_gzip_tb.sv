@@ -132,6 +132,15 @@ module dfl_gzip_tb #(
         $write("\n");
     end
 `endif
+`ifdef PROF
+    longint lzh [16];
+    longint bkh [64];
+    always @(posedge clk) begin lzh[dut.u_lz77.st]++; bkh[dut.u_block.st]++; end
+    final begin
+        $write("LZ"); for (int k = 0; k < 10; k++) $write(" %0d", lzh[k]); $write("\nBK");
+        for (int k = 0; k < 35; k++) $write(" %0d", bkh[k]); $write("\n");
+    end
+`endif
     task automatic show();
 `ifdef DBG
         $display("lz st %0d wr %0d pos %0d eof %0d | blk st %0d nsym %0d hold %0d | hufb %0d | out %0d",

@@ -32,11 +32,11 @@ sys.path.insert(0, HERE)
 import dfl_model as M      # noqa: E402
 import gz_send             # noqa: E402
 import simpc               # noqa: E402
-from test_deflate import BUILD, RTL, VCOV, build, corpus      # noqa: E402
+from test_deflate import BUILD, RTL_ALL, VCOV, build, corpus      # noqa: E402
 
 NET = [os.path.join(REPO, "netstack", "rtl", f) for f in
        ("net_pkg.sv", "rmii_rx.sv", "rmii_tx.sv", "net_rx.sv", "net_engine.sv", "net_ram.sv", "net_stack.sv")]
-SRCS = NET + RTL + [os.path.join(ROOT, "board", "nexys_a7_gzip_top.sv"),
+SRCS = NET + RTL_ALL + [os.path.join(ROOT, "board", "nexys_a7_gzip_top.sv"),
                     os.path.join(REPO, "netstack", "dv", "xilinx_stubs.sv"),
                     os.path.join(HERE, "tb", "gzip_board_tb.sv"), os.path.join(HERE, "tb", "net_dpi.c")]
 

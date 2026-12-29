@@ -35,7 +35,7 @@ module dfl_gzip #(
     initial if (RAWLIM + 257 > (1 << WB) - 511)
         $fatal(1, "dfl_gzip: RAWLIM %0d too big for a 2**%0d history", RAWLIM, WB);
 
-    logic          l_busy, b_busy, sym_valid, sym_ready, sym_lit, sym_eof, hold, hold_ack;
+    logic          l_busy, b_busy, sym_valid, sym_ready, sym_lit, sym_eof, hold, hold_now, hold_ack;
     logic [7:0]    sym_data, h_data;
     logic [14:0]   sym_dist;
     logic [WB-1:0] h_addr;
@@ -46,7 +46,7 @@ module dfl_gzip #(
     dfl_lz77 #(.WB (WB), .HB (HB), .MAXCHAIN (MAXCHAIN), .NICE (NICE)) u_lz77 (
         .clk, .rst_n, .start (go), .busy (l_busy), .s_valid, .s_ready, .s_data, .s_eof,
         .m_valid (sym_valid), .m_ready (sym_ready), .m_lit (sym_lit), .m_data (sym_data),
-        .m_dist (sym_dist), .m_eof (sym_eof), .hold, .hold_ack, .h_addr, .h_data, .n_in, .n_cand
+        .m_dist (sym_dist), .m_eof (sym_eof), .hold, .hold_now, .hold_ack, .h_addr, .h_data, .n_in, .n_cand
     );
 
     // CRC-32 (reflected, polynomial 0xEDB88320) of the bytes the match finder takes
@@ -66,7 +66,7 @@ module dfl_gzip #(
     dfl_block #(.WB (WB), .SYMMAX (SYMMAX), .RAWLIM (RAWLIM)) u_block (
         .clk, .rst_n, .start (go), .busy (b_busy), .s_valid (sym_valid), .s_ready (sym_ready),
         .s_lit (sym_lit), .s_data (sym_data), .s_dist (sym_dist), .s_eof (sym_eof), .hold,
-        .hold_ack, .h_addr, .h_data, .crc (~crc), .isize (n_in), .m_valid, .m_ready, .m_data,
+        .hold_now, .hold_ack, .h_addr, .h_data, .crc (~crc), .isize (n_in), .m_valid, .m_ready, .m_data,
         .m_last, .n_stored, .n_fixed, .n_dyn
     );
 endmodule

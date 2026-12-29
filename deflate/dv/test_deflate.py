@@ -27,7 +27,8 @@ import dfl_model as M      # noqa: E402
 BUILD = os.path.join(HERE, "build")
 VCOV = os.environ.get("DFL_VCOV") == "1"
 COV_MAIN = os.path.join(REPO, "beamformer", "dv", "tb", "bf_cov_main.cpp")
-RTL = [os.path.join(ROOT, "rtl", l.strip()) for l in open(os.path.join(ROOT, "rtl", "deflate.f")) if l.strip()]
+RTL_ALL = [os.path.join(ROOT, "rtl", l.strip()) for l in open(os.path.join(ROOT, "rtl", "deflate.f")) if l.strip()]
+RTL = [f for f in RTL_ALL if not f.endswith("dfl_udp.sv")]      # the compressor alone (no netstack)
 
 
 def build(top, srcs, params, tag):

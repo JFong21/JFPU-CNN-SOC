@@ -16,7 +16,7 @@
 // compare, 2 more so every position inside a match has its hash), or the input has ended.
 //
 // Per position: 3 clocks to insert it and fetch the first candidate, then for each candidate
-// 1 clock + 1 clock per byte compared; the positions inside a match are inserted one a clock.
+// 1 clock + 1 clock per 4 bytes compared (hist and look read 4 bytes a clock, dfl_ram4); the positions inside a match are inserted one a clock.
 module dfl_lz77 #(
     parameter int WB       = 15,     // history 2**WB bytes
     parameter int HB       = 15,     // hash bits
@@ -43,6 +43,7 @@ module dfl_lz77 #(
     // hold the matcher between positions; then the history's read port is h_addr -> h_data
     // (one clock later)
     input  logic          hold,
+    input  logic          hold_now,  // hold, or the symbol being taken now ends a block
     output logic          hold_ack,
     input  logic [WB-1:0] h_addr,
     output logic [7:0]    h_data,
@@ -66,12 +67,12 @@ module dfl_lz77 #(
     logic [WB-1:0] hist_ra, prev_wa, prev_ra;
     logic [8:0]    look_ra, hring_wa, hring_ra;
     logic [HB-1:0] hring_wd, hring_q, head_wa, head_ra;
-    logic [7:0]    hist_q, look_q;
+    logic [31:0]   hist_q, look_q;   // 4 bytes from the read address on
     logic [15:0]   head_wd, head_q, prev_wd, prev_q;
 
-    dfl_ram #(.W (8),  .DEPTH (1 << WB)) u_hist  (.clk, .we (hist_we), .waddr (wr[WB-1:0]),
+    dfl_ram4 #(.DEPTH (1 << WB)) u_hist (.clk, .we (hist_we), .waddr (wr[WB-1:0]),
         .wdata (s_data), .raddr (hist_ra), .rdata (hist_q));
-    dfl_ram #(.W (8),  .DEPTH (512))     u_look  (.clk, .we (look_we), .waddr (wr[8:0]),
+    dfl_ram4 #(.DEPTH (512))     u_look (.clk, .we (look_we), .waddr (wr[8:0]),
         .wdata (s_data), .raddr (look_ra), .rdata (look_q));
     dfl_ram #(.W (HB), .DEPTH (512))     u_hring (.clk, .we (hring_we), .waddr (hring_wa),
         .wdata (hring_wd), .raddr (hring_ra), .rdata (hring_q));
@@ -110,18 +111,27 @@ module dfl_lz77 #(
     // candidate check (S_CAND)
     logic [15:0] d;
     logic        dvalid;
-    assign d      = pos[15:0] - cand;
+    logic [15:0] cc;                 // the candidate: the old head in S_H2, else the chain's
+    assign cc     = st == S_H2 ? head_q : cand;
+    assign d      = pos[15:0] - cc;
     assign dvalid = d != 16'd0 && d <= 16'(DMAX) && (pos[31:16] != '0 || d <= pos[15:0]) &&
                     d > lastd && chain != CW'(MAXCHAIN);
     logic [WB-1:0] q;
     assign q = pos[WB-1:0] - d[WB-1:0];
 
-    // compare (S_CMP)
-    logic        eq;
-    logic [8:0]  lf;
+    // compare (S_CMP): 4 bytes a clock; ne = how many lead bytes match (0..4), lf = the match
+    // length if it ends here (never past avail)
+    logic [2:0]  ne;
+    logic [8:0]  left, lf;
+    logic        more;               // all 4 matched and there's more to compare
     logic [15:0] nc;
-    assign eq = hist_q == look_q;
-    assign lf = eq ? L + 9'd1 : L;
+    always_comb begin
+        ne = 3'd4;
+        for (int b = 3; b >= 0; b--) if (hist_q[8*b +: 8] != look_q[8*b +: 8]) ne = 3'(b);
+    end
+    assign left = avail - L;
+    assign more = ne == 3'd4 && left > 9'd4;
+    assign lf   = L + ((9'(ne) < left) ? 9'(ne) : left);
     assign nc = first ? prev_q : nextc;
 
     // insert pipeline (S_INS): stage 1 reads the hash, 2 reads head, 3 writes head and prev
@@ -150,6 +160,7 @@ module dfl_lz77 #(
             S_CLR: begin head_we = 1'b1; head_wa = clr[HB-1:0]; head_wd = '0; end
             S_IDLE, S_FIN: hist_ra = h_addr;
             S_H2: begin head_we = 1'b1; prev_we = 1'b1; end
+            S_OUT: begin look_ra = pos[8:0] + 9'd1; hring_ra = pos[8:0] + 9'd1; end
             S_CMP: begin hist_ra = qa; look_ra = la; end
             S_INS: begin
                 hring_ra = ik[8:0];
@@ -165,7 +176,7 @@ module dfl_lz77 #(
     end
     // in S_INS the head read is stage 2's (hring_q of the position issued last clock), and
     // stage 3 writes on the clock its head word arrives: i2_* below hold stage 3's position
-    assign h_data   = hist_q;
+    assign h_data   = hist_q[7:0];
     assign hold_ack = hold && (st == S_IDLE || st == S_FIN);
 
     assign m_valid = st == S_OUT || st == S_EOF;
@@ -203,22 +214,18 @@ module dfl_lz77 #(
                     end
                 end
                 S_H1: begin
-                    lit <= look_q;
+                    lit <= look_q[7:0];
                     hsh <= hring_q;
                     best <= 9'd2;
-                    st  <= short ? S_OUT : S_H2;
-                end
-                S_H2: begin
-                    cand  <= head_q;
                     lastd <= '0;
                     chain <= '0;
-                    st    <= S_CAND;
+                    st  <= short ? S_OUT : S_H2;
                 end
-                S_CAND: begin
+                S_H2, S_CAND: begin
                     if (!dvalid) st <= S_OUT;
                     else begin
-                        qa    <= q + 1'b1;
-                        la    <= pos[8:0] + 9'd1;
+                        qa    <= q + WB'(4);
+                        la    <= pos[8:0] + 9'd4;
                         L     <= '0;
                         lastd <= d;
                         curd  <= d;
@@ -231,10 +238,10 @@ module dfl_lz77 #(
                 S_CMP: begin
                     first <= 1'b0;
                     if (first) nextc <= prev_q;
-                    if (eq && L + 9'd1 < avail) begin
-                        qa <= qa + 1'b1;
-                        la <= la + 9'd1;
-                        L  <= L + 9'd1;
+                    if (more) begin
+                        qa <= qa + WB'(4);
+                        la <= la + 9'd4;
+                        L  <= L + 9'd4;
                     end else begin
                         if (lf > best) begin
                             best  <= lf;
@@ -254,8 +261,18 @@ module dfl_lz77 #(
                         pos  <= pos + {23'd0, best};
                         st   <= S_INS;
                     end else begin
+                        // a literal: start the next position now unless held (hold_now
+                        // includes a block ending on this very symbol)
                         pos <= pos + 32'd1;
                         st  <= S_IDLE;
+                        if (!hold_now) begin
+                            if (eof_seen && ahead == 10'd1) st <= S_EOF;
+                            else if (ahead != 10'd1 && (eof_seen || ahead >= 10'd261)) begin
+                                avail <= ahead > 10'd259 ? 9'd258 : 9'(ahead - 10'd1);
+                                short <= ahead < 10'd4;
+                                st    <= S_H1;
+                            end
+                        end
                     end
                 end
                 S_INS: begin
