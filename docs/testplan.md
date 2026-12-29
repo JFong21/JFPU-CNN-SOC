@@ -72,7 +72,7 @@ so in the coverage column.
 
 ## Summary
 
-335 scenarios: 20 closed, 293 covered, 22 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+342 scenarios: 20 closed, 299 covered, 23 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -103,7 +103,7 @@ so in the coverage column.
 | [DN](#dn) Noise-removing microphone (separate top) | 7 | 6 | 0 | 1 | 0 |
 | [WG](#wg) WireGuard endpoint (WG=1, slot 8) | 9 | 8 | 0 | 1 | 0 |
 | [EF](#ef) FPGA inside the FPGA (separate top) and its open-source flow | 11 | 10 | 0 | 1 | 0 |
-| [DFL](#dfl) Hardware gzip compressor (separate top) | 8 | 7 | 0 | 1 | 0 |
+| [DFL](#dfl) Hardware gzip compressor (separate top) | 15 | 13 | 0 | 2 | 0 |
 
 ## Gaps
 
@@ -153,6 +153,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | WG-09 | on the board: Vivado timing and resources at 100 MHz, the real PHY, a PC running wg-quick against the board | gap | no WG board top yet; Vivado and the board need Joseph's PC (open-source estimate in docs/learn/62-wireguard-vpn.md) |
 | EF-10 | on the board: Vivado resources and timing of the fabric (with its loop DRC downgraded and the multicycle/false-path constraints), a bitstream loaded from the PC with efprog.py, the examples on the switches, LEDs and display | gap | Vivado and the board need Joseph's PC (open-source estimate in docs/learn/63-fpga-in-an-fpga.md) |
 | DFL-08 | on the board: Vivado timing and resources, a real PC over the cable | gap | not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~8.1k LUT + ~680 RAM64M, 51 RAMB36, worst path ~16.6 ns of 20) |
+| MC-07 | on the board: Vivado fit and timing of the 4x4 chip at 50 MHz, the demo on the console, LEDs per tile | gap | not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~63k Yosys LUTs (Yosys ~20% high), 38.7k FF, 64 DSP, 96 RAMB36 + 16 RAMB18, worst path ~11.5 ns est); fallback 4x3 (-tclargs -h 3) |
 
 ## CORE
 
@@ -849,6 +850,13 @@ deflate cov) stand in for them.
 | DFL-06 | error | protocol: datagrams lost, repeated and delayed both ways (resends answered from the saved reply, byte for byte), a late 'full' reply after the piece's resend was taken (the reply's taken bit stops the PC sending the piece twice), an abandoned job replaced by a new one, a repeated start not restarting a running job, a finished job's id starting a new job, other job ids, stale sequence numbers, short datagrams, other ports ignored | scripted drop/dup/late plus 5% random loss and duplication; junk datagrams | .gz still byte exact; resend counter; nothing answered to junk | _directed_ | `py/deflate/dv/test_board.py::test_lost_and_repeated`<br>`py/deflate/dv/test_board.py::test_jobs_and_strays`<br>`py/deflate/dv/test_board.py::test_late_full_reply`<br>`py/deflate/dv/test_board.py::test_same_id_again` | covered |
 | DFL-07 | system | Linux as the PC (TAP device): ping, host/gz_send.py as a separate program on a real UDP socket, gunzip on the resulting files | sudo make -C deflate tap | ping answered; the .gz files byte exact with the model; gunzip restores them | _directed (needs root; skipped otherwise)_ | `py/deflate/dv/test_board.py::test_tap` | covered |
 | DFL-08 | system | on the board: Vivado timing and resources, a real PC over the cable | deflate/scripts/build.tcl in Vivado; gz_send.py on a PC at 192.168.7.1 | WNS/WHS >= 0; gunzip opens the files; throughput measured | _lab_ |  | gap: not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~8.1k LUT + ~680 RAM64M, 51 RAMB36, worst path ~16.6 ns of 20) |
+| MC-01 | feature | many-core network: packets arrive at the right tile, whole and alone, unchanged, in order per pair, none lost or doubled; the network empties after traffic stops (no lock-up) on meshes 1x1..8x8 | dv/tb/tb_noc.sv random packets 0-64 words from every node: uniform, transpose, hotspot, bit complement, neighbour, all-to-one; loads to 100% with sinks ready 10-100%; sources pausing mid-packet; DEPTH 2/4/8; 23 cases x 2 seeds | per-flit scoreboard at every ejection port (destination, len, last, source + sequence, payload hash); every packet sent arrives within the drain time | _scoreboard checks every flit_ | `py/manycore/dv/test_noc.py::test_mesh`<br>`make/manycore:test` | covered |
+| MC-02 | feature | router contract (G1 unchanged/no loss/order, G2 XY turn rule + never off the mesh, G3 wormhole, G4 valid/ready, G5 no idling + round-robin fairness <= 4) for any length of run at a middle, corner, edge and far router, under only the neighbours' guarantees | formal/router/router_formal.sv, free inputs under E1-E3 (assume-guarantee); ABC PDR | prove_mid/prove_corner/prove_edge/prove_far PASS; covers (packet end with other outputs busy, all five outputs at once, fairness bound 4 reached) | _formal_ | `make/manycore/formal:all`<br>`py/manycore/formal/mutate.py` | covered |
+| MC-03 | feature | deadlock freedom: the channel dependency graph built from the router's proven rules has no cycle for every mesh 1x1..16x16 (Dally and Seitz); a router allowing X-first or Y-first has one | formal/cdg.py, and --both | no cycle (XY); a cycle found in 2x2 (--both) | _exhaustive graph check_ | `make/manycore/formal:cdg` | covered |
+| MC-04 | feature | whole mesh, no router reasoning: packets at the right node whole and alone; any chosen flit arrives unchanged, in order after exactly the flits sent before it on its pair (BOUNDED: 10 cycles 2x2, 7 cycles 3x3) | formal/mesh/mesh_formal.sv: real noc_mesh, free network-interface stand-ins (whole packets, <= 3 flits) | bmc_2x2, bmc_3x3 PASS; cover a chosen flit across, every node sending and receiving at once | _formal (bounded)_ | `make/manycore/formal:all` | covered |
+| MC-05 | feature | network interface: every register; destination outside the mesh and 65th word set TX_ERR (cleared by W1C) and send nothing; empty and 64-word packets; send to self; RX_LAST; RXDATA empty reads 0; round trip with every tile; replies from all tiles at once; receive buffer flooded past full backs up without loss | fw/nitest.c on 1x1, 2x2, 3x2 and 4x4 chips | every check prints ok, ALL OK | _self-checking firmware_ | `py/manycore/dv/test_demo.py::test_nitest` | covered |
+| MC-06 | system | many-core chip running the demo: ping map, Mandelbrot and heat (halo exchange) on 1..15 workers; results identical to the single-core run and to the Python model; more workers always faster | fw/demo.c on 2x2 and 4x4 (make -C manycore run) | sums + picture == model/mc_model.py; 'yes' on every run; cycles strictly falling; 15 workers >= 11x on Mandelbrot (12.26x) | _self-checking + model_ | `py/manycore/dv/test_demo.py::test_demo`<br>`make/manycore:run` | covered |
+| MC-07 | system | on the board: Vivado fit and timing of the 4x4 chip at 50 MHz, the demo on the console, LEDs per tile | manycore/scripts/build.tcl in Vivado; a terminal at 1 Mbaud | fits; WNS/WHS >= 0; demo output as in simulation | _lab_ |  | gap: not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~63k Yosys LUTs (Yosys ~20% high), 38.7k FF, 64 DSP, 96 RAMB36 + 16 RAMB18, worst path ~11.5 ns est); fallback 4x3 (-tclargs -h 3) |
 
 ## Test reference forms
 

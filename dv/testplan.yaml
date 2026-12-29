@@ -3238,3 +3238,60 @@ sections:
     tests: []
     status: gap
     open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~8.1k LUT + ~680 RAM64M, 51 RAMB36, worst path ~16.6 ns of 20)"
+  - id: MC-01
+    kind: feature
+    title: "many-core network: packets arrive at the right tile, whole and alone, unchanged, in order per pair, none lost or doubled; the network empties after traffic stops (no lock-up) on meshes 1x1..8x8"
+    stimulus: "dv/tb/tb_noc.sv random packets 0-64 words from every node: uniform, transpose, hotspot, bit complement, neighbour, all-to-one; loads to 100% with sinks ready 10-100%; sources pausing mid-packet; DEPTH 2/4/8; 23 cases x 2 seeds"
+    check: "per-flit scoreboard at every ejection port (destination, len, last, source + sequence, payload hash); every packet sent arrives within the drain time"
+    no_bins: "scoreboard checks every flit"
+    tests: [py/manycore/dv/test_noc.py::test_mesh, make/manycore:test]
+    status: covered
+  - id: MC-02
+    kind: feature
+    title: "router contract (G1 unchanged/no loss/order, G2 XY turn rule + never off the mesh, G3 wormhole, G4 valid/ready, G5 no idling + round-robin fairness <= 4) for any length of run at a middle, corner, edge and far router, under only the neighbours' guarantees"
+    stimulus: "formal/router/router_formal.sv, free inputs under E1-E3 (assume-guarantee); ABC PDR"
+    check: "prove_mid/prove_corner/prove_edge/prove_far PASS; covers (packet end with other outputs busy, all five outputs at once, fairness bound 4 reached)"
+    no_bins: "formal"
+    tests: [make/manycore/formal:all, py/manycore/formal/mutate.py]
+    status: covered
+  - id: MC-03
+    kind: feature
+    title: "deadlock freedom: the channel dependency graph built from the router's proven rules has no cycle for every mesh 1x1..16x16 (Dally and Seitz); a router allowing X-first or Y-first has one"
+    stimulus: "formal/cdg.py, and --both"
+    check: "no cycle (XY); a cycle found in 2x2 (--both)"
+    no_bins: "exhaustive graph check"
+    tests: [make/manycore/formal:cdg]
+    status: covered
+  - id: MC-04
+    kind: feature
+    title: "whole mesh, no router reasoning: packets at the right node whole and alone; any chosen flit arrives unchanged, in order after exactly the flits sent before it on its pair (BOUNDED: 10 cycles 2x2, 7 cycles 3x3)"
+    stimulus: "formal/mesh/mesh_formal.sv: real noc_mesh, free network-interface stand-ins (whole packets, <= 3 flits)"
+    check: "bmc_2x2, bmc_3x3 PASS; cover a chosen flit across, every node sending and receiving at once"
+    no_bins: "formal (bounded)"
+    tests: [make/manycore/formal:all]
+    status: covered
+  - id: MC-05
+    kind: feature
+    title: "network interface: every register; destination outside the mesh and 65th word set TX_ERR (cleared by W1C) and send nothing; empty and 64-word packets; send to self; RX_LAST; RXDATA empty reads 0; round trip with every tile; replies from all tiles at once; receive buffer flooded past full backs up without loss"
+    stimulus: "fw/nitest.c on 1x1, 2x2, 3x2 and 4x4 chips"
+    check: "every check prints ok, ALL OK"
+    no_bins: "self-checking firmware"
+    tests: [py/manycore/dv/test_demo.py::test_nitest]
+    status: covered
+  - id: MC-06
+    kind: system
+    title: "many-core chip running the demo: ping map, Mandelbrot and heat (halo exchange) on 1..15 workers; results identical to the single-core run and to the Python model; more workers always faster"
+    stimulus: "fw/demo.c on 2x2 and 4x4 (make -C manycore run)"
+    check: "sums + picture == model/mc_model.py; 'yes' on every run; cycles strictly falling; 15 workers >= 11x on Mandelbrot (12.26x)"
+    no_bins: "self-checking + model"
+    tests: [py/manycore/dv/test_demo.py::test_demo, make/manycore:run]
+    status: covered
+  - id: MC-07
+    kind: system
+    title: "on the board: Vivado fit and timing of the 4x4 chip at 50 MHz, the demo on the console, LEDs per tile"
+    stimulus: "manycore/scripts/build.tcl in Vivado; a terminal at 1 Mbaud"
+    check: "fits; WNS/WHS >= 0; demo output as in simulation"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~63k Yosys LUTs (Yosys ~20% high), 38.7k FF, 64 DSP, 96 RAMB36 + 16 RAMB18, worst path ~11.5 ns est); fallback 4x3 (-tclargs -h 3)"
