@@ -76,6 +76,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 62 | [A WireGuard VPN endpoint in hardware](62-wireguard-vpn.md) | WireGuard's four messages, splitting a protocol between RTL and a CPU, ChaCha20 and Poly1305 in RTL (26-bit limbs), a fixed-time X25519 core with register renaming, the replay window and a k-induction proof of it, the Noise IK handshake in firmware, key confirmation and timers, testing against a real WireGuard and not only your own model, what a learning build does not protect against (public keys, a weak random source) |
 | 63 | [An FPGA inside the FPGA](63-fpga-in-an-fpga.md) | what an FPGA is made of (LUTs, flip-flops, routing muxes, pads, a configuration chain), a fabric of 256 LUT4s in RTL, the whole flow written by hand: Yosys and ABC LUT mapping, packing, placement by simulated annealing, routing by negotiated congestion (PathFinder), static timing and why Vivado can't time a design inside the fabric, a bitstream with CRC and DONE/GSR/GHIGH, testing a compiler with a reference simulator, a fuzzer and a formal equivalence check that has to be seen failing |
 | 64 | [The CPU's own paths at 100 MHz](64-cpu-commit-paths-100mhz.md) | reading a Vivado path cell by cell, making the forwarding compares a cycle ahead, keeping a late signal's fanout small (enables instead of muxes), one extra cycle only where a late compare could decide a trap (misaligned branches, armed watchpoints), registering an interrupt line that wasn't a flop, what the registered RAM reads cost the keyword spotter |
+| 65 | [A gzip compressor in hardware](65-gzip-compressor.md) | DEFLATE and gzip: LZ77 with hash chains (16-bit position tags, look-ahead, a 4-byte compare), Huffman codes built in RTL (merge sort, Moffat-Katajainen in-place lengths, length limiting, canonical codes), stored / fixed / dynamic blocks chosen by exact bit count, a reliable file transfer over UDP without TCP, tests against a bit-exact model with gunzip and Linux (TAP) as judges |
 
 ## Runnable examples (numpy only)
 
@@ -152,5 +153,9 @@ is the detector build's real worst timing path, used in guide 11.
 | **simulated annealing** | an optimizer that accepts some worse moves on purpose, fewer as a "temperature" falls, to escape bad local arrangements (FPGA placement) | 63 |
 | **PathFinder** | the negotiated-congestion router: nets may share wires at first, sharing gets more expensive every iteration until no wire carries two nets | 63 |
 | **miter / equivalence check** | two circuits with the same inputs and an output that rises when their outputs differ; proving it never rises proves them equivalent | 63 |
+| **LZ77** | compressing by replacing repeated bytes with (length, distance) copies of earlier data | 65 |
+| **hash chain** | lists of earlier positions with the same hash of their first bytes, so a compressor only compares likely matches | 65 |
+| **canonical Huffman code** | codes given out in order of length then symbol, so sending each symbol's code length is enough to rebuild them | 65 |
+| **Kraft sum** | the sum of 2^-length over a prefix code's codes: exactly 1 for a complete code, never more | 65 |
 | **UART** | a simple serial line: start bit, 8 data bits, stop bit | 6, 8 |
 | **Wishbone** | the simple on-chip bus between the CPU and the peripherals | 5, 6 |
