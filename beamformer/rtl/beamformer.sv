@@ -11,8 +11,8 @@
 // Good enough here because our audio (< 5 kHz) is slow compared with the 48.8 kHz sample rate.
 //
 // One term per clock: NBEAM * NMIC = 296 (line) or 576 (ring) clocks per sample, of 2048.
-// Pipeline: c0 delay ROM -> c1 two history reads -> c2 (x1-x0)*f -> c3 accumulate
-//           -> c4 beam sample, square, audio tap -> c5 power accumulate -> c6 argmax
+// Pipeline: c0 delay ROM -> c1 two history reads -> c2 x1-x0 -> c3 (x1-x0)*f -> c4 accumulate
+//           -> c5 beam sample, square, audio tap -> c6 power accumulate -> c7 argmax
 module beamformer import bf_pkg::*; #(
     parameter     DELAY_INIT = "delay_tab.hex",
     parameter int BLOCK_LOG2 = 11,
@@ -97,20 +97,20 @@ module beamformer import bf_pkg::*; #(
     logic [DW-1:0] d_q;
     always_ff @(posedge clk) d_q <= dtab[{ib, im}];
 
-    // tags for stages 1..3
-    logic [3:1]     v, first, last;
-    logic [BW-1:0]     tb [3:1];
-    logic [CHW-1:0] tm [3:1];
+    // tags for stages 1..4
+    logic [4:1]     v, first, last;
+    logic [BW-1:0]     tb [4:1];
+    logic [CHW-1:0] tm [4:1];
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             v <= '0; first <= '0; last <= '0;
-            for (int i = 1; i <= 3; i++) begin tb[i] <= '0; tm[i] <= '0; end
+            for (int i = 1; i <= 4; i++) begin tb[i] <= '0; tm[i] <= '0; end
         end else begin
-            v     <= {v[2:1], iss};
-            first <= {first[2:1], im == '0};
-            last  <= {last[2:1], &im};
-            tb[1] <= ib; tb[2] <= tb[1]; tb[3] <= tb[2];
-            tm[1] <= im; tm[2] <= tm[1]; tm[3] <= tm[2];
+            v     <= {v[3:1], iss};
+            first <= {first[3:1], im == '0};
+            last  <= {last[3:1], &im};
+            tb[1] <= ib; tb[2] <= tb[1]; tb[3] <= tb[2]; tb[4] <= tb[3];
+            tm[1] <= im; tm[2] <= tm[1]; tm[3] <= tm[2]; tm[4] <= tm[3];
         end
     end
 
@@ -125,17 +125,28 @@ module beamformer import bf_pkg::*; #(
         f2   <= d_q[BF_DLY_FRAC-1:0];
     end
 
-    // ---- c2: (x1 - x0) * f -----------------------------------------------------------
-    logic signed [16+BF_DLY_FRAC+1:0] p3;
-    logic signed [15:0]               x0_3;
-    logic signed [16:0]               dx;
-    assign dx = {x1_q[15], x1_q} - {x0_q[15], x0_q};
+    // ---- c2: x1 - x0 ------------------------------------------------------------------
+    // its own clock: the history RAM's clock-to-out, the 17-bit subtract and the multiplier's
+    // input setup were too much for one 10 ns clock in the detector board build (Vivado:
+    // hist0 -> p3's A input, -0.38 ns, guide 68)
+    logic signed [16:0]               dx_q;
+    logic signed [15:0]               x0_2;
+    logic [BF_DLY_FRAC-1:0]           f3;
     always_ff @(posedge clk) begin
-        p3   <= dx * $signed({1'b0, f2});
-        x0_3 <= x0_q;
+        dx_q <= {x1_q[15], x1_q} - {x0_q[15], x0_q};
+        x0_2 <= x0_q;
+        f3   <= f2;
     end
 
-    // ---- c3: interpolated term, sum over mics ----------------------------------------
+    // ---- c3: (x1 - x0) * f -----------------------------------------------------------
+    logic signed [16+BF_DLY_FRAC+1:0] p3;
+    logic signed [15:0]               x0_3;
+    always_ff @(posedge clk) begin
+        p3   <= dx_q * $signed({1'b0, f3});
+        x0_3 <= x0_2;
+    end
+
+    // ---- c4: interpolated term, sum over mics ----------------------------------------
     logic signed [19:0] sum;
     logic               bv;
     logic [BW-1:0]         bb;
@@ -146,13 +157,13 @@ module beamformer import bf_pkg::*; #(
         end else begin
             logic signed [19:0] term, s;
             bv <= 1'b0;
-            if (v[3]) begin
+            if (v[4]) begin
                 term = 20'(x0_3) + 20'(p3 >>> BF_DLY_FRAC);
-                s    = (first[3] ? 20'sd0 : sum) + term;
+                s    = (first[4] ? 20'sd0 : sum) + term;
                 sum <= s;
-                if (last[3]) begin
+                if (last[4]) begin
                     bv <= 1'b1;
-                    bb <= tb[3];
+                    bb <= tb[4];
                     by <= 16'(s >>> 3);
                 end
             end
@@ -162,7 +173,7 @@ module beamformer import bf_pkg::*; #(
     assign beam_b = bb;
     assign beam_y = by;
 
-    // ---- c4: square, audio tap -------------------------------------------------------
+    // ---- c5: square, audio tap -------------------------------------------------------
     logic        sv;
     logic [BW-1:0]  sb;
     logic [31:0] sq;
@@ -182,12 +193,12 @@ module beamformer import bf_pkg::*; #(
         end
     end
 
-    // ---- c5: power per beam over a block; c6: argmax at the block's last sample ---------
-    // The accumulator read (an NBEAM-way mux) happens in c4, the add and the mean in c5, the
-    // compare against the best so far in c6: three short paths instead of one long one.
+    // ---- c6: power per beam over a block; c7: argmax at the block's last sample ---------
+    // The accumulator read (an NBEAM-way mux) happens in c5, the add and the mean in c6, the
+    // compare against the best so far in c7: three short paths instead of one long one.
     localparam int PW = 32 + BLOCK_LOG2;
     logic [PW-1:0]          pacc [NBEAM];
-    logic [PW-1:0]          prd;           // c4: this beam's running sum (0 at a block start)
+    logic [PW-1:0]          prd;           // c5: this beam's running sum (0 at a block start)
     logic [31:0]            pres [NBEAM];
     logic [BLOCK_LOG2-1:0]  scnt;
     logic                   v6, blk6, last6;

@@ -300,14 +300,20 @@ module vd_core import vd_pkg::*; (
             end
         end
     end
-    // best lag of the frame that just ended: a later lag has to beat the best by 1/8
+    // best lag of the frame that just ended: a later lag has to beat the best by 1/8.
+    // The bar (bestr + bestr/8 when positive) is kept in its own register, worked out from rac_3
+    // in the cycle bestr takes it, so the compare that enables bestr/bestli is one 40-bit compare
+    // of two flops, not the add and then the compare (Vivado, drone build: bestr -> bestli CE,
+    // 19 levels with 15 CARRY4, guide 68). bestthr always equals the old expression of bestr
+    logic signed [39:0] bestthr;
     always_ff @(posedge clk) begin
         if (t3.v && t3.kind == K_R0) bestv <= 1'b0;
         if (t3.v && t3.kind == K_AC && ac_first && !s_lmask[t3.li]) begin
-            if (!bestv || rac_3 > bestr + (bestr > 0 ? (bestr >>> 3) : 40'sd0)) begin
-                bestv  <= 1'b1;
-                bestr  <= rac_3;
-                bestli <= t3.li;
+            if (!bestv || rac_3 > bestthr) begin
+                bestv   <= 1'b1;
+                bestr   <= rac_3;
+                bestthr <= rac_3 + (rac_3 > 0 ? (rac_3 >>> 3) : 40'sd0);
+                bestli  <= t3.li;
             end
         end
     end
