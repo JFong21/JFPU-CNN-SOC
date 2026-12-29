@@ -7,7 +7,7 @@
 # only once the pointer says it's settled) or a two-flop synchronizer in rtl/ddr/ddr_bridge.sv,
 # so a datapath-only limit of one destination period is enough; the bus skew limit keeps each
 # Gray pointer's bits arriving within one period of each other.
-set cpu_clk [get_clocks -of_objects [get_pins -hier -filter {NAME =~ *u_bridge/c_rst_sr_reg[0]/C}]]
+set cpu_clk [get_clocks -of_objects [get_pins -hier -filter {NAME =~ *u_bridge/s_rst_sr_reg[0]/C}]]
 set ui_clk  [get_clocks -of_objects [get_pins -hier -filter {NAME =~ *u_bridge/req_sr_reg[0]/C}]]
 set_max_delay -datapath_only -from $cpu_clk -to $ui_clk  [get_property PERIOD $ui_clk]
 set_max_delay -datapath_only -from $ui_clk  -to $cpu_clk [get_property PERIOD $cpu_clk]

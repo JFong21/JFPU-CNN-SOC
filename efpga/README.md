@@ -60,17 +60,25 @@ LED16 is green when the fabric is configured and red when the last bitstream was
 
 ## Examples
 
-| example | what | BLEs | wires | fabric clock |
-|---|---|---|---|---|
-| blinky | 20-bit counter on LED7..0, SW0 pauses, BTNC clears | 35 | 50 | 16.7 MHz |
-| adder | 4-bit sum, difference, compare from the switches (no clock) | 17 | 106 | (25 MHz) |
-| knight | a light running back and forth on 16 LEDs, SW3..0 speed | 64 | 119 | 14.3 MHz |
-| hexcount | 16-bit hex counter on four 7-segment digits, buttons +1/-1/clear | 96 | 174 | 9.1 MHz |
-| lock | combination lock (3-1-4-1 on SW3..0, enter with BTNC) | 20 | 87 | 20 MHz |
-| mult | 8 x 8 multiplier, switches to LEDs | 160 | 431 | (25 MHz) |
+| example | what | BLEs | wires | estimate x 1.25 | div | fabric clock | Vivado slowest path |
+|---|---|---|---|---|---|---|---|
+| blinky | 20-bit counter on LED7..0, SW0 pauses, BTNC clears | 35 | 50 | 87.9 ns | 9 | 11.1 MHz | 67.9 ns |
+| adder | 4-bit sum, difference, compare from the switches (no clock) | 17 | 106 | - | 4 | (25 MHz) | - |
+| knight | a light running back and forth on 16 LEDs, SW3..0 speed | 64 | 119 | 123.0 ns | 13 | 7.7 MHz | 92.4 ns |
+| hexcount | 16-bit hex counter on four 7-segment digits, buttons +1/-1/clear | 96 | 174 | 180.6 ns | 19 | 5.3 MHz | 141.3 ns |
+| lock | combination lock (3-1-4-1 on SW3..0, enter with BTNC) | 20 | 87 | 81.3 ns | 9 | 11.1 MHz | 61.1 ns |
+| mult | 8 x 8 multiplier, switches to LEDs | 160 | 431 | - | 4 | (25 MHz) | - |
 
-Fabric clocks come from the flow's delay estimates (flow/device.py `Delays`, from
-`scripts/est.sh`), not from a board measurement.
+The flow picks `div` from its timing estimate (flow/sta.py with flow/device.py `Delays`) times a
+margin of 1.25, rounded up to whole host clocks. `Delays` is a least-squares fit to Vivado's
+post-route timing of these examples (`make fabric-sta`, scripts/fabric_sta.tcl: the bitstream as
+case analysis on the routed board). The last column is Vivado's slowest path into
+a used flip-flop, from `make fabric-sta` on the board build of 2026-12-29: all four clocked
+examples PASS (ghigh paths about 10,250 ns of slack, no loops left). The first run, with the old
+estimates (no margin), had clocked them at 60, 70, 110 and 50 ns and failed all four. Refit from new runs with
+`python3 flow/calibrate.py build/*.fabric_ends.csv`. After configuration, a readback or a
+restart the loader waits 1,024 host clocks (`SETTLE`) before the first fabric clock, which
+covers the paths from `ghigh`.
 
 ## Files
 
@@ -79,8 +87,9 @@ Fabric clocks come from the flow's delay estimates (flow/device.py `Delays`, fro
 | `flow/device.py` | the architecture: sizes, mux sources, bit layout, pads, board pins, delays |
 | `flow/synth.py` | Yosys script and its JSON netlist -> LUTs and flip-flops |
 | `flow/pack.py` `place.py` `route.py` `sta.py` `bitstream.py` | the flow's steps |
-| `flow/efflow.py` | the whole flow, reports (`.rpt`) and a floorplan picture (`.svg`, `render.py`) |
+| `flow/efflow.py` | the whole flow, reports (`.rpt`, `.ends.csv`) and a floorplan picture (`.svg`, `render.py`) |
 | `flow/fabsim.py` | runs a bitstream: decodes the bits as the hardware does |
+| `flow/casefile.py` `scripts/fabric_sta.tcl` `flow/calibrate.py` | Vivado's timing of one bitstream on the routed board, and the fit of `Delays` to it |
 | `flow/efprove.py` | formal equivalence: the bitstream on the RTL fabric vs the Verilog (Yosys miter + ABC PDR) |
 | `rtl/` | the fabric (`ef_tile`, `ef_fabric`) and its loader (`ef_loader`) |
 | `board/nexys_a7_ef_top.sv` | the Nexys A7 top; `constraints/nexys_a7_ef.xdc`; `scripts/build.tcl` (Vivado) |
@@ -97,7 +106,10 @@ one-bit mutants show it fails when it should. Testplan section EF in `docs/testp
 
 ## Status
 
-Simulation and formal only. Vivado and the board have not been run (EF-10 in the testplan):
-the fabric's routing is combinational loops by construction, which Vivado reports
-(`scripts/build.tcl` downgrades that check), and Vivado cannot time a design inside the fabric;
-the flow's own timing and the loader's divider do that.
+Simulation and formal, plus a Vivado 2023.2 build of the fabric itself at 100 MHz (WNS +2.718 ns,
+WHS +0.026 ns, 23,827 LUTs, 17,375 flip-flops; PR #89), and Vivado's timing of every example's
+bitstream on that build (`make fabric-sta`: all PASS). No design has been loaded on the board
+yet (EF-10 in the testplan). The fabric's routing is combinational loops by construction, which
+Vivado reports (`scripts/build.tcl` downgrades that check), and the board's timing can't cover a
+design inside the fabric: the flow's estimates times a 1.25 margin and the loader's divider do
+that, and `make fabric-sta` checks each bitstream against Vivado's delays.

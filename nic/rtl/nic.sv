@@ -100,6 +100,12 @@ module nic
     logic [5:0]  ctrl;
     logic [47:0] mac;
     logic [2:0]  mdio_q;
+    // the PHY's MDIO line is asynchronous to clk: two flops before the register reads it (the
+    // driver bit-bangs MDC at a few MHz at most, so two clocks of delay don't matter)
+    (* ASYNC_REG = "TRUE" *) logic [1:0] mdio_s;
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) mdio_s <= 2'b11;
+        else        mdio_s <= {mdio_s[0], mdio_i};
     logic        txdone, txerr;
     logic [31:0] c_rxok, c_nobuf, c_bad, c_filt, c_txok;
 
@@ -234,7 +240,7 @@ module nic
                     R_RXPTR:   reg_q <= {12'd0, 4'(rx_cnt), 4'd0, 4'(rx_wp_c), 4'd0, 4'(rx_rp)};
                     R_RXLEN:   reg_q <= {14'd0, info_rp[12:11], 5'd0, info_rp[10:0]};
                     R_TXPTR:   reg_q <= {13'd0, 3'((TA+1)'(TX_SLOTS) - tx_used), 5'd0, 3'(tx_rp_c), 5'd0, 3'(tx_wp)};
-                    R_MDIO:    reg_q <= {28'd0, mdio_i, mdio_q};
+                    R_MDIO:    reg_q <= {28'd0, mdio_s[1], mdio_q};
                     R_RXOK:    reg_q <= c_rxok;
                     R_RXNOBUF: reg_q <= c_nobuf;
                     R_RXBAD:   reg_q <= c_bad;

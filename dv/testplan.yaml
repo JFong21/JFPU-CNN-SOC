@@ -188,6 +188,9 @@ builds:
   deflate:
     what: "stand-alone gzip compressor: netstack on the RMII pins, a UDP file service (dfl_udp) and a DEFLATE compressor in RTL (dfl_gzip: greedy hash-chain LZ77 with a 32 KiB history, stored / fixed / dynamic Huffman blocks built in hardware, CRC-32, gzip framing); no CPU. PC side deflate/host/gz_send.py"
     select: "deflate/ (separate top deflate/board/nexys_a7_gzip_top.sv)"
+  xv6board:
+    what: "xv6 on the board: the MNIST-size SoC with the MMU core (MMU = A_EXT = 1), 4 KiB caches, DDR2 behind the MIG, the microSD controller on the slot's pins (SD = 1, SD_MODEL = 0) and the CPU's Ethernet controller on the LAN8720A (NIC = 1); fw/sdboot.c reads the kernel off the card's 0x7F partition into DDR2; 50 MHz SoC clock by default"
+    select: "board/nexys_a7_xv6_top.sv; build.tcl -top nexys_a7_xv6_top -prog sdboot; make xv6-board-test (sim/xv6_board_tb.sv + sim/tb_xv6_board.cpp)"
 
 sections:
 
@@ -2063,7 +2066,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (Yosys estimate for sd_spi: ~700 LUT, ~500 FF, buffer in LUTRAM, worst path ~5.7 ns est of 10)"
+    open: "not built or run yet: no Vivado or board in the cloud container; board/nexys_a7_xv6_top.sv runs xv6 from the card in simulation (XB-01..04), the board itself is XB-05 (Yosys estimate for sd_spi: ~700 LUT, ~500 FF, buffer in LUTRAM, worst path ~5.7 ns est of 10)"
 
 # ==================================================================================================
 - id: NIC
@@ -2152,7 +2155,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run yet: no Vivado or board in the cloud container, and no board top runs xv6 yet (open-source estimate in nic/README.md)"
+    open: "not built or run yet: no Vivado or board in the cloud container; board/nexys_a7_xv6_top.sv runs xv6 with the NIC in simulation (XB-02), the board itself is XB-05 (open-source estimate in nic/README.md)"
 
   - id: NIC-10
     kind: concurrency
@@ -3045,20 +3048,20 @@ sections:
   - id: WG-08
     kind: system
     title: "whole chip against unmodified wireguard-go over a TAP device: handshake both ways, ping/UDP echo in RTL, the firmware's status line, replayed/forged/truncated/malformed data, replayed/forged/low-order initiations, wireguard-go's rekey at 120 s, the chip's own rekey at 120 board seconds"
-    stimulus: "wg/dv/wg_soc_test.py on sim/obj/wg_sim (fw timers 100x fast), root"
+    stimulus: "wg/dv/wg_soc_test.py on sim/obj/wg_sim (fw timers 100x fast), root; wg-soc-test-50: the 50 MHz board build (CLK_HZ 50 MHz, fw/hex/wg50_sim.hex, eth_clk = clk via +eth1x)"
     check: "26 steps: replies arrive; refusals counted (replay +8, auth +6, bad +8) or logged; endpoint unmoved; every ping (114-115 per run) across wireguard-go's rekey"
     no_bins: "interop"
-    tests: [make/wg-soc-test]
+    tests: [make/wg-soc-test, make/wg-soc-test-50]
     status: covered
   - id: WG-09
     kind: system
     title: "on the board: Vivado timing and resources at 100 MHz, the real PHY, a PC running wg-quick against the board"
-    stimulus: "a board top with WG=1 (not written yet)"
+    stimulus: "board/nexys_a7_wg_top.sv (WG=1) in scripts/build.tcl"
     check: "WNS/WHS >= 0; ping through the tunnel"
     no_bins: "lab"
     tests: []
     status: gap
-    open: "no WG board top yet; Vivado and the board need Joseph's PC (open-source estimate in docs/learn/62-wireguard-vpn.md)"
+    open: "Vivado: 100 MHz misses by 3.4 ns (X25519 fold); 50 MHz closes (WNS +2.904, WHS +0.026); the board needs Joseph's PC"
 
 - id: EF
   title: "FPGA inside the FPGA (separate top) and its open-source flow"
@@ -3106,11 +3109,11 @@ sections:
     status: covered
   - id: EF-05
     kind: feature
-    title: "bitstream file (header, payload, CRC-32) and the board pin map"
-    stimulus: "a real bitstream, single-byte corruptions, a truncated file; every board pin"
-    check: "round trip exact; every corruption refused; 53 pins on distinct pads that decode back to themselves"
+    title: "bitstream file (header, payload, CRC-32), the board pin map, and the bitstream as Vivado case analysis (casefile.py for fabric_sta.tcl) with only the enabled flip-flops as endpoints"
+    stimulus: "a real bitstream, single-byte corruptions, a truncated file; every board pin; hexcount's bitstream through casefile.py, with and without the flow's ends.csv, and with an ends.csv that disagrees with the bits"
+    check: "round trip exact; every corruption refused; 53 pins on distinct pads that decode back to themselves; case file bit i = chain bit i, div, estimated period and settle carried over; endpoints = exactly the BLEs whose flip-flop the bits enable (plus plain-LUT BLEs marked ff 0 with ends.csv), each with the flow's estimate; a disagreeing ends.csv refused"
     no_bins: "unit tests"
-    tests: [py/efpga/dv/test_ef.py::test_bitstream_file, py/efpga/dv/test_ef.py::test_pin_map_is_complete]
+    tests: [py/efpga/dv/test_ef.py::test_bitstream_file, py/efpga/dv/test_ef.py::test_pin_map_is_complete, py/efpga/dv/test_ef.py::test_casefile]
     status: covered
   - id: EF-06
     kind: system
@@ -3144,9 +3147,17 @@ sections:
     no_bins: "unit test"
     tests: [py/efpga/dv/test_ef.py::test_host_program_bytes]
     status: covered
+  - id: EF-12
+    kind: flow
+    title: "fabric clock divider from timing calibrated to Vivado: delays fitted to fabric_sta.tcl's post-route results, divider covers the estimate x 1.25, per-endpoint estimates made of the path's elements, calibrate.py refits; loader SETTLE matches the flow's ghigh budget"
+    stimulus: "knight through the flow; fake Vivado arrivals made with known delays in fabric_ends.csv format; ef_loader.sv's SETTLE"
+    check: "div = max(4, ceil(period x margin / 10 ns)); every endpoint's estimate = its counts x Delays; calibrate.py recovers the known wire and ipin + lut delays; SETTLE == device.settle"
+    no_bins: "unit tests"
+    tests: [py/efpga/dv/test_ef.py::test_timing_margin_and_calibration, py/efpga/dv/test_ef.py::test_settle_matches_rtl]
+    status: covered
   - id: EF-11
     kind: feature
-    title: "readback pauses a running design and leaves it as it was, at every phase of the fabric clock; no fabric flip-flop ever loads within 4 clocks of ghigh falling or of its last load (what the XDC's multicycle assumes); the pins hold still during readback"
+    title: "readback pauses a running design and leaves it as it was, at every phase of the fabric clock; no fabric flip-flop ever loads within SETTLE + div clocks of ghigh falling or a restart, or within div clocks of its last load, a restart included (what the fabric's timing assumes: sta.py's div, fabric_sta.tcl's multicycles); the pins hold still during readback"
     stimulus: "ef_board_tb: knight running, 'R' sent div+1 times at different fabric clock phases (the test checks every phase was hit); the timing checks run in every board test"
     check: "readback bytes equal the payload; every fabric flip-flop equal before and after each readback; pins unchanged during it; status still configured"
     no_bins: "directed + bench assertions"
@@ -3154,13 +3165,13 @@ sections:
     status: covered
   - id: EF-10
     kind: system
-    title: "on the board: Vivado resources and timing of the fabric (with its loop DRC downgraded and the multicycle/false-path constraints), a bitstream loaded from the PC with efprog.py, the examples on the switches, LEDs and display"
-    stimulus: "make -C efpga bit; efpga/host/efprog.py --port COM6 program build/<example>.jfb"
-    check: "WNS/WHS >= 0; DONE LED; each example behaves as on its comment"
+    title: "on the board: Vivado resources and timing of the fabric (with its loop DRC downgraded and fabric setup a false path), each example's bitstream timed by Vivado (fabric_sta.tcl), a bitstream loaded from the PC with efprog.py, the examples on the switches, LEDs and display"
+    stimulus: "make -C efpga bit; make -C efpga examples fabric-sta; efpga/host/efprog.py --port COM6 program build/<example>.jfb"
+    check: "WNS/WHS >= 0; FABRIC STA PASS for every example; DONE LED; each example behaves as on its comment"
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado and the board need Joseph's PC (open-source estimate in docs/learn/63-fpga-in-an-fpga.md)"
+    open: "Vivado build done (PR #86: WNS +1.669, WHS +0.028 at 100 MHz); fabric_sta.tcl not run yet; the board needs Joseph's PC"
 
 # ==================================================================================================
 - id: DFL
@@ -3237,7 +3248,7 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~8.1k LUT + ~680 RAM64M, 51 RAMB36, worst path ~16.6 ns of 20)"
+    open: "Vivado done: 50 MHz met (WNS +0.091, WHS +0.022), 10,085 LUT (2,848 LUTRAM), 4,231 FF, 53.5 BRAM after the LUT-RAM fix (first build 23.6k LUT / 19.3k FF); the board and a real PC still to do"
   - id: MC-01
     kind: feature
     title: "many-core network: packets arrive at the right tile, whole and alone, unchanged, in order per pair, none lost or doubled; the network empties after traffic stops (no lock-up) on meshes 1x1..8x8"
@@ -3311,3 +3322,56 @@ sections:
     tests: []
     status: gap
     open: "board not run. Vivado 2023.2 at c45fd38 fits + 50 MHz met: 44,798 LUT (70.7%, 2,968 LUTRAM), 18,023 FF, 94 BRAM, 64 DSP, slices 80.1%, WNS +5.994 / WHS +0.026 ns, no critical warnings (register files RAM32M). Earlier builds 33c64c3/7335416 53.5k LUT, 33.9k FF (regfile as FFs). Fallback 4x3 (-tclargs -h 3)"
+# ==================================================================================================
+- id: XB
+  title: "xv6 on the board top: boot from the microSD card, Ethernet (guide 67)"
+  builds: [xv6board]
+  about: |
+    The board top through its pins only (sim/tb_xv6_board.cpp): Xilinx primitives and the MIG
+    stubbed (dv/tb/xilinx_stubs.sv, DDR2 model empty at power-up), the SD card model
+    (sd/model/sd_card.sv) on the slot's pins, a Linux TAP device behind the PHY's RMII pins clocked
+    by the FPGA's ETH_REFCLK, the PC's UART. scripts/xv6_board_sim.py drives the shell and Linux.
+    The chip-level behaviour (the card driver, the NIC, xv6) is planned in SD and NIC; this section
+    is what only the board top adds: the boot loader, the card layout, the clocks and pins, reset.
+  scenarios:
+  - id: XB-01
+    kind: flow
+    title: "power-up from the card: fw/sdboot.c's SPI start-up, the MBR's 0x7F kernel partition, the image header, 2,128 sectors into empty DDR2 through the write-back data cache, the checksum, fence.i, the jump; xv6 finds the 0xDA file system partition after it and the NIC"
+    stimulus: "make xv6-board-test, boot 1: a fresh copy of os/xv6/build/sd_board.img (os/xv6/mksdimg.py --kernel)"
+    check: "the boot loader's console lines, xv6's sd: line (file system at sector 10240) and nic: line, the shell prompt"
+    no_bins: "system test"
+    tests: [make/xv6-board-test]
+    status: covered
+  - id: XB-02
+    kind: system
+    title: "xv6 working on the board top: the shell steps on the card (files, pipes, fork, stressfs), UDP xv6 -> Linux and back (ARP), Linux pings xv6 (64 and 1472 bytes), udpecho, xv6 pings Linux"
+    stimulus: "make xv6-board-test, boot 1, after the prompt"
+    check: "each command's output; Linux ping's counts; the echoed datagrams equal what Linux sent"
+    no_bins: "system test"
+    tests: [make/xv6-board-test]
+    status: covered
+  - id: XB-03
+    kind: reset
+    title: "the CPU reset button with DDR2 and the MIG still running: the boot loader reads the card again, xv6 comes back, a file written before the reset is there, the NIC and PHY answer again; the card image is a clean file system afterwards"
+    stimulus: "make xv6-board-test: CPU_RESETN low for 10 us after the network steps; then os/xv6/fsck.py on the card image"
+    check: "'kernel from the card' after the reset, cat shows the file, Linux ping 3/3; fsck clean, the file's text on the image"
+    no_bins: "system test"
+    tests: [make/xv6-board-test]
+    status: covered
+  - id: XB-04
+    kind: error
+    title: "an empty slot: the boot loader reports no card and waits for the kernel on the UART"
+    stimulus: "make xv6-board-test, boot 2: +nocard (card detect high, the card unpowered)"
+    check: "'no card in the slot' then 'waiting on the UART'"
+    no_bins: "system test"
+    tests: [make/xv6-board-test]
+    status: covered
+  - id: XB-05
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz (and a try at 100), a real microSD card written from Windows, the LAN8720A and a PC on the cable"
+    stimulus: "build.tcl -top nexys_a7_xv6_top -prog sdboot; /mnt/project-files/xv6-board/pc-steps.md"
+    check: "WNS/WHS >= 0; the board boots to the shell from the card; files survive a reset and a power cycle; ping both ways"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate, MIG not counted: ~19.5k Yosys LUTs, 12.2k FF, 96 DSP, ~44 RAMB36; worst path ~10.5 ns est, so 50 MHz by default)"

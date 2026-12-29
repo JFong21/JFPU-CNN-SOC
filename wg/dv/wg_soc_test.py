@@ -36,6 +36,7 @@ PORT = 51820
 BOARD_PUB = 'TEST-ONLY-board.pub'
 
 results = []
+MODEL_ARGS = []           # extra plusargs for the model (wg-soc-test-50: +eth1x)
 
 
 def step(name, ok, detail=''):
@@ -56,7 +57,7 @@ class Chip:
 
     def __init__(self, model, sw, log):
         self.lines, self.cv = [], threading.Condition()
-        self.p = subprocess.Popen([model, f'+tap={TAP}', f'+sw={sw:#x}', '+cycles=0xffffffffffff'],
+        self.p = subprocess.Popen([model, f'+tap={TAP}', f'+sw={sw:#x}', '+cycles=0xffffffffffff'] + MODEL_ARGS,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         self.log = log
         threading.Thread(target=self._rx, daemon=True).start()
@@ -350,10 +351,12 @@ def part2(a, log):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('sim')
+    ap.add_argument('plusargs', nargs='*', help='passed to the model, e.g. +eth1x')
     ap.add_argument('--quick', action='store_true')
     ap.add_argument('--log', default='wg_soc_console.log')
     ap.add_argument('--part', type=int, default=0, help='run only part 1 or 2')
     a = ap.parse_args()
+    MODEL_ARGS.extend(a.plusargs)
     if os.geteuid() != 0:
         sys.exit('wg-soc: needs root (TAP and TUN devices)')
     setup_tap()

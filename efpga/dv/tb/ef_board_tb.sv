@@ -72,9 +72,12 @@ module ef_board_tb;
     always @(posedge CLK100MHZ)
         if (dut.u_loader.gsr) fcyc <= 0; else if (dut.u_loader.ce) fcyc <= fcyc + 1;
 
-    // What the XDC's 4-clock multicycle on the fabric assumes, checked every clock of every test:
-    // a fabric flip-flop loads (ce without gsr) only when ghigh has been low for at least 4
-    // clocks and the last load was at least 4 clocks ago. And readback pauses the design: every
+    // What the fabric's timing assumes (flow/sta.py's div; scripts/fabric_sta.tcl times fabric
+    // paths as div-clock multicycles; the board XDC leaves their setup untimed), checked every
+    // clock of every test: a fabric flip-flop loads (ce without gsr) only when ghigh has been low
+    // and no restart (gsr) has come for at least SETTLE + div clocks (scripts/fabric_sta.tcl's
+    // budget for paths from ghigh), and the last load, a restart included, was at least div
+    // clocks ago (div >= 4, the loaded bitstream's). And readback pauses the design: every
     // fabric flip-flop is the same after it as before, and the pins hold still during it.
     logic [255:0] fq, fq_rb;
     logic [33:0]  outs_rb;
@@ -86,11 +89,14 @@ module ef_board_tb;
     int gl = 0, cl = 100;
     logic hold_q = 0;
     always @(posedge CLK100MHZ) begin
-        gl = dut.u_loader.ghigh ? 0 : gl + 1;
-        cl = cl + 1;
+        gl = (dut.u_loader.ghigh || dut.u_loader.gsr) ? 0 : gl + 1;
+        cl = dut.u_loader.gsr ? 0 : cl + 1;      // a restart (gsr) loads every flip-flop too
         if (dut.u_loader.ce && !dut.u_loader.gsr) begin
-            if (gl < 4) $fatal(1, "fabric flip-flops load after only %0d clocks with ghigh low", gl);
-            if (cl < 4) $fatal(1, "fabric flip-flops load %0d clocks after the last load", cl);
+            if (gl < dut.u_loader.SETTLE + dut.u_loader.div)
+                $fatal(1, "fabric flip-flops load only %0d clocks after ghigh fell or a restart (settle %0d + div %0d)",
+                       gl, dut.u_loader.SETTLE, dut.u_loader.div);
+            if (cl < 4 || cl < dut.u_loader.div)
+                $fatal(1, "fabric flip-flops load %0d clocks after the last load (div %0d)", cl, dut.u_loader.div);
             cl = 0;
         end
         if (dut.u_loader.st == 0 /* S_IDLE */ && dut.u_loader.rx_v && dut.u_loader.rx_d == "R")

@@ -1,5 +1,6 @@
 dfl_pkg.sv
 dfl_ram.sv
+dfl_lram.sv
 dfl_ram4.sv
 dfl_fifo.sv
 dfl_lz77.sv

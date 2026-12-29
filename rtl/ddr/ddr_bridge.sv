@@ -61,7 +61,7 @@ module ddr_bridge #(
     // ---- resets: a handshake between the two clocks ------------------------------------------
     // Neither side's reset may cut a MIG handshake in the middle of a ui_clk cycle, and neither
     // FIFO half may reset while the other half still uses it. So:
-    //   c_st RUN -> REQ  any reset (SoC rst_n, or the MIG's ui_rst) lands at once on the clk
+    //   c_st RUN -> REQ  any reset (SoC rst_n, or the MIG's ui_rst) lands within a clock on the clk
     //                    side: link_rst_n falls (the cache stops), the FIFOs' clk halves keep going
     //   ui side          sees REQ through a synchronizer and goes into reset on a ui_clk edge:
     //                    app_en drops cleanly, its FIFO halves reset, and it stays there DRAIN
@@ -69,21 +69,30 @@ module ddr_bridge #(
     //   c_st REQ -> ACK  the clk side sees the ui side in reset and resets its FIFO halves
     //   c_st ACK -> RUN  the ui side is out of reset again: the clk side leaves too
     // A one-cycle rst_n pulse can't be missed: REQ holds until the ui side answers.
-    logic arst_n;
-    assign arst_n = rst_n && !ui_rst;
-    logic [1:0] c_rst_sr;                                 // async assert, sync release
-    always_ff @(posedge clk or negedge arst_n) begin
-        if (!arst_n) c_rst_sr <= '0;
-        else         c_rst_sr <= {c_rst_sr[0], 1'b1};
+    // Each reset is the asynchronous clear of its own two-flop chain, driven straight by one flop
+    // (rst_n from the board top's synchronizer, ui_rst from the MIG): no gate in front of an
+    // asynchronous clear, which could glitch (Vivado's clock-crossing report flagged the AND
+    // of the two that was here). c_rst_n, the clear of the handshake below, is a flop too:
+    // it falls one clk edge after either reset arrives, and a one-cycle rst_n pulse still lands.
+    logic [1:0] s_rst_sr, m_rst_sr;                       // async assert, sync release
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) s_rst_sr <= '0;
+        else        s_rst_sr <= {s_rst_sr[0], 1'b1};
     end
+    always_ff @(posedge clk or posedge ui_rst) begin
+        if (ui_rst) m_rst_sr <= '0;
+        else        m_rst_sr <= {m_rst_sr[0], 1'b1};
+    end
+    logic c_rst_n = 1'b0;                                 // the one flop that clears the handshake
+    always_ff @(posedge clk) c_rst_n <= s_rst_sr[1] && m_rst_sr[1];
 
     logic       u_rst_n;                                  // ui side out of reset (ui_clk flop)
     (* ASYNC_REG = "TRUE" *) logic [1:0] ack_sr;          // !u_rst_n into clk
     typedef enum logic [1:0] {C_RUN, C_REQ, C_ACK} c_st_t;
     c_st_t c_st;
     logic  f_rst_n;                                       // the FIFOs' clk halves
-    always_ff @(posedge clk or negedge c_rst_sr[1]) begin
-        if (!c_rst_sr[1]) begin
+    always_ff @(posedge clk or negedge c_rst_n) begin
+        if (!c_rst_n) begin
             ack_sr     <= '0;
             c_st       <= C_REQ;
             f_rst_n    <= 1'b1;
