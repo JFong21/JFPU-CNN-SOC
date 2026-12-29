@@ -1,0 +1,19 @@
+# ch_att: every bit of the attack matrix equals a geometric definition, for any board
+[tasks]
+prove
+
+[options]
+prove: mode bmc
+prove: depth 1
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 --unroll-limit=1000000 -D FORMAL ch_pkg.sv ch_att.sv att_formal.sv --top att_formal
+prep -top att_formal
+
+[files]
+../../rtl/ch_pkg.sv
+../../rtl/ch_att.sv
+att_formal.sv

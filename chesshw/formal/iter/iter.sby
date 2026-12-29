@@ -1,0 +1,20 @@
+# ch_iter: the next-move iterator returns the smallest move key after the last one, for any
+# move matrix (exhaustive: the matrix, pieces and last move are free inputs)
+[tasks]
+prove
+
+[options]
+prove: mode prove
+prove: depth 4
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL ch_pkg.sv ch_iter.sv iter_formal.sv --top iter_formal
+prep -top iter_formal
+
+[files]
+../../rtl/ch_pkg.sv
+../../rtl/ch_iter.sv
+iter_formal.sv

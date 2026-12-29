@@ -2,4 +2,5 @@ model/ch_fast
 dv/build/
 __pycache__/
 *.pyc
-formal/*/
+formal/*/*_prove/
+formal/results.txt
