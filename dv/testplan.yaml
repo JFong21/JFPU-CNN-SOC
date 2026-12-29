@@ -3248,6 +3248,8 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
+    open: "Vivado done: 50 MHz met (WNS +0.091, WHS +0.022), 10,085 LUT (2,848 LUTRAM), 4,231 FF, 53.5 BRAM after the LUT-RAM fix (first build 23.6k LUT / 19.3k FF); the board and a real PC still to do"
+# ==================================================================================================
 - id: XB
   title: "xv6 on the board top: boot from the microSD card, Ethernet (guide 67)"
   builds: [xv6board]
@@ -3300,6 +3302,3 @@ sections:
     tests: []
     status: gap
     open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate, MIG not counted: ~19.5k Yosys LUTs, 12.2k FF, 96 DSP, ~44 RAMB36; worst path ~10.5 ns est, so 50 MHz by default)"
-=======
-    open: "Vivado done: 50 MHz met (WNS +0.091, WHS +0.022), 10,085 LUT (2,848 LUTRAM), 4,231 FF, 53.5 BRAM after the LUT-RAM fix (first build 23.6k LUT / 19.3k FF); the board and a real PC still to do"
-# ===========================================================================================
