@@ -97,6 +97,8 @@ module ch_engine (
     wire  [7:0]  rd_g = rd - 8'(ply);      // ... or this many plies before the root
     wire         rd_ok = rd <= {1'b0, pos.hm} && (rd <= 8'(ply) || rd_g <= gh_n);
     assign gh_re = st == S_REP && !rph;
+    // a candidate 4 plies back exists (else no repetition is possible)
+    wire         rep4 = pos.hm >= 7'd4 && (ply >= 6'd4 || 8'd4 - 8'(ply) <= gh_n);
     assign gh_ra = gh_wp - rd_g;
 
     // ---------------- position logic
@@ -214,8 +216,8 @@ module ch_engine (
                 st       <= S_ENTER;
             end
 
-            S_ENTER: if (stab >= 3'd5 && !perft_m && ply != 6'd0 && !rchk) begin
-                // draw check first (once per node)
+            S_ENTER: if (stab >= 3'd5 && !perft_m && ply != 6'd0 && !rchk && (pos.hm >= 7'd100 || dead_r || rep4)) begin
+                // draw check first (once per node; no clock spent when there is nothing to check)
                 if (pos.hm >= 7'd100 || dead_r) begin
                     ret_v <= '0;
                     st    <= S_RET;

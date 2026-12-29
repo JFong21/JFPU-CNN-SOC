@@ -128,7 +128,7 @@ limit ignored, the "after" bound off by one) all fail the proof.
 ## 70.5 The search as a state machine
 
 Recursion is natural in software and impossible in hardware, so the call stack becomes two
-RAMs: the **board stack** (positions, 268 bits) and the **frame stack** (alpha, beta, best,
+RAMs: the **board stack** (positions, 275 bits with the halfmove clock) and the **frame stack** (alpha, beta, best,
 depth, last key, phase, flags). Each node:
 
 ```
@@ -137,15 +137,33 @@ S_MAKE   push the position, make the move in the registers (one clock)
 S_LEGAL  2 clocks later the new attack matrix is ready: if the mover's king is attacked,
          pop and try the next move; else count the node
 S_PUSH   push the frame, open the child window (-beta, -alpha), depth - 1
-S_ENTER  depth 0 -> quiescence: stand pat on the evaluation (5 clocks of pipeline)
+S_ENTER  not the root: a draw? (halfmove clock 100, dead position, or S_REP finds a
+         repetition) -> score 0; depth 0 -> quiescence: stand pat on the evaluation
+         (5 clocks of pipeline)
 ...
 S_RET    pop the frame and position, S_UPD: best / alpha / beta cutoff / killers
 ```
 
 The board is always in registers, and every derived thing (attacks, moves, evaluation) is
 recomputed by logic after each change. This is **copy-make**: no "unmake move" logic at all,
-popping a stack entry undoes everything. It costs RAM (64 plies x 268 bits, in LUT RAM) and
+popping a stack entry undoes everything. It costs RAM (64 plies x 275 bits, in LUT RAM) and
 saves the hardest, most bug-prone part of a software engine.
+
+**Draws.** A search that knows only mate and stalemate walks into draws: in the first
+48 games against Stockfish, five of the seven draws were repetitions the board allowed while
+3 to 9 points of material up, because to the search a repeated position was just another
+position worth +5. So every node but the root first asks whether it is a draw, and scores 0
+if so: the **fifty-move rule** (the position carries a halfmove clock, plies since the last
+capture or pawn move, kept by `ch_make`), a **dead position** (no pawns, rooks or queens and
+at most one minor piece, or only bishops all on one colour: `ch_dead`, a few gates), or a
+**repetition**. A position can only equal one 4, 6, 8 ... plies earlier, and only as far back
+as the halfmove clock reaches (a capture or pawn move can't be undone), so `S_REP` compares
+those candidates one at a time, 2 clocks each: first on the board stack (the line from the
+root), then in the game's history memory (the moves played before the root, the same block
+RAM that take-back uses; over the UART the PC sends them as 'H' packets). One repetition
+counts as a draw, as in most engines: whoever repeated can repeat again. In middle games the
+halfmove clock is usually small and this costs nothing; in long shuffling endgames it costs a
+few clocks per node and is worth it.
 
 ## 70.6 Perft and a model that must match exactly
 
@@ -188,14 +206,16 @@ one column early, and the mate-distance division on the screen is registered.
 
 On the board: arrows (or the buttons) move a cursor; Enter picks a piece up and puts it
 down; only legal targets are accepted (the game controller runs a perft-1 after every move,
-which also gives check, mate and stalemate). Q/R/B/N choose a promotion, Backspace takes
+which also gives check, mate and stalemate; then threefold repetition, the fifty-move rule
+and dead positions end the game as a draw, with the reason on the screen). Q/R/B/N choose a promotion, Backspace takes
 back, F1 new game, F2 swap sides, F3 "move now", F4 flip the board. SW[2:0] sets the think
 time (0.25 s x 2^SW), SW[15] lets the engine play itself. The 7-segment display shows the
 depth reached and kilo-nodes per second.
 
 From a PC: `python3 chesshw/host/ch_uci.py --port COM6` is a UCI engine; put that command
 into a chess GUI (Arena, Cute Chess, BanksiaGUI...) and the board plays there. The tool sets
-the position with a checksummed 'P' packet, sends 'G' with depth / node / clock limits, and
+the position with a checksummed 'P' packet (after one 'H' packet per earlier position since
+the last capture or pawn move, for the repetition rule), sends 'G' with depth / node / clock limits, and
 turns the board's 'I' (iteration) and 'B' (best move) packets into `info` and `bestmove`.
 Without a board, `make -C chesshw pty` runs the whole board top in simulation with its UART
 on a Linux pseudo-terminal, and the same tool works against it.
@@ -205,8 +225,8 @@ on a Linux pseudo-terminal, and the same tool works against it.
 | what | how |
 |---|---|
 | model | legal moves == python-chess (3,000 positions), published perft, C == Python (`make model`) |
-| engine | perft of 7 standard positions; legal moves in generator order on 400 random positions; perft 3 on 40 random ones; ~220 searches (depths 3, 4, and node-limited depth 9) compared field for field with the model, every iteration's report included; tactics; the clock limit (`make test`) |
-| board | the whole top on its pins: a keyboard game against the engine (its reply checked against the model), the UART link (perft, searches, node limit, stop, bad checksums), promotion, mate and stalemate screens, VGA frames grabbed off the pins (`make board`) |
+| engine | perft of 7 standard positions; legal moves in generator order on 400 random positions; perft 3 on 40 random ones; ~220 searches (depths 3, 4, and node-limited depth 9) compared field for field with the model, every iteration's report included; 120 searches of positions with a game history and shuffling moves (repetitions in the line and before the root, fifty-move rule, dead positions); tactics; the clock limit (`make test`) |
+| board | the whole top on its pins: a keyboard game against the engine (its reply checked against the model), the UART link (perft, searches, node limit, stop, a stop that comes before its search starts, bad checksums, a packet cut short), promotion, mate, stalemate and draw screens, the engine saved by a repetition from 'H' history, VGA frames grabbed off the pins (`make board`) |
 | formal | attack matrix == geometric spec (all boards); iterator k-induction; 7 mutants caught (`make formal`, `make formal-mut`) |
 | end to end | UCI GUI-style session and 2 games against Stockfish through `ch_uci.py` into the board simulation over a pty |
 
@@ -237,8 +257,12 @@ goes here once Vivado has run it.)
 **Strength.** Only games actually played count. Games were run with `host/ch_match.py`
 against Stockfish 16 limited by its `UCI_Elo` option, at 0.25 s per move for both (the
 board's lowest think-time setting). The board's side was played by the model at 780,000
-nodes per move, which is what the board searches in 0.25 s minus the 30 ms the UCI tool
-keeps back for the link (3.54 M/s x 0.22 s); by 70.6 those are the board's moves.
+nodes per move, a little under what the board searches in 0.25 s (`ch_uci.py` turns
+`movetime 250` into 95% of it, 0.2375 s x 3.54 M/s = 841,000 nodes), so if anything the table
+undersells the board; by 70.6 those are the board's moves. Every move of the earlier 48
+games (at 100 MHz, 1,090,000 nodes) was replayed on the model by the reviewer and matched.
+**These games were played before the search knew the draw rules** (see 70.5); they are
+being played again.
 
 | opponent (0.25 s per move) | games | won | drawn | lost | score | Elo difference (rough 95%) |
 |---|---|---|---|---|---|---|
@@ -247,8 +271,7 @@ keeps back for the link (3.54 M/s x 0.22 s); by 70.6 those are the board's moves
 | Stockfish 16, `UCI_Elo 2100` | 16 | 5 | 5 | 6 | 7.5 (47%) | −22 (−216 .. +158) |
 
 Each of the 16 openings in `ch_match.py` (four moves deep) was played once with each colour;
-draws by repetition and the 50-move rule were claimed (the hardware doesn't detect
-repetition itself). The PGNs are in `chesshw/games/`. Two more games were played through the
+draws by repetition and the 50-move rule were claimed for either side. The PGNs are in `chesshw/games/`. Two more games were played through the
 actual RTL, the whole board top simulated with its UART on a pseudo-terminal and `ch_uci.py`
 talking to it, at only 5,000 nodes a move (1 ms of board time) against `UCI_Elo 1320`: both
 lost, as you'd expect at that budget, and `dv/check_pgn.py` confirmed that all 51 moves the
@@ -267,7 +290,6 @@ monitor in, play; then `python3 chesshw/host/ch_uci.py --port COMx` in a chess G
 
 - A transposition table in BRAM (Zobrist hash, updated incrementally in `ch_make`): the
   biggest strength gain a software engine gets after alpha-beta itself.
-- Draw by repetition in hardware (the board stack already holds the line being searched).
 - Late move reductions and null-move pruning: search less on moves that are probably bad.
 - Two engines on the chip searching different root moves.
 - Tune the evaluation with self-play using `ch_match.py` and the C model.

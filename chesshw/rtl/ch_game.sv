@@ -272,7 +272,11 @@ module ch_game #(
                 if (undo2 && hval != 8'd1 && h_q.stm != human) begin undo2 <= 1'b0; gs <= G_UNDO1; end
                 else gs <= G_LIST;
             end
-            G_LINK: if (e_done) begin owner_link <= 1'b0; stop_p <= 1'b0; gs <= G_IDLE; end
+            G_LINK: if (e_done) begin
+                owner_link <= 1'b0;
+                if (!go_p) stop_p <= 1'b0;               // (a stop for a search still waiting stays)
+                gs <= G_IDLE;
+            end
             default: begin                                // G_IDLE
                 if (go_p || perft_p) begin
                     e_start    <= 1'b1;

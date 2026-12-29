@@ -8,7 +8,8 @@ another engine's match runner) talk UCI to this script, which talks to the board
                                                    of hardware: identical moves for the same
                                                    node limit; time becomes nodes at --nps
 
-Before each "go" the position is sent to the board (P), then the search request (G) with a
+Before each "go" the game since the last capture or pawn move is sent to the board (H, one
+per position, for the repetition rule), then the position (P), then the search request (G) with a
 clock-cycle limit from the time control; the board's per-iteration reports (I) become "info"
 lines and its final packet (B) the "bestmove". "stop" sends S. The protocol is described in
 rtl/ch_link.sv. Needs python-chess (pip install chess) and, for --port, pyserial.
@@ -45,7 +46,28 @@ def move_uci(board, m16):
     return u
 
 
-def pos_packet(board):
+def board_ep(board):
+    """the board marks en passant after every double push, whether a capture is possible or not"""
+    if board.move_stack:
+        last = board.peek()
+        p = board.piece_at(last.to_square)
+        if p and p.piece_type == chess.PAWN and abs(last.to_square - last.from_square) == 16:
+            return (last.from_square + last.to_square) // 2
+        return None
+    return board.ep_square
+
+
+def history(board):
+    """the positions before board since the last capture or pawn move (at most 100), oldest
+    first, as boards"""
+    out, b = [], board.copy()
+    while b.move_stack and len(out) < min(board.halfmove_clock, 100):
+        b.pop()
+        out.append(b.copy())
+    return out[::-1]
+
+
+def pos_packet(board, cmd=b"P"):
     b = bytearray(64)
     for sq, p in board.piece_map().items():
         b[sq] = p.piece_type | (8 if p.color == chess.BLACK else 0)
@@ -53,17 +75,20 @@ def pos_packet(board):
          (2 if board.has_queenside_castling_rights(chess.WHITE) else 0) | \
          (4 if board.has_kingside_castling_rights(chess.BLACK) else 0) | \
          (8 if board.has_queenside_castling_rights(chess.BLACK) else 0)
-    # the board marks en passant after every double push, whether a capture is possible or not
-    ep = 0
-    if board.move_stack:
-        last = board.peek()
-        p = board.piece_at(last.to_square)
-        if p and p.piece_type == chess.PAWN and abs(last.to_square - last.from_square) == 16:
-            ep = 0x80 | ((last.from_square + last.to_square) // 2)
-    elif board.ep_square is not None:
-        ep = 0x80 | board.ep_square
+    e = board_ep(board)
+    ep = 0 if e is None else 0x80 | e
     body = bytes(b) + bytes([(0 if board.turn == chess.WHITE else 1) | (cs << 1), ep])
-    return b"P" + body + bytes([sum(body) & 0xFF])
+    if cmd == b"P":
+        body += bytes([min(board.halfmove_clock, 127)])
+    return cmd + body + bytes([sum(body) & 0xFF])
+
+
+def model_fen(board):
+    """FEN with the board's en passant convention"""
+    f = board.fen().split()
+    e = board_ep(board)
+    f[3] = "-" if e is None else chess.square_name(e)
+    return " ".join(f)
 
 
 def go_packet(depth, nodes, cycles):
@@ -78,7 +103,8 @@ class Board:
         self.ser = serial.Serial(port, baud, timeout=0.05)
         self.clk = clk_hz
         self.lock = threading.Lock()
-        self.ser.reset_input_buffer()
+        time.sleep(0.02)                     # longer than the board's byte timeout: a command
+        self.ser.reset_input_buffer()        # cut short earlier is dropped
 
     def _read(self, n, deadline=None):
         out = b""
@@ -94,10 +120,15 @@ class Board:
         return self._read(12, time.time() + 5).decode(errors="replace")
 
     def set_pos(self, board):
-        self.ser.write(pos_packet(board))
-        r = self._read(1, time.time() + 5)
-        if r != b"K":
-            raise IOError("board refused the position (%r)" % r)
+        data = b"".join(pos_packet(h, b"H") for h in history(board)) + pos_packet(board)
+        for attempt in range(2):
+            self.ser.write(data)
+            r = self._read(1, time.time() + 5)
+            if r == b"K":
+                return
+            time.sleep(0.02)                 # 'E' (bad sum): let the board drop the rest, retry
+            self.ser.reset_input_buffer()
+        raise IOError("board refused the position (%r)" % r)
 
     def search(self, board, depth, nodes, cycles, on_info):
         self.set_pos(board)
@@ -137,16 +168,8 @@ class Model:
         if cycles:
             lim = max(1, int(cycles / self.clk * self.nps))
             nodes = min(nodes, lim) if nodes else lim
-        fen = board.fen()
-        # the model, like the board, keeps en passant after every double push
-        if board.move_stack and board.ep_square is None:
-            last = board.peek()
-            p = board.piece_at(last.to_square)
-            if p and p.piece_type == chess.PAWN and abs(last.to_square - last.from_square) == 16:
-                f = fen.split()
-                f[3] = chess.square_name((last.from_square + last.to_square) // 2)
-                fen = " ".join(f)
-        self.p.stdin.write("search|%s|%d|%d\n" % (fen, depth, nodes))
+        hist = ";".join(model_fen(h) for h in history(board))
+        self.p.stdin.write("search|%s|%d|%d%s\n" % (model_fen(board), depth, nodes, "|" + hist if hist else ""))
         self.p.stdin.flush()
         r = self.p.stdout.readline().split()       # best <uci> <score> <depth> <nodes>
         mv = r[1]

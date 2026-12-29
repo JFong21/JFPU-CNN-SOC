@@ -3505,11 +3505,19 @@ sections:
     status: covered
   - id: CHS-05
     kind: flow
-    title: "UART link: V version, P set position (bad checksum -> E), T perft, G search with depth / node / clock limits -> I per iteration then B, S stop; link mode and Esc back to the keyboard"
+    title: "UART link: V version, P set position (bad checksum -> E), H game history, T perft, G search with depth / node / clock limits -> I per iteration then B, S stop (also before its search starts), a packet cut short dropped after the byte timeout; link mode and Esc back to the keyboard"
     stimulus: "packets on the UART pin, including corrupted ones"
     check: "replies byte exact; perft and searches == model"
     no_bins: "system test"
-    tests: [py/chesshw/dv/test_board.py::test_uart_link]
+    tests: [py/chesshw/dv/test_board.py::test_uart_link, py/chesshw/dv/test_board.py::test_draw_rules]
+    status: covered
+  - id: CHS-09
+    kind: feature
+    title: "draw rules: in the search (every non-root node: halfmove clock 100, dead position, repetition of a position 4, 6, ... plies back on the line or in the game before the root) and in the game (threefold repetition, fifty-move rule, dead position end it, reason on screen)"
+    stimulus: "random games ending in quiet shuffles with their history (repetitions, clocks near 100, bare minor pieces), a rook-down side saved by repeating, positions sent with H packets"
+    check: "models: C == Python, dead positions are insufficient material for python-chess; RTL search == model node for node with the history in a wrapping history memory; board: over/draw reason, engine move and score == model with the history"
+    no_bins: "bit-exact model"
+    tests: [py/chesshw/dv/test_model.py::test_fast_equals_python_draws, py/chesshw/dv/test_model.py::test_dead_position_vs_python_chess, py/chesshw/dv/test_model.py::test_draw_rules_in_search, py/chesshw/dv/test_engine.py::test_search_draws, py/chesshw/dv/test_engine.py::test_search_repetition_rescue, py/chesshw/dv/test_board.py::test_draw_rules]
     status: covered
   - id: CHS-06
     kind: feature

@@ -114,7 +114,7 @@ module chess_board_tb;
         $fwrite(fo, "D ");
         for (int s = 0; s < 64; s++) $fwrite(fo, "%x", dut.root.bd[4*s +: 4]);
         $fwrite(fo, " %0d %0d %0d %0d", dut.root.stm, dut.root.castle, dut.root.ep_v, dut.root.ep);
-        $fwrite(fo, " hm=%0d drawr=%0d hval=%0d", dut.root.hm, dut.drawr, dut.u_game.hval);
+        $fwrite(fo, " hm=%0d drawr=%0d hval=%0d gs=%0d est=%0d ply=%0d", dut.root.hm, dut.drawr, dut.u_game.hval, dut.u_game.gs, dut.u_game.u_eng.st, dut.u_game.u_eng.ply);
         $fwrite(fo, " cur=%0d sel=%0d,%0d last=%0d,%0d,%0d,%0d human=%0d link=%0d chk=%0d over=%0d nlegal=%0d",
                 dut.cursor, dut.sel_v, dut.sel, dut.last_v, dut.last.f, dut.last.t, dut.last.pr, dut.human,
                 dut.link_mode, dut.chk, dut.over, dut.nlegal);

@@ -254,7 +254,7 @@ def test_uart_link():
 def test_promotion_mate_screen():
     """a position from the link, then back to keyboard play (Esc); promote to a knight
     with N; the engine mates; mate and stalemate on screen; a VGA frame from the pins"""
-    promo = "8/P6k/8/8/8/8/6K1/8 w - - 0 1"
+    promo = "8/P6k/8/7p/8/8/6K1/8 w - - 0 1"     # (the black pawn: K+N v K alone would be a dead draw)
     mated = "R5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1"
     stale = "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"
     s = Script().idle()
