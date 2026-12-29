@@ -51,6 +51,7 @@ Files: `board/nexys_a7_xv6_top.sv` (board top), `fw/sdboot.c` (boot loader),
 | `NIC` | 1 | the CPU's Ethernet controller in slot 8 (guide 45) |
 | `DDR_MODEL` | 0 | the MIG's user interface on the top's ports, not the DDR2 model |
 | `MEM_WORDS` | 4096 | 16 KiB of on-chip memory: the boot loader is ~3 KiB |
+| `SD_CD_PIN` | 0 | ignore the card-detect pin (its polarity is unconfirmed on the board): an empty slot shows as a card that doesn't answer CMD0. 1 uses the pin, low = card in |
 
 Everything else is the plain MNIST-size SoC (its small accelerator stays; xv6 never touches it).
 
@@ -127,7 +128,9 @@ one-partition cards from guide 44 still work.
 
 **Writing it from Windows.** The card image is a raw disk image, so a tool that writes images
 sector by sector is needed, not a file copy. balenaEtcher or Win32 Disk Imager both do it: pick
-`sd_board.img`, pick the card's drive, write. Everything on the card is erased. Any card works
+`sd_board.img`, pick the card's drive, write. **Everything on the drive you pick is erased,
+with no undo**: check its size before writing, so it is the microSD card and not a USB stick or
+another disk. Any card works
 (SDSC, SDHC or SDXC; the boot loader and kernel read the address mode from CMD58); only the
 first ~6 MB are used.
 
@@ -211,10 +214,16 @@ The short version (the project's PC steps have the details):
 ## 67.7 Things that can go wrong on real hardware
 
 - **The card does not start** (`the card did not start (step N)`): N is the step that failed
-  (2 = CMD0, 3 = CMD8, 4 = ACMD41 never ready, 5 = CMD58, 6 = CMD59, 7 = CMD16). Try another card;
-  some very old or very new cards are fussy in SPI mode. The card-detect switch's polarity has not
-  been seen on hardware yet: if it says "no card in the slot" with a card in, that is the first
-  suspect (`sd_cd_n` in `sd/rtl/sd_spi.sv`).
+  (2 = CMD0 answered but wrongly, 3 = CMD8, 4 = ACMD41 never ready, 5 = CMD58, 6 = CMD59,
+  7 = CMD16). Try another card; some very old or very new cards are fussy in SPI mode.
+- **"no card in the slot (or it does not answer)"** with a card in: nothing answered CMD0. The
+  board top ignores the card-detect switch by default (`SD_CD_PIN = 0`, its polarity has not been
+  seen on hardware), so this is not the switch: check the card is pushed fully in, try another
+  card. Once the switch is checked on the board, `SD_CD_PIN = 1` turns it back on.
+- **The CPU reset button** restarts the SoC but not the MIG, so DDR2 stays calibrated. The boot
+  loader always switches the card's power off for a few ms before starting it, since the card may
+  have been in the middle of a command when the button was pressed, and then reads the kernel
+  again.
 - **Garbage on the terminal**: the wrong baud rate (115200), or a build with another `UART_BAUD`.
 - **No ping**: the PC's address (192.168.7.1/24, no gateway needed), the cable, the link lights.
   The PHY only leaves reset when xv6's NIC driver starts it, so the link comes up a second or two

@@ -32,7 +32,13 @@ module nexys_a7_xv6_top #(
     parameter     IMAGE_INIT  = "",
     parameter int CLK_MHZ     = 50,        // 50 or 100 (1000 / CLK_MHZ is the MMCM's divider)
     parameter int UART_BAUD   = 115_200,
-    parameter int MEM_WORDS   = 4096       // fw/sdboot.c links for 16 KiB (fw/link.ld)
+    parameter int MEM_WORDS   = 4096,      // fw/sdboot.c links for 16 KiB (fw/link.ld)
+    // The card slot's card-detect switch (SD_CD). Which way it reads on the real board is not
+    // confirmed, and sd_spi refuses every command while it says "no card", so a wrong guess would
+    // stop the card from ever being used. 0 (default): ignore the pin and treat the slot as full;
+    // an empty slot then shows up as a card that doesn't answer CMD0, which the boot loader and
+    // xv6 both report as "no card". 1: use the pin, low = card in (once checked on the board).
+    parameter bit SD_CD_PIN   = 1'b0
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,
@@ -217,7 +223,7 @@ module nexys_a7_xv6_top #(
         .sd_mosi      (sd_mosi),
         .sd_miso      (sd_miso),
         .sd_pwr_n     (sd_pwr_n),
-        .sd_cd_n      (sd_cd_n),
+        .sd_cd_n      (SD_CD_PIN ? sd_cd_n : 1'b0),
         .scratch_we   (),
         .console_we   (),
         .scratch      (),

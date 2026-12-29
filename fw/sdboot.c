@@ -100,10 +100,12 @@ static int cmd_ok(uint32_t idx, uint32_t arg, uint32_t rt, uint32_t dt, uint32_t
 // the SD spec's SPI start-up, step for step kernel/sd.c's sdstart() (see the comments there)
 static int sdstart(void) {
     int i, v2;
-    if (SDR(SD_CTRL) & CTRL_PWR) {          // power off for a while first: >= 4 ms at 50 MHz
-        SDR(SD_CTRL) = 0;
-        for (i = 0; i < 200000; i++) (void)SDR(SD_ID_R);
-    }
+    // Power off for a while first (>= 4 ms at 50 MHz), always: after the CPU reset button the
+    // controller's PWR bit reads 0, but the card was powered until the reset a moment ago and may
+    // have been in the middle of a command. The spec (6.4.1.2) wants the supply under 0.5 V for
+    // 1 ms; how fast the board's supply falls is unmeasured, as in kernel/sd.c.
+    SDR(SD_CTRL) = 0;
+    for (i = 0; i < 200000; i++) (void)SDR(SD_ID_R);
     SDR(SD_CLKDIV) = 124;                   // CLKDIV's reset value: 400 kHz at 100 MHz, 200 at 50
     SDR(SD_CTRL) = CTRL_PWR;
     if (!(SDR(SD_STATUS) & ST_CD)) return -1;
@@ -112,8 +114,15 @@ static int sdstart(void) {
         while (!(SDR(SD_STATUS) & ST_DONE)) ;
         SDR(SD_STATUS) = ST_DONE;
     }
-    for (i = 0; !cmd_ok(0, 0, RT_R1, DT_NONE, 0x01); i++)
-        if (i == 9) return -2;
+    // CMD0. Nothing ever answering (every try a response timeout) is an empty slot: the board
+    // top ignores the card-detect pin by default (SD_CD_PIN), so that is how an empty slot shows.
+    int quiet = 1;
+    for (i = 0; ; i++) {
+        uint32_t st = sdcmd(0, 0, RT_R1, DT_NONE);
+        if (!(st & ST_ERR) && r1() == 0x01) break;
+        if (!(st & ST_RTO)) quiet = 0;
+        if (i == 9) return quiet ? -1 : -2;
+    }
     if (sdcmd(8, 0x1AA, RT_R3, DT_NONE) & ST_ERR) return -3;
     v2 = (r1() & 0x04) == 0;
     if (v2 && (SDR(SD_RESP1) & 0xfff) != 0x1AA) return -3;
@@ -154,7 +163,7 @@ static int load_from_card(void) {
     LEDS = 0x1;
     int e = sdstart();
     if (e < 0) {
-        out_s(e == -1 ? "sdboot: no card in the slot\n" : "sdboot: the card did not start (step ");
+        out_s(e == -1 ? "sdboot: no card in the slot (or it does not answer)\n" : "sdboot: the card did not start (step ");
         if (e != -1) { out_dec((uint32_t)-e); out_s(")\n"); }
         SDR(SD_CTRL) = 0;
         return -1;

@@ -12,8 +12,10 @@ set_property -dict { PACKAGE_PIN E1 IOSTANDARD LVCMOS33 PULLUP true } [get_ports
 set_property -dict { PACKAGE_PIN F1 IOSTANDARD LVCMOS33 PULLUP true } [get_ports sd_dat2]
 ## SCK is at most clk/4 (sd_spi CLKDIV >= 1: 12.5 MHz at a 50 MHz SoC clock, 25 MHz at 100) and
 ## every pin goes through a flop (sck_q, mosi_q, cs_q, miso_q). The card changes MISO after SCK
-## falls and sd_spi takes it (through miso_q) at the next falling edge, a whole SCK period (>= 40 ns)
-## later: the card's output delay (14 ns at most, default speed) and both pads fit with room.
+## falls; sd_spi samples it into miso_q one clk before the next internal falling edge, i.e. 3 clks
+## (>= 30 ns at 100 MHz, 60 ns at 50) after the one that launched it: the SCK pad, the card's
+## output delay (14 ns at most, default speed) and the MISO pad fit with room, and the next bit
+## can't arrive before that sample (it waits for the next falling edge to leave the FPGA).
 ## Card detect and power are static.
 set_false_path -to   [get_ports {sd_sck sd_cs_n sd_mosi sd_pwr_n}]
 set_false_path -from [get_ports {sd_miso sd_cd_n sd_dat1 sd_dat2}]
