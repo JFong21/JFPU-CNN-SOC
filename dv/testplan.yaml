@@ -3310,4 +3310,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "board not run. Vivado 2023.2 fits + 50 MHz met: 33c64c3 53,475 LUT (84%), 33,904 FF, WNS +5.045 / WHS +0.024, slices 97.4%; 7335416 (RF_RESET=0) 53,486 LUT, 33,904 FF, 104 BRAM, 64 DSP, WNS +5.908 / WHS +0.036, slices 96.6% (register files still flip-flops in Vivado; Yosys est 47.8k does not apply). Fallback 4x3 (-tclargs -h 3)"
+    open: "board not run. Vivado 2023.2 at c45fd38 fits + 50 MHz met: 44,798 LUT (70.7%, 2,968 LUTRAM), 18,023 FF, 94 BRAM, 64 DSP, slices 80.1%, WNS +5.994 / WHS +0.026 ns, no critical warnings (register files RAM32M). Earlier builds 33c64c3/7335416 53.5k LUT, 33.9k FF (regfile as FFs). Fallback 4x3 (-tclargs -h 3)"

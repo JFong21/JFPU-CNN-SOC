@@ -355,10 +355,13 @@ that reset (crt0 sets sp and gp, and compiled code never reads a register it has
 the core has an `RF_RESET` parameter, and the tiles set it to 0: the registers become 32 x 32
 LUT RAM (a few dozen LUTs). In Yosys that took ~1,100 LUTs and ~990 flip-flops out of every
 tile. The demo test runs the chip with every uninitialised flop and memory random to check
-nothing relied on zeros. **Vivado did not follow** (table below): with the reset written the
-way it is, Vivado still builds the register file from flip-flops, so the Yosys figure for this
-version is not a prediction of the Vivado size (the blind spot in guide 31, the other way
-round). A fix to how the core writes that reset is under review. If space gets tight, a 4 x 3 grid is one Vivado option away (`-tclargs -h 3`). The worst estimated path
+nothing relied on zeros. **At first Vivado did not follow** (table below): with the reset
+chosen inside the register file's clocked process, Vivado still built it from flip-flops, so
+the Yosys figure was no prediction of the Vivado size (the blind spot in guide 31, the other
+way round). The core now picks reset or no reset with a generate branch, so the RAM version's
+process has no reset in it at all, and Vivado builds each register file as RAM32M (two copies,
+one per read port). That took ~8,700 LUTs and ~15,900 flip-flops off the chip. If space gets
+tight, a 4 x 3 grid is one Vivado option away (`-tclargs -h 3`). The worst estimated path
 is ~11.4 ns, inside one router (header -> route -> arbiter -> crossbar -> the next router's
 buffer), so the board top runs everything at 50 MHz from an MMCM, with room to spare.
 
@@ -367,12 +370,16 @@ buffer), so the board top runs everything at 50 MHz from an MMCM, with room to s
 | | LUTs | flip-flops | DSP | block RAM | slices | 50 MHz |
 |---|---|---|---|---|---|---|
 | whole chip, first version (33c64c3) | 53,475 (84%) | 33,904 | 64 | 104 | 97.4% | met: WNS +5.045 ns, WHS +0.024 ns |
-| whole chip, `RF_RESET=0` (7335416) | 53,486 (84%) | 33,904 | 64 | 104 | 96.6% | met: WNS +5.908 ns, WHS +0.036 ns |
+| whole chip, `RF_RESET=0` written in the process (7335416) | 53,486 (84%) | 33,904 | 64 | 104 | 96.6% | met: WNS +5.908 ns, WHS +0.036 ns |
+| **whole chip, register files as RAM (c45fd38)** | **44,798 (70.7%)**, 2,968 as RAM | **18,023** | 64 | 94 | **80.1%** | met: WNS +5.994 ns, WHS +0.026 ns |
 | one tile (first version) | ~3,000 | | 4 | | | |
 | the mesh (16 routers) | ~6,600 | | 0 | 0 | | |
 
-No critical warnings in either. The two builds are the same size: the register files are
-still flip-flops (33,904 in both). Slices are ~97% occupied, so the chip fills the part: there is
+No critical warnings in any of them. The first two are the same size because the register
+files were still flip-flops (33,904 in both); slices ~97% occupied meant that version filled the
+part. The third has the register files in RAM and leaves a fifth of the slices free. The current
+chip's 44,798 LUTs are 0.94x the ~47,800 Yosys estimate, close to the gzip compressor's 0.93x.
+For the first version: there is
 almost no room to grow it. Compared with the estimate for the same commit (~63,100 Yosys LUTs,
 38,700 flip-flops), Vivado came out at 0.85x the LUTs and 0.88x the flip-flops, inside the
 0.79-0.93x range above. Worst path: +5.045 ns of slack on a 20 ns clock means the slowest path
