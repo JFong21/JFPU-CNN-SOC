@@ -144,7 +144,11 @@ module wf_front import wf_pkg::*; (
     logic signed [21:0] p16r, p16i;
     logic signed [22:0] e32, p64r, p64i, e64;
     logic [15:0]        s1;
-    logic signed [15:0] xr, xim;
+    logic signed [15:0] xr, xim, xsr, xsi;
+    always_comb begin
+        xsr = '0; xsi = '0;
+        for (int g = 0; g < 8; g++) begin xsr = xsr + 16'(xpr[g]); xsi = xsi + 16'(xpi[g]); end
+    end
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             p16r <= '0; p16i <= '0; e32 <= '0; p64r <= '0; p64i <= '0; e64 <= '0; s1 <= '0;
@@ -159,13 +163,8 @@ module wf_front import wf_pkg::*; (
                 e64  <= e64 + 23'(e0) - 23'(e0_d64[31]);
                 s1   <= s1 + 16'(l1) - 16'(l1_d[63]);
             end
-            begin
-                logic signed [15:0] sr, si;
-                sr = '0; si = '0;
-                for (int g = 0; g < 8; g++) begin sr = sr + 16'(xpr[g]); si = si + 16'(xpi[g]); end
-                xr  <= sr;
-                xim <= si;
-            end
+            xr  <= xsr;
+            xim <= xsi;
         end
     end
 

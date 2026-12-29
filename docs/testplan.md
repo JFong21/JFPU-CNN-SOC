@@ -57,6 +57,7 @@ so in the coverage column.
 | `mde` | stand-alone market data engine: netstack on the RMII pins with a MoldUDP64 / ITCH 5.0-style feed parser (md_rx: sequence numbers, gaps, re-requests), order books (md_book: 1,024 x 4-way hash table of orders, 1,024-level ladders with two-level bitmaps per stock and side) and a top-of-book publisher with wire-to-wire latency counters (md_engine); no CPU; synthetic feed only. PC side mde/host/md_feed.py, md_watch.py | mde/ (separate top mde/board/nexys_a7_mde_top.sv) |
 | `chess` | stand-alone chess computer: legal move generation (64 x 64 attack matrix, move matrix, ordered move iterator), evaluation pipeline and alpha-beta search (negamax, quiescence, killers, check extension, iterative deepening, node/clock limits) in RTL with no CPU; VGA board with own piece art, PS/2 keyboard, 7-segment display, UART link (host/ch_uci.py speaks UCI to chess programs) | chesshw/ (separate top chesshw/board/nexys_a7_chess_top.sv) |
 | `rtrace` | stand-alone real-time ray tracer: a 43-stage ring of threads (one pixel each) through a primary ray generator, two ray-sphere units, a ray-floor divider, shading and lighting units, in fixed point; spheres, checkered mirror floor, sun shadows, up to 3 reflections at 320 x 240 into a double framebuffer, VGA 2x, camera from a PS/2 keyboard; no CPU | rtrace/ (separate top rtrace/board/nexys_a7_rt_top.sv) |
+| `wifi` | stand-alone 802.11a/g OFDM receiver: packet detection, timing, carrier offset, 64-point FFT, channel estimate and equalizer, pilot phase tracking, soft demapper (BPSK..64-QAM), deinterleaver, depuncturer, K=7 soft Viterbi, descrambler and CRC-32 in RTL with no CPU, at 50 MHz; baseband int8 I/Q in and decoded frames out over netstack UDP (the board has no radio). PC side wifi/host/wf_send.py; generated test packets only | wifi/ (separate top wifi/board/nexys_a7_wifi_top.sv) |
 
 ## How to read the tables
 
@@ -76,7 +77,7 @@ so in the coverage column.
 
 ## Summary
 
-374 scenarios: 20 closed, 327 covered, 27 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+382 scenarios: 20 closed, 334 covered, 28 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -112,6 +113,7 @@ so in the coverage column.
 | [MDE](#mde) Market data engine: feed in, order books, top of book out (separate top, guide 69) | 8 | 7 | 0 | 1 | 0 |
 | [CHS](#chs) Chess computer: move generation, evaluation and alpha-beta search in RTL (separate top, guide 70) | 9 | 8 | 0 | 1 | 0 |
 | [RT](#rt) Real-time ray tracer: primary, shadow and mirror rays in RTL (separate top, guide 71) | 7 | 6 | 0 | 1 | 0 |
+| [WIFI](#wifi) 802.11a/g Wi-Fi receiver: the whole OFDM receive chain in RTL (separate top, guide 72) | 8 | 7 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -166,6 +168,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | MDE-08 | on the board: Vivado timing and resources, a PC running md_feed.py and md_watch.py over the cable | gap | Vivado done (55cdc70): 50 MHz met (WNS +1.885, WHS +0.015), 7,681 LUT, 9,425 FF, 32.5 BRAM, 12 DSP; PC tools run unchanged on Linux's network stack against the simulated board (sudo make -C mde tap: TAP device, 10% loss caught up, every update received); the board, Windows and the real cable still to do |
 | CHS-08 | on the board: Vivado timing and resources at 75 MHz, a game on the VGA monitor with a USB keyboard, ch_uci.py in a chess GUI over the USB-UART | gap | Vivado 2023.2 at 9b9570f: 75 MHz met (WNS +0.958, WHS +0.030, no failing endpoints, no critical warnings), 21,908 LUT, 13,015 FF, 6 BRAM, 2 DSP; worst path pos -> u_gen.chk_r, 12.2 ns, 85% routing. (245cb31 at 100 MHz missed by 4.189 ns; a4f1065 at 75 MHz by 16.8 ns from ch_dead; both fixed.) The board still to do |
 | RT-07 | on the board: Vivado timing and resources at 100 MHz, the picture on a VGA monitor, flying with a USB keyboard, frame rate on the display | gap | Vivado 2023.2 at 55281f5 meets 100 MHz (WNS +0.297 ns, WHS +0.013 ns); board not run yet |
+| WIFI-08 | on the board: Vivado timing and resources at 50 MHz, wf_send.py from a PC over a real cable, frames back | gap | not built in Vivado yet; board not run |
 
 ## CORE
 
@@ -956,6 +959,29 @@ rtrace/dv/test_board.py the whole board top on its pins with the VGA picture gra
 | RT-05 | system | the whole board top on its pins: PS/2 keys (plain and E0 extended, make and break, keys of no use), held-key flight, frame loop (setup, render to the back picture, swap in vertical blanking), VGA timing and 2x2 pixels | make -C rtrace board: scan codes on the keyboard pins, VGA grabbed off the pins | each picture on the screen == model for its frame's camera, animation time and switches; camera path == update_camera of the keys and vsync counts seen; 513 hsyncs, 480 lines | _system test_ | `py/rtrace/dv/test_board.py::test_keyboard_flight` | covered |
 | RT-06 | system | switches (reflections off, shadows off, animation stopped, 3 bounces), buttons (move, turn, home), 7-segment frame time and frames per second, LEDs; the 75 MHz build (VGA pixel every 3 clocks) | switches and buttons on the pins; 7-segment display read off its pins over a full scan | pictures == model with those settings; render time shown == rt_core's clock count / 10,000 with the point; LED state | _system test_ | `py/rtrace/dv/test_board.py::test_switches_buttons_display`<br>`py/rtrace/dv/test_board.py::test_75mhz_clock` | covered |
 | RT-07 | system | on the board: Vivado timing and resources at 100 MHz, the picture on a VGA monitor, flying with a USB keyboard, frame rate on the display | rtrace/scripts/build.tcl in Vivado; the board | WNS/WHS >= 0; 60 frames/s shown | _lab_ |  | gap: Vivado 2023.2 at 55281f5 meets 100 MHz (WNS +0.297 ns, WHS +0.013 ns); board not run yet |
+
+## WIFI
+
+**802.11a/g Wi-Fi receiver: the whole OFDM receive chain in RTL (separate top, guide 72)** (builds: wifi)
+
+wifi/model/wf_model.py is the specification: a bit-exact model of the receiver, so the RTL
+must give the model's reports (start sample, carrier offset, status, rate, length, SIGNAL bits,
+PSDU bytes) for any input. The test packets come from wifi/model/wf_tx.py, a floating-point
+transmitter and channel written from the standard apart from the model (no shared code or
+tables) and checked against the standard's published example (Annex I.1); no third-party
+transmitter was used. wifi/dv/test_rx.py runs wf_rx (dv/tb/wf_rx_tb.sv), wifi/dv/test_board.py
+the whole board top with a Python PC on its RMII pins.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| WIFI-01 | feature | test transmitter vs the standard: Annex I.1 message CRC (67 33 21 B6), its SIGNAL field bits and length (880 samples), first short and long training samples, pilot polarity sequence (the model's copy equal) | the Annex I.1 PSDU at 36 Mbit/s; the preamble | exact bytes / bits; samples within 0.0015 of the printed values | _published figures_ | `py/wifi/dv/test_model.py::test_annex_message_fcs`<br>`py/wifi/dv/test_model.py::test_annex_signal_field`<br>`py/wifi/dv/test_model.py::test_annex_packet_length`<br>`py/wifi/dv/test_model.py::test_preamble_samples`<br>`py/wifi/dv/test_model.py::test_pilot_polarity` | covered |
+| WIFI-02 | feature | receiver model vs the transmitter: decodes the Annex packet, no losses a few dB above each rate's need (AWGN and 50 ns multipath), carrier offset reported to +-3 kHz up to +-230 kHz, no detections on noise alone at three levels | 20 packets x 5 rate/SNR/channel points; 5 offsets; 200,000 noise samples x 3 | PSDU == sent with good FCS; \|cfo - f\| < 3 kHz; zero detections | _independent transmitter_ | `py/wifi/dv/test_model.py::test_model_decodes_annex`<br>`py/wifi/dv/test_model.py::test_model_per`<br>`py/wifi/dv/test_model.py::test_model_noise_only`<br>`py/wifi/dv/test_model.py::test_model_cfo_estimate` | covered |
+| WIFI-03 | feature | front end and FFT: autocorrelation detection, end of the short preamble, long-preamble timing peak, coarse + fine carrier offset (CORDIC), false-alarm and detection counters; streaming 64-point FFT | packet streams with noise, offsets, multipath; random FFT inputs incl. full scale | every peak index, CFO word and counter == model; FFT == model bit for bit and near numpy | _bit-exact model_ | `py/wifi/dv/test_front.py::test_front_packets`<br>`py/wifi/dv/test_units.py::test_fft_matches_model` | covered |
+| WIFI-04 | feature | the whole receiver core at every rate: derotation, channel estimate, equalizer, pilot phase, demapper, deinterleaver, depuncturer, Viterbi, descrambler, CRC, report queue and output buffers | 3 packets of 30..300 octets at each of 6, 9, 12, 18, 24, 36, 48, 54 Mbit/s, CFO +-200 kHz, 50 ns multipath, input gaps | every report == model; PSDUs == the sent ones | _bit-exact model_ | `py/wifi/dv/test_rx.py::test_rx_each_rate` | covered |
+| WIFI-05 | error | weak and odd packets: bad SIGNAL fields (parity, rate, length), bad FCS, missed packets, PSDUs of 1..5 octets (no room for an FCS), 1500 and 4095 octets, packets 50 samples apart, a slow reader of the reports | 24 packets at 1..14 dB SNR with offsets and multipath; length edge cases back to back | same reports and counters as the model, including every failure | _bit-exact model_ | `py/wifi/dv/test_rx.py::test_rx_low_snr_mixed`<br>`py/wifi/dv/test_rx.py::test_rx_lengths_and_back_to_back` | covered |
+| WIFI-06 | perf | throughput: 1500-octet 54 Mbit/s frames back to back with a sample on every clock (the front end stalls while the decoder catches up) | 3 frames, 16,000 samples | reports == model; under 6 clocks a sample (measured 5.38 = 9.3 Msample/s at 50 MHz, above the 6.1 Msample/s 100 Mbit/s Ethernet can bring) | _measured_ | `py/wifi/dv/test_rx.py::test_rx_throughput` | covered |
+| WIFI-07 | system | the whole board top with a PC on the RMII pins: ARP, sample datagrams into the FIFO, frame reports in 1024-byte pieces back to the sender, statistics query, sequence gaps (lost), wrong magic (bad), another port (ignored), many short frames at line rate without a stack drop | make -C wifi board: 3 streams of 4..16 packets as datagrams at line rate (host/wf_send.py packing), one datagram removed, two foreign ones | frames == model on the samples that arrived; IP/UDP checksums; counters exact; stack rx_drop 0; no ARP from the board | _system test_ | `py/wifi/dv/test_board.py::test_board_frames`<br>`py/wifi/dv/test_board.py::test_board_lost_and_bad`<br>`py/wifi/dv/test_board.py::test_board_many_short` | covered |
+| WIFI-08 | system | on the board: Vivado timing and resources at 50 MHz, wf_send.py from a PC over a real cable, frames back | wifi/scripts/build.tcl in Vivado; the board and a PC | WNS/WHS >= 0; every packet decoded at 30 dB | _lab_ |  | gap: not built in Vivado yet; board not run |
 
 ## Test reference forms
 

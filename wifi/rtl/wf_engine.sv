@@ -64,7 +64,7 @@ module wf_engine import wf_pkg::*; (
 
     typedef enum logic [2:0] {F_IDLE, F_NEXT, F_RUN, F_SIGW, F_DRAIN} fst_t;
     fst_t                fst;
-    logic [SW-1:0]       npk, s0, wstart, m;
+    logic [SW-1:0]       npk, wstart, m;
     logic signed [23:0]  cfo;
     logic [23:0]         ph;                  // NCO phase of sample m
     logic [1:0]          wkind;
@@ -73,9 +73,7 @@ module wf_engine import wf_pkg::*; (
     logic [5:0]          wk;                  // sample within the window
     logic [1:0]          y_free;              // result banks free
     logic [1:0]          s_free;              // soft banks free
-    logic                y_wb, s_wb;          // next result / soft bank to fill
     logic [2:0]          nbpsc;
-    logic                sig_seen;
     logic                post_idle;
     // descriptors of the windows in flight (FFT + eq), oldest first
     logic [1:0]          q_kind [2];
@@ -120,13 +118,13 @@ module wf_engine import wf_pkg::*; (
 
     // results / eq side handshakes
     logic y_release2, y_release1;            // the eq frees two (after H) or one result bank
-    logic s_take, eq_done_sym;
+    logic eq_done_sym;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            fst <= F_IDLE; npk <= '0; s0 <= '0; wstart <= '0; m <= '0; cfo <= '0; ph <= '0; wkind <= W_LTS1;
-            wdata_i <= '0; nsym <= '0; wpol <= '0; wk <= '0; y_free <= 2'd2; s_free <= 2'd2; y_wb <= 1'b0;
-            s_wb <= 1'b0; nbpsc <= 3'd1; sig_seen <= 1'b0; pkt_ready <= 1'b0; end_valid <= 1'b0; end_idx <= '0;
+            fst <= F_IDLE; npk <= '0; wstart <= '0; m <= '0; cfo <= '0; ph <= '0; wkind <= W_LTS1;
+            wdata_i <= '0; nsym <= '0; wpol <= '0; wk <= '0; y_free <= 2'd2; s_free <= 2'd2;
+            nbpsc <= 3'd1; pkt_ready <= 1'b0; end_valid <= 1'b0; end_idx <= '0;
             dec_start <= 1'b0; dec_npk <= '0; dec_cfo <= '0; q_wp <= 1'b0; q_n <= '0;
             for (int k = 0; k < 2; k++) begin q_kind[k] <= '0; q_pol[k] <= '0; end
         end else begin
@@ -137,10 +135,9 @@ module wf_engine import wf_pkg::*; (
                 F_IDLE: if (pkt_valid && !pkt_ready && dec_ready && post_idle) begin
                     pkt_ready <= 1'b1;
                     npk <= pkt_npk; cfo <= pkt_cfo;
-                    s0  <= pkt_npk - SW'(127 + BACKOFF);
                     wstart <= pkt_npk - SW'(127 + BACKOFF);
                     m   <= pkt_npk - SW'(127 + BACKOFF);
-                    ph  <= '0; wkind <= W_LTS1; wdata_i <= '0; sig_seen <= 1'b0;
+                    ph  <= '0; wkind <= W_LTS1; wdata_i <= '0;
                     dec_start <= 1'b1; dec_npk <= pkt_npk; dec_cfo <= pkt_cfo;
                     fst <= F_NEXT;
                 end
@@ -174,7 +171,6 @@ module wf_engine import wf_pkg::*; (
                     end
                 end
                 F_SIGW: if (sig_done) begin
-                    sig_seen  <= 1'b1;
                     end_valid <= 1'b1;
                     if (sig_ok) begin
                         nbpsc   <= sig_nbpsc; nsym <= sig_nsym;
