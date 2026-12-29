@@ -4,7 +4,8 @@
 //
 //   mvT[t]  from-squares of the moves to t      tv  bit vr*64+t: a move goes to t, victim rank vr
 //   vr[t]   victim rank of t                    am[a]  squares holding attacker rank a
-// Answers come 2 clocks after a request; the inputs must hold still meanwhile.
+// Answers come 4 clocks after a request (a pipeline: I1a column + masks, I1b first set bits,
+// I2a the new target's column, I2b its first attacker); the inputs must hold still meanwhile.
 module ch_iter (
     input  logic          clk,
     input  logic [63:0]   mvT [64],
@@ -67,59 +68,83 @@ module ch_iter (
         return o;
     endfunction
 
-    // ---------------- iterator stage I1
+    // ---------------- I1a: pick the column of the last move's target, mask both vectors
     logic [63:0]  colA;
-    logic [383:0] tmask;
-    logic [9:0]   nA, nT, lbA, lbT;
+    logic [9:0]   lbA, lbT;
+    logic [383:0] avA_r, tvm_r;
+    logic         s1_v, s1_chk, s1_promo, s1_quiet, s1_first;
+    okey_t        s1_last;
+    move_t        s1_q;
     always_comb begin
-        colA  = mvT_r[it_last.t];
-        lbA   = 10'(it_last.ar) * 10'd64 + 10'(it_last.f) + 10'd1;
-        nA    = ffs384(by_attacker(colA, am_r) & from_bound(lbA));
-        lbT   = it_first ? 10'(it_start) * 10'd64 : 10'(it_last.vr) * 10'd64 + 10'(it_last.t) + 10'd1;
-        tmask = from_bound(lbT) & ~from_bound(10'(it_max) * 10'd64 + 10'd64);
-        nT    = ffs384(tv_r & tmask);
+        colA = mvT_r[it_last.t];
+        lbA  = 10'(it_last.ar) * 10'd64 + 10'(it_last.f) + 10'd1;
+        lbT  = it_first ? 10'(it_start) * 10'd64 : 10'(it_last.vr) * 10'd64 + 10'(it_last.t) + 10'd1;
     end
-
-    logic          s1_v, s1_chk, s1_promo, s1_quiet;
-    logic [9:0]    s1_A, s1_T;
-    okey_t         s1_last;
-    move_t         s1_q;
     always_ff @(posedge clk) begin
+        avA_r    <= by_attacker(colA, am_r) & from_bound(lbA);
+        tvm_r    <= tv_r & from_bound(lbT) & ~from_bound(10'(it_max) * 10'd64 + 10'd64);
         s1_v     <= it_req;
         s1_chk   <= it_chk;
+        s1_first <= it_first;
         s1_last  <= it_last;
         s1_q     <= it_q;
         s1_quiet <= it_quiet;
         s1_promo <= !it_first && it_last.ar == 3'd0 && is_last_rank(it_last.t) && it_last.pr != 2'd3;
-        s1_A     <= it_first ? 10'd0 : nA;
-        s1_T     <= nT;
     end
 
-    // ---------------- iterator stage I2
-    logic [63:0] colB;
-    logic [9:0]  nB;
-    logic [5:0]  tB;
-    always_comb begin
-        tB   = s1_chk ? s1_q.t : s1_T[5:0];
-        colB = mvT_r[tB];
-        nB   = ffs384(by_attacker(colB, am_r));
+    // ---------------- I1b: first set bits
+    logic          s2_v, s2_chk, s2_promo, s2_quiet;
+    logic [9:0]    s2_A, s2_T;
+    okey_t         s2_last;
+    move_t         s2_q;
+    always_ff @(posedge clk) begin
+        s2_v     <= s1_v;
+        s2_chk   <= s1_chk;
+        s2_last  <= s1_last;
+        s2_q     <= s1_q;
+        s2_quiet <= s1_quiet;
+        s2_promo <= s1_promo;
+        s2_A     <= s1_first ? 10'd0 : ffs384(avA_r);
+        s2_T     <= ffs384(tvm_r);
     end
+
+    // ---------------- I2a: the column of the new target (or of the checked move)
+    logic [63:0]   colB_r;
+    logic          s3_v, s3_chk, s3_promo, s3_quiet;
+    logic [9:0]    s3_A, s3_T;
+    okey_t         s3_last;
+    move_t         s3_q;
+    always_ff @(posedge clk) begin
+        colB_r   <= mvT_r[s2_chk ? s2_q.t : s2_T[5:0]];
+        s3_v     <= s2_v;
+        s3_chk   <= s2_chk;
+        s3_last  <= s2_last;
+        s3_q     <= s2_q;
+        s3_quiet <= s2_quiet;
+        s3_promo <= s2_promo;
+        s3_A     <= s2_A;
+        s3_T     <= s2_T;
+    end
+
+    // ---------------- I2b: its first attacker; the answer
+    logic [9:0] nB;
+    always_comb nB = ffs384(by_attacker(colB_r, am_r));
 
     always_ff @(posedge clk) begin
-        it_done <= s1_v;
-        if (s1_chk) begin
-            it_found <= colB[s1_q.f] && (!s1_quiet || vr_r[s1_q.t] == 3'd5) &&
-                        ((am_r[0][s1_q.f] && is_last_rank(s1_q.t)) || s1_q.pr == 2'd0);
+        it_done <= s3_v;
+        if (s3_chk) begin
+            it_found <= colB_r[s3_q.f] && (!s3_quiet || vr_r[s3_q.t] == 3'd5) &&
+                        ((am_r[0][s3_q.f] && is_last_rank(s3_q.t)) || s3_q.pr == 2'd0);
             it_key   <= '0;
-        end else if (s1_promo) begin
+        end else if (s3_promo) begin
             it_found <= 1'b1;
-            it_key   <= '{vr: s1_last.vr, t: s1_last.t, ar: s1_last.ar, f: s1_last.f, pr: s1_last.pr + 2'd1};
-        end else if (s1_A[9]) begin
+            it_key   <= '{vr: s3_last.vr, t: s3_last.t, ar: s3_last.ar, f: s3_last.f, pr: s3_last.pr + 2'd1};
+        end else if (s3_A[9]) begin
             it_found <= 1'b1;
-            it_key   <= '{vr: s1_last.vr, t: s1_last.t, ar: s1_A[8:6], f: s1_A[5:0], pr: 2'd0};
-        end else if (s1_T[9]) begin
+            it_key   <= '{vr: s3_last.vr, t: s3_last.t, ar: s3_A[8:6], f: s3_A[5:0], pr: 2'd0};
+        end else if (s3_T[9]) begin
             it_found <= 1'b1;
-            it_key   <= '{vr: s1_T[8:6], t: s1_T[5:0], ar: nB[8:6], f: nB[5:0], pr: 2'd0};
+            it_key   <= '{vr: s3_T[8:6], t: s3_T[5:0], ar: nB[8:6], f: nB[5:0], pr: 2'd0};
         end else begin
             it_found <= 1'b0;
             it_key   <= '0;

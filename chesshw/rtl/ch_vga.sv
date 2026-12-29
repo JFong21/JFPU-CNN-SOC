@@ -170,9 +170,17 @@ module ch_vga #(
         return dig(b[4*k +: 4]);
     endfunction
 
+    // mate distance, registered (two clocks behind the score; the panel redraws every frame)
     logic [5:0] mate_n;                    // moves to mate
-    assign mate_n = 6'((16'd30001 - sabs) >> 1);
-    wire is_mate = sabs >= 16'd29936;
+    logic       is_mate, sneg;
+    logic [3:0] mate_hi, mate_lo;
+    always_ff @(posedge clk) begin
+        mate_n  <= 6'((16'd30001 - sabs) >> 1);
+        is_mate <= sabs >= 16'd29936;
+        sneg    <= score[15];
+        mate_hi <= 4'(mate_n / 10);
+        mate_lo <= 4'(mate_n % 10);
+    end
 
     function automatic logic [5:0] text_at(input logic [3:0] row, input logic [3:0] col);
         case (row)
@@ -208,11 +216,11 @@ module ch_vga #(
             4'd7: begin
                 if (is_mate) begin
                     if (col < 4'd5) return str12("MATE        ", col);
-                    if (col == 4'd5) return score[15] ? cc("-") : cc("+");
-                    return num(40'({4'd0, 4'(mate_n / 10), 4'(mate_n % 10)}), col, 8, 2);
+                    if (col == 4'd5) return sneg ? cc("-") : cc("+");
+                    return num(40'({4'd0, mate_hi, mate_lo}), col, 8, 2);
                 end
                 if (col < 4'd5) return str12("SCORE       ", col);
-                if (col == 4'd6) return score[15] ? cc("-") : cc("+");
+                if (col == 4'd6) return sneg ? cc("-") : cc("+");
                 if (col == 4'd9) return cc(".");
                 if (col == 4'd10) return dig(bcd_score[7:4]);
                 if (col == 4'd11) return dig(bcd_score[3:0]);
@@ -245,56 +253,109 @@ module ch_vga #(
         endcase
     endfunction
 
-    // ---------------- stage 1: what is under the beam
+    // ---------------- position counters: what is under the beam, kept by counting rather than
+    // dividing (they step with the pixel counters)
     localparam int BX = 48, BY = 48, SQ = 48, PX = 448, PY = 48;
+    logic [2:0] cfx, cfy, csx, csy;        // board column / row on screen, sprite sub-pixel (0..2)
+    logic [5:0] cdx, cdy;                  // position inside the square
+    logic [3:0] cpx, cpy;                  // sprite pixel
+    logic [3:0] ctc, ctr;                  // text column / row
+    logic [4:0] ctl;                       // line inside a text row (0..23)
+    logic [3:0] ctp;                       // pixel inside a text column (0..15)
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            cfx <= '0; cfy <= '0; csx <= '0; csy <= '0; cdx <= '0; cdy <= '0; cpx <= '0; cpy <= '0;
+            ctc <= '0; ctr <= '0; ctl <= '0; ctp <= '0;
+        end else if (ce) begin
+            if (hx == 10'(BX - 1)) begin
+                cfx <= '0; cdx <= '0; cpx <= '0; csx <= '0;
+            end else if (cdx == 6'(SQ - 1)) begin
+                cfx <= cfx + 3'd1; cdx <= '0; cpx <= '0; csx <= '0;
+            end else begin
+                cdx <= cdx + 6'd1;
+                if (csx == 3'd2) begin csx <= '0; cpx <= cpx + 4'd1; end else csx <= csx + 3'd1;
+            end
+            if (hx == 10'(PX - 1)) begin
+                ctc <= '0; ctp <= '0;
+            end else begin
+                ctp <= ctp + 4'd1;
+                if (ctp == 4'd15) ctc <= ctc + 4'd1;
+            end
+            if (hx == 10'd799) begin
+                if (vy == 10'(BY - 1)) begin
+                    cfy <= '0; cdy <= '0; cpy <= '0; csy <= '0;
+                    ctr <= '0; ctl <= '0;
+                end else begin
+                    if (cdy == 6'(SQ - 1)) begin
+                        cfy <= cfy + 3'd1; cdy <= '0; cpy <= '0; csy <= '0;
+                    end else begin
+                        cdy <= cdy + 6'd1;
+                        if (csy == 3'd2) begin csy <= '0; cpy <= cpy + 4'd1; end else csy <= csy + 3'd1;
+                    end
+                    if (ctl == 5'd23) begin ctl <= '0; ctr <= ctr + 4'd1; end else ctl <= ctl + 5'd1;
+                end
+            end
+        end
+    end
+
+    // text character under the beam, looked up ahead of time: the next column's character
+    // and column 0's are computed from stable counters, then loaded as the counters step
+    logic [5:0] t_next, t_first, t_cur;
+    always_ff @(posedge clk) begin
+        t_next  <= text_at(ctr, ctc + 4'd1);
+        t_first <= text_at(ctr, 4'd0);
+        if (ce) begin
+            if (hx == 10'(PX - 1)) t_cur <= t_first;
+            else if (ctp == 4'd15) t_cur <= t_next;
+        end
+    end
+
+    // ---------------- stage 1
     logic        s1_vis, s1_hs, s1_vs, s1_board, s1_text, s1_label;
     logic [5:0]  s1_sq;
-    logic [3:0]  s1_px, s1_py;             // sprite pixel
-    logic [5:0]  s1_dx, s1_dy;             // position inside the square
+    logic [3:0]  s1_px, s1_py;
+    logic [5:0]  s1_dx, s1_dy;
     logic [3:0]  s1_pc;
     logic [5:0]  s1_char;
     logic [2:0]  s1_frow, s1_fcol;
     always_ff @(posedge clk) begin
-        logic [9:0] bx, by;
-        logic [2:0] fx, fy;
-        logic [3:0] tr, tc;
-        s1_vis <= hx < 10'd640 && vy < 10'd480;
-        s1_hs  <= !(hx >= 10'd656 && hx < 10'd752);
-        s1_vs  <= !(vy >= 10'd490 && vy < 10'd492);
-        bx = hx - 10'(BX);
-        by = vy - 10'(BY);
-        s1_board <= hx >= 10'(BX) && hx < 10'(BX + 8*SQ) && vy >= 10'(BY) && vy < 10'(BY + 8*SQ);
-        fx = 3'(bx / 10'(SQ));
-        fy = 3'(by / 10'(SQ));
-        // screen column/row -> file/rank
-        s1_sq <= flip ? {fy, 3'd7 - fx} : {3'd7 - fy, fx};
-        s1_pc <= root.bd[4*(flip ? {fy, 3'd7 - fx} : {3'd7 - fy, fx}) +: 4];
-        s1_dx <= 6'(bx % 10'(SQ));
-        s1_dy <= 6'(by % 10'(SQ));
-        s1_px <= 4'((bx % 10'(SQ)) / 10'd3);
-        s1_py <= 4'((by % 10'(SQ)) / 10'd3);
+        logic [5:0] sq;
+        logic in_board;
+        s1_vis   <= hx < 10'd640 && vy < 10'd480;
+        s1_hs    <= !(hx >= 10'd656 && hx < 10'd752);
+        s1_vs    <= !(vy >= 10'd490 && vy < 10'd492);
+        in_board = hx >= 10'(BX) && hx < 10'(BX + 8*SQ) && vy >= 10'(BY) && vy < 10'(BY + 8*SQ);
+        s1_board <= in_board;
+        sq       = flip ? {cfy, 3'd7 - cfx} : {3'd7 - cfy, cfx};
+        s1_sq    <= sq;
+        s1_pc    <= root.bd[4*sq +: 4];
+        s1_dx    <= cdx;
+        s1_dy    <= cdy;
+        s1_px    <= cpx;
+        s1_py    <= cpy;
         // text panel: 16 x 16 characters, rows 24 pixels apart
-        tc = 4'((hx - 10'(PX)) >> 4);
-        tr = 4'((vy - 10'(PY)) / 10'd24);
-        s1_text <= hx >= 10'(PX) && vy >= 10'(PY) && vy < 10'(PY + 11*24) && ((vy - 10'(PY)) % 10'd24) < 10'd16;
-        s1_frow <= 3'(((vy - 10'(PY)) % 10'd24) >> 1);
-        s1_fcol <= 3'((hx - 10'(PX)) >> 1);
-        s1_char <= text_at(tr, tc);
+        s1_text  <= hx >= 10'(PX) && vy >= 10'(PY) && ctr < 4'd11 && ctl < 5'd16;
+        s1_frow  <= 3'(ctl >> 1);
+        s1_fcol  <= 3'(ctp >> 1);
+        s1_char  <= t_cur;
         // labels: rank numbers left of the board, file letters under it
         s1_label <= 1'b0;
-        if (hx >= 10'd24 && hx < 10'd40 && vy >= 10'(BY) && vy < 10'(BY + 8*SQ) && (by % 10'(SQ)) >= 10'd16 && (by % 10'(SQ)) < 10'd32) begin
+        if (hx >= 10'd24 && hx < 10'd40 && in_board_y(vy) && cdy >= 6'd16 && cdy < 6'd32) begin
             s1_label <= 1'b1;
-            s1_char  <= dig(4'(flip ? fy : 3'd7 - fy) + 4'd1);
-            s1_frow  <= 3'(((by % 10'(SQ)) - 10'd16) >> 1);
+            s1_char  <= dig(4'(flip ? cfy : 3'd7 - cfy) + 4'd1);
+            s1_frow  <= 3'((cdy - 6'd16) >> 1);
             s1_fcol  <= 3'((hx - 10'd24) >> 1);
         end
-        if (vy >= 10'd436 && vy < 10'd452 && hx >= 10'(BX) && hx < 10'(BX + 8*SQ) && (bx % 10'(SQ)) >= 10'd16 && (bx % 10'(SQ)) < 10'd32) begin
+        if (vy >= 10'd436 && vy < 10'd452 && hx >= 10'(BX) && hx < 10'(BX + 8*SQ) && cdx >= 6'd16 && cdx < 6'd32) begin
             s1_label <= 1'b1;
-            s1_char  <= 6'd11 + 6'(flip ? 3'd7 - fx : fx);
+            s1_char  <= 6'd11 + 6'(flip ? 3'd7 - cfx : cfx);
             s1_frow  <= 3'((vy - 10'd436) >> 1);
-            s1_fcol  <= 3'(((bx % 10'(SQ)) - 10'd16) >> 1);
+            s1_fcol  <= 3'((cdx - 6'd16) >> 1);
         end
     end
+    function automatic logic in_board_y(input logic [9:0] y);
+        return y >= 10'(BY) && y < 10'(BY + 8*SQ);
+    endfunction
 
     // ---------------- stage 2: picture lookups
     logic        s2_vis, s2_hs, s2_vs, s2_board, s2_ink, s2_dot, s2_frame;

@@ -1,5 +1,5 @@
 // Formal harness for ch_iter, the "next move" iterator. For ANY move matrix, board pieces and
-// last move (all chosen by the solver and held), the answer 2 clocks after a request is:
+// last move (all chosen by the solver and held), the answer 4 clocks after a request is:
 //   p_sound    a real move of the matrix (from-square in the target's column, attacker and
 //              victim ranks as on the board, promotion index 0 unless a pawn reaches the last
 //              rank), with a key after the last one (or at victim rank >= start on a first
@@ -27,10 +27,10 @@ module iter_formal (
     input ch_pkg::okey_t w
 );
     import ch_pkg::*;
-    logic [1:0] age = 2'd0;                 // clocks since the start (inputs held throughout)
-    always @(posedge clk) if (age != 2'd3) age <= age + 2'd1;
+    logic [2:0] age = 3'd0;                 // clocks since the start (inputs held throughout)
+    always @(posedge clk) if (age != 3'd7) age <= age + 3'd1;
 
-    always @(posedge clk) if (age != 2'd0) begin
+    always @(posedge clk) if (age != 3'd0) begin
         assume (mvT == $past(mvT) && vr == $past(vr) && am == $past(am) && chk == $past(chk) &&
                 first == $past(first) && start == $past(start) && maxv == $past(maxv) &&
                 last == $past(last) && q == $past(q) && quiet == $past(quiet) && w == $past(w));
@@ -73,7 +73,7 @@ module iter_formal (
         .it_max (maxv), .it_last (last), .it_q (q), .it_quiet (quiet), .it_done (done), .it_found (found),
         .it_key (key));
 
-    always_comb if (age >= 2'd2) begin
+    always_comb if (age >= 3'd4) begin
         if (!chk) begin
             p_sound:   assert (!found || (is_move(key) && in_range(key)));
             p_minimal: assert (!(is_move(w) && in_range(w)) || (found && key <= w));

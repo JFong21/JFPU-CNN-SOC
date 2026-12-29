@@ -23,7 +23,7 @@
 // A request with first = 1 starts at victim rank start_vr; max_vr stops the walk (4 =
 // captures only). A check request (chk = 1) answers whether move q is a pseudo-legal move
 // here (and, with quiet = 1, a quiet one): used for the previous best move and the killers.
-// Answers come 2 clocks after the request.
+// Answers come 4 clocks after the request.
 module ch_gen (
     input  logic          clk,
     input  ch_pkg::pos_t  p,

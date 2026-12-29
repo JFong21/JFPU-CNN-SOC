@@ -22,8 +22,8 @@ MUTANTS = [
     ("iter", "ch_iter.sv", "10'(it_last.f) + 10'd1;", "10'(it_last.f);", "same-target search includes the last move"),
     ("iter", "ch_iter.sv", "m[i] = 10'(i) >= lb;", "m[i] = 10'(i) > lb;", "bound off by one: skips a move"),
     ("iter", "ch_iter.sv", "it_last.pr != 2'd3;", "it_last.pr != 2'd2;", "promotion to a bishop skipped"),
-    ("iter", "ch_iter.sv", "tmask = from_bound(lbT) & ~from_bound(10'(it_max) * 10'd64 + 10'd64);",
-     "tmask = from_bound(lbT);", "ignores the victim-rank limit"),
+    ("iter", "ch_iter.sv", "tvm_r    <= tv_r & from_bound(lbT) & ~from_bound(10'(it_max) * 10'd64 + 10'd64);",
+     "tvm_r    <= tv_r & from_bound(lbT);", "ignores the victim-rank limit"),
 ]
 
 
