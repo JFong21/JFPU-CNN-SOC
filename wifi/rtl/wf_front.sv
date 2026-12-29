@@ -62,7 +62,12 @@ module wf_front import wf_pkg::*; (
     assign take    = st inside {S_DET, S_END, S_REP, S_PEAK, S_PKT};
     logic signed [SW-1:0] ahead;              // how far the writer is past the engine's next sample
     assign ahead   = n_acc - eng_low;
-    assign ring_ok = !low_valid || ahead < SW'(RING - 8);
+    // registered (the compare of two 32-bit counters would otherwise feed every pipeline
+    // register's clock enable through ce): one clock old, so one sample of extra margin
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) ring_ok <= 1'b1;
+        else        ring_ok <= !low_valid || ahead < SW'(RING - 9);
+    end
     assign in_ready = !flushing && take && ring_ok;
     assign ce       = flushing || (in_valid && in_ready);
 

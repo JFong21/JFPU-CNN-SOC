@@ -48,4 +48,6 @@ real time (a real radio delivers 20 Msample/s), limited by the cable, not the re
 (50 ns multipath), 24 Mbit/s at 14 / about 19 dB, 54 Mbit/s at 21 / 30 dB. No detections in
 400,000 samples of noise alone at three levels.
 
+Open-source estimate (study/timing flow, `make -C wifi est`; not sign-off): Yosys 15.4k LUTs (it runs about 20% high), 7.8k flip-flops, 193 LUT-RAM cells, 414 SRLs, 55 DSPs, 7 RAMB36 + 4 RAMB18; worst path estimate 12.0 ns (equalizer stage 5) against the 20 ns of 50 MHz; nextpnr-xilinx 47.6 / 47.2 MHz on two seeds (it reads 30-45% slow against Vivado). A first run showed the front end's stall decision (a 32-bit counter compare) feeding every pipeline register's clock enable (nextpnr 32-38 MHz); that compare is now registered.
+
 Not yet built in Vivado or run on the board.

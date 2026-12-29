@@ -253,6 +253,17 @@ decodes at about 0.3x real time. A real-time version would need the samples from
 front end on the board's pins (and the traceback sped up, e.g. by reading 2 or 4 steps per
 clock), not more cleverness in the receiver.
 
+Size and timing, from the open-source flow of guide 31 (an estimate; Vivado hasn't built it
+yet): about 15k LUTs by Yosys's count (Vivado usually needs ~20% fewer), 7.8k flip-flops, 55
+DSP slices (the FFT's butterflies, derotation, the equalizer and |H|^2) and 9 block RAMs' worth
+(ring, decisions, output buffers, sample FIFO). The 64 add-compare-select units are most of the
+decoder's logic. The worst path estimate is 12 ns against 20. The first estimate found a path
+worth knowing about: the front end decided "may I take a sample?" by comparing two 32-bit
+counters, and that answer drove the clock enable of every register in its pipeline, hundreds of
+them spread over the chip: place and route put it at 32 MHz. Registering the answer (one clock
+late, so the front end stops one sample earlier) brought it to 47 MHz in nextpnr, which reads
+30-45% slow, with nothing else changed and every test still bit exact.
+
 ## 72.12 Try it
 
 In simulation: `make -C wifi test board`. On the board (not tried yet): build with

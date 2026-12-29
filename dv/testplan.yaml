@@ -3697,4 +3697,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built in Vivado yet; board not run"
+    open: "not built in Vivado yet (open-source estimate: 15.4k Yosys LUTs, 55 DSP, worst 12.0 ns est, nextpnr 47 MHz); board not run"

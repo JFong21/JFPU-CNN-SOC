@@ -6,7 +6,8 @@
 # Outputs in wifi/build/: nexys_a7_wifi.bit, utilization.rpt, timing.rpt, drc.rpt,
 # timing_summary.txt (one line: WNS / WHS). Everything is clocked at 50 MHz (20 ns), as in
 # netstack/scripts/build.tcl (whose stack this uses, with the same RMII constraints).
-# Not built in Vivado yet.
+# Not built in Vivado yet. Open-source estimate (scripts/est.sh): ~15k Yosys LUTs, 55 DSP,
+# worst 12.0 ns est, nextpnr ~47 MHz (pessimistic).
 set part      xc7a100tcsg324-1
 set top       nexys_a7_wifi_top
 set synth_xdc 1
