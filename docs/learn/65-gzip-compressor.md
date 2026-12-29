@@ -225,16 +225,44 @@ the board sends come back the same way. The simulation runs about 100 times slow
 real board, which the protocol doesn't mind: slow replies just cause resends, which are part of
 what is being tested.
 
-## 65.9 Numbers (simulation and estimates)
+## 65.9 Numbers (simulation, estimate and the first Vivado build)
 
 | | |
 |---|---|
 | ratio | 22.6% on the model's test set; `gzip -6` gets 21.6% (zlib also does lazy matching: it checks whether the match at the next byte is longer before taking one) |
 | speed | ~6.4-8.4 clocks a byte on text, ~8.5 on noise (~6-8 MB/s at 50 MHz); 32,768 clocks to clear the hash table per file |
-| size | ~8.1k LUTs of logic and ~680 LUT-RAM blocks, ~4.2k flip-flops, 51 RAMB36 + 5 RAMB18 for the board top with the stack (Yosys; Vivado typically counts ~20% fewer LUTs) |
-| timing | worst path ~16.6 ns estimated (symbol buffer -> length code -> code table -> packer) against 20 ns at 50 MHz |
+| size, Vivado (first build) | 23,629 LUTs, 19,324 flip-flops, 53.5 block RAM tiles: timing met at 50 MHz (WNS +0.204 ns, WHS +0.071 ns), but almost 3x the estimate (see below) |
+| size, open-source estimate | ~8.2k LUTs of logic and ~670 LUT-RAM blocks, ~4.2k flip-flops, 51 RAMB36 + 5 RAMB18 for the board top with the stack (Yosys; Vivado typically counts ~20% fewer LUTs). This is what the design should come to once Vivado makes the two arrays below into LUT RAM, which a rebuild still has to confirm |
+| timing | worst path ~16.6-17.4 ns estimated (symbol buffer -> length code -> code table -> packer) against 20 ns at 50 MHz |
 
-These are open-source estimates (guide 31). Vivado and a real board come next.
+### Why the estimate was 3x too small
+
+Vivado's first build put two arrays into flip-flops instead of RAM: `K` in the tree builder
+(512 x 17 bits = 8,704 flip-flops, plus a 512-way multiplexer for every bit at each of its
+readers: the builder alone was 16.2k LUTs) and `rle` in the block coder (512 x 12 = 6,144).
+
+- `K` was read at five places at once: `K[root]`, `K[leaf]`, `K[i]`, `K[K[nxt]]` (an address
+  that comes out of the same array) and `K[0] + K[1]` (fixed addresses).
+- `rle` was written inside the block coder's big `always_ff` with an asynchronous reset. It
+  wasn't in the reset list, but Vivado will not build RAM from an array written in a process
+  that has an asynchronous reset.
+
+These are the usual reasons Vivado gives up on a RAM (its Synth 8-4767 message lists them).
+Its log will confirm which one it was. Yosys doesn't mind either pattern: it pulls the array out
+as a memory, gives each reader its own LUT-RAM copy and ignores the reset process around the
+write. So the open-source flow assumed RAM that Vivado didn't build. An estimate is only as
+good as its assumption that both tools read the RTL the same way.
+
+The fix keeps the output bit-exact and the clock counts unchanged. Each array is now its own
+small module in Vivado's distributed-RAM template (`rtl/dfl_lram.sv`: one write port, one
+asynchronous read port), and every reader gets its own copy. `K` has four copies: root, leaf
+(`i` while counting lengths), `nxt`, and one addressed by the `nxt` copy's output. `K[0] + K[1]`
+is read through the root and leaf copies by setting root = 0 and leaf = 1 a clock early. `rle`
+has one copy, written from outside the reset process. The rule worth keeping: **write a RAM in
+its own clocked block without a reset, and give it one reader per copy**.
+
+These are open-source estimates (guide 31) plus one Vivado build. A rebuild and the real board
+come next.
 
 ## 65.10 Things to try
 
