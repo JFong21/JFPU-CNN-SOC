@@ -49,9 +49,11 @@ class Delays:
     """Delay estimates in ns for timing, per element of the fabric as built in an Artix-7 -1 at
     100 MHz. From the open-source estimate (efpga/scripts/est.sh, elements.txt): each element of
     scripts/ef_mux_est.sv between flip-flops is 2.8 to 3.4 ns there, of which about 0.6 ns is the
-    flip-flops; a real hop adds a longer net between tiles. Estimates, not sign-off: Vivado can't
-    time a design inside the fabric (it doesn't know the bitstream), so this table is all the
-    timing a fabric design gets, and the loader's divider leaves the margin."""
+    flip-flops; a real hop adds a longer net between tiles. Estimates, not sign-off, and with no
+    margin added: sta.py only rounds the period up to whole host clocks. The board's Vivado run
+    doesn't time fabric paths (the XDC makes their setup a false path, since without the
+    bitstream they are loops); scripts/fabric_sta.tcl times one bitstream with Vivado's
+    post-route delays (the bitstream as case analysis) and is what can check this table."""
     pad_in: float = 0.8      # input register (clock enabled with the fabric) to the edge tile
     wire: float = 2.4        # one output wire mux (23:1) and the net to the next tile
     ipin: float = 2.4        # a BLE input mux (29:1)
@@ -70,7 +72,7 @@ class Device:
     K: int = 4
     delays: Delays = field(default_factory=Delays)
     host_mhz: float = 100.0
-    div_min: int = 4         # the loader refuses a faster fabric clock (efpga/constraints: multicycle 4)
+    div_min: int = 4         # the loader refuses a faster fabric clock (ef_loader DIV_MIN)
 
     # ---- sizes
     @property

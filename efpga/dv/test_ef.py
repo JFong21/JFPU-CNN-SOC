@@ -183,6 +183,21 @@ def test_bitstream_file(work):
         bitstream.unpack_file(r.file[:-1])
 
 
+def test_casefile(work):
+    """flow/casefile.py: the bitstream as the Tcl that scripts/fabric_sta.tcl sources (the
+    Vivado sign-off of one fabric design): chain bit i = character i, div and the estimate."""
+    import re
+    import casefile
+    r = flow('hexcount', work)
+    text = casefile.case_tcl('hexcount', r.file, casefile.period_from_rpt(r.report))
+    v = dict(re.findall(r'^set (ef_\w+) (.*)$', text, re.M))
+    assert v['ef_div'] == str(r.div) and v['ef_nbits'] == str(r.dev.nbits) == str(len(v['ef_bits']))
+    assert v['ef_bits'] == ''.join('1' if b else '0' for b in r.bits)
+    assert v['ef_dims'] == '{8 8 6 4}' and float(v['ef_period']) > 0
+    with pytest.raises(ValueError):
+        casefile.case_tcl('bad', r.file[:-1] + bytes([r.file[-1] ^ 1]))
+
+
 def test_pin_map_is_complete():
     pins = board_pins()
     assert len(pins) == 16 + 5 + 16 + 16

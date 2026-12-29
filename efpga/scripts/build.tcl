@@ -24,8 +24,11 @@ read_verilog -sv [file normalize $root/../la/rtl/la_uart.sv]
 foreach f {rtl/ef_loader.sv rtl/ef_tile.sv rtl/ef_fabric.sv board/nexys_a7_ef_top.sv} {
     read_verilog -sv $root/$f
 }
+# The XDC goes in after synthesis and synthesis is not timing driven: with the constraints in,
+# Vivado 2023.2's synthesis timing optimizer walks the fabric's routing loops (thousands of
+# [Synth 8-295] timing loops) for 10 minutes and then dies in Tcl (TclStackFree).
+synth_design -top $top -part $part -no_timing_driven
 read_xdc $root/constraints/nexys_a7_ef.xdc
-synth_design -top $top -part $part
 write_checkpoint -force $outdir/post_synth.dcp
 report_utilization -file $outdir/utilization_synth.rpt
 
