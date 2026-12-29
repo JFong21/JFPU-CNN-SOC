@@ -202,6 +202,13 @@ printed one, the SIGNAL bits, the number of samples, the first preamble samples 
 annex's tables, and the pilot polarity sequence. (A third-party transmitter such as GNU Radio's
 802.11 module would be an even better independent source; none was used here.)
 
+The annex check has a limit worth knowing: it covers the CRC, the SIGNAL bits, the packet
+length, the preamble and the pilot sequence, but not the annex's tables for the later steps
+(scrambled, coded, punctured and interleaved bits, constellation points, DATA samples), which
+weren't available here. So a misreading of the scrambler, the code, puncturing, the interleaver
+or the mapping that both halves happened to share would still pass every test. Writing them
+apart makes that unlikely, not impossible; the first test on a real Wi-Fi signal would settle it.
+
 Doing this found a real bug: the model's pilot polarity generator first took the scrambler's
 state bits as its output, which gives a different sequence. Both halves agreeing with the annex
 caught it.
@@ -271,8 +278,7 @@ decodes at about 0.3x real time. A real-time version would need the samples from
 front end on the board's pins (and the traceback sped up, e.g. by reading 2 or 4 steps per
 clock), not more cleverness in the receiver.
 
-Size and timing, from the open-source flow of guide 31 (an estimate; Vivado hasn't built it
-yet): about 15k LUTs by Yosys's count (Vivado usually needs ~20% fewer), 7.8k flip-flops, 55
+Size and timing: first an estimate from the open-source flow of guide 31: about 15k LUTs by Yosys's count (Vivado usually needs ~20% fewer), 7.8k flip-flops, 55
 DSP slices (the FFT's butterflies, derotation, the equalizer and |H|^2) and 9 block RAMs' worth
 (ring, decisions, output buffers, sample FIFO). The 64 add-compare-select units are most of the
 decoder's logic. The worst path estimate is 12 ns against 20. The first estimate found a path
@@ -282,9 +288,13 @@ them spread over the chip: place and route put it at 32 MHz. Registering the ans
 late, so the front end stops one sample earlier) brought it to 47 MHz in nextpnr, which reads
 30-45% slow, with nothing else changed and every test still bit exact.
 
+Then Vivado, after the review's changes (commit 9bdbdfd): 50 MHz met with 3.2 ns to spare (the
+worst path is an Ethernet input pin; the worst inside the design has 4.0 ns), 14,961 LUTs (23%
+of the chip; Yosys's 15.4k was close this time), 8,411 flip-flops, 9 block RAMs, 54 DSP slices.
+
 ## 72.12 Try it
 
-In simulation: `make -C wifi test board`. On the board (not tried yet): build with
+In simulation: `make -C wifi test board`. On the board (not tried yet; steps in the project files): build with
 `wifi/scripts/build.tcl` in Vivado, connect the board to the PC with a cable, give the PC
 address 192.168.7.1, then:
 

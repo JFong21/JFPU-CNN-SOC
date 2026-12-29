@@ -22,7 +22,8 @@ Run: `make -C wifi model | units | test | board | cov | lint | est` (see the Mak
 **Test source.** No third-party transmitter (GNU Radio, MATLAB) was used. The test packets come
 from `model/wf_tx.py`, which shares no code or tables with the receiver model and is checked
 against the standard's published example (IEEE 802.11-2020 Annex I.1: the 100-octet message at
-36 Mbit/s, its CRC, SIGNAL bits and preamble samples) and its pilot sequence. Only generated
+36 Mbit/s, its CRC, SIGNAL bits and preamble samples) and its pilot sequence. 
+What the Annex I.1 check covers: the CRC-32, the SIGNAL field bits (rate code, length, parity), the packet's length in samples, the preamble samples and the pilot polarity sequence. What it doesn't: the annex's later steps (scrambled bits, coded and punctured bits, interleaved bits, constellation points, DATA symbol samples) were not available to check against, so a misreading of the scrambler, convolutional code, puncturing, interleaver or mapping made the same way in both the transmitter and the model would still pass. Writing the two apart makes that less likely, not impossible. Only generated
 signals belong on this receiver: don't feed it captures of other people's traffic.
 
 **Protocol** (UDP, all numbers big-endian; board 192.168.7.10, or 192.168.7.SW[7:0]):
@@ -52,4 +53,6 @@ at 6 and 54 Mbit/s decode with the windows slipping up to 4 samples.
 
 Open-source estimate (study/timing flow, `make -C wifi est`; not sign-off): Yosys 15.4k LUTs (it runs about 20% high), 7.8k flip-flops, 193 LUT-RAM cells, 414 SRLs, 55 DSPs, 7 RAMB36 + 4 RAMB18; worst path estimate 12.0 ns (equalizer stage 5) against the 20 ns of 50 MHz; nextpnr-xilinx 47.6 / 47.2 MHz on two seeds (it reads 30-45% slow against Vivado). A first run showed the front end's stall decision (a 32-bit counter compare) feeding every pipeline register's clock enable (nextpnr 32-38 MHz); that compare is now registered.
 
-Not yet built in Vivado or run on the board.
+Vivado 2023.2 (commit 9bdbdfd, after the review): 50 MHz met, WNS +3.197 ns (an RMII input pin; worst internal path +4.03 ns), WHS +0.026 ns, no critical warnings; 14,961 LUTs (617 as memory), 8,411 flip-flops, 9 block RAMs, 54 DSPs.
+
+Not yet run on the board.

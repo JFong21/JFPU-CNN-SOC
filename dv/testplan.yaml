@@ -3705,4 +3705,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built in Vivado yet (open-source estimate: 15.4k Yosys LUTs, 55 DSP, worst 12.0 ns est, nextpnr 47 MHz); board not run"
+    open: "Vivado 2023.2 at 9bdbdfd meets 50 MHz (WNS +3.197 ns at an RMII input, internal +4.03, WHS +0.026, no critical warnings), 14,961 LUT, 8,411 FF, 9 BRAM, 54 DSP; board not run yet"
