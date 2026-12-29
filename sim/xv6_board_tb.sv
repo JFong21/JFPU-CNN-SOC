@@ -1,4 +1,4 @@
-// The xv6 board top (board/nexys_a7_xv6_top.sv, guide 66) with what is soldered to its pins in
+// The xv6 board top (board/nexys_a7_xv6_top.sv, guide 67) with what is soldered to its pins in
 // the simulation: the microSD card model (sd/model/sd_card.sv, a raw card image +sd_image=) on
 // the card slot's pins. Everything else on the pins is sim/tb_xv6_board.cpp's: the 100 MHz
 // oscillator, the CPU reset button, the PC's USB-UART, the LAN8720A PHY (a Linux TAP device behind

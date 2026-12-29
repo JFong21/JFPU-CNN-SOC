@@ -105,7 +105,7 @@ so in the coverage column.
 | [WG](#wg) WireGuard endpoint (WG=1, slot 8) | 9 | 8 | 0 | 1 | 0 |
 | [EF](#ef) FPGA inside the FPGA (separate top) and its open-source flow | 11 | 10 | 0 | 1 | 0 |
 | [DFL](#dfl) Hardware gzip compressor (separate top) | 8 | 7 | 0 | 1 | 0 |
-| [XB](#xb) xv6 on the board top: boot from the microSD card, Ethernet (guide 66) | 5 | 4 | 0 | 1 | 0 |
+| [XB](#xb) xv6 on the board top: boot from the microSD card, Ethernet (guide 67) | 5 | 4 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -855,7 +855,7 @@ deflate cov) stand in for them.
 
 ## XB
 
-**xv6 on the board top: boot from the microSD card, Ethernet (guide 66)** (builds: xv6board)
+**xv6 on the board top: boot from the microSD card, Ethernet (guide 67)** (builds: xv6board)
 
 The board top through its pins only (sim/tb_xv6_board.cpp): Xilinx primitives and the MIG
 stubbed (dv/tb/xilinx_stubs.sv, DDR2 model empty at power-up), the SD card model

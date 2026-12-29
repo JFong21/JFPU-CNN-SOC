@@ -233,7 +233,7 @@ $(BUILD)/wg.elf $(BUILD)/wg_sim.elf: wg.c wg_hw.h wg_crypto.h wg_keys.h soc.h li
 		-Wl,--defsym=STACK_MIN=2048 $(CORE)/sw/crt0.S wg.c -o $@ -lgcc
 	@$(RISCV)size $@ | tail -1
 
-# ddrboot and sdboot (the xv6 board build's boot loader, guide 66) run fence.i, which needs
+# ddrboot and sdboot (the xv6 board build's boot loader, guide 67) run fence.i, which needs
 # zifencei in -march
 $(BUILD)/ddrboot.elf $(BUILD)/sdboot.elf: CFLAGS := $(subst -march=rv32im_zicsr,-march=rv32im_zicsr_zifencei,$(CFLAGS))
 

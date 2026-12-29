@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""xv6 on the board top, end to end (guide 66): board/nexys_a7_xv6_top.sv with only its pins driven
+"""xv6 on the board top, end to end (guide 67): board/nexys_a7_xv6_top.sv with only its pins driven
 (sim/tb_xv6_board.cpp): the card model in the slot holds a bootable card (os/xv6/mksdimg.py
 --kernel), DDR2 starts empty, and the PHY's RMII pins go to a Linux TAP device.
 

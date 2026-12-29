@@ -1,4 +1,4 @@
-// Verilator testbench for the xv6 board top (guide 66): sim/xv6_board_tb.sv (board/nexys_a7_xv6_top.sv
+// Verilator testbench for the xv6 board top (guide 67): sim/xv6_board_tb.sv (board/nexys_a7_xv6_top.sv
 // + the microSD card model on its slot), driven only through the board's pins.
 //   Vxv6_board_tb [+tcp=PORT | +pty] [+tap=NAME] [+sd_image=FILE] [+nocard] [+uart_div=N]
 //                 [+cycles=N] [+sw=0xHHHH]

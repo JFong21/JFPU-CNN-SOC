@@ -1,5 +1,5 @@
 // The testbench's models of what sits on the SoC's pins, shared by sim/tb_soc.cpp (the SoC
-// model) and sim/tb_xv6_board.cpp (the xv6 board top, guide 66): the VGA grabber, the PC's UART,
+// model) and sim/tb_xv6_board.cpp (the xv6 board top, guide 67): the VGA grabber, the PC's UART,
 // the PC on the Ethernet side (UDP control or a Linux TAP device), the MDIO PHY registers, a PDM
 // microphone.
 #pragma once

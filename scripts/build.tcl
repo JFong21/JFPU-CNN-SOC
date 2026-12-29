@@ -19,11 +19,11 @@
 # with the matrix-vector engine in slot 8, 4 KiB + 4 KiB CPU caches, 64 KiB of on-chip memory (the
 # top's own MEM_WORDS), and the model in DDR2 behind the MIG (generated as for -wmem 1). DDR2
 # starts empty: after programming, python host/llm_chat.py loads the model and asks for prompts.
-# xv6 on the board (guide 66): -top nexys_a7_xv6_top -prog sdboot. The MNIST-size SoC with the
+# xv6 on the board (guide 67): -top nexys_a7_xv6_top -prog sdboot. The MNIST-size SoC with the
 # MMU core (S/U modes, Sv32, atomics), 4 KiB caches, DDR2 behind the MIG, the microSD slot and the
 # Ethernet controller. 50 MHz unless -clk_mhz 100 is given. The boot loader reads the kernel from
 # the card (os/xv6/build/sd_board.img, written with Etcher / Win32 Disk Imager), see
-# docs/learn/66-xv6-on-the-board.md. Outputs: build/sdboot/nexys_a7_sdboot.bit.
+# docs/learn/67-xv6-on-the-board.md. Outputs: build/sdboot/nexys_a7_sdboot.bit.
 # The learning build (guides 50-51): -top nexys_a7_learn_top -prog learn. The MNIST-size SoC with
 # the on-device learning engine in slot 8, 32 KiB of CPU memory, and the 130-image ROM of
 # mem/learn/images.hex (picked automatically; the weights and biases are mem/'s). No DDR2. After

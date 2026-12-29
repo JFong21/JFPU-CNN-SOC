@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The xv6 board build (nexys_a7_xv6_top, -prog sdboot, guide 66) through synthesis.
+# The xv6 board build (nexys_a7_xv6_top, -prog sdboot, guide 67) through synthesis.
 #   study/timing/xv6/run_xv6_top.sh   -> build/timing/xv6_top/ (~20 min)
 #   stat_flat.txt  cell counts, flattened (what the board gets)
 #   paths.txt      depth.py's worst paths, grouped by start -> end block (raw x 0.865 is the

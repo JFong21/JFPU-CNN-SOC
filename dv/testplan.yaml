@@ -3243,7 +3243,7 @@ sections:
     open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~8.1k LUT + ~680 RAM64M, 51 RAMB36, worst path ~16.6 ns of 20)"
 # ==================================================================================================
 - id: XB
-  title: "xv6 on the board top: boot from the microSD card, Ethernet (guide 66)"
+  title: "xv6 on the board top: boot from the microSD card, Ethernet (guide 67)"
   builds: [xv6board]
   about: |
     The board top through its pins only (sim/tb_xv6_board.cpp): Xilinx primitives and the MIG

@@ -63,7 +63,7 @@
 #                               RMII pins: Linux pings xv6, UDP both ways, hostile frames (needs root)
 #   make xv6-net-run            the same model on a pseudo-terminal, TAP device xv6tap0 at 192.168.7.1
 #   make xv6-net-smp-test       the network test's quick steps on two harts with the NIC (HARTS=2 NIC=1)
-#   make xv6-board-image        os/xv6/build/sd_board.img: the bootable microSD card for the board (guide 66)
+#   make xv6-board-image        os/xv6/build/sd_board.img: the bootable microSD card for the board (guide 67)
 #   make xv6-board-test         xv6 on the board top (board/nexys_a7_xv6_top.sv): boots from the card
 #                               model through fw/sdboot.c, shell, ping/UDP over a TAP device, reset (root)
 #   make xv6-board-run          the same model on a pseudo-terminal, TAP device xv6tap0 at 192.168.7.1
@@ -526,7 +526,7 @@ xv6-net-smp-test: xv6-net-smp-sim
 nic-test:
 	$(MAKE) -C nic/dv
 
-# xv6 on the board top (guide 66): board/nexys_a7_xv6_top.sv through its pins only, the Xilinx
+# xv6 on the board top (guide 67): board/nexys_a7_xv6_top.sv through its pins only, the Xilinx
 # parts stubbed (dv/tb/xilinx_stubs.sv: the MIG's DDR2 model starts empty), the microSD card model
 # on the slot holding a bootable card image (os/xv6/mksdimg.py --kernel), a Linux TAP device behind
 # the PHY's RMII pins, clocked by the FPGA's own ETH_REFCLK (sim/tb_xv6_board.cpp). fw/sdboot.c
@@ -548,7 +548,7 @@ $(XV6BOARD_MODEL)/Vxv6_board_tb: $(RTL) board/nexys_a7_xv6_top.sv sim/xv6_board_
 		$(ROOT)/sim/tb_xv6_board.cpp $(ROOT)/sd/model/sd_img.c -o Vxv6_board_tb > $(XV6BOARD_MODEL).log 2>&1 \
 		|| (tail -40 $(XV6BOARD_MODEL).log; false)
 
-# the card image to write to a real microSD card (guide 66): MBR, the kernel partition, the file system
+# the card image to write to a real microSD card (guide 67): MBR, the kernel partition, the file system
 xv6-board-image: xv6
 	python3 os/xv6/mksdimg.py os/xv6/build/fs.img $(XV6BOARD_IMAGE) --kernel os/xv6/build/xv6.img
 

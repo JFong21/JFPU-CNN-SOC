@@ -1,4 +1,4 @@
-# 66. xv6 on the board: booting a Unix from a microSD card
+# 67. xv6 on the board: booting a Unix from a microSD card
 
 Guides 41, 44 and 45 built a small Unix (xv6) on this SoC, a microSD card for its disk and an
 Ethernet controller for its network. All three lived in simulation, where the kernel is simply
@@ -38,7 +38,7 @@ Files: `board/nexys_a7_xv6_top.sv` (board top), `fw/sdboot.c` (boot loader),
 `sim/tb_xv6_board.cpp`, `sim/tb_models.hpp` and `scripts/xv6_board_sim.py` (the board-top test),
 `study/timing/xv6/run_xv6_top.sh` (open-source size and timing estimate).
 
-## 66.1 What goes on the chip
+## 67.1 What goes on the chip
 
 `board/nexys_a7_xv6_top.sv` instantiates `soc_top` with:
 
@@ -76,7 +76,7 @@ should change as little as possible at once.
 **Reset.** The CPU reset button resets the SoC; the MIG resets only with the MMCM. So DDR2 keeps
 its contents across a CPU reset, which matters below.
 
-## 66.2 The boot loader
+## 67.2 The boot loader
 
 The core starts at address 0, in the on-chip memory. `fw/sdboot.c` is the program there, and it
 has one job: get a kernel image into DDR2 at 0x8010_0000 and jump to it. The image format is the
@@ -110,7 +110,7 @@ plus its command, CRC and gaps is about 4,300 bits, so ~0.35 ms. The kernel imag
 (2,128 sectors, the file system image for the RAM-disk fallback is inside it), so loading takes
 under a second on the board.
 
-## 66.3 The card
+## 67.3 The card
 
 `os/xv6/mksdimg.py fs.img sd.img --kernel xv6.img` (or `make xv6-board-image`) writes:
 
@@ -131,7 +131,7 @@ sector by sector is needed, not a file copy. balenaEtcher or Win32 Disk Imager b
 (SDSC, SDHC or SDXC; the boot loader and kernel read the address mode from CMD58); only the
 first ~6 MB are used.
 
-## 66.4 Testing the board top through its pins
+## 67.4 Testing the board top through its pins
 
 The earlier xv6 tests run on `soc_top`, with the card model inside it and the DDR2 model
 preloaded. That tests the chip, but not the board top: its MMCM, its reset synchronizer, the
@@ -172,7 +172,7 @@ and `sim/tb_xv6_board.cpp` driving everything else at the pins:
 It takes about 25 minutes (most of it is xv6 booting twice in a cycle-accurate model) and needs
 root for the TAP device.
 
-## 66.5 Size and timing (estimates)
+## 67.5 Size and timing (estimates)
 
 These come from the open-source flow of guide 31 (`study/timing/xv6/run_xv6_top.sh`: Yosys
 plus the calibrated logic-depth estimate), not from Vivado, and the MIG's own ~6k LUTs are not
@@ -195,7 +195,7 @@ of that work, which is why the default is 50. Vivado has the final word; build i
 vivado -mode batch -source scripts/build.tcl -tclargs -top nexys_a7_xv6_top -prog sdboot
 ```
 
-## 66.6 Trying it on the board
+## 67.6 Trying it on the board
 
 The short version (the project's PC steps have the details):
 
@@ -208,7 +208,7 @@ The short version (the project's PC steps have the details):
    port, wait for the link lights, and `ping 192.168.7.2`. From xv6: `ping 192.168.7.1`,
    `udpsend 192.168.7.1 9000 hello`, `udpecho 7 &` (then send UDP to port 7 from the PC).
 
-## 66.7 Things that can go wrong on real hardware
+## 67.7 Things that can go wrong on real hardware
 
 - **The card does not start** (`the card did not start (step N)`): N is the step that failed
   (2 = CMD0, 3 = CMD8, 4 = ACMD41 never ready, 5 = CMD58, 6 = CMD59, 7 = CMD16). Try another card;

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Make a microSD card image for xv6 (guides 44 and 66): an MBR partition table, then the partitions.
+"""Make a microSD card image for xv6 (guides 44 and 67): an MBR partition table, then the partitions.
 
     mksdimg.py <fs.img> <sd.img>                       the file system only (guide 44)
-    mksdimg.py <fs.img> <sd.img> --kernel <xv6.img>    a bootable card for the board (guide 66)
+    mksdimg.py <fs.img> <sd.img> --kernel <xv6.img>    a bootable card for the board (guide 67)
 
 The file system goes in a partition of type 0xDA ("non-FS data", so a PC leaves it alone); the
 kernel (sd.c) looks for that partition, and a card without a partition table has the file system

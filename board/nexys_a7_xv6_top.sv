@@ -1,4 +1,4 @@
-// Nexys A7-100T top for xv6 on the board (guide 66): the MNIST-size SoC (soc_top, BIG = 0) with
+// Nexys A7-100T top for xv6 on the board (guide 67): the MNIST-size SoC (soc_top, BIG = 0) with
 // the processor xv6 needs (S/U modes, the Sv32 MMU, atomics: MMU = A_EXT = 1, guide 41), its
 // 4 KiB instruction and data caches in front of the board's DDR2 (the Xilinx MIG, as the language
 // model's top), the microSD card controller on the board's card slot (SD = 1, slot 9, guide 44)

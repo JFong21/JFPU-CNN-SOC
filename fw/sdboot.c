@@ -1,4 +1,4 @@
-// Boot loader for the xv6 board build (guide 66, board/nexys_a7_xv6_top.sv): starts a program
+// Boot loader for the xv6 board build (guide 67, board/nexys_a7_xv6_top.sv): starts a program
 // that runs from DDR2 (fw/link_ddr.ld's header at 0x8010_0000, as fw/ddrboot.c), but takes it
 // from the microSD card, so the board boots xv6 on its own after power-up.
 //
