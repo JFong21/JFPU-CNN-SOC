@@ -374,6 +374,28 @@ def test_book_semantics():
     compare("book", dg)
 
 
+def test_share_wrap():
+    """shares at a level add up in 32 bits, as the RTL's ladder word does: two orders of 2^31
+    shares at one level wrap the level to 0 shares (it stays a level until an order there
+    leaves); a wrap past zero keeps the remainder. The model must agree byte for byte."""
+    rnd = random.Random(25)
+    syms = symbols(1, rnd)
+    l, _, b = syms[0]
+    S = b"SIM0000001"
+    h = 0x8000_0000
+    msgs = [M.add(l, 1, b"B", h, b"A", b + 100 * 100), M.add(l, 2, b"B", 5, b"A", b + 90 * 100),
+            M.add(l, 3, b"B", h, b"A", b + 100 * 100),          # level 100 wraps to 0 shares
+            M.executed(l, 2, 5, 1),                              # level 90 empties
+            M.add(l, 4, b"B", 7, b"A", b + 100 * 100),           # 0 + 7
+            M.delete(l, 1), M.delete(l, 3),                      # 7 - 2^31 - 2^31 = 7
+            M.delete(l, 4),                                      # 0: now the level empties
+            M.add(l, 5, b"S", 0xFFFF_FFFF, b"A", b + 200 * 100),
+            M.add(l, 6, b"S", 2, b"A", b + 200 * 100),           # wraps to 1
+            M.cancel(l, 5, 0xFFFF_FFFF), M.delete(l, 6)]
+    dg = [cfg(syms)] + [feed(M.mold(S, i + 1, [x])) for i, x in enumerate(msgs)]
+    compare("share_wrap", dg)
+
+
 def test_table_full():
     """a tiny order table (16 buckets x 2 ways): full buckets drop orders, the book stays
     exactly the model's"""

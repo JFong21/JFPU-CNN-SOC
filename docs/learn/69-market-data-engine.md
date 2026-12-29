@@ -225,7 +225,7 @@ from 561-690 to 522-630 clocks.
 
 - `make -C mde model`: the model's self-test. 3,000 packets from the simulated exchange; the
   model's books must equal the exchange's own list of resting orders level by level.
-- `make -C mde test`: 14 block tests (`mde/dv/test_mde.py`, Verilator testbench
+- `make -C mde test`: 15 block tests (`mde/dv/test_mde.py`, Verilator testbench
   `mde/dv/tb/md_tb.sv`). Every outgoing datagram must equal the model's byte for byte, every
   counter must match. The testbench emulates the stack's handshakes with random gaps and stalls,
   checks the stack contract every clock, and starts all RAMs as random noise
@@ -234,7 +234,8 @@ from 561-690 to 522-630 clocks.
   Tests cover duplicates, repacked re-sends, heartbeats, end of session, lost packets and lost
   answers, malformed datagrams of every kind, hand-made book cases (the best level emptying
   across bitmap words, over-size executions, replaces out of the window), a tiny table that
-  overflows, other sizes (1 slot with 32 levels, 2 with 64), and a `C` in the middle.
+  overflows, other sizes (1 slot with 32 levels, 2 with 64), a `C` in the middle, and level
+  sums that wrap past 2^32 shares (the review found the model and the RTL disagreed there).
 - `make -C mde board`: the whole board top with `mde/dv/simnet.py` as exchange and PC (ARP,
   multicast, re-requests answered by the simulated server): full line rate with no gaps,
   paced packets for the idle latency, and 10% of packets lost with recovery.
@@ -244,6 +245,14 @@ from 561-690 to 522-630 clocks.
   summary, live entries and tops stay consistent for any message sequence). BMC found a real
   bug: with one bitmap word per book, the bitmap address lost the book bit and two books shared
   a word. The book's full induction proof didn't finish in 30 minutes, so it stays bounded.
+  Know what depth 20 buys: from reset the book spends 2 clocks clearing and 8-11 per message,
+  so the check covers every sequence of **at most 2 messages** into a 4-order table. A third
+  order in a bucket (`table_full`), a level holding three orders, a reduce after a replace, a
+  `clear` after activity: none of those is in reach. Deeper runs don't help (step 20 already
+  takes minutes with Yices and with ABC's bmc3, even with references, shares and prices drawn
+  from small ranges). Those cases rest on the simulation tests above, which run thousands of
+  random messages byte-exact against the model in small configurations that force full buckets
+  and bitmap-word crossings.
 
 ## 69.11 Numbers
 
@@ -272,8 +281,16 @@ python3 mde/host/md_feed.py --board 192.168.7.10 --iface 192.168.7.1 --rate 2000
 `--drop` it skips some packets on purpose) and prints the board's counters and latency at the
 end. LEDs: LED0/1 frames in/out, LED2 waiting for a gap to fill, LED3 an update, LED4 a
 re-request. `SW[12:11]` picks the 7-segment display: messages applied, updates / re-requests,
-latency min / max, or the best bid price of the slot in `SW[10:8]`. These two PC tools haven't
-run on a real network yet.
+latency min / max, or the best bid price of the slot in `SW[10:8]`.
+
+The PC tools have run unchanged against the simulated board over Linux's own network stack:
+`sudo make -C mde tap` makes a TAP device (192.168.7.1) the PC's Ethernet port and the board
+testbench the cable, then runs `md_watch.py` and `md_feed.py` with 10% of packets dropped. The
+feed catches up by re-request and `md_watch.py` gets every update the board counted. They
+haven't run on Windows or on the real cable yet. On a Windows PC: give the Ethernet adapter the
+static address 192.168.7.1 / 255.255.255.0, run them with `py` instead of `python3`, and allow
+Python through Windows Defender Firewall when it asks (the board's re-requests to port 26403 and
+the multicast updates are unsolicited inbound UDP, which the firewall drops otherwise).
 
 ## 69.13 Things to try
 

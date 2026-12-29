@@ -35,12 +35,12 @@ def main():
             continue
         pseq, fseq, rx, ent = M.parse_pub(p)
         if last is not None and pseq != last + 1:
-            print("-- %d update(s) missing" % (pseq - last - 1))
+            print("-- %d update(s) missing" % (pseq - last - 1), flush=True)
         last, n = pseq, n + 1
         for slot, (loc, bp, bq, ap_, aq) in sorted(ent.items()):
             bid = "%6d @ %9.2f" % (bq, bp / 1e4) if bq else "%18s" % "-"
             ask = "%6d @ %9.2f" % (aq, ap_ / 1e4) if aq else "-"
-            print("#%-7d seq %-8d locate %-4d bid %s   ask %s" % (pseq, fseq, loc, bid, ask))
+            print("#%-7d seq %-8d locate %-4d bid %s   ask %s" % (pseq, fseq, loc, bid, ask), flush=True)
 
 
 if __name__ == "__main__":

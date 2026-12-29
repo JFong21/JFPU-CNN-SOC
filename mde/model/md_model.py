@@ -43,6 +43,9 @@ The rules (the RTL does exactly this):
              Otherwise the order goes into the first free way and its shares onto its level.
   reduce     E/C/X take min(shares, remaining) off; D takes everything; an unknown reference
              is counted (unknown_ref). An order at zero leaves the table.
+  level sum  a level's shares are a 32-bit word: adds wrap modulo 2^32. A level is made by an
+             add (even one that wraps it to 0 shares) and leaves only when a reduce takes it
+             to exactly 0 (no real feed comes near: 2^32 shares at one price).
   replace    'U' deletes the original (unknown: counted, nothing else happens) and adds the
              new reference with the original's slot and side at the new price and shares.
   top        best bid = the highest bid level with shares, best ask = the lowest ask level.
@@ -227,12 +230,11 @@ class Engine:
         for w in range(self.ways):
             if bkt[w] is None:
                 bkt[w] = [ref, slot, sd, idx, shares]
+                # the level's shares are a 32-bit word that wraps (as the RTL's ladder does);
+                # an add always makes it a level, even one that wrapped to 0 shares, and it
+                # stays one until a reduce takes it to exactly 0
                 lad = self.ladder[slot][sd]
-                q = (lad.get(idx, 0) + shares) & 0xFFFFFFFF
-                if q:
-                    lad[idx] = q
-                else:
-                    lad.pop(idx, None)
+                lad[idx] = (lad.get(idx, 0) + shares) & 0xFFFFFFFF
                 return
         self.st["table_full"] += 1
 

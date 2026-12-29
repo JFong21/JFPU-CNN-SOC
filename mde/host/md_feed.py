@@ -70,6 +70,22 @@ def main():
         sys.exit("no answer from %s:%d (cable, IP switches?)" % (a.board, M.CTRL_PORT))
     print("configured %d symbols, publishing to %s:%d" % (len(syms), ip_str(M.PUB_GROUP), M.PUB_PORT))
 
+    def serve(timeout):
+        """wait up to timeout for a re-request and answer it; returns the packets sent"""
+        if not req:
+            time.sleep(timeout)
+            return 0
+        r, _, _ = select.select([req], [], [], timeout)
+        if not r:
+            return 0
+        q, _ = req.recvfrom(2048)
+        if len(q) < 20:                                  # not a MoldUDP64 re-request
+            return 0
+        out = ex.answer(q)
+        for p in out:
+            feed.sendto(p, (a.board, M.FEED_PORT))       # unicast, as the board asked
+        return len(out)
+
     group = (ip_str(M.FEED_GROUP), M.FEED_PORT)
     t0 = time.time()
     nxt, sent, dropped, answered = t0, 0, 0, 0
@@ -83,17 +99,13 @@ def main():
                 feed.sendto(p, group)
                 sent += 1
             nxt += 1.0 / a.rate
-        if req:
-            r, _, _ = select.select([req], [], [], max(0.0, min(nxt - time.time(), 0.01)))
-            if r:
-                q, src = req.recvfrom(2048)
-                for p in ex.answer(q):
-                    feed.sendto(p, (a.board, M.FEED_PORT))       # unicast, as the board asked
-                    answered += 1
-        else:
-            time.sleep(max(0.0, min(nxt - time.time(), 0.01)))
+        answered += serve(max(0.0, min(nxt - time.time(), 0.01)))
+    # the heartbeat tells the board the last number: if the last packets were dropped it asks
+    # again, so keep answering for a moment before reading the counters
     feed.sendto(ex.heartbeat(), group)
-    time.sleep(0.2)
+    t1 = time.time()
+    while time.time() - t1 < 0.5:
+        answered += serve(0.05)
     ctrl.sendto(b"Q", (a.board, M.CTRL_PORT))
     try:
         st = M.parse_stats(ctrl.recv(2048))

@@ -6,6 +6,8 @@
 #                     full line rate, paced, 10% loss with re-requests (~1 min)
 #   make cov          both with Verilator line/toggle coverage, then the report
 #   make lint         Verilator -Wall lint of the board top
+#   make tap          (root) md_feed.py + md_watch.py on Linux's network stack, through a TAP
+#                     device wired to the board simulation (~10 s)
 #   make formal       SymbiYosys: parser k-induction proof + order book BMC (~6 min)
 #   make formal-slow  parser cover (~30 min) and the book induction attempt
 PY ?= python3
@@ -13,7 +15,7 @@ NET = ../netstack/rtl/net_pkg.sv ../netstack/rtl/rmii_rx.sv ../netstack/rtl/rmii
       ../netstack/rtl/net_rx.sv ../netstack/rtl/net_engine.sv ../netstack/rtl/net_ram.sv \
       ../netstack/rtl/net_stack.sv
 
-.PHONY: model test board cov cov-report lint formal formal-slow
+.PHONY: model test board tap cov cov-report lint formal formal-slow
 model:
 	cd model && $(PY) md_model.py
 
@@ -22,6 +24,9 @@ test:
 
 board:
 	$(PY) -m pytest -q dv/test_board.py
+
+tap:
+	$(PY) -m pytest -q -rs dv/test_tap.py
 
 cov:
 	rm -rf dv/build/cov

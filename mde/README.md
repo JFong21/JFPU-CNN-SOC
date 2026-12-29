@@ -10,11 +10,12 @@ clocks. No CPU; it runs on the `netstack/` UDP/IP stack. Learning guide:
 | `model/md_model.py` | the specification and reference model, plus a simulated exchange |
 | `rtl/` | `md_rx` (parser, sequencing), `md_book` (order table, ladders, bitmaps), `md_engine` |
 | `board/`, `constraints/`, `scripts/build.tcl` | Nexys A7 top and the Vivado build |
-| `dv/` | block tests (`test_mde.py`) and whole-board tests (`test_board.py`) against the model |
+| `dv/` | block tests (`test_mde.py`) and whole-board tests (`test_board.py`) against the model, the PC tools over a TAP device (`test_tap.py`) |
 | `formal/` | md_rx k-induction, md_book BMC |
 | `host/` | `md_feed.py` (exchange + re-request server), `md_watch.py` (prints updates) |
 
-Run: `make -C mde model | test | board | formal | cov | lint` (see the Makefile header).
+Run: `make -C mde model | test | board | formal | cov | lint`, and `sudo make -C mde tap` for
+the PC tools on Linux's network stack (see the Makefile header).
 
 Vivado 2023.2 (commit 55cdc70): 50 MHz met, WNS +1.885 ns, WHS +0.015 ns, no critical warnings;
 7,681 LUTs, 9,425 flip-flops, 32.5 block RAMs, 12 DSPs. Idle wire-to-wire latency in simulation

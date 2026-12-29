@@ -3396,7 +3396,7 @@ sections:
     stimulus: "long synthetic feeds for 2-8 symbols from the model's Exchange; hand-made cases; 1 slot x 32 levels, 2 x 64, 8 x 1024"
     check: "every top-of-book update and every counter = md_model.Engine; the model's books = the exchange's resting orders (make model)"
     no_bins: "bit-exact model + code coverage"
-    tests: [py/mde/dv/test_mde.py::test_feed, py/mde/dv/test_mde.py::test_book_semantics, py/mde/dv/test_mde.py::test_small, py/mde/dv/test_mde.py::test_one_word, make/mde:model]
+    tests: [py/mde/dv/test_mde.py::test_feed, py/mde/dv/test_mde.py::test_book_semantics, py/mde/dv/test_mde.py::test_share_wrap, py/mde/dv/test_mde.py::test_small, py/mde/dv/test_mde.py::test_one_word, make/mde:model]
     status: covered
   - id: MDE-02
     kind: feature
@@ -3440,7 +3440,7 @@ sections:
     status: covered
   - id: MDE-07
     kind: feature
-    title: "formal: md_rx hands each message over once and in sequence order, expected only moves forward, holds a datagram only for the book (k-induction); md_book bitmap, summary, table entries and tops consistent (BMC depth 20, small configuration)"
+    title: "formal: md_rx hands each message over once and in sequence order, expected only moves forward, holds a datagram only for the book (k-induction); md_book bitmap, summary, table entries and tops consistent (BMC depth 20, small configuration: every sequence of at most 2 messages; longer ones rest on MDE-02..04 simulation)"
     stimulus: "make -C mde formal"
     check: "rx prove PASS, book bmc PASS"
     no_bins: "formal"
@@ -3454,4 +3454,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado done (55cdc70): 50 MHz met (WNS +1.885, WHS +0.015), 7,681 LUT, 9,425 FF, 32.5 BRAM, 12 DSP; the board and a real PC still to do"
+    open: "Vivado done (55cdc70): 50 MHz met (WNS +1.885, WHS +0.015), 7,681 LUT, 9,425 FF, 32.5 BRAM, 12 DSP; PC tools run unchanged on Linux's network stack against the simulated board (sudo make -C mde tap: TAP device, 10% loss caught up, every update received); the board, Windows and the real cable still to do"
