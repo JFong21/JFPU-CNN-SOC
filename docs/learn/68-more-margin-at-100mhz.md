@@ -87,7 +87,52 @@ Now `op_a` is one LUT from its three sources (EX/MEM's result, WB's data, the re
 selected by flops. The checkers from guide 64 (`fwd_flags` in formal, the dv testbench and
 `tb_sys`) still compare the selects with the direct compare every cycle.
 
-## 68.5 The beamformer
+### The ALU's own copy
+
+The first Vivado builds with these changes met timing on the detector (+0.165 ns) and on GPS
+(+0.048 ns, where main needed extra effort), but the drone missed by 0.38 ns at default effort:
+
+```
+fm1_q (fanout 66, 1.3 ns of wire) -> op_a -> alu_op_a (the ALUSrcA mux, fanout 19)
+      -> the adder's carry chain -> ex_result -> 8 copies of the EX/MEM flop (1.6 ns of wire)
+```
+
+Was the new flag to blame? No: `fm1_q` reaches `op_a`'s LUT at 1.77 ns, where the old
+`RegWrite` -> LUT2 -> fanout-33 route reached it at about 2.6 ns. With extra effort the same
+commit met timing on the drone too. It is placement: the drone's block RAMs are 98.9% used,
+so everything is spread out. But two things on that path are cheap to remove. After `op_a`, the
+ALU's input goes through one more mux, `ALUSrcA ? pc : op_a`. And one flag drives everything
+that uses `op_a` (the ALU, the branch compare, the jump target, the store data, the CSR source).
+
+So the ALU gets its own copy of the selects, with the ALUSrc mux folded in:
+
+```systemverilog
+am1_q <= ex_mem_d.RegWrite && (fw_ld ? fmd[0] && !id_ex_d.ALUSrcA : fmq[0] && !id_ex_q.ALUSrcA);
+assign alu_a_reg = id_ex_q.ALUSrcA ? id_ex_q.pc : id_ex_q.rs1_val;     // all flops
+assign alu_op_a  = am1_q ? ex_mem_q.ex_result : aw1_q ? wb_fwd : alu_a_reg;
+```
+
+A forward is only selected when the ALU takes the register. `pc`-or-register is worked out from
+flops in parallel. `alu_op_a` is one LUT from its sources, and `fm1_q` keeps only the other users.
+Formal `alu_ops` checks `alu_op_a`/`alu_op_b` against the old form in every valid cycle, and
+mutant `alu_fwd_srca` (a forward selected for `auipc`) is caught.
+
+## 68.5 The voice detector
+
+With extra effort the drone's worst path moved to its voice detector: picking the best
+autocorrelation lag of a frame. A later lag has to beat the best by 1/8, so the enable of the
+best-lag registers was
+
+```systemverilog
+rac_3 > bestr + (bestr > 0 ? (bestr >>> 3) : 0)     // a 40-bit add, then a 40-bit compare
+```
+
+which is 15 CARRY4s in a row. The bar only changes when `bestr` does, so it gets its own
+register, written from `rac_3` in the same cycle `bestr` is: `bestthr <= rac_3 + (rac_3 > 0 ?
+(rac_3 >>> 3) : 0)`. The enable is now one compare of two flops. The voice tests (bit-exact
+against the model) pass unchanged.
+
+## 68.6 The beamformer
 
 ```
 c1  x0 = hist0[...], x1 = hist1[...]     (block RAM)
@@ -101,7 +146,12 @@ comes out one clock later; the beamformer has 2,048 clocks per sample and uses a
 nothing else notices. `make -C beamformer test` (44 tests, including the bit-exact comparison
 with the Python model) passes unchanged.
 
-## 68.6 Results
+## 68.7 Results
+
+**Vivado** (100 MHz, default effort, before the ALU copy and the voice detector fix): DDR2
+detector +0.165 ns (was +0.082 / -0.141), GPS +0.048 ns (needed extra effort before), drone
+-0.379 ns at default effort and +0.037 ns with extra effort (section 68.4). The worst detector
+path is now in the accelerator, not the CPU.
 
 **Cycles:** none of the CPU changes costs a clock. `irqdemo` 131,275, `systest` 278,353,
 `infer` 6,517,051, `detect` 1,086,904, `kws` 8,561,484 and `rtos` 25,924,185 cycles, the same
@@ -126,7 +176,7 @@ CSR file, 10.5 raw here) only runs while the debugger works, and Vivado hasn't r
 `jmp_flag` (the two-bit jump check equals the adder's bit 1), and mutants `instret_pend_lost`,
 `instret_own_counted`, `mis_jalr_carry`, `fwd_mem_we_stale`: all caught.
 
-## 68.7 What's left
+## 68.8 What's left
 
 If the next ex_mem path shows up, it will be the ALU result itself: `op_a` -> the adder ->
 `ex_result` (the ALU, the CSR read and the M unit's answer muxed together) -> the EX/MEM flop.
