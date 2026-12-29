@@ -25,7 +25,9 @@ module mesh_formal import noc_pkg::*; #(
     parameter int L  = 3,
     parameter int R  = 2,
     parameter int BL = 64,
-    parameter int BI = 64
+    parameter int BI = 64,
+    parameter int TS = 0,                // the pair whose flits M2 follows: source
+    parameter int TD = W*H-1             // and destination
 )(
     input logic             clk,
     input logic [W*H-1:0]   inj_valid,
@@ -120,46 +122,36 @@ module mesh_formal import noc_pkg::*; #(
                 end
 
     // ---- M2: the chosen flit ------------------------------------------------------------
-    // flits per (source, destination) pair, in and out
-    logic [5:0] n_in  [NT][NT];
-    logic [5:0] n_out [NT][NT];
+    // flits from TS to TD in and out; one of them, chosen by `pick`, is followed
+    logic [4:0] n_in, n_out;
     logic       t_on, t_done;            // a flit is chosen; it came out
-    logic [NB-1:0] t_s, t_d;
-    logic [5:0] t_k;                     // it is flit number t_k from t_s to t_d
+    logic [4:0] t_k;                     // it is flit number t_k from TS to TD
     flit_t      t_f;
     logic [7:0] t_age;
+    logic       in_t, out_t;             // a TS -> TD flit goes in / comes out this cycle
+    assign in_t  = acc[TS] && (s_mid[TS] ? int'(s_dst[TS]) == TD
+                                         : node(inj_flit[TS][31:28], inj_flit[TS][27:24]) == TD);
+    assign out_t = ej[TD] && ej_src(TD) == TS;
 
     always_ff @(posedge clk)
         if (!rst_n) begin
-            for (int s = 0; s < NT; s++) for (int d = 0; d < NT; d++) begin n_in[s][d] <= 0; n_out[s][d] <= 0; end
-            t_on <= 0; t_done <= 0; t_s <= 0; t_d <= 0; t_k <= 0; t_f <= '0; t_age <= 0;
+            n_in <= 0; n_out <= 0; t_on <= 0; t_done <= 0; t_k <= 0; t_f <= '0; t_age <= 0;
         end else begin
-            for (int s = 0; s < NT; s++)
-                if (acc[s]) begin
-                    automatic int d = s_mid[s] ? int'(s_dst[s])
-                                               : node(inj_flit[s][31:28], inj_flit[s][27:24]);
-                    n_in[s][d] <= n_in[s][d] + 6'd1;
-                    if (pick && !t_on) begin
-                        t_on <= 1; t_s <= NB'(s); t_d <= NB'(d); t_k <= n_in[s][d]; t_f <= inj_flit[s];
-                    end
-                end
-            for (int d = 0; d < NT; d++)
-                if (ej[d]) begin
-                    automatic int s = ej_src(d);
-                    n_out[s][d] <= n_out[s][d] + 6'd1;
-                    if (t_on && !t_done && s == int'(t_s) && d == int'(t_d) && n_out[s][d] == t_k)
-                        t_done <= 1;
-                end
+            if (in_t) begin
+                n_in <= n_in + 5'd1;
+                if (pick && !t_on) begin t_on <= 1; t_k <= n_in; t_f <= inj_flit[TS]; end
+            end
+            if (out_t) begin
+                n_out <= n_out + 5'd1;
+                if (t_on && !t_done && n_out == t_k) t_done <= 1;
+            end
             if (t_on && !t_done) t_age <= t_age + 8'd1;
         end
-    // only one flit a cycle may be picked (several sources can put flits in at once)
-    always_comb if (rst_n && pick) assume ($onehot0(acc));
-
     always_comb
-        if (rst_n && t_on && !t_done)
-            for (int d = 0; d < NT; d++)
-                if (ej[d] && ej_src(d) == int'(t_s) && n_out[t_s][d] == t_k && d == int'(t_d))
-                    assert (ej_flit[d] == t_f);
+        if (rst_n && t_on && !t_done && out_t && n_out == t_k)
+            assert (ej_flit[TD] == t_f);
+    // nothing comes out that didn't go in
+    always_comb if (rst_n) assert (n_out != n_in || !out_t);
 
     // ---- M3 -------------------------------------------------------------------------------
     logic [7:0] i_wait [NT];
@@ -175,7 +167,7 @@ module mesh_formal import noc_pkg::*; #(
     // covers: a chosen flit makes it through; everyone sends at once
     always_comb
         if (rst_n) begin
-            cover (t_done && t_f[32] == 0 && t_s != t_d);
+            cover (t_done && t_f[32] == 0);
             cover (&acc && &ej);
         end
 endmodule

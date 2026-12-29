@@ -4,6 +4,8 @@
 #   make run        the demo on the whole chip in Verilator (W x H tiles, default 4 x 4)
 #   make W=2 H=2 run   the same on a smaller grid
 #   make test       the network tests: routers and meshes under random traffic against a model
+#   make demo-test  the whole chip running fw/nitest.c (several grids) and fw/demo.c, against the Python model
+#   make PROG=nitest run   another program (fw/build/<PROG>.hex)
 #   make formal     the network proofs (formal/, SymbiYosys)
 #   make lint       Verilator -Wall lint of the board top
 #   make est        open-source synthesis estimate (study/timing/manycore, guide 31): ESTIMATES
@@ -14,10 +16,11 @@ UART_DIV ?= 8
 CORE    := ../ip/riscv-core
 CORE_F  := $(addprefix $(CORE)/,$(shell cat $(CORE)/rv32i_core.f))
 MC_F    := $(addprefix rtl/,$(shell cat rtl/manycore.f))
-OBJ     := build/obj_$(W)x$(H)
-HEX     := $(abspath fw/build/demo.hex)
+OBJ     := build/obj_$(W)x$(H)_$(PROG)
+PROG    ?= demo
+HEX     := $(abspath fw/build/$(PROG).hex)
 
-.PHONY: fw run sim test formal lint est cov
+.PHONY: fw run sim test demo-test formal lint est
 fw:
 	$(MAKE) -C fw
 
@@ -31,6 +34,9 @@ sim: $(OBJ)/Vmc_soc
 
 run: fw sim
 	$(OBJ)/Vmc_soc $(PLUSARGS)
+
+demo-test:
+	$(PY) -m pytest -q dv/test_demo.py
 
 test:
 	$(PY) -m pytest -q dv/test_noc.py

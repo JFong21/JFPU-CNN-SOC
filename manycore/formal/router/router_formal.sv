@@ -11,8 +11,6 @@
 //   E3 headers name a node inside the mesh, and a header only comes in on the side XY routing
 //      sends it from: from the west only if dx >= MX, from the east only if dx <= MX, from the
 //      north or south only if dx == MX and dy >= MY / dy <= MY (the neighbour's E-guarantee)
-//   E4 (live tasks) a packet is at most L flits; once its header is in, every next flit comes
-//      within G cycles; every output on the mesh is ready at least once in any R cycles
 //   E5 marking: the harness needs to see which input a flit came in on, so the environment writes
 //      the input's number into bits the router never looks at (header bits 7:5, body bits 31:29).
 //      The router's decisions depend only on valid, ready, last and header bits 31:24, so any
@@ -27,17 +25,13 @@
 //   G3 wormhole: between a header and its packet's last flit, an output carries flits from
 //      that header's input only, so packets leave whole and alone
 //   G4 valid/ready: what an output offers and isn't taken stays the same (E1 for the next one)
-//   G5 (live tasks) no flit waits inside the router more than B cycles: the router itself
-//      can't lock up or starve an input. With E4 that is round robin among at most five
-//      packets of at most L flits.
+//   G5 the router itself never stalls or starves anyone: an output with a flit to send offers
+//      it (no idling), and a waiting header goes out after at most 4 headers from other inputs
+//      (round robin). So how long a flit waits depends only on how long the packets ahead of
+//      it are and how fast the next router takes them: bounded, if those are (guide 66).
 module router_formal import noc_pkg::*; #(
     parameter int MW = 3, MH = 3,        // the mesh
-    parameter int MX = 1, MY = 1,        // this router
-    parameter bit LIVE = 0,              // E4 + G5
-    parameter int L = 3,                 // flits a packet, at most
-    parameter int G = 2,                 // gap inside a packet, under
-    parameter int R = 2,                 // cycles an output can be not ready, under
-    parameter int B = 40                 // G5's bound
+    parameter int MX = 1, MY = 1         // this router
 )(
     input logic        clk,
     input logic [4:0]  in_valid,
@@ -52,7 +46,7 @@ module router_formal import noc_pkg::*; #(
     logic [4:0] in_ready, out_valid;
     flit_t [4:0] out_flit;
 
-    noc_router #(.X(MX), .Y(MY), .DEPTH(D)) dut (
+    noc_router #(.X(MX), .Y(MY), .W(MW), .H(MH), .DEPTH(D)) dut (
         .clk, .rst_n, .in_valid, .in_ready, .in_flit, .out_valid, .out_ready, .out_flit);
 
     // the spec's routing: written again here, not taken from noc_pkg
@@ -73,21 +67,15 @@ module router_formal import noc_pkg::*; #(
 
     // ---- inputs: framing as the environment sees it, and the assumptions --------------------
     logic [4:0] i_mid;                   // input p is in the middle of a packet
-    logic [3:0] i_len [5];               // flits of it so far
-    logic [3:0] i_gap [5];
     logic [4:0] acc;
     assign acc = in_valid & in_ready;
 
     always_ff @(posedge clk)
         if (!rst_n)
-            for (int p = 0; p < 5; p++) begin i_mid[p] <= 0; i_len[p] <= 0; i_gap[p] <= 0; end
+            for (int p = 0; p < 5; p++) i_mid[p] <= 0;
         else
             for (int p = 0; p < 5; p++) begin
-                if (acc[p]) begin
-                    i_mid[p] <= !in_flit[p][32];
-                    i_len[p] <= in_flit[p][32] ? 4'd0 : i_len[p] + 4'd1;
-                end
-                i_gap[p] <= (i_mid[p] && !in_valid[p]) ? i_gap[p] + 4'd1 : 4'd0;
+                if (acc[p]) i_mid[p] <= !in_flit[p][32];
             end
 
     always_comb
@@ -105,10 +93,6 @@ module router_formal import noc_pkg::*; #(
                     if (p == 3) assume (int'(in_flit[p][31:28]) == MX && int'(in_flit[p][27:24]) <= MY);
                 end
             end
-            if (LIVE) begin                                                         // E4
-                if (in_valid[p] && i_len[p] == 4'(L - 1)) assume (in_flit[p][32]);
-                assume (i_gap[p] < 4'(G));
-            end
         end
 
     // E1
@@ -120,18 +104,9 @@ module router_formal import noc_pkg::*; #(
                     assume (in_flit[p] == $past(in_flit[p]));
                 end
 
-    // E4: outputs ready at least once in any R cycles
-    logic [3:0] o_wait [5];
-    always_ff @(posedge clk)
-        for (int o = 0; o < 5; o++)
-            o_wait[o] <= (!rst_n || out_ready[o]) ? 4'd0 : o_wait[o] + 4'd1;
-    always_comb
-        if (LIVE)
-            for (int o = 0; o < 5; o++)
-                if (on_mesh(o)) assume (o_wait[o] < 4'(R));
-
     // ---- shadow queues: what went in on each input and hasn't come out --------------------
     flit_t      sq   [5][D];
+    logic [D-1:0] sq_h [5];              // that entry is a header
     logic [1:0] sq_n [5];
     logic [4:0] xfer;
     assign xfer = out_valid & out_ready;
@@ -158,10 +133,10 @@ module router_formal import noc_pkg::*; #(
                 automatic logic pop = |popq[p];
                 automatic int n = int'(sq_n[p]);
                 if (pop) begin
-                    for (int k = 0; k < D - 1; k++) sq[p][k] <= sq[p][k+1];
+                    for (int k = 0; k < D - 1; k++) begin sq[p][k] <= sq[p][k+1]; sq_h[p][k] <= sq_h[p][k+1]; end
                     n = n - 1;
                 end
-                if (acc[p]) sq[p][n] <= in_flit[p];
+                if (acc[p]) begin sq[p][n] <= in_flit[p]; sq_h[p][n] <= !i_mid[p]; end
                 sq_n[p] <= 2'(n + int'(acc[p]));
             end
 
@@ -208,14 +183,34 @@ module router_formal import noc_pkg::*; #(
                     assert (out_flit[o] == $past(out_flit[o]));
                 end
 
-    // G5: the oldest flit of each input leaves within B cycles
-    logic [7:0] age [5];
+    // G5a no idling: an output that has a header asking for it (and is between packets), or is
+    //     in the middle of a packet whose next flit is inside, offers a flit
+    // G5b fairness: while a header waits for its output, at most 4 headers from other inputs go
+    //     out there before it (round robin over the other four: one may already hold the
+    //     output when it arrives, then at most the three between that one and it). G5a + G5b bound every wait by the environment's own delays
+    //     (packet length, gaps, ready), with no assumption about them in this proof
+    logic [2:0] want [5];                // the output input p's head header asks for
+    logic [4:0] hwait;                   // input p's oldest flit is a header that didn't go
+    always_comb
+        for (int p = 0; p < 5; p++) begin
+            want[p]  = 3'(spec_route(sq[p][0][31:28], sq[p][0][27:24]));
+            hwait[p] = sq_n[p] != 0 && sq_h[p][0];
+        end
+    always_comb
+        if (rst_n)
+            for (int o = 0; o < 5; o++) begin
+                for (int p = 0; p < 5; p++)
+                    if (hwait[p] && want[p] == 3'(o) && !o_mid[o]) assert (out_valid[o]);
+                if (o_mid[o] && sq_n[o_src[o]] != 0) assert (out_valid[o]);
+            end
+    logic [2:0] passed [5];              // headers of other inputs out of want[p] since p's header got to the front
     always_ff @(posedge clk)
         for (int p = 0; p < 5; p++)
-            age[p] <= (!rst_n || sq_n[p] == 0 || |popq[p]) ? 8'd0 : age[p] + 8'd1;
+            if (!rst_n || !hwait[p] || |popq[p]) passed[p] <= 0;
+            else if (xfer[want[p]] && !o_mid[want[p]] && o_mark[want[p]] != 3'(p) && passed[p] != 3'd7)
+                passed[p] <= passed[p] + 3'd1;
     always_comb
-        if (LIVE && rst_n)
-            for (int p = 0; p < 5; p++) assert (int'(age[p]) < B);
+        if (rst_n) for (int p = 0; p < 5; p++) assert (passed[p] <= 3'd4);
 
     // ---- strengthening for induction: the shadow queues are the router's buffers ----------
     always_comb
@@ -234,11 +229,11 @@ module router_formal import noc_pkg::*; #(
                 // an output in the middle of a packet is held by that packet's input, which is
                 // in the middle of it too
                 if (o_mid[o]) begin
-                    assert (dut.locked[o] && dut.owner[o] == o_src[o]);
+                    assert (dut.locked[o] && dut.owner_oh[o] == (5'b1 << o_src[o]));
                     assert (dut.mid[o_src[o]]);
                 end
                 assert (dut.rr[o] < 3'd5);
-                if (dut.locked[o]) assert (dut.owner[o] < 3'd5);
+                if (dut.locked[o]) assert ($onehot(dut.owner_oh[o]));
             end
 
     // ---- covers: the harness isn't vacuous ---------------------------------------------
@@ -246,5 +241,6 @@ module router_formal import noc_pkg::*; #(
         if (rst_n) begin
             c_long: cover (xfer[2] && o_mid[2] && out_flit[2][32] && xfer[0] && xfer[4]);
             c_all:  cover (&(xfer | ~5'b11111));
+            c_fair: cover (passed[0] == 3'd4);       // G5b's bound is reached, so it is the tight one
         end
 endmodule

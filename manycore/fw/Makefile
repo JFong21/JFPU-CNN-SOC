@@ -4,7 +4,7 @@
 RISCV  ?= riscv64-unknown-elf-
 CORE   := ../../ip/riscv-core
 BUILD  := build
-PROGS  := demo
+PROGS  := demo nitest
 CFLAGS := -march=rv32im_zicsr -mabi=ilp32 -Os -ffreestanding -nostdlib -nostartfiles \
           -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -I.
 LDFLAGS := -Wl,--gc-sections -Wl,-T,link.ld -Wl,--defsym=STACK_MIN=512

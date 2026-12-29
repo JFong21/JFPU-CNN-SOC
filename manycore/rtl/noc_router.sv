@@ -19,6 +19,8 @@
 module noc_router import noc_pkg::*; #(
     parameter int X     = 0,             // this router's column and row
     parameter int Y     = 0,
+    parameter int W     = 16,            // the mesh (links past its edge aren't built)
+    parameter int H     = 16,
     parameter int DEPTH = 2              // input buffer flits, a power of 2 (2 is full speed)
 )(
     input  logic          clk,
@@ -34,6 +36,22 @@ module noc_router import noc_pkg::*; #(
     if (DEPTH < 2 || (1 << AW) != DEPTH) begin : g_bad
         $error("noc_router: DEPTH must be a power of 2, at least 2");
     end
+
+    // ---- which input may feed which output -----------------------------------------------
+    // XY routing only ever needs these turns: east and west outputs take flits from the local
+    // port and the opposite side; north and south from everything but themselves; local from
+    // everyone. Links off the edge of the mesh don't exist. Building only these paths makes the
+    // crossbar about half the size, and the turn rule part of the hardware (a header that
+    // asked for a forbidden turn would never be granted; formal/router.sby proves none does)
+    localparam logic [4:0] PORT_ON = {X > 0, Y < H-1, X < W-1, Y > 0, 1'b1};   // {W,S,E,N,L}
+    localparam logic [4:0] TURN [5] = '{5'b11111,    // L <- everyone
+                                        5'b11101,    // N <- L, E, S, W
+                                        5'b10001,    // E <- L, W
+                                        5'b10111,    // S <- L, N, E, W
+                                        5'b00101};   // W <- L, E
+    function automatic logic [4:0] allow(input logic [2:0] o);
+        return PORT_ON[o] ? (TURN[o] & PORT_ON) : 5'b0;
+    endfunction
 
     // ---- input buffers ------------------------------------------------------------------
     flit_t          buf_q [5][DEPTH];
@@ -51,9 +69,11 @@ module noc_router import noc_pkg::*; #(
             head[i]     = buf_q[i][rp[i]];
         end
 
+    logic [4:0] push;
+    assign push = in_valid & in_ready & PORT_ON;
     always_ff @(posedge clk)
         for (int i = 0; i < 5; i++)
-            if (in_valid[i] && in_ready[i]) buf_q[i][wp[i]] <= in_flit[i];
+            if (push[i]) buf_q[i][wp[i]] <= in_flit[i];
 
     always_ff @(posedge clk or negedge rst_n)
         if (!rst_n)
@@ -62,12 +82,12 @@ module noc_router import noc_pkg::*; #(
             end
         else
             for (int i = 0; i < 5; i++) begin
-                if (in_valid[i] && in_ready[i]) wp[i] <= wp[i] + 1'b1;
+                if (push[i]) wp[i] <= wp[i] + 1'b1;
                 if (pop[i]) begin
                     rp[i]  <= rp[i] + 1'b1;
                     mid[i] <= !head[i][32];
                 end
-                cnt[i] <= cnt[i] + (AW+1)'(in_valid[i] && in_ready[i]) - (AW+1)'(pop[i]);
+                cnt[i] <= cnt[i] + (AW+1)'(push[i]) - (AW+1)'(pop[i]);
             end
 
     // ---- route: which output each waiting header asks for -------------------------------
@@ -77,15 +97,17 @@ module noc_router import noc_pkg::*; #(
         for (int i = 0; i < 5; i++)
             if (hv[i] && !mid[i])
                 req[xy_route(head[i][31:28], head[i][27:24], 4'(X), 4'(Y))][i] = 1'b1;
+        for (int o = 0; o < 5; o++) req[o] = req[o] & allow(3'(o));
     end
 
     // ---- outputs: hold, arbitrate, cross ------------------------------------------------
-    logic [4:0] locked;                  // output o belongs to input owner[o]
-    logic [2:0] owner [5];
+    logic [4:0] locked;                  // output o belongs to input owner_oh[o] (one-hot)
+    logic [4:0] owner_oh [5];
     logic [2:0] rr    [5];               // round robin: search starts at this input
     logic [2:0] win   [5];
+    logic [4:0] win_oh [5];
     logic       any   [5];
-    logic [2:0] sel   [5];
+    logic [4:0] sel_oh [5];
     logic [4:0] xfer;
 
     always_comb
@@ -98,30 +120,33 @@ module noc_router import noc_pkg::*; #(
                 if (j >= 4'd5) j = j - 4'd5;
                 if (req[o][j[2:0]]) win[o] = j[2:0];
             end
-            sel[o]       = locked[o] ? owner[o] : win[o];
-            out_valid[o] = (locked[o] || any[o]) && hv[sel[o]];
-            out_flit[o]  = head[sel[o]];
+            win_oh[o]    = req[o] & (5'b1 << win[o]);
+            sel_oh[o]    = (locked[o] ? owner_oh[o] : win_oh[o]) & allow(3'(o));
+            out_valid[o] = |(sel_oh[o] & hv);
+            out_flit[o]  = '0;
+            for (int i = 0; i < 5; i++)
+                if (sel_oh[o][i]) out_flit[o] = out_flit[o] | head[i];
             xfer[o]      = out_valid[o] && out_ready[o];
         end
 
     always_comb begin
         pop = '0;
         for (int o = 0; o < 5; o++)
-            if (xfer[o]) pop[sel[o]] = 1'b1;
+            if (xfer[o]) pop = pop | sel_oh[o];
     end
 
     always_ff @(posedge clk or negedge rst_n)
         if (!rst_n)
             for (int o = 0; o < 5; o++) begin
-                locked[o] <= 1'b0; owner[o] <= '0; rr[o] <= '0;
+                locked[o] <= 1'b0; owner_oh[o] <= '0; rr[o] <= '0;
             end
         else
             for (int o = 0; o < 5; o++) begin
                 if (!locked[o] && any[o]) begin
-                    owner[o] <= win[o];
-                    rr[o]    <= (win[o] == 3'd4) ? 3'd0 : win[o] + 3'd1;
+                    owner_oh[o] <= win_oh[o];
+                    rr[o]       <= (win[o] == 3'd4) ? 3'd0 : win[o] + 3'd1;
                     // a one-flit packet that goes straight through never holds the output
-                    locked[o] <= !(xfer[o] && out_flit[o][32]);
+                    locked[o]   <= !(xfer[o] && out_flit[o][32]);
                 end else if (locked[o] && xfer[o] && out_flit[o][32])
                     locked[o] <= 1'b0;
             end

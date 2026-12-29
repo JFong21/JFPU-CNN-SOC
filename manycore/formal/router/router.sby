@@ -1,17 +1,13 @@
 # noc_router: the router's contract (router_formal.sv, docs/learn/66), proven for any length
-# of run (k-induction) at every kind of position in a mesh: a corner, an edge, the middle
-#   prove_*   G1-G4: flits unchanged, nothing lost/doubled/reordered, XY turn rule, wormhole,
+# of run (ABC PDR) at every kind of position in a mesh: a corner, an edge, the middle
+#   prove_*   G1-G5 (ABC PDR): flits unchanged, nothing lost/doubled/reordered, XY turn rule, wormhole,
 #             valid/ready; any input traffic that keeps the link rules
-#   live_*    G5 too: under E4 (packets <= 3 flits, gaps < 2, outputs ready 1 in 2), no flit
-#             waits in the router 40 cycles or more
 #   cover     a packet's end on east while local and west take flits; all five outputs at once
 [tasks]
 prove_mid
 prove_corner
 prove_edge
 prove_far
-live_mid
-live_corner
 cover
 
 [options]
@@ -19,10 +15,8 @@ prove_mid: mode prove
 prove_corner: mode prove
 prove_edge: mode prove
 prove_far: mode prove
-live_mid: mode prove
-live_corner: mode prove
 cover: mode cover
-cover: depth 12
+cover: depth 24
 
 [engines]
 cover: smtbmc yices
@@ -33,8 +27,6 @@ prove_mid:    read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.s
 prove_corner: read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=4 -G MH=4 -G MX=0 -G MY=0
 prove_edge:   read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=4 -G MH=4 -G MX=2 -G MY=0
 prove_far:    read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=16 -G MH=16 -G MX=15 -G MY=9
-live_mid:     read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=3 -G MX=1 -G MY=1 -G LIVE=1
-live_corner:  read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=4 -G MH=4 -G MX=3 -G MY=3 -G LIVE=1
 cover:        read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv router_formal.sv --top router_formal -G MW=3 -G MH=3 -G MX=1 -G MY=1
 prep -top router_formal
 

@@ -25,7 +25,7 @@ module noc_mesh import noc_pkg::*; #(
     for (genvar y = 0; y < H; y++) begin : g_row
         for (genvar x = 0; x < W; x++) begin : g_col
             localparam int N = y*W + x;
-            noc_router #(.X(x), .Y(y), .DEPTH(DEPTH)) u_r (
+            noc_router #(.X(x), .Y(y), .W(W), .H(H), .DEPTH(DEPTH)) u_r (
                 .clk, .rst_n,
                 .in_valid (iv[N]),  .in_ready (ir[N]),  .in_flit (ifl[N]),
                 .out_valid(ov[N]),  .out_ready(orr[N]), .out_flit(ofl[N]));
