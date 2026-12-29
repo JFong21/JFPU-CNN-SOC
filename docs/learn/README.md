@@ -82,6 +82,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 68 | [Buying real margin at 100 MHz](68-more-margin-at-100mhz.md) | why 0.08 ns of slack is noise, counting instructions a cycle late without software noticing, bit 1 of a sum from two bits, folding a late write-enable into a registered select, one more pipeline stage in the beamformer |
 | 69 | [A market data engine in hardware](69-market-data-engine.md) | an exchange's order feed (ITCH 5.0 messages in MoldUDP64 packets, synthetic data) into live order books with no CPU; sequence numbers, gaps and re-requests over UDP; a hash table that finds an order in one RAM read; the best of 1,024 price levels from a two-level bitmap and priority encoders; conflation so the output never falls behind; deadlock rules with the stack; wire-to-wire latency from hardware timestamps; a 2-clocks-a-byte bottleneck in the stack found at line rate |
 | 70 | [A chess computer in hardware](70-chess-computer.md) | a chess engine with no CPU: a 64 x 64 attack matrix in logic, moves generated in MVV/LVA order by a "next move after this one" priority encoder instead of a sorted list, alpha-beta search with quiescence, killers and iterative deepening as one state machine with a board stack (copy-make), a 5-stage evaluation pipeline; perft and a model that the RTL matches node for node; VGA board, USB keyboard, UCI over the UART; 3.5 million nodes/s at 75 MHz and 48 games against Stockfish |
+| 71 | [A real-time ray tracer in hardware](71-ray-tracer.md) | primary, shadow and mirror rays traced in RTL with no CPU, 60 frames/s at 320 x 240; fixed-point 3D maths and a ray-sphere test that never subtracts two big squares; square root and division one bit per clock, 1/sqrt from a table plus Newton; a 43-thread barrel ring that keeps a 40-stage pipeline busy every clock with no hazards; a bit-exact numpy model; random scenes finding a drift no hand-made scene shows |
 
 ## Runnable examples (numpy only)
 
@@ -170,5 +171,9 @@ is the detector build's real worst timing path, used in guide 11.
 | **perft** | the number of leaf nodes of the full legal-move tree to a fixed depth; published counts test a move generator | 70 |
 | **quiescence search** | searching captures only past the nominal depth, so the evaluation is never taken in the middle of an exchange | 70 |
 | **copy-make** | doing a move on a copy of the position and throwing the copy away afterwards, instead of undoing the move | 70 |
+| **ray tracing** | drawing a picture by following a ray from the eye through each pixel to the nearest surface, then towards the lights and along mirror directions | 71 |
+| **barrel processor** | many threads taking turns in one pipeline, one step each per trip round, so a long latency is hidden without stalls or hazard logic | 71 |
+| **Newton's method** | improving a guess y of a function's root with one cheap step that roughly doubles the correct digits (here 1/sqrt: y (3 - q y^2) / 2) | 71 |
+| **ordered dither** | adding a fixed pattern of small offsets before cutting bits, so a coarse colour depth looks finer from a distance | 71 |
 | **UART** | a simple serial line: start bit, 8 data bits, stop bit | 6, 8 |
 | **Wishbone** | the simple on-chip bus between the CPU and the peripherals | 5, 6 |

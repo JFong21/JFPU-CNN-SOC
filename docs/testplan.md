@@ -56,6 +56,7 @@ so in the coverage column.
 | `xv6board` | xv6 on the board: the MNIST-size SoC with the MMU core (MMU = A_EXT = 1), 4 KiB caches, DDR2 behind the MIG, the microSD controller on the slot's pins (SD = 1, SD_MODEL = 0) and the CPU's Ethernet controller on the LAN8720A (NIC = 1); fw/sdboot.c reads the kernel off the card's 0x7F partition into DDR2; 50 MHz SoC clock by default | board/nexys_a7_xv6_top.sv; build.tcl -top nexys_a7_xv6_top -prog sdboot; make xv6-board-test (sim/xv6_board_tb.sv + sim/tb_xv6_board.cpp) |
 | `mde` | stand-alone market data engine: netstack on the RMII pins with a MoldUDP64 / ITCH 5.0-style feed parser (md_rx: sequence numbers, gaps, re-requests), order books (md_book: 1,024 x 4-way hash table of orders, 1,024-level ladders with two-level bitmaps per stock and side) and a top-of-book publisher with wire-to-wire latency counters (md_engine); no CPU; synthetic feed only. PC side mde/host/md_feed.py, md_watch.py | mde/ (separate top mde/board/nexys_a7_mde_top.sv) |
 | `chess` | stand-alone chess computer: legal move generation (64 x 64 attack matrix, move matrix, ordered move iterator), evaluation pipeline and alpha-beta search (negamax, quiescence, killers, check extension, iterative deepening, node/clock limits) in RTL with no CPU; VGA board with own piece art, PS/2 keyboard, 7-segment display, UART link (host/ch_uci.py speaks UCI to chess programs) | chesshw/ (separate top chesshw/board/nexys_a7_chess_top.sv) |
+| `rtrace` | stand-alone real-time ray tracer: a 43-stage ring of threads (one pixel each) through a primary ray generator, two ray-sphere units, a ray-floor divider, shading and lighting units, in fixed point; spheres, checkered mirror floor, sun shadows, up to 3 reflections at 320 x 240 into a double framebuffer, VGA 2x, camera from a PS/2 keyboard; no CPU | rtrace/ (separate top rtrace/board/nexys_a7_rt_top.sv) |
 
 ## How to read the tables
 
@@ -75,7 +76,7 @@ so in the coverage column.
 
 ## Summary
 
-367 scenarios: 20 closed, 321 covered, 26 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+374 scenarios: 20 closed, 327 covered, 27 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -110,6 +111,7 @@ so in the coverage column.
 | [XB](#xb) xv6 on the board top: boot from the microSD card, Ethernet (guide 67) | 5 | 4 | 0 | 1 | 0 |
 | [MDE](#mde) Market data engine: feed in, order books, top of book out (separate top, guide 69) | 8 | 7 | 0 | 1 | 0 |
 | [CHS](#chs) Chess computer: move generation, evaluation and alpha-beta search in RTL (separate top, guide 70) | 9 | 8 | 0 | 1 | 0 |
+| [RT](#rt) Real-time ray tracer: primary, shadow and mirror rays in RTL (separate top, guide 71) | 7 | 6 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -163,6 +165,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | XB-05 | on the board: Vivado timing and resources at 50 MHz (and a try at 100), a real microSD card written from Windows, the LAN8720A and a PC on the cable | gap | not built or run: Vivado and the board need Joseph's PC (open-source estimate, MIG not counted: ~19.5k Yosys LUTs, 12.2k FF, 96 DSP, ~44 RAMB36; worst path ~10.5 ns est, so 50 MHz by default) |
 | MDE-08 | on the board: Vivado timing and resources, a PC running md_feed.py and md_watch.py over the cable | gap | Vivado done (55cdc70): 50 MHz met (WNS +1.885, WHS +0.015), 7,681 LUT, 9,425 FF, 32.5 BRAM, 12 DSP; PC tools run unchanged on Linux's network stack against the simulated board (sudo make -C mde tap: TAP device, 10% loss caught up, every update received); the board, Windows and the real cable still to do |
 | CHS-08 | on the board: Vivado timing and resources at 75 MHz, a game on the VGA monitor with a USB keyboard, ch_uci.py in a chess GUI over the USB-UART | gap | Vivado 2023.2 at 9b9570f: 75 MHz met (WNS +0.958, WHS +0.030, no failing endpoints, no critical warnings), 21,908 LUT, 13,015 FF, 6 BRAM, 2 DSP; worst path pos -> u_gen.chk_r, 12.2 ns, 85% routing. (245cb31 at 100 MHz missed by 4.189 ns; a4f1065 at 75 MHz by 16.8 ns from ch_dead; both fixed.) The board still to do |
+| RT-07 | on the board: Vivado timing and resources at 100 MHz, the picture on a VGA monitor, flying with a USB keyboard, frame rate on the display | gap | not built yet |
 
 ## CORE
 
@@ -933,6 +936,26 @@ pins. Formal: chesshw/formal (attack matrix vs a geometric spec, move iterator k
 | CHS-06 | feature | formal: the attack matrix equals a geometric definition for every board; the move iterator returns the next valid key above the last one, never skipping or repeating (k-induction); 7 mutants caught | make -C chesshw formal; make -C chesshw formal-mut | att prove PASS, iter prove PASS, every mutant FAIL | _formal_ | `make/chesshw:formal`<br>`make/chesshw:formal-mut` | covered |
 | CHS-07 | system | PC side: host/ch_uci.py as a UCI engine over a pseudo-terminal into the board simulation; games against Stockfish 16; speed measurement | make -C chesshw pty + ch_uci.py --port; ch_match.py; make -C chesshw nps | every move the simulated board played == model at the same node limit (dv/check_pgn.py); nps answers == model | _system test_ | `make/chesshw:nps` | covered |
 | CHS-08 | system | on the board: Vivado timing and resources at 75 MHz, a game on the VGA monitor with a USB keyboard, ch_uci.py in a chess GUI over the USB-UART | chesshw/scripts/build.tcl in Vivado; the board | WNS/WHS >= 0; games played | _lab_ |  | gap: Vivado 2023.2 at 9b9570f: 75 MHz met (WNS +0.958, WHS +0.030, no failing endpoints, no critical warnings), 21,908 LUT, 13,015 FF, 6 BRAM, 2 DSP; worst path pos -> u_gen.chk_r, 12.2 ns, 85% routing. (245cb31 at 100 MHz missed by 4.189 ns; a4f1065 at 75 MHz by 16.8 ns from ch_dead; both fixed.) The board still to do |
+
+## RT
+
+**Real-time ray tracer: primary, shadow and mirror rays in RTL (separate top, guide 71)** (builds: rtrace)
+
+rtrace/model/rt_model.py is the specification: every number is an integer with the RTL's
+width and binary point, so the RTL must draw the model's frame bit for bit (and take the
+model's number of thread steps). The model itself is checked against a floating-point ray
+tracer of the same scene. rtrace/dv/test_core.py runs rt_scene + rt_core (dv/tb/rt_tb.sv),
+rtrace/dv/test_board.py the whole board top on its pins with the VGA picture grabbed off them.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| RT-01 | feature | reference model: exact integer square root, unit primary rays (table + Newton) for every pixel and heading, picture vs a double-precision ray tracer, number ranges on random scenes, camera rules (steps, clamps, pitch limit, Home), spheres per pass change only the pass count | 20,000 square roots; 40 headings x 76,800 rays; 3 camera views; 300 random scenes with 3 bounces | isqrt == math.isqrt; \| \|d\| - 1 \| < 2^-14; PSNR >= 28 dB (4x4 box filter); no intermediate leaves its RTL width | _independent floating-point implementation_ | `py/rtrace/dv/test_model.py::test_isqrt_exact`<br>`py/rtrace/dv/test_model.py::test_primary_rays_are_unit`<br>`py/rtrace/dv/test_model.py::test_matches_float_ray_tracer`<br>`py/rtrace/dv/test_model.py::test_random_scenes_fit_number_ranges`<br>`py/rtrace/dv/test_model.py::test_camera_update_rules`<br>`py/rtrace/dv/test_model.py::test_spp_changes_only_the_pass_count` | covered |
+| RT-02 | feature | arithmetic blocks: 16-stage bit-serial square root of 32 bits, 19-stage restoring divider 40 / 18 bits | 20,000 random square roots of every width plus squares and squares - 1; every one of the 2^20 inputs rt_sphere can give (disc << 12); 20,000 divisions with the quotient below 2^19 (as rt_plane checks), extremes | root == floor(sqrt(x)); quotient == floor(num / den) | _random + exhaustive against Python_ | `py/rtrace/dv/test_units.py::test_isqrt_and_divider`<br>`py/rtrace/dv/test_units.py::test_isqrt_every_sphere_input` | covered |
+| RT-03 | feature | ray tracer core: primary rays, nearest of 8 spheres and the floor (2 spheres a pass), shading, shadow rays (stopping at the first blocker), mirror rays up to 3 bounces, sky and sun, fog, dithering; every pixel written once; the ring never idles mid-frame | the board's scene at 320 x 240 from two cameras; 320 random scenes (0..8 spheres, any size, colour, reflectivity, sun, floor, camera, 0..3 bounces, shadows on/off; 1 and 2 spheres a pass); edge cases (camera inside a sphere, no spheres, all mirrors, grazing sun, sunk sphere, spheres at the camera, the world's corner) | frame == rt_model.render bit for bit; thread steps == model passes; 76,800 writes, none twice; frame under 1.67 M clocks (60 frames/s at 100 MHz) | _bit-exact model_ | `py/rtrace/dv/test_core.py::test_default_frame_320x240`<br>`py/rtrace/dv/test_core.py::test_random_scenes`<br>`py/rtrace/dv/test_core.py::test_edge_scenes` | covered |
+| RT-04 | feature | frame setup: camera moved by the held keys n vsyncs' worth (old heading, world box and height clamps, pitch limit, Home), animation (orbit, bounce), camera vectors from the sine table | 120 random key sets with 0..15 vsyncs, long pushes to the limits; frames rendered on the way | camera == rt_model.update_camera after every setup; frames == model with the animated scene | _bit-exact model_ | `py/rtrace/dv/test_core.py::test_camera_keys_and_animation` | covered |
+| RT-05 | system | the whole board top on its pins: PS/2 keys (plain and E0 extended, make and break, keys of no use), held-key flight, frame loop (setup, render to the back picture, swap in vertical blanking), VGA timing and 2x2 pixels | make -C rtrace board: scan codes on the keyboard pins, VGA grabbed off the pins | each picture on the screen == model for its frame's camera, animation time and switches; camera path == update_camera of the keys and vsync counts seen; 513 hsyncs, 480 lines | _system test_ | `py/rtrace/dv/test_board.py::test_keyboard_flight` | covered |
+| RT-06 | system | switches (reflections off, shadows off, animation stopped, 3 bounces), buttons (move, turn, home), 7-segment frame time and frames per second, LEDs; the 75 MHz build (VGA pixel every 3 clocks) | switches and buttons on the pins; 7-segment display read off its pins over a full scan | pictures == model with those settings; render time shown == rt_core's clock count / 10,000 with the point; LED state | _system test_ | `py/rtrace/dv/test_board.py::test_switches_buttons_display`<br>`py/rtrace/dv/test_board.py::test_75mhz_clock` | covered |
+| RT-07 | system | on the board: Vivado timing and resources at 100 MHz, the picture on a VGA monitor, flying with a USB keyboard, frame rate on the display | rtrace/scripts/build.tcl in Vivado; the board | WNS/WHS >= 0; 60 frames/s shown | _lab_ |  | gap: not built yet |
 
 ## Test reference forms
 
