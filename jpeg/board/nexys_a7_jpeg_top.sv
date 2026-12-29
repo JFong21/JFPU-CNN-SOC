@@ -161,7 +161,7 @@ module nexys_a7_jpeg_top #(
         .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq (1'b0), .tx_ts_v, .tx_ts,
         .tm_tvalid, .tm_tready (1'b1), .tm_tdata, .tm_tlast, .tm_tuser,
         .ts_tvalid (1'b0), .ts_tready, .ts_tdata (8'd0), .ts_tlast (1'b0), .ts_tuser ('0),
-        .stats, .tcp_rx, .tcp_tx
+        .stats, .tcp_rx, .tcp_tx, .rx_pend ()
     );
 
     // ---- control: who watches, quality, source ---------------------------------------------------

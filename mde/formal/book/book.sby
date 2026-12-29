@@ -1,0 +1,27 @@
+# md_book: the order table, ladders, bitmaps and top registers stay consistent for any message
+# sequence (k-induction, small configuration)
+[tasks]
+prove
+bmc
+cover
+
+[options]
+prove: mode prove
+prove: depth 16
+bmc: mode bmc
+bmc: depth 20
+cover: mode cover
+cover: depth 40
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL -D MD_FORMAL_TICK1 md_pkg.sv md_ram.sv md_book.sv book_formal.sv --top book_formal
+prep -top book_formal
+
+[files]
+../../rtl/md_pkg.sv
+../../rtl/md_ram.sv
+../../rtl/md_book.sv
+book_formal.sv

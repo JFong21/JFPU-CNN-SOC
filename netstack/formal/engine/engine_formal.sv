@@ -274,7 +274,7 @@ module engine_formal (
         h_dlvt:  assert (!(dut.st inside {4'd6, 4'd7}) || !dut.j_tcp || (dut.i == t_at + m_n &&
                          (m_n < dut.j_len || m_n == '0) && dut.tm_tuser.len == dut.j_len &&
                          dut.j_last == t_at + (dut.j_len == '0 ? 11'd0 : dut.j_len - 11'd1)));
-        h_dlv2:  assert (!(dut.st == 4'd7) || rb_data == rbf(rb_addr));
+        h_dlv2:  assert (!(dut.st == 4'd7) || rb_data == rbf({dut.j_slot, dut.i}));
         h_mn:    assert (dut.st inside {4'd6, 4'd7} || m_n == '0);
         h_icmp:  assert (!(dut.jk == 3'd2 && dut.st inside {4'd1, 4'd2, 4'd4, 4'd5}) ||
                          (dut.j_len >= 11'd8 && dut.j_len <= 11'd2000));

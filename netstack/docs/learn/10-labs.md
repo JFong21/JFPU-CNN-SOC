@@ -38,8 +38,10 @@ the IP header goes to the far host, but the Ethernet frame goes to the *router's
 answered within N cycles if rmii_tx is idle and the app sends nothing (a bounded liveness
 property). Check that `mutate.py` gains a mutant it catches.
 
-**9. Faster delivery.** `DELIV` takes 2 clocks per byte. Make it 1 (keep a byte in a register
-ahead of the RAM). Does `formal/engine` still prove? Which helper assertions change?
+**9. Faster delivery.** (Done for the market data engine, guide 69: `rb_addr` looks one byte
+ahead on a taken beat, so `DELIV_V` hands over a byte every clock; `h_dlv2` now relates
+`rb_data` to `{j_slot, i}`.) Go further: deliver 2 bytes per clock on a 16-bit stream. What
+does the RX buffer need, and how does `tkeep` on the last beat change the apps?
 
 **10. Add the CPU back.** Put the stack on the SoC's bus (like `rtl/video_eth.sv`, which does a
 lot of this in firmware): registers for my_ip, the counters, and a small FIFO between the UDP

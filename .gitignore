@@ -28,3 +28,4 @@ sim/sboot/
 sboot/coverage.dat
 
 learn/ml/data/
+manycore/formal/*/*_*/

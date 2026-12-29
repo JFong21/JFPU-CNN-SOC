@@ -289,7 +289,8 @@ module net_engine #(
     assign m_tlast   = i == j_last;
     assign tm_tlast  = m_tlast;
     assign dlv_rdy   = j_tcp ? tm_tready : m_tready;
-    assign rb_addr  = {j_slot, i};
+    // DELIV_V hands over 1 byte per clock: on a taken beat the RAM already reads the next byte
+    assign rb_addr  = {j_slot, (st == DELIV_V && dlv_rdy && !m_tlast) ? i + 11'd1 : i};
     assign tx_start = st == SEND && !tx_busy;
     assign tx_tag   = jk == TX_UDP && j_tsreq;
     always_comb begin
@@ -480,8 +481,7 @@ module net_engine #(
                             else       udp_rx <= udp_rx + 16'd1;
                             st <= IDLE;
                         end else begin
-                            i  <= i + 11'd1;
-                            st <= DELIV_F;
+                            i  <= i + 11'd1;     // rb_addr already looked ahead to i+1
                         end
                     end
                 end

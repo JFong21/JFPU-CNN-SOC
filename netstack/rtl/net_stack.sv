@@ -66,7 +66,9 @@ module net_stack #(
     input  net_pkg::tcp_tx_meta_t   ts_tuser,
     output net_pkg::stats_t         stats,
     output logic [15:0]             tcp_rx,      // segments given to the TCP app
-    output logic [15:0]             tcp_tx       // segments sent for it
+    output logic [15:0]             tcp_tx,      // segments sent for it
+    output logic                    rx_pend      // received frames wait in the buffer for the engine:
+                                                 // an app that can choose when to send may let them go first
 );
     import net_pkg::*;
 
@@ -85,6 +87,7 @@ module net_stack #(
     logic [11:0] rb_waddr, rb_raddr;
     logic [7:0]  rb_wdata, rb_rdata;
     logic [1:0]  pend;
+    assign rx_pend = pend != 2'b00;
     desc_t [1:0] desc;
     logic [1:0][79:0] slot_ts;
     net_rx #(.TCP_EN (TCP_EN)) u_net_rx (

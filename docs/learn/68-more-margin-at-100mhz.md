@@ -153,6 +153,12 @@ detector +0.165 ns (was +0.082 / -0.141), GPS +0.048 ns (needed extra effort bef
 -0.379 ns at default effort and +0.037 ns with extra effort (section 68.4). The worst detector
 path is now in the accelerator, not the CPU.
 
+With the ALU copy and the voice detector fix (default effort, no critical warnings): drone
++0.069 ns (was -0.379), DDR2 detector +0.198 ns, GPS -0.027 ns on one endpoint, a different
+path (the debug module's memory address -> the data bus decode -> the GPS unit), 71% routing:
+placement. With extra effort (`-effort ExtraTimingOpt`, now GPS's build setting) GPS meets
+timing by +0.275 ns.
+
 **Cycles:** none of the CPU changes costs a clock. `irqdemo` 131,275, `systest` 278,353,
 `infer` 6,517,051, `detect` 1,086,904, `kws` 8,561,484 and `rtos` 25,924,185 cycles, the same
 as before, and the riscv-tests (141), the GDB tests and the random instruction regressions

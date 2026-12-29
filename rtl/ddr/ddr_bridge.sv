@@ -74,7 +74,8 @@ module ddr_bridge #(
     // asynchronous clear, which could glitch (Vivado's clock-crossing report flagged the AND
     // of the two that was here). c_rst_n, the clear of the handshake below, is a flop too:
     // it falls one clk edge after either reset arrives, and a one-cycle rst_n pulse still lands.
-    logic [1:0] s_rst_sr, m_rst_sr;                       // async assert, sync release
+    (* ASYNC_REG = "TRUE" *) logic [1:0] s_rst_sr;     // async assert, sync release
+    (* ASYNC_REG = "TRUE" *) logic [1:0] m_rst_sr;     // (the release crosses clocks)
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) s_rst_sr <= '0;
         else        s_rst_sr <= {s_rst_sr[0], 1'b1};
