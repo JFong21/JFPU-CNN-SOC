@@ -6,14 +6,16 @@
 //   h  = oc - b d                   centre to that closest point; |h| >= 16 m: miss
 //   disc = r^2 - |h|^2              (half chord)^2; < 0: miss
 //   s  = sqrt(disc)                 16-stage bit-serial square root, one bit per clock
-//   t  = -b - s, or -b + s if the first is behind the origin (the origin is inside)
+//   t  = -b - s, or -b + s if the first is behind the origin (the origin is inside: `ins`
+//        tells the shader to turn the normal towards the centre)
 module rt_sphere import rt_pkg::*; (
     input  logic        clk,
     input  pos_t        ox, oy, oz,
     input  dir_t        dx, dy, dz,
     input  pos_t        cx, cy, cz,
     input  logic [20:0] r2,
-    output logic [23:0] t
+    output logic [23:0] t,
+    output logic        ins                // t is the far root: the ray starts inside the sphere
 );
     localparam int LAT = 35;
 
@@ -117,9 +119,13 @@ module rt_sphere import rt_pkg::*; (
         miss34 <= miss33;
     end
     always_ff @(posedge clk) begin
+        ins <= 1'b0;
         if (miss34)                  t <= 24'(TMAX);
         else if (t0 > 25'(EPS_T))    t <= (t0 > 25'(TMAX)) ? 24'(TMAX) : 24'(t0);
-        else if (t1 > 25'(EPS_T))    t <= (t1 > 25'(TMAX)) ? 24'(TMAX) : 24'(t1);
+        else if (t1 > 25'(EPS_T))    begin
+            t      <= (t1 > 25'(TMAX)) ? 24'(TMAX) : 24'(t1);
+            ins <= (t1 < 25'(TMAX));
+        end
         else                         t <= 24'(TMAX);
     end
 endmodule

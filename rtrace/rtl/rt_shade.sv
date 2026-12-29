@@ -2,7 +2,8 @@
 // Latency LAT = 40. Bit for bit rt_model.shade() and rt_model.sky().
 //
 //   p   = o + t d                     hit point
-//   n   = (p - c) / r  or (0, 1, 0)   unit normal (sphere / floor)
+//   n   = (p - c) / r  or (0, 1, 0)   unit normal (sphere / floor); seen from inside the
+//                                     sphere: (p - c) / -r, towards the centre
 //   diff = max(n.L, 0)                how directly the sun shines on it
 //   r   = d - 2 (d.n) n               mirror direction (then one Newton step back to unit length)
 //   sp  = clamp(r.L, 0, 1)^32         highlight (5 squarings)
@@ -16,6 +17,7 @@ module rt_shade import rt_pkg::*; (
     input  dir_t        dx, dy, dz,
     input  logic [23:0] t,
     input  logic [3:0]  bid,
+    input  logic        ins,               // the sphere is seen from inside: negate 1/r
     input  sph_t        s,                 // sphere bid - 2 (anything for the floor)
     input  logic [8:0]  w,
     output pos_t        o2x, o2y, o2z,
@@ -34,7 +36,7 @@ module rt_shade import rt_pkg::*; (
     pos_t        o1x, o1y, o1z;
     dir_t        d1x, d1y, d1z;
     logic [23:0] t1;
-    logic        sph1;
+    logic        sph1, in1;
     sph_t        s1;
     logic [8:0]  w1;
     always_ff @(posedge clk) begin
@@ -42,6 +44,7 @@ module rt_shade import rt_pkg::*; (
         d1x <= dx; d1y <= dy; d1z <= dz;
         t1  <= t;
         sph1 <= bid >= 4'd2;
+        in1  <= ins;
         s1  <= s;
         w1  <= w;
     end
@@ -64,7 +67,8 @@ module rt_shade import rt_pkg::*; (
     // ---- normal: c5 -> c6 (p - c), c6 -> c9 (x 1/r), c9 -> c10
     logic [71:0] c5;
     logic [17:0] ir5;
-    logic        sph5;
+    logic        sph5, in5;
+    rt_dly #(1, 4)  din5 (.clk, .d (in1), .q (in5));
     rt_dly #(72, 4) dc5 (.clk, .d ({s1.cx, s1.cy, s1.cz}), .q (c5));
     rt_dly #(18, 4) dir5 (.clk, .d (s1.ir), .q (ir5));
     rt_dly #(1, 4)  ds5 (.clk, .d (sph1), .q (sph5));
@@ -75,7 +79,7 @@ module rt_shade import rt_pkg::*; (
         relx <= 20'(px - signed'(c5[71:48]));
         rely <= 20'(py - signed'(c5[47:24]));
         relz <= 20'(pz - signed'(c5[23:0]));
-        ir6  <= signed'({1'b0, ir5});
+        ir6  <= in5 ? -signed'({1'b0, ir5}) : signed'({1'b0, ir5});
         sph6 <= sph5;
     end
     logic signed [38:0] nxp, nyp, nzp;

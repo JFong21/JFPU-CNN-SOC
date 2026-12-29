@@ -3561,11 +3561,11 @@ sections:
   scenarios:
   - id: RT-01
     kind: feature
-    title: "reference model: exact integer square root, unit primary rays (table + Newton) for every pixel and heading, picture vs a double-precision ray tracer, number ranges on random scenes, camera rules (steps, clamps, pitch limit, Home), spheres per pass change only the pass count"
+    title: "reference model: exact integer square root, unit primary rays (table + Newton) for every pixel and heading, picture vs a double-precision ray tracer, number ranges on random scenes, camera rules (steps, clamps, pitch limit, Home), spheres per pass change only the pass count, a camera inside a sphere sees only its shadowed inner wall"
     stimulus: "20,000 square roots; 40 headings x 76,800 rays; 3 camera views; 300 random scenes with 3 bounces"
     check: "isqrt == math.isqrt; | |d| - 1 | < 2^-14; PSNR >= 28 dB (4x4 box filter); no intermediate leaves its RTL width"
     no_bins: "independent floating-point implementation"
-    tests: [py/rtrace/dv/test_model.py::test_isqrt_exact, py/rtrace/dv/test_model.py::test_primary_rays_are_unit, py/rtrace/dv/test_model.py::test_matches_float_ray_tracer, py/rtrace/dv/test_model.py::test_random_scenes_fit_number_ranges, py/rtrace/dv/test_model.py::test_camera_update_rules, py/rtrace/dv/test_model.py::test_spp_changes_only_the_pass_count]
+    tests: [py/rtrace/dv/test_model.py::test_isqrt_exact, py/rtrace/dv/test_model.py::test_primary_rays_are_unit, py/rtrace/dv/test_model.py::test_matches_float_ray_tracer, py/rtrace/dv/test_model.py::test_random_scenes_fit_number_ranges, py/rtrace/dv/test_model.py::test_camera_update_rules, py/rtrace/dv/test_model.py::test_spp_changes_only_the_pass_count, py/rtrace/dv/test_model.py::test_inside_a_sphere_sees_only_its_inner_wall]
     status: covered
   - id: RT-02
     kind: feature

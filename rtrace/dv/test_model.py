@@ -73,3 +73,20 @@ def test_spp_changes_only_the_pass_count():
     a, pa = m.render(sc, cam, 160, 120, spp=1, stats=True)
     b, pb = m.render(sc, cam, 160, 120, spp=2, stats=True)
     assert (a == b).all() and pb.sum() < 0.65 * pa.sum()
+
+
+def test_inside_a_sphere_sees_only_its_inner_wall():
+    """A camera inside a closed sphere (it can fly into one) must see only the inner wall: in
+    shadow from the sun (ambient light only) and, for a mirror sphere, reflections of that wall,
+    never the sky or floor outside. With the outward normal the mirror ray left through the wall
+    and the shadow ray started outside, so the sphere looked like tinted glass."""
+    col = (200, 60, 40)
+    for refl in (0, 100, 255):
+        sc = m.Scene([m.Sphere((0.0, 2.0, -6.0), 1.5, col, refl, 255), m.Sphere((0, 1, 5), 1.0, (50, 200, 50), 0, 0)])
+        cam = m.Camera((m.fx(0.0), m.fx(2.0), m.fx(-6.0)), 37, -20)
+        img = m.render(sc, cam, 80, 60, max_bounce=3)
+        amb = [(c * m.AMB) >> 16 for c in col]                  # 8-bit colour of a shadowed wall
+        for a in range(3):
+            assert img[..., a].max() <= (amb[a] + 15) >> 4, (refl, a, img[..., a].max())
+        ref = m.render_float(sc, cam, 80, 60, max_bounce=3)
+        assert (ref.max((0, 1)) <= [v + 1 for v in amb]).all(), refl

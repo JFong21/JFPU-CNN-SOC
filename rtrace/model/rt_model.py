@@ -227,8 +227,10 @@ def primary(cam, w, h, ph):
     return o, d
 
 
-def sphere_t(o, d, c, r2):
+def sphere_t(o, d, c, r2, inside=False):
     """t of the nearest intersection beyond EPS_T, or TMAX for a miss (rt_sphere.sv).
+    With inside=True also returns whether that hit is the far root t1 (the origin is inside the
+    sphere: the surface is seen from within, so the normal must point at the centre).
 
     b = oc.d is where the ray passes closest to the centre; h = oc - b d is the vector from
     the centre to that closest point, so r^2 - |h|^2 is the (half chord)^2. This form never
@@ -246,8 +248,12 @@ def sphere_t(o, d, c, r2):
     s = isqrt(np.maximum(disc, 0) << 12)
     t0, t1 = -b - s, -b + s
     t = np.where(t0 > EPS_T, t0, np.where(t1 > EPS_T, t1, TMAX))
-    t = np.where((disc < 0) | far, TMAX, t)
-    return np.minimum(t, TMAX)
+    miss = (disc < 0) | far
+    t = np.where(miss, TMAX, t)
+    t = np.minimum(t, TMAX)
+    if inside:
+        return t, ~miss & (t0 <= EPS_T) & (t1 > EPS_T) & (t < TMAX)
+    return t
 
 
 def plane_t(o, d):
@@ -267,10 +273,12 @@ def test_all(scene, o, d, shadow, active, spp=2):
     """The TEST passes, spp spheres (and the floor) per pass: nearest hit (camera rays) or any
     hit (shadow rays, which stop at the end of the pass that found one). Returns best t, hit id
     (0 none, 1 floor, 2+k sphere k) and passes used per pixel. Candidates are taken in the
-    order floor, sphere 0, 1, 2 ... with a strict <, so spp changes only the pass count."""
+    order floor, sphere 0, 1, 2 ... with a strict <, so spp changes only the pass count.
+    Camera rays also return, per pixel, whether the nearest hit is seen from inside its sphere."""
     shp = o[0].shape
     best = np.full(shp, TMAX, dtype=np.int64)
     bid = np.zeros(shp, dtype=np.int64)
+    bin_ = np.zeros(shp, dtype=bool)
     passes = np.zeros(shp, dtype=np.int64)
     live = active.copy()
     pt = plane_t(o, d)
@@ -286,21 +294,26 @@ def test_all(scene, o, d, shadow, active, spp=2):
             sel = live & (pt < best)
             best = np.where(sel, pt, best)
             bid = np.where(sel, 1, bid)
+            bin_ = np.where(sel, False, bin_)
             for k in range(k0, min(k0 + spp, scene.n)):
-                st = sphere_t(o, d, scene.c[k], scene.r2[k])
+                st, si = sphere_t(o, d, scene.c[k], scene.r2[k], inside=True)
                 sel = live & (st < best)
                 best = np.where(sel, st, best)
                 bid = np.where(sel, 2 + k, bid)
-    return best, bid, passes
+                bin_ = np.where(sel, si, bin_)
+    if shadow:
+        return best, bid, passes
+    return best, bid, passes, bin_
 
 
 def lut(table, idx):
     return np.asarray(table, dtype=np.int64)[idx]
 
 
-def shade(scene, o, d, t, bid):
+def shade(scene, o, d, t, bid, inside=None):
     """SHADE pass at a hit: point, normal, base colour, light terms, reflected direction and
-    the origin of the next rays (nudged 1/64 m off the surface along the normal)."""
+    the origin of the next rays (nudged 1/64 m off the surface along the normal). A sphere seen
+    from inside (camera or bounce origin within it) gets the inward normal: 1/r negated."""
     p = [o[k] + ((t * d[k]) >> 16) for k in range(3)]
     for v in p:
         chk(v, 24, what="p")
@@ -311,7 +324,10 @@ def shade(scene, o, d, t, bid):
         rel = p[a] - lut([c[a] for c in scene.c], k)
         rel = np.where(sph, rel, 0)
         chk(rel, 20, what="p-c")
-        na = (rel * lut(scene.inv_r, k)) >> 12
+        ir = lut(scene.inv_r, k)
+        if inside is not None:
+            ir = np.where(inside, -ir, ir)
+        na = (rel * ir) >> 12
         n.append(np.where(sph, chk(na, 18, what="n"), ONE_D if a == 1 else 0))
     L = scene.light
     diff = np.maximum((n[0] * L[0] + n[1] * L[1] + n[2] * L[2]) >> 16, 0)
@@ -371,7 +387,7 @@ def render(scene, cam, w=320, h=240, ph=None, max_bounce=2, shadows=True, stats=
     passes = np.ones(shp, dtype=np.int64)                 # GEN
     bounce = 0
     while live.any():
-        t, bid, np_ = test_all(scene, o, d, False, live, spp)
+        t, bid, np_, ins = test_all(scene, o, d, False, live, spp)
         passes += np_ + live                              # tests + SHADE
         miss = live & (bid == 0)
         sk = sky(scene, d)
@@ -380,7 +396,7 @@ def render(scene, cam, w=320, h=240, ph=None, max_bounce=2, shadows=True, stats=
         hit = live & (bid != 0)
         if not hit.any():
             break
-        s = shade(scene, o, d, np.where(hit, t, 0), bid)
+        s = shade(scene, o, d, np.where(hit, t, 0), bid, ins & hit)
         need = hit & (s["diff"] > 0) & shadows
         L = scene.light
         dl = [np.full(shp, L[a], dtype=np.int64) for a in range(3)]
@@ -444,11 +460,13 @@ def render_float(scene, cam, w=320, h=240, max_bounce=2, shadows=True):
     def hits(o, d, any_hit):
         best = np.full(o.shape[:2], np.inf)
         bid = np.zeros(o.shape[:2], dtype=int)
+        ins = np.zeros(o.shape[:2], dtype=bool)
         with np.errstate(divide="ignore", invalid="ignore"):
             tp = np.where((d[..., 1] < 0) & (o[..., 1] > 0), -o[..., 1] / d[..., 1], np.inf)
         tp = np.where((tp > EPS_T * S) & (tp < TMAX_PLANE * S), tp, np.inf)
         sel = tp < best
         best, bid = np.where(sel, tp, best), np.where(sel, 1, bid)
+        ins = np.where(sel, False, ins)
         for k, (c, r) in enumerate(zip(cs, rs)):
             oc = o - c
             b = (oc * d).sum(-1)
@@ -459,7 +477,8 @@ def render_float(scene, cam, w=320, h=240, max_bounce=2, shadows=True):
             t = np.where(disc < 0, np.inf, t)
             sel = t < best
             best, bid = np.where(sel, t, best), np.where(sel, 2 + k, bid)
-        return best, bid
+            ins = np.where(sel, t0 <= EPS_T * S, ins)
+        return best, bid, ins
 
     acc = np.zeros(d.shape)
     wgt = np.ones(d.shape[:2])
@@ -467,7 +486,7 @@ def render_float(scene, cam, w=320, h=240, max_bounce=2, shadows=True):
     hor, zen, sun = (np.array(c, dtype=float) for c in (SKY_HOR, SKY_ZEN, SUN_C))
     c0, c1, prefl = (np.array(scene.plane[0], float), np.array(scene.plane[1], float), scene.plane[2])
     for bounce in range(max_bounce + 1):
-        t, bid = hits(o, d, False)
+        t, bid, ins = hits(o, d, False)
         miss = live & (bid == 0)
         skyc = hor + (zen - hor) * np.maximum(d[..., 1], 0)[..., None]
         skyc = np.where(((d * L).sum(-1) >= SUN_COS / ONE_D)[..., None], sun, skyc)
@@ -487,7 +506,7 @@ def render_float(scene, cam, w=320, h=240, max_bounce=2, shadows=True):
         fog = np.where(bid == 1, np.clip((tt - 64) / 64, 0, 1), 0)
         for k in range(scene.n):
             m = bid == 2 + k
-            n[m] = (p[m] - cs[k]) / rs[k]
+            n[m] = (p[m] - cs[k]) / rs[k] * np.where(ins[m], -1.0, 1.0)[:, None]
             base[m] = scene.col[k]
             refl[m] = scene.refl[k] / 256
             spec[m] = scene.spec[k] / 256
@@ -496,7 +515,7 @@ def render_float(scene, cam, w=320, h=240, max_bounce=2, shadows=True):
         sp = np.maximum((r * L).sum(-1), 0) ** 32
         o2 = p + n / 64
         if shadows:
-            _, sb = hits(o2, np.broadcast_to(L, d.shape), True)
+            _, sb, _ = hits(o2, np.broadcast_to(L, d.shape), True)
             occ = (sb != 0) | (diff <= 0)
         else:
             occ = diff <= 0

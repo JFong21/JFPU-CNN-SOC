@@ -130,6 +130,16 @@ where it fits, one quotient bit per stage, 19 stages.
 fading to grey with distance so the far floor doesn't shimmer, the sky colour. The next
 rays start 1/64 m off the surface along n, or they would hit the surface they start on.
 
+**Seen from inside.** You can fly the camera into a sphere, and floor points right under a
+sphere's contact start their bounce rays inside it. There the hit is the far root, and the
+outward normal `(p - c) / r` is wrong: the next rays would start 1/64 m *outside* the wall,
+the shadow ray would miss the sphere it is in, and the mirror ray would leave through the
+wall, so the sphere looked like tinted glass. The sphere unit reports which root it took
+(`ins`), the thread carries it, and the shader negates 1/r for such hits: the normal points
+at the centre, the inside is in shadow, and mirrors reflect only the inner wall. A
+floating-point model alone would not have caught it: the first version of both models had
+the same mistake, and the RTL matched them bit for bit.
+
 One more fixed-point lesson: the mirror direction `d - 2 (d.n) n` comes out ~1e-3 off unit
 length because n is only that exact. That sounds harmless, but the sphere test assumes |d|=1
 and its error grows with distance; random scenes with three bounces made rays 20% too short

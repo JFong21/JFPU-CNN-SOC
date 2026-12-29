@@ -31,6 +31,7 @@ package rt_pkg;
         dir_t        dx, dy, dz;           // ray direction (after SHADE: the reflected direction)
         logic [23:0] best;     // nearest t so far (TMAX: none)
         logic [3:0]  bid;      // nearest object: 0 none, 1 floor, 2 + k sphere k (shadow: 1 hit)
+        logic        ins;      // that sphere is seen from inside (normal turned to the centre)
         logic [1:0]  bounce;   // reflections so far
         logic [8:0]  w;        // weight of this ray in the pixel, 0..256
         logic [13:0] ar, ag, ab;           // colour so far, Q.4

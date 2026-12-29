@@ -75,19 +75,23 @@ module rt_core import rt_pkg::*; #(
     rt_gen #(.W (W), .H (H)) u_gen (.clk, .x (s1.x), .y (s1.y), .fr, .dx (g_dx0), .dy (g_dy0), .dz (g_dz0));
     rt_dly #(54, UL - 24) a_gen (.clk, .d ({g_dx0, g_dy0, g_dz0}), .q ({g_dx, g_dy, g_dz}));
 
+    logic st_in, st_in0, st_inb, st_inb0;
     rt_sphere u_sph (.clk, .ox (s1.ox), .oy (s1.oy), .oz (s1.oz), .dx (tdx), .dy (tdy), .dz (tdz),
-                     .cx (st1.cx), .cy (st1.cy), .cz (st1.cz), .r2 (st1.r2), .t (st_t0));
-    rt_dly #(24, UL - 35) a_sph (.clk, .d (st_t0), .q (st_t));
+                     .cx (st1.cx), .cy (st1.cy), .cz (st1.cz), .r2 (st1.r2), .t (st_t0), .ins (st_in0));
+    rt_dly #(25, UL - 35) a_sph (.clk, .d ({st_t0, st_in0}), .q ({st_t, st_in}));
 
     logic [23:0] st_tb, st_tb0;
     generate
         if (SPP == 2) begin : g_sph2
             rt_sphere u_sph2 (.clk, .ox (s1.ox), .oy (s1.oy), .oz (s1.oz), .dx (tdx), .dy (tdy), .dz (tdz),
-                              .cx (st1b.cx), .cy (st1b.cy), .cz (st1b.cz), .r2 (st1b.r2), .t (st_tb0));
-            rt_dly #(24, UL - 35) a_sph2 (.clk, .d (st_tb0), .q (st_tb));
+                              .cx (st1b.cx), .cy (st1b.cy), .cz (st1b.cz), .r2 (st1b.r2), .t (st_tb0),
+                              .ins (st_inb0));
+            rt_dly #(25, UL - 35) a_sph2 (.clk, .d ({st_tb0, st_inb0}), .q ({st_tb, st_inb}));
         end else begin : g_sph1
             assign st_tb0 = 24'(TMAX);
             assign st_tb  = 24'(TMAX);
+            assign st_inb0 = 1'b0;
+            assign st_inb  = 1'b0;
         end
     endgenerate
 
@@ -95,7 +99,7 @@ module rt_core import rt_pkg::*; #(
     rt_dly #(24, UL - 22) a_pl (.clk, .d (pt_t0), .q (pt_t));
 
     rt_shade u_sh (.clk, .fr, .ox (s1.ox), .oy (s1.oy), .oz (s1.oz), .dx (s1.dx), .dy (s1.dy), .dz (s1.dz),
-                   .t (s1.best), .bid (s1.bid), .s (sh1), .w (s1.w),
+                   .t (s1.best), .bid (s1.bid), .ins (s1.ins), .s (sh1), .w (s1.w),
                    .o2x (h_ox), .o2y (h_oy), .o2z (h_oz), .rx (h_rx), .ry (h_ry), .rz (h_rz),
                    .diff (h_diff), .sp (h_sp), .br (h_br), .bg (h_bg), .bb (h_bb), .refl (h_refl),
                    .spec (h_spec), .fog (h_fog), .kr (h_kr), .kg (h_kg), .kb (h_kb));
@@ -132,7 +136,7 @@ module rt_core import rt_pkg::*; #(
                 OP_GEN: begin
                     na.ox <= fr.cx; na.oy <= fr.cy; na.oz <= fr.cz;
                     na.dx <= g_dx;  na.dy <= g_dy;  na.dz <= g_dz;
-                    na.best <= 24'(TMAX); na.bid <= 4'd0; na.obj <= 3'd0;
+                    na.best <= 24'(TMAX); na.bid <= 4'd0; na.ins <= 1'b0; na.obj <= 3'd0;
                     na.op <= OP_TEST; na.shadow <= 1'b0;
                     na.w <= 9'd256; na.ar <= '0; na.ag <= '0; na.ab <= '0; na.bounce <= 2'd0;
                 end
@@ -140,6 +144,7 @@ module rt_core import rt_pkg::*; #(
                     if (!s41.shadow) begin
                         na.best <= win1 ? st_tb : win0 ? st_t : c_pb ? pt_t : s41.best;
                         na.bid  <= win1 ? 4'd3 + 4'(s41.obj) : win0 ? 4'd2 + 4'(s41.obj) : c_pb ? 4'd1 : s41.bid;
+                        na.ins <= win1 ? st_inb : win0 ? st_in : c_pb ? 1'b0 : s41.ins;
                         if (last) na.op <= OP_SHADE;
                         else      na.obj <= 3'(nobj);
                     end else if (shit) begin
@@ -174,7 +179,7 @@ module rt_core import rt_pkg::*; #(
                     if (l_more) begin
                         na.bounce <= s41.bounce + 2'd1;
                         na.op <= OP_TEST; na.shadow <= 1'b0;
-                        na.best <= 24'(TMAX); na.bid <= 4'd0; na.obj <= 3'd0;
+                        na.best <= 24'(TMAX); na.bid <= 4'd0; na.ins <= 1'b0; na.obj <= 3'd0;
                     end else begin
                         na_done <= 1'b1;
                     end
