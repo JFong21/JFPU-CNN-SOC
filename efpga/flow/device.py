@@ -46,18 +46,22 @@ def opp(s):
 
 @dataclass(frozen=True)
 class Delays:
-    """Delay estimates in ns for timing, per element of the fabric as built in an Artix-7 -1 at
-    100 MHz. From the open-source estimate (efpga/scripts/est.sh, elements.txt): each element of
-    scripts/ef_mux_est.sv between flip-flops is 2.8 to 3.4 ns there, of which about 0.6 ns is the
-    flip-flops; a real hop adds a longer net between tiles. Estimates, not sign-off, and with no
-    margin added: sta.py only rounds the period up to whole host clocks. The board's Vivado run
-    doesn't time fabric paths (the XDC makes their setup a false path, since without the
-    bitstream they are loops); scripts/fabric_sta.tcl times one bitstream with Vivado's
-    post-route delays (the bitstream as case analysis) and is what can check this table."""
+    """Delays in ns per element of the fabric as Vivado 2023.2 builds it in an Artix-7 -1, used by
+    sta.py to pick the loader's clock divider.
+
+    Fitted to Vivado's post-route timing of the six examples (scripts/fabric_sta.tcl, the
+    bitstream as case analysis on the routed board, slow corner; 30 endpoints, the 5 slowest of
+    each design): wire 4.03 and ipin + lut 4.68 ns by least squares. The open-source estimate
+    (scripts/est.sh) had wire 2.4: a hop between tiles is a long net on the real die (the 64
+    tiles spread over most of it) plus a mux of LUT6 + MUXF7, not one short element. With these
+    numbers the slowest endpoints of the six designs are 0.90x to 1.14x the estimate, so the
+    estimate is a fit, not a bound: sta.py multiplies it by Device.margin (1.25) before rounding
+    up to whole host clocks. flow/calibrate.py refits from new fabric_sta.tcl results.
+    """
     pad_in: float = 0.8      # input register (clock enabled with the fabric) to the edge tile
-    wire: float = 2.4        # one output wire mux (23:1) and the net to the next tile
-    ipin: float = 2.4        # a BLE input mux (29:1)
-    lut: float = 2.0         # the LUT (16:1 mux of its table bits) and the FF/LUT output select
+    wire: float = 4.1        # one output wire mux (23:1) and the net to the next tile
+    ipin: float = 2.5        # a BLE input mux (29:1)
+    lut: float = 2.2         # the LUT (16:1 mux of its table bits) and the FF/LUT output select
     clk_q: float = 0.5       # fabric flop clock to output
     setup: float = 0.3
     pad_out: float = 0.5
@@ -73,6 +77,9 @@ class Device:
     delays: Delays = field(default_factory=Delays)
     host_mhz: float = 100.0
     div_min: int = 4         # the loader refuses a faster fabric clock (ef_loader DIV_MIN)
+    margin: float = 1.25     # divider covers the estimated period x this (see Delays)
+    settle: int = 1024       # host clocks after ghigh falls or a restart before the first fabric
+                             # clock (ef_loader SETTLE): paths from ghigh get settle + div
 
     # ---- sizes
     @property

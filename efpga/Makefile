@@ -8,7 +8,8 @@
 #   make est         open-source size and delay estimate -> ../build/timing/efpga
 #   make bit         Vivado bitstream of the fabric itself (needs Vivado 2023.2)
 #   make fabric-sta  after bit + examples: each example timed by Vivado on the routed board
-#                    (scripts/fabric_sta.tcl, the bitstream as case analysis) -> build/<name>.fabric_sta.txt
+#                    (scripts/fabric_sta.tcl, the bitstream as case analysis) -> build/<name>.fabric_sta.txt,
+#                    .fabric_ends.csv; refit the delays: python3 flow/calibrate.py build/*.fabric_ends.csv
 # One design:  python3 flow/efflow.py my.v --top my --pins my.pins -o build/my.jfb
 # On the board: python3 host/efprog.py --port COM6 program build/my.jfb
 PY ?= python3

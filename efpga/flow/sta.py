@@ -4,7 +4,8 @@ Every element on a path has a delay (device.Delays): a wire mux hop, a BLE input
 Arrival times are pushed forward from the start points (flip-flop outputs, input pads) through
 the routed trees and the LUTs, in topological order, to the end points (flip-flop inputs,
 output pads). The slowest start-to-flip-flop path sets the fabric's clock period; the loader
-then runs the fabric's flip-flops once every `div` host clocks (div >= period / 10 ns).
+then runs the fabric's flip-flops once every `div` host clocks, div >= period x margin / 10 ns
+(device.Device.margin: the delays are a fit to Vivado's, not a bound).
 
 Paths that end at an output pad (LEDs, display) are reported but do not limit the clock: the
 board's eyes are slow.
@@ -33,10 +34,11 @@ def analyze(dev, rr, place, trees):
                 return dl[node]
             par = tree[node]
             if par is None:
-                dl[node] = 0.0
+                dl[node] = (0.0, (0, 0))
             else:
                 k = rr.kind(node)
-                dl[node] = delay_to(par) + (D.wire if k == 'wire' else D.ipin)
+                pd, (nw, ni) = delay_to(par)
+                dl[node] = (pd + D.wire, (nw + 1, ni)) if k == 'wire' else (pd + D.ipin, (nw, ni + 1))
             return dl[node]
         for node in tree:
             delay_to(node)
@@ -83,21 +85,24 @@ def analyze(dev, rr, place, trees):
     src_arr = {}           # net -> (arrival at source, path list)
     for n, info in p.nets.items():
         if info['src'][0] == 'in':
-            src_arr[n] = (D.pad_in, [f'pad {info["src"][1]}'])
+            src_arr[n] = (D.pad_in, [f'pad {info["src"][1]}'], (0, 1, 0, 0, 0))
     for b in p.bles:
         if b.ff:
-            src_arr[b.out] = (D.clk_q, [f'{D.clk_q:6.1f}  FF {b.name} Q'])
+            src_arr[b.out] = (D.clk_q, [f'{D.clk_q:6.1f}  FF {b.name} Q'], (1, 0, 0, 0, 0))
     lut_arr = [None] * nb
     for i in order:
         b = p.bles[i]
-        best = (0.0, ['const'])
+        best = (0.0, ['const'], (0, 0, 0, 0, 0))
         for n, sk in net_in_of.get(i, []):
-            a, path = src_arr[n]
-            t = a + hop_delay[n][sink_node(sk)]
+            a, path, c = src_arr[n]
+            h, (nw, ni) = hop_delay[n][sink_node(sk)]
+            t = a + h
             if t > best[0]:
-                best = (t, path + [f'{t:6.1f}  route to {b.name} in{sk[2]}'])
+                best = (t, path + [f'{t:6.1f}  route to {b.name} in{sk[2]}'],
+                        (c[0], c[1], c[2] + nw, c[3] + ni, c[4]))
         la = best[0] + D.lut
-        lut_arr[i] = (la, best[1] + [f'{la:6.1f}  LUT {b.name}'])
+        c = best[2]
+        lut_arr[i] = (la, best[1] + [f'{la:6.1f}  LUT {b.name}'], (c[0], c[1], c[2], c[3], c[4] + 1))
         if not b.ff:
             src_arr[b.out] = lut_arr[i]
     # end points
@@ -111,14 +116,23 @@ def analyze(dev, rr, place, trees):
     for n, info in p.nets.items():
         for sk in info['sinks']:
             if sk[0] == 'out':
-                a, path = src_arr[n]
-                t = a + hop_delay[n][sink_node(sk)] + D.pad_out
+                a, path, _ = src_arr[n]
+                t = a + hop_delay[n][sink_node(sk)][0] + D.pad_out
                 if t > out[0]:
                     out = (t, path + [f'{t:6.1f}  pad {sk[1]}'])
     host = 1000.0 / dev.host_mhz
-    div = max(dev.div_min, math.ceil(reg[0] / host)) if reg[0] > 0 else dev.div_min
+    # the divider covers the estimate times dev.margin (the estimate is a fit to Vivado's
+    # post-route delays, not a bound; see device.Delays), in whole host clocks
+    budget = reg[0] * dev.margin
+    div = max(dev.div_min, math.ceil(budget / host - 1e-9)) if reg[0] > 0 else dev.div_min
     hops = {n: max((sum(1 for _ in _walk(t, k)) for k in t), default=0) for n, t in trees.items()}
+    # arrival at every used BLE's LUT output (its flip-flop's D, before setup), by placed location:
+    # scripts/fabric_sta.tcl compares these with Vivado's, endpoint by endpoint
+    # (ns, uses its flip-flop, counts of clk_q, pad_in, wire, ipin and lut on the slowest path to it)
+    ends = {tuple(place.loc[i]): (lut_arr[i][0], p.bles[i].ff, lut_arr[i][2])
+            for i in range(nb) if lut_arr[i] is not None}
     return {'period_ns': reg[0], 'reg_path': reg[1], 'out_ns': out[0], 'out_path': out[1],
+            'ends': ends, 'budget_ns': budget,
             'div': div, 'fabric_mhz': dev.host_mhz / div,
             'fmax_mhz': (1000.0 / reg[0]) if reg[0] > 0 else None,
             'max_hops': max(hops.values(), default=0)}

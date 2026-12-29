@@ -157,19 +157,26 @@ to the sink, starting from every node already in the net's tree so later sinks b
 
 ## 63.6 Timing (flow/sta.py)
 
-Each element has a delay (`device.Delays`): a wire mux hop 2.4 ns, a BLE input mux 2.4 ns, a LUT
-2.0 ns. Static timing pushes arrival times from every start point (flip-flop outputs, input pads)
+Each element has a delay (`device.Delays`): a wire mux hop 4.1 ns, a BLE input mux 2.5 ns, a LUT
+2.2 ns. Static timing pushes arrival times from every start point (flip-flop outputs, input pads)
 along the routed trees and through the LUTs, in topological order, to every end point; the
-slowest path into a flip-flop sets the fabric clock period. hexcount's worst path is 108 ns
-(through the 16-bit counter's carry logic, made of LUTs), so the fabric clock is
-100 MHz / 11 = 9.1 MHz. The board's loader runs the fabric flip-flops once every `div` host
-clocks, and the flow writes `div` into the bitstream.
+slowest path into a flip-flop sets the fabric clock period. hexcount's worst path is 144.5 ns
+(through the 16-bit counter's carry logic, made of LUTs: 19 wire hops and 14 LUTs). The flow
+then multiplies by a margin of 1.25 and rounds up to whole host clocks: 180.6 ns needs 19, so
+the fabric clock is 100 MHz / 19 = 5.3 MHz. The board's loader runs the fabric flip-flops once
+every `div` host clocks, and the flow writes `div` into the bitstream.
 
-Where do the delays come from? `efpga/scripts/est.sh` synthesizes one of each element between
-flip-flops with Yosys for the Artix-7 and measures it with this repo's depth estimator
-(docs/learn/31). They are estimates, and a real hop between tiles also pays for a longer net.
-No margin is added on top: `div` is the estimated period rounded up to whole host clocks, so
-lock's 45.1 ns gets 50 ns and hexcount's 108 ns gets 110 ns.
+Where do the delays come from? The first table came from `efpga/scripts/est.sh`, which
+synthesizes one of each element between flip-flops with Yosys and measures it with this repo's
+depth estimator (docs/learn/31): wire 2.4, input mux 2.4, LUT 2.0 ns, and no margin. Then
+Vivado timed the six examples on the routed board (below), and every slowest path came out
+1.29x to 1.65x the estimate: blinky 68.7 ns where the flow said 51.5 and clocked it at 60. The
+miss was almost all in the wires. A hop between tiles in the real chip is a LUT6 + MUXF7 mux
+*and* a long net, because Vivado spreads the 64 tiles over most of the die. A least-squares fit
+to the 30 slowest endpoints gives wire 4.03 ns and input mux + LUT 4.68 ns, which is the table
+now. A fit is not a bound: with it, those endpoints are 0.90x to 1.14x the estimate. So the
+margin of 1.25 covers the worst of them with 9% to spare. `flow/calibrate.py` redoes the fit
+from new Vivado results.
 
 Why not let Vivado time it? Vivado sees the fabric, not your design: every wire mux can select
 a wire that leads back to itself through other muxes, so the netlist is full of combinational
@@ -181,19 +188,33 @@ design. A 4-clock multicycle (`DIV_MIN`) looks tempting, but through the mux gra
 paths of 5,600 LUTs that no bitstream can build and fails them by 3.6 microseconds. The board's
 WNS (+1.669 ns at 100 MHz) is about the loader, the UART and the pins; it says nothing about the
 design you load. What holds the fabric's flip-flops to `div` is the loader: a flip-flop loads
-only on `ce`, once every `div` host clocks, and never sooner than `div` clocks after `ghigh`
-falls (the board bench checks both on every clock of every test).
+only on `ce`, once every `div` host clocks. After `ghigh` falls (end of configuration or of a
+readback) or a restart (`'G'`), the loader waits `SETTLE` = 1,024 host clocks before the divider
+starts. The board bench checks both on every clock of every test. The restart wait fixed a real
+bug: `'G'` reloads every flip-flop at whatever phase the divider is in, and the next load could
+come 1 clock later. The bench caught it (10 clocks apart at div 13) once it counted a restart as
+a load.
 
 For one bitstream Vivado *can* time the fabric: fix every configuration flip-flop to its bit
 with `set_case_analysis` and the mux graph collapses into exactly your routed design.
 `scripts/fabric_sta.tcl` does that on the routed board (`make -C efpga fabric-sta` after
-`make bit` and `make examples`; `flow/casefile.py` turns a `.jfb` into the constants), times
-every fabric flip-flop path against `div` host clocks with Vivado's post-route delays, and
-reports the ratio to the flow's estimate, which is how `device.Delays` can be calibrated. It
-refuses to say PASS if any loop is left (a sign that some bit didn't become a constant). It has
-not been run yet. Until it has, a fabric design's clock rests on the estimates alone. This is
-how eFPGA IP and FPGA overlays are built: the host tool signs off the fabric, the fabric's own
-flow signs off the designs in it.
+`make bit` and `make examples`; `flow/casefile.py` turns a `.jfb` into the constants). It times
+the paths into every flip-flop the bitstream enables against `div` host clocks, with Vivado's
+post-route delays, and writes Vivado's arrival next to the flow's estimate for every used BLE
+(`<name>.fabric_ends.csv`, which `flow/calibrate.py` reads). Two lessons from its first run:
+
+- Only enabled flip-flops are endpoints. A BLE used as a plain LUT still has a flip-flop that
+  loads the LUT's output every fabric clock, but its output select picks the LUT, so nothing
+  reads that flip-flop. The first version timed it anyway, so the adder (no flip-flops at all)
+  "failed".
+- Paths from `ghigh` are 13 to 19 ns longer than the design's own, because `ghigh` gates every
+  wire mux and reaches all of them through one big net. It only falls at the end of
+  configuration or readback, so it gets its own budget: `SETTLE` + `div` host clocks.
+
+The script refuses to say PASS if any loop is left (a sign that some bit didn't become a
+constant), if an endpoint isn't found, or if an enabled flip-flop has no path where the flow
+has one. This is how eFPGA IP and FPGA overlays are built: the host tool signs off the fabric,
+the fabric's own flow signs off the designs in it.
 
 Without carry chains, a 20-bit counter's carry ripples through LUTs. Real FPGAs add a dedicated
 carry chain (CARRY4 in the Artix-7) next to each LUT for this reason.
@@ -297,9 +318,9 @@ area is routing.
 - The board (testplan EF-10): Vivado 2023.2 builds the fabric at 100 MHz (WNS +1.669 ns, WHS
   +0.028 ns, 23,812 LUTs, 17,364 flip-flops; synthesis not timing driven, the XDC read after
   it); nobody has loaded a design on the board yet.
-- Timing is an estimate per element with no margin. `make fabric-sta` (Vivado's post-route
-  delays for each example's bitstream) checks and calibrates it; measuring a few paths on the
-  board (a ring oscillator in the fabric, counted by the host) would too.
+- Fabric timing is a fit to one Vivado run plus a 1.25 margin. The run with the new dividers
+  (`make fabric-sta`) should show every example passing. Measuring a few paths on the board
+  (a ring oscillator in the fabric, counted by the host) would check the fit against silicon.
 - Carry chains, longer wires (length 2 or 4), clusters with local crossbars, block RAM tiles,
   timing-driven placement: each is a step toward a real architecture and a good next exercise.
 

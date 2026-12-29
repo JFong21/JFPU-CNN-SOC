@@ -16,18 +16,30 @@
 #   (make fabric-sta runs the last two for every example)
 #
 # Prints and writes build/<name>.fabric_sta.txt:
-#   FABRIC STA <name>: PASS|FAIL|INCONCLUSIVE slack <ns> div <d> vivado <ns> estimate <ns> loops <n>
-# PASS: no timing loops are left (so case analysis really reduced the mux graph to the design)
-# and the worst fabric flip-flop to fabric flip-flop path fits in div host clocks with Vivado's
-# delays. INCONCLUSIVE: loops are left (some configuration bits not found as constants) or no
-# path was found where the flow's estimate has one. The ratio vivado/estimate calibrates
-# device.Delays. Not run yet on Vivado 2023.2 (written in review of PR #86, no Vivado there).
+#   FABRIC STA <name>: PASS|FAIL|INCONCLUSIVE slack <ns> hold <ns> ghigh <ns> div <d> (<ns>) vivado <ns> estimate <ns> loops <n>
+# and build/<name>.fabric_ends.csv, one row per used BLE (x,y,k,ff,est_ns,vivado_ns,slack,levels,
+# ghigh_ns,ghigh_slack), which flow/calibrate.py fits device.Delays to.
+#
+# What is timed:
+#  - design paths: from the fabric's flip-flops and the input register in_q to the D of every BLE
+#    whose flip-flop the bitstream enables (ef_ends rows with ff 1), against div host clocks. A
+#    BLE used as a plain LUT also has a flip-flop that loads its LUT, but nothing reads it (its
+#    output select picks the LUT), so it is no endpoint; its arrival is still written, ff 0, for
+#    calibration. Unused BLEs' inputs are constants under case analysis and have no paths.
+#  - paths from ghigh (u_loader/ghigh_reg, which gates every wire): it falls only at the end of
+#    configuration or readback, and the loader then waits SETTLE host clocks before the divider
+#    starts (ef_loader SETTLE, a restart too), so they get settle + div clocks, reported apart.
+# PASS: no timing loops are left (so case analysis really reduced the mux graph to the design),
+# every enabled flip-flop's setup and hold are met with Vivado's delays, and so are the ghigh
+# paths. INCONCLUSIVE: loops are left, an endpoint cell was not found, or no path was found where
+# the flow's estimate has one. First run (PR #86 version, Vivado 2023.2, 2026-12-28): every
+# endpoint came out 1.29x to 1.65x the flow's old estimate; device.Delays is refitted from it.
 
 set root [file normalize [file dirname [info script]]/..]
 if {[llength $argv] < 1} { error "usage: -tclargs <name>.case.tcl \[post_route.dcp\]" }
 set case_file [file normalize [lindex $argv 0]]
 set dcp [expr {[llength $argv] > 1 ? [file normalize [lindex $argv 1]] : "$root/build/post_route.dcp"}]
-source $case_file          ;# ef_name ef_dims ef_div ef_nbits ef_period ef_bits
+source $case_file          ;# ef_name ef_dims ef_div ef_nbits ef_period ef_settle ef_ends ef_bits
 if {[string length $ef_bits] != $ef_nbits} { error "$case_file: $ef_nbits bits declared, [string length $ef_bits] given" }
 
 open_checkpoint $dcp
@@ -38,15 +50,19 @@ create_clock -name sys_clk -period 10.000 [get_ports CLK100MHZ]
 set host_ns 10.0
 set_false_path -from [get_ports {CPU_RESETN SW[*] BTNC BTNU BTNL BTNR BTND UART_TXD_IN}]
 set_false_path -to   [get_ports {LED[*] LED16_G LED16_R CA CB CC CD CE CF CG DP AN[*] UART_RXD_OUT}]
-# the same cell groups as constraints/nexys_a7_ef.xdc
+# the same cell groups as constraints/nexys_a7_ef.xdc, ghigh apart
 set fab_q   [get_cells -hier -filter {IS_SEQUENTIAL && NAME =~ u_fab/*g_ble*q_reg*}]
-set fab_src [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ u_fab/*g_ble*q_reg* || NAME =~ in_q_reg* || NAME =~ u_loader/ghigh_reg*)}]
+set fab_d   [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ u_fab/*g_ble*q_reg* || NAME =~ in_q_reg*)}]
+set ghigh   [get_cells -hier -filter {IS_SEQUENTIAL && NAME =~ u_loader/ghigh_reg*}]
 set pin_out [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ LED_reg* || NAME =~ AN_reg* || NAME =~ CA_reg* || NAME =~ CB_reg* || NAME =~ CC_reg* || NAME =~ CD_reg* || NAME =~ CE_reg* || NAME =~ CF_reg* || NAME =~ CG_reg* || NAME =~ DP_reg*)}]
-set_false_path -from $fab_src -to $pin_out
-# the fabric's flip-flops load once every div host clocks (ef_loader: ce; ghigh falls with the
-# divider counter at 0, so the first load after it is div clocks later too)
-set_multicycle_path $ef_div -setup -from $fab_src -to $fab_q
-set_multicycle_path [expr {$ef_div - 1}] -hold -from $fab_src -to $fab_q
+set_false_path -from [concat $fab_d $ghigh] -to $pin_out
+# the fabric's flip-flops load once every div host clocks (ef_loader: ce)
+set_multicycle_path $ef_div -setup -from $fab_d -to $fab_q
+set_multicycle_path [expr {$ef_div - 1}] -hold -from $fab_d -to $fab_q
+# ghigh falls with the divider held; the first load is settle + div clocks later
+set gh_clks [expr {$ef_settle + $ef_div}]
+set_multicycle_path $gh_clks -setup -from $ghigh -to $fab_q
+set_multicycle_path [expr {$gh_clks - 1}] -hold -from $ghigh -to $fab_q
 
 # Configuration bits -> constants. A chain bit is a flip-flop u_fab/cfg_reg[i]; where Vivado put
 # a run of chain bits into a shift-register LUT, only the run's last bit has a pin (the SRL's Q),
@@ -90,26 +106,59 @@ if {[regexp {There (?:is|are) ([0-9]+) combinational loop} $loops_txt -> n]} {
 }
 set fh [open $outdir/$ef_name.fabric_loops.txt w]; puts $fh $loops_txt; close $fh
 
-report_timing -from $fab_src -to $fab_q -max_paths 10 -nworst 1 -file $outdir/$ef_name.fabric_sta.rpt
-set paths [get_timing_paths -quiet -from $fab_src -to $fab_q -max_paths 1 -nworst 1 -setup]
-set hold  [get_timing_paths -quiet -from $fab_src -to $fab_q -max_paths 1 -nworst 1 -hold]
-if {[llength $paths]} {
-    set slack [get_property SLACK $paths]
-    set dly   [get_property DATAPATH_DELAY $paths]
-} else {
-    set slack "none"
-    set dly   0
+# Endpoints: every used BLE (casefile.py, from the bits and the flow's ends.csv)
+set ends {}
+set missing 0
+foreach e $ef_ends {
+    lassign $e x y k ff est
+    set c [get_cells -quiet "u_fab/g_y\[$y\].g_x\[$x\].u_tile/g_ble\[$k\].q_reg"]
+    if {[llength $c] != 1} { incr missing; continue }
+    lappend ends [list $x $y $k $ff $est [get_pins $c/D]]
 }
+set used_d {}
+foreach e $ends { if {[lindex $e 3]} { lappend used_d [lindex $e 5] } }
+puts "fabric_sta: [llength $ends] used BLEs, [llength $used_d] with their flip-flop, $missing not found"
+
+set fh [open $outdir/$ef_name.fabric_ends.csv w]
+puts $fh "x,y,k,ff,est_ns,vivado_ns,slack,levels,ghigh_ns,ghigh_slack"
+set worst ""; set wdly 0; set wgh ""; set no_path 0
+foreach e $ends {
+    lassign $e x y k ff est d
+    set p [get_timing_paths -quiet -from $fab_d -to $d -max_paths 1 -nworst 1 -setup]
+    set g [get_timing_paths -quiet -from $ghigh -to $d -max_paths 1 -nworst 1 -setup]
+    set dly -1; set sl ""; set lv -1; set gdly -1; set gsl ""
+    if {[llength $p]} {
+        set dly [get_property DATAPATH_DELAY $p]; set sl [get_property SLACK $p]; set lv [get_property LOGIC_LEVELS $p]
+    } elseif {$est > 3.0} {             ;# more than a LUT with constant inputs
+        if {$ff} { incr no_path }
+    }
+    if {[llength $g]} { set gdly [get_property DATAPATH_DELAY $g]; set gsl [get_property SLACK $g] }
+    puts $fh "$x,$y,$k,$ff,$est,$dly,$sl,$lv,$gdly,$gsl"
+    if {$ff && $sl ne "" && ($worst eq "" || $sl < $worst)} { set worst $sl; set wdly $dly }
+    if {$ff && $gsl ne "" && ($wgh eq "" || $gsl < $wgh)} { set wgh $gsl }
+}
+close $fh
+
+if {[llength $used_d]} {
+    report_timing -from $fab_d -to $used_d -max_paths 10 -nworst 1 -file $outdir/$ef_name.fabric_sta.rpt
+    report_timing -from $ghigh -to $used_d -max_paths 3 -nworst 1 -file $outdir/$ef_name.fabric_ghigh.rpt
+    set hold [get_timing_paths -quiet -from [concat $fab_d $ghigh] -to $used_d -max_paths 1 -nworst 1 -hold]
+} else {
+    set hold {}
+}
+set slack [expr {$worst eq "" ? "none" : $worst}]
+set gslack [expr {$wgh eq "" ? "none" : $wgh}]
 set hslack [expr {[llength $hold] ? [get_property SLACK $hold] : "none"}]
-if {$loops != 0} {
+if {$loops != 0 || $missing || $no_path} {
     set verdict INCONCLUSIVE
-} elseif {$slack eq "none"} {
-    set verdict [expr {$ef_period > 0 ? "INCONCLUSIVE" : "PASS"}]
-} elseif {$slack >= 0 && ($hslack eq "none" || $hslack >= 0)} {
+} elseif {$slack eq "none" && $ef_period > 0} {
+    set verdict INCONCLUSIVE
+} elseif {($slack eq "none" || $slack >= 0) && ($hslack eq "none" || $hslack >= 0) && ($gslack eq "none" || $gslack >= 0)} {
     set verdict PASS
 } else {
     set verdict FAIL
 }
-set line "FABRIC STA $ef_name: $verdict slack $slack hold $hslack div $ef_div ([expr {$ef_div * $host_ns}] ns) vivado $dly estimate $ef_period loops $loops"
+set line "FABRIC STA $ef_name: $verdict slack $slack hold $hslack ghigh $gslack div $ef_div ([expr {$ef_div * $host_ns}] ns) vivado $wdly estimate $ef_period loops $loops"
+if {$missing || $no_path} { append line " (missing endpoints $missing, enabled flip-flops without a path $no_path)" }
 puts $line
 set fh [open $outdir/$ef_name.fabric_sta.txt w]; puts $fh $line; close $fh
