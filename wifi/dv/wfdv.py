@@ -67,8 +67,11 @@ def stream(rng, specs, gap=(300, 900), rms=24.0, tail=1500):
     Returns (int8 iq, list of psdus)."""
     parts, psdus = [], []
     for sp in specs:
-        payload = bytes(rng.integers(0, 256, sp.get("length", 100) - 4, dtype=np.uint8))
-        psdu = T.make_psdu(payload)
+        n = sp.get("length", 100)
+        if n >= 4:
+            psdu = T.make_psdu(bytes(rng.integers(0, 256, n - 4, dtype=np.uint8)))
+        else:                                # too short for an FCS: just bytes
+            psdu = bytes(rng.integers(0, 256, n, dtype=np.uint8))
         x = T.transmit(psdu, sp.get("rate", 6))
         ch = T.Channel(snr_db=sp.get("snr", 30), cfo_hz=sp.get("cfo", 0.0),
                        taps=T.exp_taps(sp.get("delay", 0.0), rng), sco_ppm=sp.get("sco", 0.0), rng=rng)
