@@ -7,15 +7,17 @@
 //   'z' 'S' sid(2) 1                     (a start for the job already running only answers)
 //   'Z' 'D' sid(2) seq(2) flags [data]   the next piece of the file; flags bit 0: the last one
 //   'z' 'D' sid(2) seq(2) status [gz]    status bit 0 accepted (else full: send it again later),
-//                                        bit 1 done (these are the last .gz bytes), bit 2 not
-//                                        this job; then up to MAXOUT bytes of the .gz file
+//                                        bit 1 done (these are the last .gz bytes); then up to
+//                                        MAXOUT bytes of the .gz file (none with "full")
 // All numbers big endian. The first 'D' of a job has seq 0, each next one seq + 1; after the
 // last piece the PC keeps sending empty 'D's (polls), new seq each, until a reply says done.
 //
 // A request with seq = the next one expected means the PC has the reply to the one before: the
 // bytes that reply carried are released from the output ring, then the data goes to the input
 // FIFO (if there's room for all of it; else the reply says "full" and nothing changes) and the
-// reply carries the next .gz bytes. A request with seq = the one before is a resend (its reply
+// reply carries the next .gz bytes. A "full" reply carries none (a lost one must cost nothing):
+// the PC then sends an empty piece (a poll, always taken), whose reply drains the output ring,
+// and tries the data again with the next seq. A request with seq = the one before is a resend (its reply
 // was lost): the same reply again, the same bytes, nothing else changes. Anything else is
 // ignored.
 module dfl_udp #(
@@ -120,7 +122,10 @@ module dfl_udp #(
         dec = A_NONE;
         if (have && r_sid == sid) begin
             if (r_seq == exp)
-                dec = ((IW+1)'(IN_DEPTH) - f_count > (IW+1)'(dlen)) ? A_NEW : A_FULL;
+                // an empty piece (a poll) is always taken: it needs no room, and it is how
+                // the PC drains the output ring while the input is full
+                dec = ((dlen == '0 && !m_tdata[0]) ||
+                       (IW+1)'(IN_DEPTH) - f_count > (IW+1)'(dlen)) ? A_NEW : A_FULL;
             else if (r_seq == exp - 16'd1) dec = A_DUP;
         end
     end

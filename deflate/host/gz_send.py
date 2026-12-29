@@ -19,7 +19,7 @@ import sys
 import time
 
 PORT = 5005
-ST_ACCEPTED, ST_DONE, ST_OTHER = 1, 2, 4
+ST_ACCEPTED, ST_DONE = 1, 2
 
 
 class UdpLink:
@@ -73,8 +73,11 @@ class GzClient:
         seq = 0
         pieces = [data[i:i + self.chunk] for i in range(0, len(data), self.chunk)] or [b""]
         k = 0
+        poll = False                     # the board was full: send an empty piece first
         while True:
-            if k < len(pieces):
+            if poll:
+                payload, flags = b"", 0
+            elif k < len(pieces):
                 payload, flags = pieces[k], int(k == len(pieces) - 1)
             else:
                 payload, flags = b"", 0                         # polls for the rest
@@ -82,15 +85,20 @@ class GzClient:
             want = struct.pack(">HH", sid, seq & 0xFFFF)
             rep = self._ask(req, lambda r: len(r) >= 7 and r[:2] == b"zD" and r[2:6] == want)
             st = rep[6]
-            if st & ST_OTHER:
-                raise RuntimeError("the board is running another job")
             if not st & ST_ACCEPTED:
-                self.fulls += 1                                 # its input is full: wait
-                time.sleep(0.001)
+                self.fulls += 1          # its input is full: a poll drains its output first
+                poll = True
                 continue
             out += rep[7:]
             seq += 1
-            k += 1
+            if poll:
+                poll = False
+                if len(rep) == 7:
+                    time.sleep(0.0005)   # nothing came out yet: give it a moment
+            else:
+                k += 1
+            if k >= len(pieces) and len(rep) == 7 and not st & ST_DONE:
+                time.sleep(0.0005)
             if st & ST_DONE:
                 if k < len(pieces):
                     raise RuntimeError("done before the whole file was sent")
