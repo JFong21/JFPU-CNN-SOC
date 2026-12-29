@@ -54,6 +54,7 @@ so in the coverage column.
 | `efpga` | stand-alone FPGA inside the FPGA: an 8x8 fabric of tiles with four 4-input LUT + flip-flop cells each, unidirectional length-1 wires (6 per tile side) through configurable muxes, 192 edge pads on the board's switches, buttons, LEDs and display; a 17,600-bit configuration chain loaded over the USB-UART with a header and CRC check; no CPU. Designs for it go through efpga/flow (Yosys, own packer, annealing placer, PathFinder router, timing, bitstream) | efpga/ (separate top efpga/board/nexys_a7_ef_top.sv; la/rtl/la_uart.sv for the UART) |
 | `deflate` | stand-alone gzip compressor: netstack on the RMII pins, a UDP file service (dfl_udp) and a DEFLATE compressor in RTL (dfl_gzip: greedy hash-chain LZ77 with a 32 KiB history, stored / fixed / dynamic Huffman blocks built in hardware, CRC-32, gzip framing); no CPU. PC side deflate/host/gz_send.py | deflate/ (separate top deflate/board/nexys_a7_gzip_top.sv) |
 | `xv6board` | xv6 on the board: the MNIST-size SoC with the MMU core (MMU = A_EXT = 1), 4 KiB caches, DDR2 behind the MIG, the microSD controller on the slot's pins (SD = 1, SD_MODEL = 0) and the CPU's Ethernet controller on the LAN8720A (NIC = 1); fw/sdboot.c reads the kernel off the card's 0x7F partition into DDR2; 50 MHz SoC clock by default | board/nexys_a7_xv6_top.sv; build.tcl -top nexys_a7_xv6_top -prog sdboot; make xv6-board-test (sim/xv6_board_tb.sv + sim/tb_xv6_board.cpp) |
+| `mde` | stand-alone market data engine: netstack on the RMII pins with a MoldUDP64 / ITCH 5.0-style feed parser (md_rx: sequence numbers, gaps, re-requests), order books (md_book: 1,024 x 4-way hash table of orders, 1,024-level ladders with two-level bitmaps per stock and side) and a top-of-book publisher with wire-to-wire latency counters (md_engine); no CPU; synthetic feed only. PC side mde/host/md_feed.py, md_watch.py | mde/ (separate top mde/board/nexys_a7_mde_top.sv) |
 
 ## How to read the tables
 
@@ -73,7 +74,7 @@ so in the coverage column.
 
 ## Summary
 
-350 scenarios: 20 closed, 306 covered, 24 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+358 scenarios: 20 closed, 313 covered, 25 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -106,6 +107,7 @@ so in the coverage column.
 | [EF](#ef) FPGA inside the FPGA (separate top) and its open-source flow | 12 | 11 | 0 | 1 | 0 |
 | [DFL](#dfl) Hardware gzip compressor (separate top) | 17 | 15 | 0 | 2 | 0 |
 | [XB](#xb) xv6 on the board top: boot from the microSD card, Ethernet (guide 67) | 5 | 4 | 0 | 1 | 0 |
+| [MDE](#mde) Market data engine: feed in, order books, top of book out (separate top, guide 69) | 8 | 7 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -157,6 +159,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | DFL-08 | on the board: Vivado timing and resources, a real PC over the cable | gap | Vivado done: 50 MHz met (WNS +0.091, WHS +0.022), 10,085 LUT (2,848 LUTRAM), 4,231 FF, 53.5 BRAM after the LUT-RAM fix (first build 23.6k LUT / 19.3k FF); the board and a real PC still to do |
 | MC-07 | on the board: Vivado fit and timing of the 4x4 chip at 50 MHz, the demo on the console, LEDs per tile | gap | board not run. Vivado 2023.2 at c45fd38 fits + 50 MHz met: 44,798 LUT (70.7%, 2,968 LUTRAM), 18,023 FF, 94 BRAM, 64 DSP, slices 80.1%, WNS +5.994 / WHS +0.026 ns, no critical warnings (register files RAM32M). Earlier builds 33c64c3/7335416 53.5k LUT, 33.9k FF (regfile as FFs). Fallback 4x3 (-tclargs -h 3) |
 | XB-05 | on the board: Vivado timing and resources at 50 MHz (and a try at 100), a real microSD card written from Windows, the LAN8720A and a PC on the cable | gap | not built or run: Vivado and the board need Joseph's PC (open-source estimate, MIG not counted: ~19.5k Yosys LUTs, 12.2k FF, 96 DSP, ~44 RAMB36; worst path ~10.5 ns est, so 50 MHz by default) |
+| MDE-08 | on the board: Vivado timing and resources, a PC running md_feed.py and md_watch.py over the cable | gap | not built or run: Vivado and the board need Joseph's PC |
 
 ## CORE
 
@@ -882,6 +885,28 @@ is what only the board top adds: the boot loader, the card layout, the clocks an
 | XB-03 | reset | the CPU reset button with DDR2 and the MIG still running: the boot loader reads the card again, xv6 comes back, a file written before the reset is there, the NIC and PHY answer again; the card image is a clean file system afterwards | make xv6-board-test: CPU_RESETN low for 10 us after the network steps; then os/xv6/fsck.py on the card image | 'kernel from the card' after the reset, cat shows the file, Linux ping 3/3; fsck clean, the file's text on the image | _system test_ | `make/xv6-board-test` | covered |
 | XB-04 | error | an empty slot: the boot loader reports no card and waits for the kernel on the UART | make xv6-board-test, boot 2: +nocard (card detect high, the card unpowered) | 'no card in the slot' then 'waiting on the UART' | _system test_ | `make/xv6-board-test` | covered |
 | XB-05 | system | on the board: Vivado timing and resources at 50 MHz (and a try at 100), a real microSD card written from Windows, the LAN8720A and a PC on the cable | build.tcl -top nexys_a7_xv6_top -prog sdboot; /mnt/project-files/xv6-board/pc-steps.md | WNS/WHS >= 0; the board boots to the shell from the card; files survive a reset and a power cycle; ping both ways | _lab_ |  | gap: not built or run: Vivado and the board need Joseph's PC (open-source estimate, MIG not counted: ~19.5k Yosys LUTs, 12.2k FF, 96 DSP, ~44 RAMB36; worst path ~10.5 ns est, so 50 MHz by default) |
+
+## MDE
+
+**Market data engine: feed in, order books, top of book out (separate top, guide 69)** (builds: mde)
+
+mde/dv/test_mde.py (the engine alone, mde/dv/tb/md_tb.sv emulating the stack's handshakes with
+random gaps and stalls and checking its contract every clock; RAMs start as random noise) and
+mde/dv/test_board.py (the whole board top, mde/dv/simnet.py as exchange and PC on the RMII
+pins). The reference is mde/model/md_model.py: every datagram the engine sends must equal the
+model's byte for byte, and every counter must match. Formal: mde/formal (md_rx k-induction,
+md_book BMC).
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| MDE-01 | feature | ITCH book messages A F E C X D U into the books: levels adding up, partial and over-size executions, the best level emptying (next best found through the bitmap, across words), replace to a new price and out of the window, rejected adds (side, zero shares, below base, off the cent grid, past the window), unknown references, other symbols, other message types skipped | long synthetic feeds for 2-8 symbols from the model's Exchange; hand-made cases; 1 slot x 32 levels, 2 x 64, 8 x 1024 | every top-of-book update and every counter = md_model.Engine; the model's books = the exchange's resting orders (make model) | _bit-exact model + code coverage_ | `py/mde/dv/test_mde.py::test_feed`<br>`py/mde/dv/test_mde.py::test_book_semantics`<br>`py/mde/dv/test_mde.py::test_small`<br>`py/mde/dv/test_mde.py::test_one_word`<br>`make/mde:model` | covered |
+| MDE-02 | feature | MoldUDP64 sequencing: duplicates and partial duplicates skipped, overlapping repacked re-sends, heartbeats, end of session, another session's packets, a gap (packet dropped, re-request for the missing range, asked again only when expected moved or REQ_WAIT passed, or every time with REQ_WAIT 0), a gap seen only through a heartbeat, no request server configured | packets reordered, lost, repeated; answers repacked, some lost again, some late | re-requests and updates byte exact with the model; gaps/requests/dup/bad_session counters; the book exact after recovery | _bit-exact model_ | `py/mde/dv/test_mde.py::test_sequence`<br>`py/mde/dv/test_mde.py::test_gaps`<br>`py/mde/dv/test_mde.py::test_gap_tail`<br>`py/mde/dv/test_mde.py::test_request_every_gap`<br>`py/mde/dv/test_mde.py::test_no_request_server` | covered |
+| MDE-03 | error | malformed input: short datagrams, ending inside a length or a message, zero-length and short messages, unknown types, other ports, bad control datagrams; a full order-table bucket | hand-made bad datagrams between good ones; a 16-bucket x 2-way table | malformed / table_full counters = model; later packets still exact | _bit-exact model_ | `py/mde/dv/test_mde.py::test_malformed`<br>`py/mde/dv/test_mde.py::test_table_full` | covered |
+| MDE-04 | flow | control: 'C' configures slots, publish and request addresses and starts books, counters and the session over (also in the middle of a feed); 'Q' returns the 35 counters | 'C' before and during a feed, 'Q' at the end | 'c' / 'q' replies = model (latency fields excluded); updates after the 'C' exact | _bit-exact model_ | `py/mde/dv/test_mde.py::test_reconfigure`<br>`py/mde/dv/test_mde.py::test_feed` | covered |
+| MDE-05 | flow | stack contract and conflation: the parser never waits for the output inside a datagram; updates fold datagrams together while the previous one waits, each exact for the feed_seq it carries; replies pending until the output is free | handshake gaps and output stalls; datagrams back to back | per-clock contract checks in md_tb.sv; check_updates against the model's book at each feed_seq | _testbench assertions_ | `py/mde/dv/test_mde.py::test_handshakes`<br>`py/mde/dv/test_mde.py::test_back_to_back` | covered |
+| MDE-06 | system | the whole board top: ARP, multicast feed at full line rate with no stack drops (netstack delivering 1 byte per clock), paced packets, 10% loss recovered by re-requests; wire-to-wire latency from the stack's timestamps | make -C mde board: simnet.py exchange + PC on the RMII pins | updates consistent with the exchange at each feed_seq; no gaps at line rate; the board's latency counters = the testbench's wire timestamps | _system test_ | `py/mde/dv/test_board.py::test_board_feed`<br>`py/mde/dv/test_board.py::test_board_paced`<br>`py/mde/dv/test_board.py::test_board_loss` | covered |
+| MDE-07 | feature | formal: md_rx hands each message over once and in sequence order, expected only moves forward, holds a datagram only for the book (k-induction); md_book bitmap, summary, table entries and tops consistent (BMC depth 20, small configuration) | make -C mde formal | rx prove PASS, book bmc PASS | _formal_ | `make/mde:formal` | covered |
+| MDE-08 | system | on the board: Vivado timing and resources, a PC running md_feed.py and md_watch.py over the cable | mde/scripts/build.tcl in Vivado; mde/host tools on a PC at 192.168.7.1 | WNS/WHS >= 0; updates on the PC; counters and latency read back | _lab_ |  | gap: not built or run: Vivado and the board need Joseph's PC |
 
 ## Test reference forms
 

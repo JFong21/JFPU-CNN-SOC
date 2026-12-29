@@ -79,6 +79,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 65 | [A gzip compressor in hardware](65-gzip-compressor.md) | DEFLATE and gzip: LZ77 with hash chains (16-bit position tags, look-ahead, a 4-byte compare), Huffman codes built in RTL (merge sort, Moffat-Katajainen in-place lengths, length limiting, canonical codes), stored / fixed / dynamic blocks chosen by exact bit count, a reliable file transfer over UDP without TCP, tests against a bit-exact model with gunzip and Linux (TAP) as judges |
 | 66 | [A many-core chip: 16 RISC-V cores on a network](66-many-core-chip.md) | a network-on-chip instead of a bus: flits and packets, valid/ready links, wormhole switching, XY routing and why it can't deadlock (channel dependency graph, Dally and Seitz), a 5-port router with round-robin output holding and a turn-pruned crossbar, a CPU network interface, assume-guarantee proofs of the router (and what they leave to software: protocol deadlock), speed-up vs communication (Mandelbrot 12.3x on 15 cores, heat 3.5x) |
 | 67 | [xv6 on the board](67-xv6-on-the-board.md) | a board top for a Unix: the MMU core, DDR2 behind the MIG, the microSD slot and the Ethernet PHY on one chip; a boot loader that runs the SD spec's SPI start-up and reads the kernel out of an MBR partition into DDR2; a two-partition card written from Windows; a 50 MHz clock for a first try; testing a board top through its pins only, with a card model in the slot and a Linux TAP device behind a PHY clocked by the FPGA |
+| 69 | [A market data engine in hardware](69-market-data-engine.md) | an exchange's order feed (ITCH 5.0 messages in MoldUDP64 packets, synthetic data) into live order books with no CPU; sequence numbers, gaps and re-requests over UDP; a hash table that finds an order in one RAM read; the best of 1,024 price levels from a two-level bitmap and priority encoders; conflation so the output never falls behind; deadlock rules with the stack; wire-to-wire latency from hardware timestamps; a 2-clocks-a-byte bottleneck in the stack found at line rate |
 
 ## Runnable examples (numpy only)
 
@@ -159,5 +160,9 @@ is the detector build's real worst timing path, used in guide 11.
 | **hash chain** | lists of earlier positions with the same hash of their first bytes, so a compressor only compares likely matches | 65 |
 | **canonical Huffman code** | codes given out in order of length then symbol, so sending each symbol's code length is enough to rebuild them | 65 |
 | **Kraft sum** | the sum of 2^-length over a prefix code's codes: exactly 1 for a complete code, never more | 65 |
+| **order book** | per stock, the resting buy orders (bids) and sell orders (asks) grouped by price level; the top of book is the best bid and the best ask | 69 |
+| **sequence gap** | a sequence number higher than the next one expected: messages were lost, so the receiver asks for them again before applying more | 69 |
+| **conflation** | folding several updates into one when the output is busy, so it carries only the latest state and never queues up | 69 |
+| **store-and-forward** | a receiver that keeps a whole frame and checks its FCS before handing any of it on, so the frame's own wire time is part of the latency | 69 |
 | **UART** | a simple serial line: start bit, 8 data bits, stop bit | 6, 8 |
 | **Wishbone** | the simple on-chip bus between the CPU and the peripherals | 5, 6 |
