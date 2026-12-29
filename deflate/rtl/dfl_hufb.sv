@@ -72,30 +72,42 @@ module dfl_hufb #(
     assign l_len  = j[3:0];
     assign l_we   = st == H_ASG && j != '0 && num[j] != '0;
 
-    // writes to the sort arrays / K (one port each, muxed by state)
+    // writes to the sort arrays and K: one write port each, the address and data muxed by state
+    // (so they map to distributed RAM, not flip-flops)
+    logic          sa_we, sb_we, k_we;
+    logic [8:0]    sa_wa, k_wa;
+    logic [KW+8:0] sa_wd, sb_wd;
+    logic [KW-1:0] k_wd;
+    always_comb begin
+        sa_we = 1'b0; sa_wa = m; sa_wd = {KW'(f_data), i};
+        sb_we = 1'b0; sb_wd = take_a ? ra : rb;
+        k_we = 1'b0; k_wa = root[8:0]; k_wd = KW'(nxt);
+        case (st)
+            H_GATHER: sa_we = f_data != '0;
+            H_PAD0: begin
+                sa_we = m <= 9'd1;
+                sa_wa = m == '0 ? 9'd0 : 9'd1;
+                sa_wd = m == '0 ? {KW'(1), 9'd0} : {KW'(1), (first_sym == '0) ? 9'd1 : 9'd0};
+            end
+            H_PAD1: begin sa_we = 1'b1; sa_wa = 9'd1; sa_wd = {KW'(1), 9'd1}; end
+            H_MERGE: if (a < aend || b < bend) begin
+                sa_we = ping; sb_we = !ping; sa_wa = o; sa_wd = take_a ? ra : rb;
+            end
+            H_COPY: begin k_we = 1'b1; k_wa = i; k_wd = srt[KW+8:9]; end
+            H_M0:   begin k_we = 1'b1; k_wa = '0; k_wd = K[0] + K[1]; end
+            H_MA:   k_we = leaf >= {1'b0, m} || kr < kl;
+            H_MB:   k_we = leaf >= {1'b0, m} || (root < nxt && kr < kl);
+            H_MC:   begin k_we = 1'b1; k_wa = nxt[8:0]; k_wd = t; end
+            H_MD:   begin k_we = 1'b1; k_wa = m - 9'd2; k_wd = '0; end
+            H_ME:   begin k_we = 1'b1; k_wa = nxt[8:0]; k_wd = kn + 1'b1; end
+            H_MH:   begin k_we = avbl > used; k_wa = nxt[8:0]; k_wd = KW'(dpth); end
+            default: ;
+        endcase
+    end
     always_ff @(posedge clk) begin
-        case (st)
-            H_GATHER: if (f_data != '0) sa[m] <= {KW'(f_data), i};
-            H_PAD0:   if (m == '0) sa[0] <= {KW'(1), 9'd0};
-                      else if (m == 9'd1) sa[1] <= {KW'(1), (first_sym == '0) ? 9'd1 : 9'd0};
-            H_PAD1:   sa[1] <= {KW'(1), 9'd1};
-            H_MERGE:  if (a < aend || b < bend) begin
-                          if (ping) sa[o] <= take_a ? ra : rb;
-                          else      sb[o] <= take_a ? ra : rb;
-                      end
-            default: ;
-        endcase
-        case (st)
-            H_COPY: K[i] <= srt[KW+8:9];
-            H_M0:   K[0] <= K[0] + K[1];
-            H_MA:   if (leaf >= {1'b0, m} || kr < kl) K[root[8:0]] <= KW'(nxt);
-            H_MB:   if (leaf >= {1'b0, m} || (root < nxt && kr < kl)) K[root[8:0]] <= KW'(nxt);
-            H_MC:   K[nxt[8:0]] <= t;
-            H_MD:   K[m - 9'd2] <= '0;
-            H_ME:   K[nxt[8:0]] <= kn + 1'b1;
-            H_MH:   if (avbl > used) K[nxt[8:0]] <= KW'(dpth);
-            default: ;
-        endcase
+        if (sa_we) sa[sa_wa] <= sa_wd;
+        if (sb_we) sb[o] <= sb_wd;
+        if (k_we)  K[k_wa] <= k_wd;
     end
 
     always_ff @(posedge clk or negedge rst_n) begin

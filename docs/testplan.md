@@ -52,6 +52,7 @@ so in the coverage column.
 | `denoise` | stand-alone noise-removing microphone: the board's PDM mic, a 512-point STFT, a GRU mask network (int8 weights, one multiply-accumulate per clock) that turns down background noise bin by bin, the inverse STFT and overlap-add, the audio jack 12 ms later; no CPU | denoise/ (separate top denoise/board/nexys_a7_dn_top.sv; beamformer/rtl for the mic front end, synth/rtl for the audio output) |
 | `wg` | WireGuard endpoint: netstack on the RMII pins, ChaCha20-Poly1305 / replay windows / inner ping and UDP echo in RTL (wg_engine), an X25519 core, the Noise IK handshake and timers in RISC-V firmware; test keys only, weak random numbers | WG=1 (slot 8; not with BIG, KWS, GFX, NIC, LLM, LEARN, GPS); PROG=wg (board) \| wg_sim (timers 100x fast); MEM_WORDS=8192 |
 | `efpga` | stand-alone FPGA inside the FPGA: an 8x8 fabric of tiles with four 4-input LUT + flip-flop cells each, unidirectional length-1 wires (6 per tile side) through configurable muxes, 192 edge pads on the board's switches, buttons, LEDs and display; a 17,600-bit configuration chain loaded over the USB-UART with a header and CRC check; no CPU. Designs for it go through efpga/flow (Yosys, own packer, annealing placer, PathFinder router, timing, bitstream) | efpga/ (separate top efpga/board/nexys_a7_ef_top.sv; la/rtl/la_uart.sv for the UART) |
+| `deflate` | stand-alone gzip compressor: netstack on the RMII pins, a UDP file service (dfl_udp) and a DEFLATE compressor in RTL (dfl_gzip: greedy hash-chain LZ77 with a 32 KiB history, stored / fixed / dynamic Huffman blocks built in hardware, CRC-32, gzip framing); no CPU. PC side deflate/host/gz_send.py | deflate/ (separate top deflate/board/nexys_a7_gzip_top.sv) |
 
 ## How to read the tables
 
@@ -71,7 +72,7 @@ so in the coverage column.
 
 ## Summary
 
-327 scenarios: 20 closed, 286 covered, 21 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
+335 scenarios: 20 closed, 293 covered, 22 gap. Coverage bins claimed: soc 1202, net 255, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -102,6 +103,7 @@ so in the coverage column.
 | [DN](#dn) Noise-removing microphone (separate top) | 7 | 6 | 0 | 1 | 0 |
 | [WG](#wg) WireGuard endpoint (WG=1, slot 8) | 9 | 8 | 0 | 1 | 0 |
 | [EF](#ef) FPGA inside the FPGA (separate top) and its open-source flow | 11 | 10 | 0 | 1 | 0 |
+| [DFL](#dfl) Hardware gzip compressor (separate top) | 8 | 7 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -150,6 +152,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | DN-07 | on the board: Vivado timing and resources at 100 MHz, the real mic's channel and level, the noise removal heard through headphones, howling if a speaker is near the mic | gap | Vivado and the board need Joseph's PC (open-source estimate in denoise/README.md) |
 | WG-09 | on the board: Vivado timing and resources at 100 MHz, the real PHY, a PC running wg-quick against the board | gap | no WG board top yet; Vivado and the board need Joseph's PC (open-source estimate in docs/learn/62-wireguard-vpn.md) |
 | EF-10 | on the board: Vivado resources and timing of the fabric (with its loop DRC downgraded and the multicycle/false-path constraints), a bitstream loaded from the PC with efprog.py, the examples on the switches, LEDs and display | gap | Vivado and the board need Joseph's PC (open-source estimate in docs/learn/63-fpga-in-an-fpga.md) |
+| DFL-08 | on the board: Vivado timing and resources, a real PC over the cable | gap | not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~8.1k LUT + ~680 RAM64M, 51 RAMB36, worst path ~16.6 ns of 20) |
 
 ## CORE
 
@@ -343,7 +346,7 @@ registered reads take a wait state, Ethernet video, and fw/detect.c on the whole
 | id | kind | scenario | stimulus | check | coverage | tests | status |
 |---|---|---|---|---|---|---|---|
 | SAR-01 | feature | SAR slot registers, ID, partial writes, holes; the voice detector's register window | register sweep | read-back model | `soc:sar:regs`<br>`soc:sar:vd:regs` | `dv/sar::test_regs` | closed (bins added to dv/tb/fcov.py; test_sar_io now saves them (they were hit but never scored)) |
-| SAR-02 | feature | Lepton VoSPI: three frames with discard packets and repeat segments; tile stats; off | model Lepton streaming sar/lepton.py frames | tile table equals sar/lepton.py tile_stats; segment mask F; no errors | `soc:sar:th:clean`<br>`soc:sar:th:off` | `dv/sar::test_thermal_frames`<br>`formal/vospi/vospi.sby:prove`<br>`formal/vospi/vospi.sby:cover` | closed (bins added to dv/tb/fcov.py (hit but never scored before)) |
+| SAR-02 | feature | Lepton VoSPI: three frames with discard packets and repeat segments; tile stats; off | model Lepton streaming sar/lepton.py frames | tile table equals sar/lepton.py tile_stats; segment mask F; no errors | `soc:sar:th:clean`<br>`soc:sar:th:off` | `dv/sar::test_thermal_frames`<br>`dv/thermal_stats::test_back_to_back`<br>`formal/vospi/vospi.sby:prove`<br>`formal/vospi/vospi.sby:cover` | closed (bins added to dv/tb/fcov.py (hit but never scored before)) |
 | SAR-03 | error | Lepton errors: a CRC error and a missing packet, counted; resync; broken frames published without mask F; next frames exact | errors.hex stream | error counters, resync count, masks, tile stats after | `soc:sar:th:crc`<br>`soc:sar:th:order`<br>`soc:sar:th:partial_frame`<br>`soc:sar:th:after_error` | `dv/sar::test_thermal_errors` | closed (bins added to dv/tb/fcov.py (hit but never scored before)) |
 | SAR-04 | feature | MAVLink serial port both ways | a MAVLink frame in, bytes out | bytes equal; TX idle | `soc:sar:mav`<br>`soc:sar:mav_irq` | `dv/sar::test_mavlink_uart` | closed (bins added to dv/tb/fcov.py; MAV_IRQ_EN (off at reset) and the slot's irq added with the interrupt-driven driver) |
 | SAR-05 | error | drop interlock: refused without the safety switch, wrong keys, partial writes, fire unarmed; arm and fire; auto close; arm timeout; disarm and safety close the hook | key writes, safety switch | DROP_ARM state, servo pulse 1000/2000 us; formal drop_guard proof | `soc:sar:drop:*` | `dv/sar::test_drop`<br>`formal/drop/drop.sby:prove`<br>`formal/drop/drop.sby:cover` | closed (bins added to dv/tb/fcov.py) |
@@ -825,6 +828,27 @@ designs and random designs are listed per test.
 | EF-09 | flow | PC programmer: status check, 'P' + file, error codes decoded, wrong fabric refused before sending | efpga/host/efprog.py on a fake serial port | bytes sent exact; errors raised with the right text | _unit test_ | `py/efpga/dv/test_ef.py::test_host_program_bytes` | covered |
 | EF-11 | feature | readback pauses a running design and leaves it as it was, at every phase of the fabric clock; no fabric flip-flop ever loads within 4 clocks of ghigh falling or of its last load (what the XDC's multicycle assumes); the pins hold still during readback | ef_board_tb: knight running, 'R' sent div+1 times at different fabric clock phases (the test checks every phase was hit); the timing checks run in every board test | readback bytes equal the payload; every fabric flip-flop equal before and after each readback; pins unchanged during it; status still configured | _directed + bench assertions_ | `py/efpga/dv/test_ef.py::test_board_readback_pauses` | covered |
 | EF-10 | system | on the board: Vivado resources and timing of the fabric (with its loop DRC downgraded and the multicycle/false-path constraints), a bitstream loaded from the PC with efprog.py, the examples on the switches, LEDs and display | make -C efpga bit; efpga/host/efprog.py --port COM6 program build/<example>.jfb | WNS/WHS >= 0; DONE LED; each example behaves as on its comment | _lab_ |  | gap: Vivado and the board need Joseph's PC (open-source estimate in docs/learn/63-fpga-in-an-fpga.md) |
+
+## DFL
+
+**Hardware gzip compressor (separate top)** (builds: deflate)
+
+deflate/dv/test_deflate.py (the compressor alone) and deflate/dv/test_board.py (the whole board
+top with a PC on its RMII pins). The reference is deflate/model/dfl_model.py, which every
+.gz must equal byte for byte; Python's gzip module and stock gunzip must give the input back.
+No functional bins: the bit-exact model, the corpus and Verilator code coverage (make -C
+deflate cov) stand in for them.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| DFL-01 | feature | LZ77 match finder: literals, matches 3-258 long, overlapping copies (runs), the farthest distance (32,256: matched; 32,257: not), hash collisions, chains cut at MAXCHAIN, NICE, positions past 64 KiB (16-bit tags wrap), the end of the input (fewer than 3 bytes left) | corpus (far, wrap, abab, zeros200k, run258, words, netstack_rtl, readme), random files; WB 13 / HB 12, MAXCHAIN 2 / NICE 16, MAXCHAIN 64 | .gz byte exact = dfl_model.gzip; gunzip and zlib restore the input | _bit-exact model + code coverage_ | `py/deflate/dv/test_deflate.py::test_corpus`<br>`py/deflate/dv/test_deflate.py::test_params`<br>`py/deflate/dv/test_deflate.py::test_random_files`<br>`make/deflate:model` | covered |
+| DFL-02 | feature | blocks: stored (noise), fixed (tiny inputs), dynamic (text) chosen by exact bit count; block ends at SYMMAX symbols and at RAWLIM raw bytes; an empty last block when the input ends on a full block; empty input | random40k, mixed, exact_end (SYMMAX literals with no 3-byte repeat), empty/one/two/three; SYMMAX 64 / RAWLIM 300 and SYMMAX 32 / RAWLIM 100 for many block boundaries | byte exact with the model (its block kinds counted: stored blocks for noise, dynamic for text); gunzip restores | _bit-exact model + code coverage_ | `py/deflate/dv/test_deflate.py::test_corpus`<br>`py/deflate/dv/test_deflate.py::test_params`<br>`py/deflate/dv/test_deflate.py::test_random_files` | covered |
+| DFL-03 | feature | dynamic codes in RTL: fewer than two symbols used (padding symbol), lengths over 15 / 7 limited, run-length coded lengths (16/17/18 runs, runs across the literal/distance boundary), HLIT/HDIST/HCLEN trimming, canonical codes | corpus and random files (single-symbol runs, two-letter alphabets, skewed text), tiny blocks | byte exact with the model's code_lengths/rle/canonical; zlib and gunzip accept every code | _bit-exact model + code coverage_ | `py/deflate/dv/test_deflate.py::test_corpus`<br>`py/deflate/dv/test_deflate.py::test_params`<br>`py/deflate/dv/test_deflate.py::test_random_files` | covered |
+| DFL-04 | concurrency | handshakes: gaps on the input, stalls on the output at every stage (packer, block send, stored bytes), files back to back (hash table cleared per file) | IN_GAP 30-70%, STALL 10-40%, two seeds; 20+ files in one run | byte exact, no lost or doubled byte | _bit-exact model + code coverage_ | `py/deflate/dv/test_deflate.py::test_gaps_and_stalls`<br>`py/deflate/dv/test_deflate.py::test_random_files` | covered |
+| DFL-05 | system | the board top in simulation: ARP, files of every kind compressed over UDP through netstack, one job after another, a 260 KB file with the input FIFO full ('full' replies, polls draining the output) | nexys_a7_gzip_top + Xilinx stubs, a Python PC (dv/simpc.py) on the RMII pins through tb/net_dpi.c, host/gz_send.py's client unchanged | .gz byte exact with the model, gunzip restores; no bad FCS; job counter | _bit-exact model_ | `py/deflate/dv/test_board.py::test_files`<br>`py/deflate/dv/test_board.py::test_big_file` | covered |
+| DFL-06 | error | protocol: datagrams lost, repeated and delayed both ways (resends answered from the saved reply, byte for byte), an abandoned job replaced by a new one, a repeated start not restarting a running job, other job ids, stale sequence numbers, short datagrams, other ports ignored | scripted drop/dup/late plus 5% random loss and duplication; junk datagrams | .gz still byte exact; resend counter; nothing answered to junk | _directed_ | `py/deflate/dv/test_board.py::test_lost_and_repeated`<br>`py/deflate/dv/test_board.py::test_jobs_and_strays` | covered |
+| DFL-07 | system | Linux as the PC (TAP device): ping, host/gz_send.py as a separate program on a real UDP socket, gunzip on the resulting files | sudo make -C deflate tap | ping answered; the .gz files byte exact with the model; gunzip restores them | _directed (needs root; skipped otherwise)_ | `py/deflate/dv/test_board.py::test_tap` | covered |
+| DFL-08 | system | on the board: Vivado timing and resources, a real PC over the cable | deflate/scripts/build.tcl in Vivado; gz_send.py on a PC at 192.168.7.1 | WNS/WHS >= 0; gunzip opens the files; throughput measured | _lab_ |  | gap: not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~8.1k LUT + ~680 RAM64M, 51 RAMB36, worst path ~16.6 ns of 20) |
 
 ## Test reference forms
 
