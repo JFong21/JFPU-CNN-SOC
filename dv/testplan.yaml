@@ -3543,4 +3543,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado at 245cb31 (100 MHz, no MMCM): missed by 4.189 ns (eval blend into an unregistered DSP input; board-register fanout -1.6 ns), 20,126 LUT, 11,943 FF, 5.5 BRAM, 2 DSP, and no UART_RXD_OUT pin; fixed: blend stage, UART pin, 75 MHz MMCM clock. The 75 MHz build and the board still to do"
+    open: "Vivado 2023.2 at 9b9570f: 75 MHz met (WNS +0.958, WHS +0.030, no failing endpoints, no critical warnings), 21,908 LUT, 13,015 FF, 6 BRAM, 2 DSP; worst path pos -> u_gen.chk_r, 12.2 ns, 85% routing. (245cb31 at 100 MHz missed by 4.189 ns; a4f1065 at 75 MHz by 16.8 ns from ch_dead; both fixed.) The board still to do"

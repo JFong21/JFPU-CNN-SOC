@@ -263,40 +263,52 @@ clock per leaf). The rest were about 1.6 ns over and nearly all routing: the 268
 register fans out to every column of the attack matrix and the move generator. Those wires
 are what makes the design what it is, so instead of fighting them the board now runs on 75
 MHz from an MMCM (100 x 9 / 12): the VGA pixel is every 3rd clock and the UART bit 75
-clocks. `scripts/build.tcl -clk_mhz 100` tries 100 MHz again. (The 75 MHz build's result
-goes here once Vivado has run it.)
+clocks. `scripts/build.tcl -clk_mhz 100` tries 100 MHz again.
+
+The draw rules then broke timing once more (16.8 ns over, from `ch_dead`'s serial counter,
+see 70.5); with that pipelined and the killer-table and repetition-scan controls taken from
+registers, the build of commit 9b9570f **meets 75 MHz at default effort: WNS +0.958 ns, WHS
++0.030 ns**, no failing endpoints, no critical warnings. It uses 21,908 LUTs (1,347 of them
+as LUT RAM for the stacks), 13,015 flip-flops, 6 block RAMs (piece art, font, game history)
+and 2 DSPs. The worst path is the board register into the in-check flag (`pos` to
+`u_gen.chk_r`): 8 LUT levels, 12.2 ns, 85% of it routing, the same fanout story as above.
 
 **Strength.** Only games actually played count. Games were run with `host/ch_match.py`
 against Stockfish 16 limited by its `UCI_Elo` option, at 0.25 s per move for both (the
-board's lowest think-time setting). The board's side was played by the model at 780,000
-nodes per move, a little under what the board searches in 0.25 s (`ch_uci.py` turns
-`movetime 250` into 95% of it, 0.2375 s x 3.54 M/s = 841,000 nodes), so if anything the table
-undersells the board; by 70.6 those are the board's moves. Every move of the earlier 48
-games (at 100 MHz, 1,090,000 nodes) was replayed on the model by the reviewer and matched.
-**These games were played before the search knew the draw rules** (see 70.5); they are
-being played again.
+board's lowest think-time setting), on commit 9b9570f (draw rules in the search). The
+board's side was played by the model at 778,000 nodes per move: what the board searches in
+0.22 s (3.54 M/s), less than the 0.2375 s `ch_uci.py` gives it for `movetime 250`, so if
+anything the table undersells the board. By 70.6 those are the board's moves.
 
 | opponent (0.25 s per move) | games | won | drawn | lost | score | Elo difference (rough 95%) |
 |---|---|---|---|---|---|---|
 | Stockfish 16, `UCI_Elo 1320` | 16 | 15 | 1 | 0 | 15.5 (97%) | about +600 (+350 or more) |
-| Stockfish 16, `UCI_Elo 1700` | 16 | 11 | 1 | 4 | 11.5 (72%) | +163 (−1 .. +475) |
-| Stockfish 16, `UCI_Elo 2100` | 16 | 5 | 5 | 6 | 7.5 (47%) | −22 (−216 .. +158) |
+| Stockfish 16, `UCI_Elo 1700` | 16 | 10 | 1 | 5 | 10.5 (66%) | +112 (−54 .. +361) |
+| Stockfish 16, `UCI_Elo 2100` | 16 | 10 | 4 | 2 | 12.0 (75%) | +191 (+26 .. +562) |
 
 Each of the 16 openings in `ch_match.py` (four moves deep) was played once with each colour;
-draws by repetition and the 50-move rule were claimed for either side. The PGNs are in `chesshw/games/`. Two more games were played through the
-actual RTL, the whole board top simulated with its UART on a pseudo-terminal and `ch_uci.py`
-talking to it, at only 5,000 nodes a move (1 ms of board time) against `UCI_Elo 1320`: both
-lost, as you'd expect at that budget, and `dv/check_pgn.py` confirmed that all 51 moves the
-simulated board played were exactly the model's.
+draws by repetition and the 50-move rule were claimed for either side. The PGNs are in
+`chesshw/games/` (`stockfish_elo*.pgn`; the earlier set is `*_before_draw_rules.pgn`). Scoring better against 2100 than against 1700 isn't a contradiction you
+should read much into: with 16 games each, the two error bars overlap almost entirely.
+(The first 48 games, before the search knew the draw rules, at 100 MHz and 1,090,000 nodes,
+scored 15.5, 11.5 and 7.5; five of their seven draws were repetitions the board walked
+into while ahead. The reviewer replayed every one of their moves on the model.)
+
+Two more games were played through the actual RTL at commit 245cb31 (before the draw rules),
+the whole board top simulated with its UART on a pseudo-terminal and `ch_uci.py` talking to
+it, at only 5,000 nodes a move (1 ms of board time) against `UCI_Elo 1320`: both lost, as
+you'd expect at that budget, and `dv/check_pgn.py` confirmed that all 51 moves the simulated
+board played were exactly the model's.
 
 Stockfish's `UCI_Elo` is calibrated at much longer time controls than 0.25 s, so read these
 as results against those settings, not as a rating. 16 games give a wide error bar.
 
 ## 70.11 On the board
 
-Not done yet: the Vivado build and the real board need Joseph's PC (`chesshw/scripts/
-build.tcl`). Steps: build, program, plug a USB keyboard into the USB host port and a VGA
-monitor in, play; then `python3 chesshw/host/ch_uci.py --port COMx` in a chess GUI.
+The bitstream is built (commit 9b9570f, 75 MHz met) but hasn't been on a board yet.
+Steps: program it, plug a USB keyboard into the USB host port and a VGA monitor in, play;
+then `python3 chesshw/host/ch_uci.py --port COMx` in a chess GUI (it sends the game history
+as 'H' packets, so the board sees repetitions from before the position too).
 
 ## 70.12 Things to try
 

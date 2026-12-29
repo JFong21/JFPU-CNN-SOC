@@ -19,4 +19,6 @@ Run: `make -C chesshw model | test | board | nps | pty | formal | formal-mut | c
 UCI engine such as Stockfish.
 
 Clock 75 MHz (MMCM). Speed in RTL simulation: 21.2 clocks per node, about 3.54 million nodes per
-second. Vivado at 245cb31 (100 MHz then) missed by 4.2 ns, hence 75 MHz; not yet run on the board.
+second. Vivado 2023.2 at 9b9570f: 75 MHz met (WNS +0.958 ns, WHS +0.030 ns), 21,908 LUTs, 13,015
+FFs, 6 BRAM, 2 DSP. Against Stockfish 16 at 0.25 s a move: 15.5/16 at UCI_Elo 1320, 10.5/16 at
+1700, 12/16 at 2100 (PGNs in `games/`). Not yet run on the board.

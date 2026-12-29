@@ -6,7 +6,7 @@
 [Black "Stockfish 16 (UCI_Elo 1320)"]
 [Result "1-0"]
 
-1. e4 e5 2. Nf3 Nc6 3. d4 Nxd4 4. Nxd4 Nf6 5. Nf3 Bb4+ 6. Bd2 Bxd2+ 7. Nbxd2 d5 8. Qe2 dxe4 9. Nxe4 Bg4 10. Nxf6+ Qxf6 11. Qxe5+ Qxe5+ 12. Nxe5 Be6 13. h4 Bd7 14. Nxd7 a6 15. O-O-O Rd8 16. Bb5 Rxd7 17. Rhe1+ Kd8 18. Bxd7 c6 19. Bxc6+ Kc8 20. Bd5 Rf8 21. Re7 b6 22. Bb7+ Kb8 23. Bxa6 Rg8 24. Rdd7 h6 25. Ra7 g6 26. Reb7+ Kc8 27. Ra8# 1-0
+1. e4 e5 2. Nf3 Nc6 3. d4 Nf6 4. d5 Nb8 5. Nc3 d6 6. Be2 a6 7. O-O g6 8. a4 Nbd7 9. Be3 Bg7 10. b4 Ng4 11. Bd2 f5 12. Ng5 O-O 13. h3 Nh6 14. Ne6 Qe7 15. Bg5 Nf6 16. Nxf8 Bxf8 17. exf5 Qg7 18. fxg6 Qxg6 19. f4 Be7 20. Qd3 Nf5 21. g3 a5 22. bxa5 b6 23. axb6 Ba6 24. b7 Bxb7 25. fxe5 Nxg3 26. Qxg6+ hxg6 27. exf6 Bxd5 28. Nxd5 Nxe2+ 29. Kf2 Kf7 30. fxe7 Nf4 31. Ke3 Rc8 32. Rxf4+ Ke8 33. Rf8+ Kd7 34. Rd8+ Rxd8 35. exd8=Q+ Ke6 36. Nxc7+ Kf5 37. Qf6# 1-0
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -16,7 +16,7 @@
 [Black "JFPU-Chess"]
 [Result "0-1"]
 
-1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Nxd4 Qh4 5. Nc3 Bb4 6. Be2 Qxe4 7. Nb5 Bxc3+ 8. bxc3 Kd8 9. f3 Qe5 10. Rb1 a6 11. f4 Qe4 12. Nd6 cxd6 13. O-O Nf6 14. Rb6 d5 15. Rb3 d6 16. Ba3 Qe3+ 17. Rf2 Ne4 18. Qf1 Na5 19. Bf3 Nxb3 20. axb3 Nxf2 21. b4 Ne4+ 22. Kh1 Qxf4 23. Bb2 Qe3 24. Bxe4 Qxe4 25. Ba3 Qxc2 26. h4 Qxc3 27. Qf3 Qe1+ 28. Kh2 Qxh4+ 29. Kg1 Qd4+ 30. Kf1 Re8 31. g4 Bxg4 32. Bc1 Bxf3 33. Bf4 Qxf4 34. Kg1 Qg3+ 35. Kf1 Re1# 0-1
+1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Nxd4 Qh4 5. Qd3 Ne5 6. Qb3 Nf6 7. Nd2 Bc5 8. g3 Qh5 9. Qc3 Bxd4 10. Qxd4 Nf3+ 11. Nxf3 Qxf3 12. e5 Qxh1 13. f3 Ng8 14. Qg4 g6 15. Bf4 d5 16. e6 Bxe6 17. O-O-O O-O-O 18. Qg5 f6 19. Qh4 Qxf3 20. Bd2 Bg4 21. Re1 g5 22. Be2 Qxe2 23. Qh3 Qxe1+ 24. Bxe1 Bxh3 25. g4 Bxg4 26. Bg3 Ne7 27. b3 Rhe8 28. Kb1 Nf5 29. c4 dxc4 30. Bf2 Re2 31. Bd4 Rxd4 32. Kc1 Rxh2 33. bxc4 Rd1# 0-1
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -24,9 +24,9 @@
 [Round "3"]
 [White "JFPU-Chess"]
 [Black "Stockfish 16 (UCI_Elo 1320)"]
-[Result "1-0"]
+[Result "1/2-1/2"]
 
-1. e4 c5 2. Nf3 d6 3. Bb5+ Bd7 4. Bxd7+ Qxd7 5. O-O Nf6 6. Nc3 h6 7. d4 e6 8. dxc5 dxc5 9. Be3 Be7 10. Qe2 Qc6 11. Ne5 Qb6 12. Nc4 Qc6 13. Na5 Qc7 14. Qb5+ Qd7 15. Nxb7 Qxb5 16. Nxb5 Nc6 17. Nc7+ Kd7 18. Nxa8 Nb4 19. Rad1+ Kc8 20. Bxc5 Bxc5 21. Nxc5 Kb8 22. e5 Ng4 23. Rd4 Rc8 24. Rxb4+ Kxa8 25. Rxg4 f6 26. b4 f5 27. Rxg7 f4 28. Rd1 a5 29. Rd6 Rh8 30. Rb7 axb4 31. Ra6# 1-0
+1. e4 c5 2. Nf3 d6 3. Bb5+ Nd7 4. d4 a6 5. Bc4 e6 6. O-O cxd4 7. Qxd4 Ngf6 8. Nc3 h6 9. a4 Be7 10. Be3 Qc7 11. h4 b6 12. Rad1 O-O 13. Rde1 Rd8 14. Rc1 Bb7 15. Rfe1 Rab8 16. Ra1 Ng4 17. Bf1 Bf6 18. Qb4 Nxe3 19. Rxe3 Ne5 20. Nxe5 Bxe5 21. Be2 Qc5 22. Qxc5 bxc5 23. Rb1 Bf6 24. Rh3 d5 25. exd5 exd5 26. a5 Bc8 27. Rd3 Be6 28. h5 Rb4 29. Rdd1 Kf8 30. g3 c4 31. f4 Rdb8 32. Nxd5 Rxb2 33. Rxb2 Rxb2 34. Bxc4 Rxc2 35. Bxa6 Ra2 36. Nxf6 gxf6 37. Rd8+ Kg7 38. Rb8 Bg4 39. Rb5 Be2 40. Rb6 Bg4 41. Rb5 Be2 42. Rb6 Bd1 43. Rb5 1/2-1/2
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -34,9 +34,9 @@
 [Round "4"]
 [White "Stockfish 16 (UCI_Elo 1320)"]
 [Black "JFPU-Chess"]
-[Result "1/2-1/2"]
+[Result "0-1"]
 
-1. e4 c5 2. Nf3 d6 3. d3 e5 4. g3 Nc6 5. Bg2 Nf6 6. Nh4 Bg4 7. Qd2 a5 8. a4 Nd4 9. Nc3 g5 10. h3 gxh4 11. hxg4 hxg3 12. Qd1 gxf2+ 13. Kd2 h5 14. Nd5 Nxg4 15. Kc3 Be7 16. b3 Ra7 17. Kb2 Bh4 18. Bh3 Nf6 19. Ne3 Bg3 20. Qf1 h4 21. c3 Nf3 22. Qd1 Ng5 23. Qe2 Nxh3 24. Rxh3 Qd7 25. Qf1 Rg8 26. Qh1 Nh5 27. Bd2 Nf4 28. Rxh4 Bxh4 29. Qxh4 f5 30. Nxf5 Nxd3+ 31. Ka3 Rg1 32. Qh8+ Kf7 33. Rf1 c4 34. Qh7+ Ke8 35. Qh6 cxb3 36. Qf6 Ra6 37. Qh8+ Kf7 38. Be3 b2 39. Qh7+ Ke8 40. Qh8+ Kf7 41. Qh7+ Ke8 42. Qh8+ 1/2-1/2
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 e5 5. Nb5 Nf6 6. Bg5 Nc6 7. N5c3 h6 8. Be3 Ng4 9. Bd2 Nxf2 10. Kxf2 Qb6+ 11. Be3 Qxb2 12. Nd5 Qxa1 13. Nc7+ Kd8 14. Bb6 axb6 15. Nxa8 Qxa2 16. Nc3 Qxa8 17. Ke1 Qa5 18. Qd3 f5 19. Qf3 fxe4 20. Qe3 d5 21. g4 Nd4 22. Qd2 Nf3+ 23. Ke2 Nxd2 24. Na4 Bxg4+ 25. Ke1 Nf3+ 26. Kd1 Qe1# 0-1
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -46,7 +46,7 @@
 [Black "Stockfish 16 (UCI_Elo 1320)"]
 [Result "1-0"]
 
-1. e4 e6 2. d4 d5 3. Nc3 Bb4 4. a3 Bd6 5. exd5 Ne7 6. dxe6 fxe6 7. Bd3 Nbc6 8. Nf3 Ng6 9. Bg5 Nge7 10. Nb5 h6 11. Be3 O-O 12. Nxd6 Qxd6 13. O-O e5 14. Bc4+ Nd5 15. dxe5 Qg6 16. Qxd5+ Kh8 17. c3 Bh3 18. Ne1 Bf5 19. Qb5 a6 20. Qxb7 Rab8 21. Qxc7 Rbc8 22. Qb6 Rb8 23. Qc5 Ra8 24. e6 Qe8 25. Rd1 Rb8 26. Rd6 Be4 27. Bxa6 Ne7 28. f3 Ba8 29. b4 Rf5 30. Qd4 Rf6 31. Bd3 Bd5 32. Rxd5 Nxd5 33. Qe4 Rg6 34. Bc5 Nf4 35. Qxf4 Rf6 36. Qe4 Rg6 37. Qxg6 Qxg6 38. Bxg6 Rc8 39. e7 Rb8 40. Bb6 Rg8 41. h4 h5 42. Nc2 Rb8 43. Bd8 Rb7 44. e8=Q# 1-0
+1. e4 e6 2. d4 d5 3. Nc3 c6 4. Nf3 Nf6 5. e5 Ne4 6. Nxe4 dxe4 7. Ng5 Be7 8. Nxe4 Qd5 9. Nc3 Qd7 10. Be3 c5 11. dxc5 Qc6 12. Bb5 O-O 13. Bxc6 Nxc6 14. f4 Re8 15. Ne4 a6 16. Nd6 Kf8 17. Nxe8 Kxe8 18. Qh5 Kf8 19. Qxh7 f6 20. O-O f5 21. Rf3 Rb8 22. Rg3 Nd4 23. Qh8+ Kf7 24. Rxg7# 1-0
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -56,7 +56,7 @@
 [Black "JFPU-Chess"]
 [Result "0-1"]
 
-1. e4 e6 2. d4 d5 3. e5 Bb4+ 4. c3 Be7 5. Nf3 g5 6. Bd3 g4 7. Ng1 f5 8. h3 gxh3 9. Qh5+ Kd7 10. g3 c5 11. Ne2 Nc6 12. Na3 cxd4 13. cxd4 Nb4 14. Bb1 Qa5 15. Nc3 Nc6 16. Rxh3 Bxa3 17. Kd1 Qb4 18. Qf7+ Nge7 19. Ne2 Bxb2 20. Bxf5 exf5 21. e6+ Kd8 22. Bxb2 Qxb2 23. Rc1 Nxd4 24. Ng1 Qxf2 25. Qxe7+ Kxe7 26. Rh4 Qxg1+ 27. Kd2 Qf2+ 28. Kc3 Ne2+ 29. Kd2 Nf4+ 30. Kc3 Qxg3+ 31. Kd4 Nxe6+ 32. Kxd5 Qd3+ 33. Rd4 Qxd4# 0-1
+1. e4 e6 2. d4 d5 3. Nc3 Nc6 4. e5 Bb4 5. Nf3 f6 6. a3 Bxc3+ 7. bxc3 fxe5 8. Nxe5 Nxe5 9. dxe5 Ne7 10. Bd3 c5 11. O-O c4 12. Be2 Nc6 13. Bh5+ g6 14. Bg4 Nxe5 15. Qd4 Qf6 16. Bh6 Nxg4 17. Qxg4 Qxc3 18. Rfe1 Bd7 19. Rxe6+ Kf7 20. Rf6+ Kxf6 21. Bg5+ Ke5 22. Qd1 Rae8 23. Qf1 Qxc2 24. Rd1 Kd6 25. Rd4 Qe2 26. Qxe2 Rxe2 27. Bd2 Kc5 28. Bc3 Rc2 29. f4 Rc1+ 30. Rd1 Rxd1+ 31. Kf2 d4 32. Be1 c3 33. Bxc3 dxc3 34. f5 c2 35. fxg6 c1=Q 36. h4 Rf1+ 37. Ke2 Bb5# 0-1
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -66,7 +66,7 @@
 [Black "Stockfish 16 (UCI_Elo 1320)"]
 [Result "1-0"]
 
-1. e4 c6 2. d4 d5 3. e5 Qa5+ 4. c3 Qc7 5. Bd3 g6 6. Nf3 Bf5 7. Bxf5 gxf5 8. O-O e6 9. Ng5 h5 10. Be3 h4 11. Nd2 Nd7 12. a4 Be7 13. Qe2 Nh6 14. Qh5 Kf8 15. Nxe6+ fxe6 16. Bxh6+ Rxh6 17. Qxh6+ Ke8 18. Qxe6 Nf8 19. Qxf5 Qc8 20. Qh5+ Kd8 21. Nf3 Kd7 22. Nxh4 Qe8 23. Qg4+ Kd8 24. f4 Bxh4 25. Qxh4+ Qe7 26. Qe1 Kd7 27. f5 Nh7 28. f6 Ng5 29. fxe7 Ne6 30. Rf7 a6 31. g4 Re8 32. Qh4 b5 33. axb5 Kc8 34. Qh6 Rxe7 35. Rxe7 Nc7 36. Qxc6 Kd8 37. Qxc7# 1-0
+1. e4 c6 2. d4 d5 3. e5 e6 4. Nc3 c5 5. Nf3 Nc6 6. Bb5 cxd4 7. Nxd4 Qc7 8. f4 a6 9. Bxc6+ bxc6 10. O-O Nh6 11. Qh5 c5 12. Nde2 Bb7 13. Ng3 g6 14. Qg5 Qb6 15. Kh1 Qc6 16. Bd2 Nf5 17. Nxf5 h6 18. Qf6 gxf5 19. Qxh8 d4 20. Rf2 dxc3 21. Bxc3 Qe4 22. Kg1 O-O-O 23. Qh7 c4 24. Kf1 Rd7 25. Qg8 Bc6 26. Qxf8+ Kb7 27. Re1 Qd4 28. Bxd4 Rxd4 29. Qxf7+ Kb8 30. Qxe6 Bb7 31. Qxf5 c3 32. Qf8+ Kc7 33. Qc5+ Kb8 34. Qxd4 Ka8 35. Qxc3 Bc8 36. Qxc8+ Ka7 37. Qc7+ Ka8 38. Rd1 h5 39. Rd8# 1-0
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -76,7 +76,7 @@
 [Black "JFPU-Chess"]
 [Result "0-1"]
 
-1. e4 c6 2. d4 d5 3. exd5 cxd5 4. c4 Nc6 5. Nc3 e6 6. Nf3 Nf6 7. c5 Be7 8. Bb5 O-O 9. Be3 Ng4 10. Bc1 a6 11. h3 Nxf2 12. Kxf2 axb5 13. Re1 b6 14. Nxb5 bxc5 15. a4 Ba6 16. dxc5 Bxb5 17. axb5 Rxa1 18. b4 Nxb4 19. Ke2 Qa5 20. Kf2 Rxc1 21. Qe2 Rc2 22. Nd2 Nd3+ 23. Kf1 Rxd2 24. Rb1 Rxe2 25. Kxe2 Nf4+ 26. Kf3 Qc3+ 27. Kf2 Bxc5+ 28. Kf1 Qd3+ 29. Ke1 Nxg2# 0-1
+1. e4 c6 2. d4 d5 3. e5 Qa5+ 4. Nc3 c5 5. Be3 cxd4 6. Bb5+ Bd7 7. e6 dxc3 8. exd7+ Nxd7 9. Nf3 cxb2+ 10. c3 Qxc3+ 11. Ke2 bxa1=Q 12. Bxd7+ Kxd7 13. Qxd5+ Kc8 14. Rd1 Qc2+ 15. Ke1 Qac3+ 16. Bd2 e6 17. Qd8+ Kxd8 18. Bxc3+ Ke8 19. h3 Qxc3+ 20. Rd2 Bb4 21. g3 Qxf3 22. g4 Rc8 23. h4 Rc1# 0-1
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -86,7 +86,7 @@
 [Black "Stockfish 16 (UCI_Elo 1320)"]
 [Result "1-0"]
 
-1. d4 d5 2. c4 e6 3. cxd5 Bb4+ 4. Bd2 a5 5. Qa4+ Bd7 6. Qb3 Ne7 7. Bxb4 axb4 8. Qxb4 Na6 9. Qxb7 exd5 10. e4 O-O 11. exd5 Rb8 12. Qxa6 Rb6 13. Qa3 Re8 14. Nc3 Nf5+ 15. Nge2 Qf6 16. O-O-O Qh4 17. Qa7 Qxf2 18. Qxc7 Rd6 19. Kb1 Ra8 20. Ne4 Qe3 21. Nxd6 Qe7 22. Qb7 Qd8 23. Nc4 Rb8 24. Qa7 Rc8 25. Nc3 Nh6 26. Bd3 Bf5 27. b3 Rb8 28. d6 Qe8 29. Bxf5 Qd8 30. Be4 g6 31. Bd5 Kh8 32. Bxf7 Nf5 33. d7 Ra8 34. Qb7 Ra7 35. Qxa7 Nh4 36. Qa5 Qf6 37. Ne4 Nf3 38. Nxf6 Nd2+ 39. Rxd2 h5 40. d8=Q+ Kg7 41. Qg8+ Kh6 42. Qxg6# 1-0
+1. d4 d5 2. c4 e6 3. cxd5 Bb4+ 4. Bd2 Bxd2+ 5. Nxd2 Nf6 6. dxe6 Bxe6 7. e3 Qe7 8. Ngf3 Nc6 9. Bb5 Qb4 10. Bxc6+ bxc6 11. Qc2 Bd5 12. O-O Nd7 13. e4 Be6 14. Qxc6 O-O-O 15. d5 Qb6 16. Qa8+ Qb8 17. Qxb8+ Kxb8 18. dxe6 Nf6 19. exf7 Kc8 20. e5 Ng4 21. e6 Kb8 22. e7 Kb7 23. exd8=N+ Rxd8 24. Ne4 Rf8 25. Nc5+ Kc6 26. Ne6 Rc8 27. f8=Q Kb5 28. Nfd4+ Kc4 29. Qc5+ Kd3 30. Qc2# 1-0
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -96,7 +96,7 @@
 [Black "JFPU-Chess"]
 [Result "0-1"]
 
-1. d4 d5 2. c4 e6 3. e3 Nc6 4. Bd2 Nf6 5. a3 Ne4 6. Bc3 Be7 7. Qc2 O-O 8. Ne2 f5 9. Nf4 g5 10. Nd3 dxc4 11. Nb4 Nxb4 12. Bxb4 b5 13. f3 c5 14. dxc5 Nxc5 15. Nc3 Qb6 16. Qf2 a5 17. Bxc5 Bxc5 18. Qg3 Bxe3 19. Qe5 Bd4 20. Qg3 Bxc3+ 21. Ke2 Bxb2 22. Rb1 Bf6 23. h4 f4 24. Qe1 Qe3+ 25. Kd1 Qxa3 26. Kc2 Qa2+ 27. Kc1 Bd4 28. Qe2 Be3+ 29. Qxe3 fxe3 30. Rb3 cxb3 31. Bd3 b2+ 32. Kd1 b1=Q+ 33. Bxb1 Qd2# 0-1
+1. d4 d5 2. c4 e6 3. cxd5 exd5 4. a3 Nc6 5. Nf3 Nf6 6. e3 Bd6 7. Bd3 O-O 8. h3 Ne4 9. Bd2 Nxd2 10. Nfxd2 Qg5 11. g3 Bxg3 12. Qe2 Re8 13. Kd1 Nxd4 14. h4 Bxh4 15. f4 Qh6 16. Qg2 Rxe3 17. Bb5 Qh5+ 18. Kc1 Bh3 19. Qh2 Bg3 20. Qg1 Bxf4 21. Nc3 Rxc3+ 22. bxc3 Bxd2+ 23. Kb2 Nxb5 24. Qc1 Bxc1+ 25. Raxc1 Qf3 26. Kb3 Nd4+ 27. Ka4 Bd7+ 28. Kb4 a5+ 29. Kc5 Nb3# 0-1
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -106,7 +106,7 @@
 [Black "Stockfish 16 (UCI_Elo 1320)"]
 [Result "1-0"]
 
-1. d4 Nf6 2. c4 g6 3. Nc3 d5 4. cxd5 a5 5. e4 c6 6. dxc6 bxc6 7. Nf3 e6 8. Bd3 Bg7 9. e5 Nfd7 10. O-O Bb7 11. Qb3 Qc7 12. Bf4 Na6 13. a3 Ndc5 14. dxc5 Nxc5 15. Qc2 O-O 16. Bc4 Ba6 17. Bxa6 Rfc8 18. Bxc8 Qxc8 19. Ne2 Qa6 20. Qxc5 Qxe2 21. Nd4 Qe4 22. Qxc6 Qxc6 23. Nxc6 Bf8 24. b4 a4 25. Rfc1 Bg7 26. b5 h6 27. h4 h5 28. b6 f5 29. b7 Rb8 30. Nxb8 g5 31. hxg5 Bf8 32. Nc6 Bd6 33. exd6 Kg7 34. Ne5 Kf8 35. b8=Q+ Kg7 36. Rc7# 1-0
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 O-O 5. e5 Ne8 6. Nf3 c5 7. dxc5 b6 8. cxb6 axb6 9. Bd3 Bb7 10. Be4 Qc8 11. Nd5 Kh8 12. Nxb6 Qd8 13. Bxb7 Ra7 14. Nxd7 Nxd7 15. Bc6 Qc8 16. Qd4 Nxe5 17. Nxe5 Qb8 18. Bf4 f6 19. Nf7+ Kg8 20. Bxb8 Ra6 21. Nd8 Rxc6 22. Nxc6 e6 23. Nd8 h5 24. Nxe6 h4 25. Nxf8 f5 26. Qd8 Bxb2 27. Qxe8 Bc3+ 28. Ke2 Bf6 29. Qxg6+ Kxf8 30. Qxf6+ Ke8 31. Rad1 f4 32. Rd8# 1-0
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -116,7 +116,7 @@
 [Black "JFPU-Chess"]
 [Result "0-1"]
 
-1. d4 Nf6 2. c4 g6 3. Nf3 e6 4. Nc3 Bb4 5. Bh6 Ne4 6. Qc2 d5 7. g3 c5 8. h4 cxd4 9. Nxd4 Qa5 10. a3 Bxc3+ 11. bxc3 dxc4 12. Rc1 f5 13. Qb2 e5 14. Nc2 Nxc3 15. Nb4 Na4 16. Qd2 c3 17. Qa2 Qc7 18. Nd5 Qf7 19. Bg2 Nc6 20. e4 fxe4 21. O-O Be6 22. Nc7+ Kd7 23. Qc2 Bb3 24. Qb1 Kxc7 25. Kh2 Bc4 26. Rfe1 Bd3 27. Rc2 Qf5 28. Bh3 Qh5 29. Qa2 Qxh6 30. Rcc1 Qf8 31. Rg1 Nd4 32. Rh1 c2 33. Rcf1 Nc3 34. Qa1 Nd5 35. Bg4 h5 36. Qa2 Qf7 37. Bh3 Nf3+ 38. Kg2 Nf4+ 39. gxf4 Bxf1+ 40. Rxf1 Qxa2 41. Kg3 Qxa3 42. Bc8 exf4+ 43. Kg2 c1=Q 44. Bf5 Nxh4+ 45. Kg1 Qxf1+ 46. Kh2 Qg2# 0-1
+1. d4 Nf6 2. c4 g6 3. Nf3 e6 4. a3 d5 5. Nc3 Nc6 6. Qc2 Be7 7. Bh6 dxc4 8. h3 Nxd4 9. Qc1 Nb3 10. Qb1 Nxa1 11. e4 Nb3 12. e5 Nd5 13. Qc2 Nb6 14. Bxc4 Nxc4 15. Ne4 Qd5 16. Kf1 Qb5 17. Qc3 Ncd2+ 18. Kg1 Nxe4 19. Qxc7 Qe2 20. Be3 Bd8 21. Qxc8 Rxc8 22. Bxa7 Nxf2 23. Kh2 Nxh1 24. Kxh1 Rc2 25. Nh4 Bxh4 26. g4 Qg2# 0-1
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -126,7 +126,7 @@
 [Black "Stockfish 16 (UCI_Elo 1320)"]
 [Result "1-0"]
 
-1. c4 e5 2. Nc3 Nf6 3. Nf3 Nc6 4. d4 Nxd4 5. Nxd4 exd4 6. Qxd4 c6 7. e4 d6 8. Be2 Qb6 9. Qxb6 axb6 10. Be3 g6 11. Bxb6 Ke7 12. O-O Bg7 13. Rfd1 Be6 14. f4 Rhe8 15. e5 Ng4 16. exd6+ Kf8 17. d7 Red8 18. Bxd8 Nf2 19. Bb6 Nh3+ 20. gxh3 Bxd7 21. Rxd7 Bh6 22. f5 Kg7 23. fxg6 c5 24. gxf7 Kg6 25. Bxc5 Rd8 26. Bd3+ Kh5 27. Rxd8 Bd2 28. f8=Q Bc1 29. Qf7+ Kh6 30. Qf6+ Kh5 31. Be2# 1-0
+1. c4 e5 2. Nc3 Nf6 3. Nf3 Bd6 4. Nb5 Qe7 5. c5 Bxc5 6. Nxc7+ Kd8 7. Nxa8 Bxf2+ 8. Kxf2 Ng4+ 9. Kg1 Qf6 10. d4 b6 11. Bg5 Ke7 12. Bxf6+ Nxf6 13. dxe5 Na6 14. Qd6+ Kd8 15. exf6 Re8 16. fxg7 Bb7 17. Ne5 Bc6 18. Rc1 f5 19. Nxc6+ Kc8 20. Na5+ Kd8 21. Nb7# 1-0
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -136,7 +136,7 @@
 [Black "JFPU-Chess"]
 [Result "0-1"]
 
-1. c4 e5 2. Nc3 Nf6 3. e4 Bc5 4. Nf3 d6 5. Be2 Nc6 6. a3 Nd4 7. d3 Nxe2 8. Qxe2 Bg4 9. h3 Bxf3 10. Qxf3 O-O 11. Bg5 Bd4 12. Nd5 Bxb2 13. Bxf6 gxf6 14. Ra2 Bd4 15. Nxf6+ Kg7 16. Ng4 Qg5 17. O-O a5 18. Kh1 h5 19. Nh2 Kh8 20. a4 c6 21. g3 f5 22. Qe2 fxe4 23. dxe4 Kg8 24. h4 Qg6 25. Ra3 Rae8 26. Nf3 Qg4 27. Rd3 c5 28. Ng1 Re6 29. Rf3 Rxf3 30. Nxf3 Rf6 31. Kg2 Rf4 32. Rb1 Rxe4 33. Qd1 Rf4 34. Rxb7 e4 35. Kh2 Rxf3 36. Qxf3 Qxf3 37. Rb4 Qxf2+ 38. Kh1 Qg1# 0-1
+1. c4 e5 2. Nc3 Nf6 3. e4 Bc5 4. a3 a5 5. Nf3 d6 6. h3 Nc6 7. Be2 Nd4 8. Nxd4 exd4 9. Nd5 Nxe4 10. d3 Nf6 11. Bg5 Be6 12. Nxf6+ gxf6 13. Bd2 a4 14. Bg4 d5 15. O-O h5 16. Bxe6 fxe6 17. b4 axb3 18. Rb1 dxc4 19. Re1 c3 20. Rxb3 cxd2 21. Re2 Qd5 22. Kh1 Bxa3 23. f3 Bc1 24. Rb1 Ra2 25. Qf1 b5 26. Rb4 Qc5 27. Rxe6+ Kd8 28. Rb3 Qd5 29. Rb6 Qxb3 30. Rb8+ Kd7 31. Rf8 d1=Q 32. Rf7+ Kd8 33. Qg1 Qxg1+ 34. Kxg1 Qd1+ 35. Kh2 Bf4# 0-1
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -146,7 +146,7 @@
 [Black "Stockfish 16 (UCI_Elo 1320)"]
 [Result "1-0"]
 
-1. Nf3 d5 2. g3 Nf6 3. d4 e6 4. Nc3 Bb4 5. a3 Bd6 6. Nb5 h6 7. Nxd6+ Qxd6 8. b4 a5 9. Bf4 Qc6 10. bxa5 Rxa5 11. Ne5 Qb6 12. Bd2 Qxd4 13. Nxf7 Ne4 14. e3 Qf6 15. f4 Rf8 16. Bxa5 Rxf7 17. Bd3 Nc6 18. Bd2 e5 19. Bxe4 dxe4 20. Bc3 Qf5 21. O-O Qh3 22. Qd5 Bg4 23. Bxe5 Qh5 24. Qxe4 Kf8 25. Qd5 Be2 26. e4 Ke8 27. Rfb1 Re7 28. Rxb7 Rd7 29. Qxc6 Qxe5 30. fxe5 Ke7 31. e6 Bd1 32. exd7 g5 33. d8=Q+ Kf7 34. Rxc7# 1-0
+1. Nf3 d5 2. g3 Nf6 3. d4 h6 4. Nc3 c6 5. e3 Bf5 6. Bd3 Qc8 7. O-O Bh3 8. Re1 g5 9. e4 Nxe4 10. Nxe4 dxe4 11. Bxe4 Bg4 12. h4 f5 13. Bd3 Bg7 14. hxg5 hxg5 15. Bxg5 e5 16. dxe5 Nd7 17. Bf4 Rh3 18. Bf1 Rh7 19. Qd6 Nf8 20. Nd4 a6 21. b4 Rh5 22. f3 Bxf3 23. Nxf3 Ne6 24. Bc4 Nxf4 25. gxf4 Rh8 26. Qg6+ Kd8 27. Qxg7 Rf8 28. Rad1+ Qd7 29. Qxd7# 1-0
 
 [Event "JFPU-Chess match"]
 [Site "?"]
@@ -156,5 +156,5 @@
 [Black "JFPU-Chess"]
 [Result "0-1"]
 
-1. Nf3 d5 2. g3 Nf6 3. d4 Nc6 4. Nc3 Ne4 5. a3 Bf5 6. Bg2 e6 7. h4 Nxc3 8. Qd2 Ne4 9. Qf4 Bd6 10. Qe3 O-O 11. Kf1 Bxg3 12. fxg3 Nxg3+ 13. Ke1 Nxh1 14. Bxh1 Bxc2 15. Kd2 Be4 16. Ne5 Nxe5 17. Qg5 Nc4+ 18. Kc3 Bxh1 19. Qxd8 Raxd8 20. b3 Nd6 21. Bf4 Be4 22. a4 a5 23. Rf1 Nf5 24. Bg5 Rd6 25. Rg1 Rc6+ 26. Kd2 Rc2+ 27. Ke1 Nxd4 28. Rg3 Rxe2+ 29. Kf1 Rb2 30. Be3 Nf5 31. Bf4 Nxg3+ 32. Ke1 Rb1+ 33. Bc1 Rxc1+ 34. Kf2 Rc3 35. h5 Nxh5 36. Kg1 Rxb3 37. Kh2 Rb2+ 38. Kh3 Bf5+ 39. Kh4 Rh2+ 40. Kg5 f6# 0-1
+1. Nf3 d5 2. g3 Nf6 3. d4 Nc6 4. Bg2 Ne4 5. c4 dxc4 6. d5 e6 7. dxc6 Qxd1+ 8. Kxd1 Nxf2+ 9. Kd2 Nxh1 10. Ke1 Nxg3 11. cxb7 Bxb7 12. hxg3 Bd6 13. Kf1 Bxg3 14. Be3 Bd5 15. Nbd2 f6 16. a4 a5 17. Bc5 e5 18. Ng1 O-O-O 19. Bh3+ Kb7 20. e4 Bf7 21. Ndf3 Bg6 22. Bf5 Bxf5 23. b4 Bxe4 24. Kg2 Bf4 25. b5 Rd2+ 26. Kf1 Rd5 27. Bf2 c6 28. bxc6+ Kxc6 29. Ne2 Bxf3 30. Nxf4 exf4 31. Re1 Rd1 32. Kg1 Rhd8 33. Bh4 c3 34. Kf2 c2 35. Kxf3 c1=Q 36. Rxd1 Qxd1+ 37. Ke4 Qd3+ 38. Kxf4 Rd4# 0-1
 

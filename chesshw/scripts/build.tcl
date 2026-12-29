@@ -11,8 +11,9 @@
 #   -effort <dir>   place_design directive (e.g. ExtraTimingOpt, Explore); with it opt_design
 #                   Explore, phys_opt AggressiveExplore, route AggressiveExplore
 #
-# Vivado 2023.2 at 245cb31 (100 MHz, no MMCM): missed by 4.189 ns (eval phase blend into an
-# unregistered DSP input), 20,126 LUT, 11,943 FF, 5.5 BRAM, 2 DSP; so the default is now 75 MHz.
+# Vivado 2023.2 at 9b9570f (75 MHz, default effort): met, WNS +0.958 ns, WHS +0.030 ns, no
+# critical warnings; 21,908 LUT, 13,015 FF, 6 BRAM, 2 DSP. Worst path: the board register into
+# u_gen.chk_r, 12.2 ns, 85% routing. (At 245cb31, 100 MHz with no MMCM, it missed by 4.189 ns.)
 set part      xc7a100tcsg324-1
 set top       nexys_a7_chess_top
 set clk_mhz   75
