@@ -72,9 +72,14 @@ set_false_path -to   [get_ports {LED[*] LED16_G LED16_R CA CB CC CD CE CF CG DP 
 ## never sees the bitstream: it cannot time a design inside the fabric. The fabric's own flow
 ## does that (efpga/flow/sta.py, with delays from efpga/scripts/est.sh) and chooses the loader's
 ## clock divider, which is never below 4 (ef_loader DIV_MIN). So here:
-##  - every path that starts and ends at a fabric clock edge gets 4 clocks: the BLE flip-flops
-##    (g_ble[*].q) and the input register in_q load only when ce is high, at most once in 4 clocks;
-##    ghigh too, which changes only while ce is held off and the divider counter restarts;
+##  - every path that starts and ends at a fabric clock edge is not setup-timed here: the BLE
+##    flip-flops (g_ble[*].q) and the input register in_q load only when ce is high, once every
+##    div clocks, and the fabric's flow picks div from its own timing of the loaded design (ghigh
+##    too, which changes only while ce is held off and the divider counter restarts). A 4-clock
+##    multicycle was tried: through the unbroken mux graph Vivado finds 5,600-LUT paths (-3,600 ns)
+##    that no bitstream can make, and phys_opt_design crashed chasing them. Hold stays timed at
+##    the default edge, which holds for any div. So this run's WNS says nothing about a design
+##    loaded into the fabric: scripts/fabric_sta.tcl times one bitstream with Vivado's delays;
 ##  - the configuration chain only changes while the design is held (gsr) and every wire is held
 ##    at 0 (ghigh), so paths from it into the design are false (the chain to itself is timed);
 ##  - the pins' output registers sample the pads every clock (and hold while ghigh is high, during
@@ -92,7 +97,6 @@ set pin_out [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ LED_reg* || NAME
 set fab_src [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ u_fab/*g_ble*q_reg* || NAME =~ in_q_reg* || NAME =~ u_loader/ghigh_reg*)}]
 # fab_q + pin_out
 set cfg_dst [get_cells -hier -filter {IS_SEQUENTIAL && (NAME =~ u_fab/*g_ble*q_reg* || NAME =~ LED_reg* || NAME =~ AN_reg* || NAME =~ CA_reg* || NAME =~ CB_reg* || NAME =~ CC_reg* || NAME =~ CD_reg* || NAME =~ CE_reg* || NAME =~ CF_reg* || NAME =~ CG_reg* || NAME =~ DP_reg*)}]
-set_multicycle_path 4 -setup -from $fab_src -to $fab_q
-set_multicycle_path 3 -hold  -from $fab_src -to $fab_q
+set_false_path -setup -from $fab_src -to $fab_q
 set_false_path -from $fab_cfg -to $cfg_dst
 set_false_path -from $fab_src -to $pin_out
