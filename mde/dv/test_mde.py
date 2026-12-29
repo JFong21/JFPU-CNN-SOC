@@ -397,6 +397,17 @@ def test_small():
     assert st["rejected"] > 20
 
 
+def test_one_word():
+    """32 levels: one bitmap word a book (the formal proof's configuration), 1 slot"""
+    rnd = random.Random(24)
+    syms = [(9, b"ONE", 500000)]
+    ex = M.Exchange(rnd, syms, max_msgs=5, depth=12, spread=4)
+    ex.mid[9] = 500000 + 16 * 100
+    dg = [cfg(syms)] + [feed(ex.packet()) for _ in range(300)]
+    _, _, st = compare("one_word", dg, nsym=1, levels=32, hb=3, ways=2)
+    assert st["rejected"] > 10 and st["pubs"] > 20
+
+
 def test_reconfigure():
     """'C' in the middle: books, counters and the session start over (a new session is taken)"""
     rnd = random.Random(22)

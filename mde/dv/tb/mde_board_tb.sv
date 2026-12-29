@@ -92,6 +92,18 @@ module mde_board_tb;
         drop_q <= dut.stats.rx_drop;
     end
 
+    // +trace: every change of what the stack and the engine are doing
+    bit trace_on = 1'b0;
+    initial trace_on = $test$plusargs("trace");
+    logic [15:0] tr_q = 0, tr_n;
+    assign tr_n = {dut.u_net.u_engine.st, dut.u_md.u_rx.st, 2'(dut.u_md.tst), dut.u_net.pend, 4'd0};
+    always @(posedge eclk) begin
+        if (trace_on && tr_n != tr_q)
+            $display("S %0d eng %0d rx %0d out %0d pend %b crs %b", dut.now, dut.u_net.u_engine.st,
+                     dut.u_md.u_rx.st, dut.u_md.tst, dut.u_net.pend, crs_dv);
+        tr_q <= tr_n;
+    end
+
     // ---- the PC's frames -> the board's pins -------------------------------------------------------
     byte unsigned rbuf [2048];
     task automatic send_frame(input int n);

@@ -10,15 +10,18 @@
 // but while the previous update is still waiting for the stack, later datagrams are folded into
 // one update (conflation that grows with the load, so the output can't fall behind the feed).
 // Each update lists the slots whose tops differ from what they last published, and carries the
-// sequence number its snapshot reflects. A re-request waits the same way (only the newest one).
+// sequence number its snapshot reflects (with the slots' locate codes and base prices, so a 'C'
+// arriving meanwhile can't change it). A re-request or a control reply waits the same way (only
+// the newest of each).
 //
 // Deadlock freedom against the stack. The stack never starts handing a datagram over while
-// s_tvalid is up, and the app must take a datagram it has started handing over. Feed datagrams
-// never wait for the output. A control datagram's end does wait for the output to be idle (its
-// reply needs it, and 'C' needs every update before it gone): it is after the datagram's last
-// byte, so no delivery is under way unless one started before s_tvalid went up, and the output,
-// once started, keeps s_tvalid up without a gap until its last datagram (update, then re-request)
-// is taken. Waiting updates are still sent while it waits (the parser is at a boundary).
+// s_tvalid is up, and the app must take a datagram it has started handing over. So nothing on
+// the input side ever waits for the output: md_rx waits only for the book (a bounded number of
+// clocks), at a message's end or a datagram's end, and every answer (update, re-request,
+// control reply) is only marked pending there and sent when the output is free. The output,
+// once started, keeps s_tvalid up without a gap until its last datagram (update, then
+// re-request) is taken. formal/rx proves md_rx's half; the block testbench checks every clock
+// that the parser never holds a datagram for anything else.
 //
 // Latency: ts_now (the stack's timestamp input) is a free-running clock counter here, so the
 // stack stamps each received frame at its first byte after the SFD (m_tts) and, for an update
@@ -55,6 +58,7 @@ module md_engine #(
     output logic                    s_tsreq,
     input  logic                    tx_ts_v,
     input  logic [79:0]             tx_ts,
+    input  logic                    rx_pend,      // the stack has received frames waiting
     // for the board (LEDs, display)
     output logic [md_pkg::NSTAT-1:0][31:0] stats,
     output logic [NSYM-1:0][31:0]   bid_px,       // the last published tops, per slot
@@ -108,9 +112,9 @@ module md_engine #(
     // ---- end of a datagram: snapshot, then output -----------------------------------------------
     typedef enum logic [1:0] { T_IDLE, T_PUB, T_REQ, T_REP } tst_t;
     tst_t tst;
-    logic go, boundary, dirty, pend_req, start;
-    // feed: only the book must be done; control: the output too, with nothing waiting
-    assign eop_rdy = book_idle && (eop_kind == 2'd0 || (tst == T_IDLE && !dirty && !pend_req));
+    logic go, boundary, dirty, pend_req, pend_rep, start, start_pub, start_rep;
+    // a datagram's end waits only for the book to finish its last message
+    assign eop_rdy = book_idle;
     assign go      = eop_v && eop_rdy;
     // an update (or a lone re-request) starts: the output is idle, the parser between datagrams
     // An update also waits until the last one has left the wire (lat_busy: its first byte hasn't
@@ -118,8 +122,15 @@ module md_engine #(
     // never holds a finished update in SEND, where it could serve no received frame.
     logic wire_free;
     assign wire_free = !lat_busy && wire_cnt == '0;
-    assign start   = tst == T_IDLE && !go &&
-                     ((dirty && boundary && book_idle && wire_free) || (pend_req && !dirty));
+    // Nothing starts while received frames wait in the stack (rx_pend): the stack would build our
+    // frame first (an app's datagram goes before a received one), and with its two receive slots
+    // full the next frame off the wire would be dropped. They are fed through at 1 byte a clock,
+    // 4x the wire, so the wait is short, and the update then covers them too.
+    logic out_ok;
+    assign out_ok    = tst == T_IDLE && !go && !rx_pend;
+    assign start_pub = out_ok && dirty && boundary && book_idle && wire_free;
+    assign start_rep = out_ok && !start_pub && pend_rep;
+    assign start     = out_ok && !start_pub && !start_rep && pend_req && !dirty;
 
     // a top as published: {bid valid, bid level, bid shares, ask valid, ask level, ask shares}
     typedef struct packed {
@@ -144,6 +155,13 @@ module md_engine #(
     logic [63:0]   p_fseq;
     logic [7:0]    p_n;
     logic          p_req, p_q;                   // re-request after the update; 'q' reply
+    logic          q_q, seq_rst;                 // the pending reply is 'q'; restart pub_seq
+    logic [31:0]   q_ip;                         // where the pending reply goes
+    logic [15:0]   q_port;
+    logic [31:0]   rp_ip;                        // where the reply being sent goes
+    logic [15:0]   rp_port;
+    logic [NSYM-1:0][15:0] snap_loc;             // the update's locate codes and base prices
+    logic [NSYM-1:0][31:0] snap_base;
     logic [79:0]   r_sess;
     logic [63:0]   r_seq;
     logic [15:0]   r_cnt;
@@ -203,8 +221,8 @@ module md_engine #(
             end else begin
                 case (k)
                     8'd0: s_tdata = 8'(ce);
-                    8'd1: s_tdata = locate[ce][15:8];
-                    8'd2: s_tdata = locate[ce][7:0];
+                    8'd1: s_tdata = snap_loc[ce][15:8];
+                    8'd2: s_tdata = snap_loc[ce][7:0];
                     default: begin
                         case (ko3[3:2])
                             2'd0:    sw = e_bpx;
@@ -242,7 +260,7 @@ module md_engine #(
         case (tst)
             T_PUB:   s_tuser = '{dip: pub_ip, dport: pub_port, sport: PUB_PORT};
             T_REQ:   s_tuser = '{dip: r_ip,   dport: r_port,   sport: FEED_PORT};
-            default: s_tuser = '{dip: eop_ip, dport: eop_port, sport: CTRL_PORT};
+            default: s_tuser = '{dip: rp_ip, dport: rp_port, sport: CTRL_PORT};
         endcase
     end
     logic beat;
@@ -264,6 +282,8 @@ module md_engine #(
         if (!rst_n) begin
             tst <= T_IDLE; last <= '0; snap <= '0; rem <= '0; pub_seq <= '0; p_ts <= '0;
             p_fseq <= '0; p_n <= '0; p_req <= 1'b0; p_q <= 1'b0; wire_cnt <= '0; p_len <= '0;
+            q_q <= 1'b0; seq_rst <= 1'b0; q_ip <= '0; q_port <= '0; rp_ip <= '0; rp_port <= '0;
+            snap_loc <= '0; snap_base <= '0; pend_rep <= 1'b0;
             r_sess <= '0; r_seq <= '0; r_cnt <= '0; r_ip <= '0; r_port <= '0;
             k <= '0; ce <= '0; in_ent <= 1'b0; e_bpx <= '0; e_apx <= '0; clear <= 1'b0;
             lat_busy <= 1'b0; lat_rx <= '0; lat_ext <= '0; lat_to <= '0;
@@ -320,24 +340,34 @@ module md_engine #(
                     end
                     2'd1: begin                 // 'C': md_rx commits the configuration now
                         clear <= 1'b1;
-                        last <= '0; pub_seq <= '0; lat_busy <= 1'b0; wire_cnt <= '0; gap_wait <= 1'b0;
+                        // everything starts over; an update already on its way finishes (with
+                        // its own snapshot), and pub_seq restarts after it
+                        last <= '0; gap_wait <= 1'b0; dirty <= 1'b0; pend_req <= 1'b0;
+                        if (tst == T_PUB) seq_rst <= 1'b1;
+                        else              pub_seq <= '0;
                         bid_px <= '0; ask_px <= '0;
                         cnt <= '0; cnt[S_LAT_MIN] <= '1;
-                        k <= '0; p_q <= 1'b0; tst <= T_REP;
+                        pend_rep <= 1'b1; q_q <= 1'b0; q_ip <= eop_ip; q_port <= eop_port;
                     end
                     default: begin
-                        k <= '0; p_q <= 1'b1; tst <= T_REP;
+                        pend_rep <= 1'b1; q_q <= 1'b1; q_ip <= eop_ip; q_port <= eop_port;
                     end
                 endcase
             end
 
+            // a control reply
+            if (start_rep) begin
+                k <= '0; pend_rep <= 1'b0; p_q <= q_q; rp_ip <= q_ip; rp_port <= q_port;
+                tst <= T_REP;
+            end
+
             // an update: snapshot the tops that changed
-            if (start) begin
+            if (start_pub || start) begin
                 k <= '0; in_ent <= 1'b0;
                 p_req <= pend_req; pend_req <= 1'b0;
-                if (dirty && boundary && book_idle) begin
+                if (start_pub) begin
                     dirty <= 1'b0;
-                    snap <= cur;
+                    snap <= cur; snap_loc <= locate; snap_base <= base;
                     last <= cur;
                     rem  <= chg;
                     ce   <= lowest(chg);
@@ -372,15 +402,16 @@ module md_engine #(
                             if (k == 8'd17) begin in_ent <= 1'b1; k <= '0; end
                         end else begin
                             if (k == 8'd0) begin
-                                e_bpx <= px(snap[ce].bv, snap[ce].bi, base[ce]);
-                                e_apx <= px(snap[ce].av, snap[ce].ai, base[ce]);
+                                e_bpx <= px(snap[ce].bv, snap[ce].bi, snap_base[ce]);
+                                e_apx <= px(snap[ce].av, snap[ce].ai, snap_base[ce]);
                             end
                             if (k == 8'd18) begin
                                 k <= '0;
                                 rem <= rem_n;
                                 ce <= lowest(rem_n);
                                 if (rem_n == '0) begin
-                                    pub_seq <= pub_seq + 1'b1;
+                                    pub_seq <= seq_rst ? '0 : pub_seq + 1'b1;
+                                    seq_rst <= 1'b0;
                                     tst <= p_req ? T_REQ : T_IDLE;
                                 end
                             end

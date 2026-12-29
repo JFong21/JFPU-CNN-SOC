@@ -130,7 +130,7 @@ module nexys_a7_mde_top #(
     udp_rx_meta_t  m_tuser;
     udp_tx_meta_t  s_tuser;
     logic [79:0]   m_tts, tx_ts;
-    logic          tx_ts_v, s_tsreq;
+    logic          tx_ts_v, s_tsreq, rx_pend;
     logic [31:0]   now;                  // the clock counter: the stack's timestamps
     always_ff @(posedge eth_clk or negedge rst_n)
         if (!rst_n) now <= '0;
@@ -149,7 +149,7 @@ module nexys_a7_mde_top #(
         .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq, .tx_ts_v, .tx_ts,
         .tm_tvalid, .tm_tready (1'b1), .tm_tdata, .tm_tlast, .tm_tuser,
         .ts_tvalid (1'b0), .ts_tready, .ts_tdata (8'd0), .ts_tlast (1'b0), .ts_tuser ('0),
-        .stats, .tcp_rx, .tcp_tx
+        .stats, .tcp_rx, .tcp_tx, .rx_pend
     );
 
     // ---- the engine ------------------------------------------------------------------------------
@@ -161,7 +161,7 @@ module nexys_a7_mde_top #(
     logic             gap_wait;
     md_engine #(.REQ_WAIT (REQ_WAIT)) u_md (
         .clk (eth_clk), .rst_n, .now, .m_tvalid, .m_tready, .m_tdata, .m_tlast, .m_tuser, .m_tts,
-        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq, .tx_ts_v, .tx_ts,
+        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq, .tx_ts_v, .tx_ts, .rx_pend,
         .stats (st), .bid_px, .ask_px, .gap_wait
     );
     logic [31:0] n_pubs, n_req;

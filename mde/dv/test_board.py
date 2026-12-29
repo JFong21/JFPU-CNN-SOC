@@ -49,12 +49,16 @@ class Board:
         d = os.path.join(BUILD, name)
         os.makedirs(d, exist_ok=True)
         self.log = open(os.path.join(d, "sim.log"), "w")
-        args = ["stdbuf", "-oL", exe, "+net=" + net, "+verilator+rand+reset+2"]
+        args = ["stdbuf", "-oL", exe, "+net=" + net, "+verilator+rand+reset+2"] + (["+trace"] if os.environ.get("MDE_TRACE") else [])
         if VCOV:
             os.makedirs(os.path.join(BUILD, "cov"), exist_ok=True)
             args.append("+cov=" + os.path.join(BUILD, "cov", name + ".dat"))
         self.p = subprocess.Popen(args, stdout=self.log, stderr=subprocess.STDOUT, cwd=d)
         self.dir = d
+
+    def __del__(self):
+        if self.p.poll() is None:           # a failed test: don't leave the simulator running
+            self.p.kill()
 
     def finish(self):
         """after the end: (frames to, frames from, bad FCS), RX stamps, TX stamps"""

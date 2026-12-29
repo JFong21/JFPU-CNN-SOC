@@ -44,7 +44,7 @@ module md_tb #(
     md_engine #(.NSYM (NSYM), .LEVELS (LEVELS), .HB (HB), .WAYS (WAYS), .REQ_WAIT (REQ_WAIT)) dut (
         .clk, .rst_n, .now, .m_tvalid, .m_tready, .m_tdata, .m_tlast, .m_tuser, .m_tts,
         .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq, .tx_ts_v, .tx_ts,
-        .stats, .bid_px, .ask_px, .gap_wait
+        .rx_pend (delivering), .stats, .bid_px, .ask_px, .gap_wait
     );
 
     int gap_pct = 0, stall_pct = 0, seed = 1, space = 0, quiet = 1, fo;
@@ -73,6 +73,34 @@ module md_tb #(
             end
             last_out = int'(now);
         end
+    end
+
+    // ---- the rules the stack relies on, checked every clock ------------------------------------------
+    // s_*: once s_tvalid is up it stays up, with the same byte, tlast, tuser and tsreq, until taken.
+    // The engine never raises s_tvalid while it is in the middle of taking a datagram (between a
+    // datagram's first byte and its last it may not wait for the output).
+    logic         s_wait = 1'b0, s_tsreq_q;
+    logic [7:0]   s_tdata_q;
+    logic         s_tlast_q;
+    udp_tx_meta_t s_tuser_q;
+    int           n_rule = 0;
+    always @(negedge clk) if (rst_n) begin
+        if (s_wait && !(s_tvalid && s_tdata == s_tdata_q && s_tlast == s_tlast_q &&
+                        s_tuser == s_tuser_q && s_tsreq == s_tsreq_q)) begin
+            $display("RULE %0d: s_* changed before it was taken", now); n_rule++;
+        end
+        // (EOP here is the previous datagram's end: one clock, more only while the book finishes
+        // its last message)
+        if (delivering && m_tvalid && !m_tready && !(dut.u_rx.st == 4'd2 || dut.u_rx.st == 4'd6 ||
+                                                     dut.u_rx.st == 4'd7 ||
+                                                     (dut.u_rx.st == 4'd10 && dut.eop_rdy == dut.book_idle))) begin
+            $display("RULE %0d: the parser holds a datagram for no reason (state %0d)", now, dut.u_rx.st);
+            n_rule++;
+        end
+    end
+    always @(posedge clk) begin
+        s_wait <= s_tvalid && !s_tready;
+        s_tdata_q <= s_tdata; s_tlast_q <= s_tlast; s_tuser_q <= s_tuser; s_tsreq_q <= s_tsreq;
     end
 
     // ---- datagrams in --------------------------------------------------------------------------------
@@ -118,11 +146,12 @@ module md_tb #(
             repeat (space + $urandom_range(3)) @(negedge clk);
             if (quiet)
                 while (dut.u_rx.st != 0 || !dut.book_idle || dut.tst != 0 || dut.dirty ||
-                       dut.pend_req || !dut.wire_free) @(negedge clk);
+                       dut.pend_req || dut.pend_rep || !dut.wire_free) @(negedge clk);
         end
         last_out = int'(now);
         while (int'(now) - last_out < 20000) @(posedge clk);
-        $display("DONE out=%0d cycles=%0d", n_out, now);
+        if (n_rule == 0) $display("DONE out=%0d cycles=%0d", n_out, now);
+        else             $display("FAILED %0d rule breaks", n_rule);
         $fclose(fo);
         $finish;
     end

@@ -1,0 +1,5 @@
+*_prove/
+*_cover/
+*_bmc/
+results.txt
+*/*/status.sqlite*

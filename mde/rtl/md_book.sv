@@ -44,7 +44,8 @@ module md_book #(
     localparam int BB  = $clog2(NB),
     localparam int LB  = $clog2(LEVELS),
     localparam int LW  = LEVELS / 32,
-    localparam int WB  = LW > 1 ? $clog2(LW) : 1
+    localparam int WB  = LW > 1 ? $clog2(LW) : 1,
+    localparam int BAW = LW > 1 ? BB + WB : BB      // bitmap RAM address {book, word}
 )(
     input  logic                 clk,
     input  logic                 rst_n,
@@ -116,7 +117,7 @@ module md_book #(
     logic                 l_we, b_we;
     logic [BB+LB-1:0]     l_ra, l_wa;
     logic [31:0]          l_wd, l_rd;
-    logic [BB+WB-1:0]     b_ra, b_wa;
+    logic [BAW-1:0]       b_ra, b_wa;
     logic [31:0]          b_wd, b_rd;
     md_ram #(.W (32), .DEPTH (NB * LEVELS)) u_ladder (
         .clk, .we (l_we), .waddr (l_wa), .wdata (l_wd), .raddr (l_ra), .rdata (l_rd)
@@ -145,9 +146,18 @@ module md_book #(
     logic          a_lt, a_in;       // price below base / x below LEVELS * 100
     logic [LB-1:0] a_idx;
     logic [29:0]   a_mul;
-    assign a_mul = 30'(ax[16:0]) * 30'd5243;
+    logic          a_grid;           // level * 100 == x
+`ifndef MD_FORMAL_TICK1
+    assign a_mul  = 30'(ax[16:0]) * 30'd5243;
+    assign a_grid = 32'(a_idx) * 32'd100 == ax;
+`else
+    // the order book proof (mde/formal/book) runs with a tick of 1 (level = x), to keep the
+    // multipliers away from the solver; the divide by 100 is checked exhaustively in the model
+    assign a_mul  = 30'(ax[16:0]) << 19;
+    assign a_grid = 32'(a_idx) == ax;
+`endif
     logic          a_ok;
-    assign a_ok = m_sok && m_sh != 0 && !a_lt && a_in && 32'(a_idx) * 32'd100 == ax;
+    assign a_ok = m_sok && m_sh != 0 && !a_lt && a_in && a_grid;
 
     // the first free way / the way holding m_ref
     logic          fr_hit, mt_hit;
@@ -180,6 +190,10 @@ module md_book #(
     function automatic logic [WB-1:0] word_of(input logic [LB-1:0] i);
         return LW > 1 ? WB'(i >> 5) : '0;
     endfunction
+    // the bitmap RAM address of a book's word (just the book when it has one word)
+    function automatic logic [BAW-1:0] badr(input logic [BB-1:0] b, input logic [WB-1:0] w);
+        return LW > 1 ? BAW'({b, w}) : BAW'(b);
+    endfunction
 
     // best word of the dirty book (TOP) and the level in it (TOP1)
     logic [LW-1:0] t_s;
@@ -207,13 +221,13 @@ module md_book #(
         o_we = '0;
         o_wd = '0;
         l_ra = '0; l_we = 1'b0; l_wa = {r_b, r_idx}; l_wd = '0;
-        b_ra = '0; b_we = 1'b0; b_wa = {r_b, word_of(r_idx)}; b_wd = '0;
+        b_ra = '0; b_we = 1'b0; b_wa = badr(r_b, word_of(r_idx)); b_wd = '0;
         case (st)
             AOK: begin
                 o_wd = '{v: 1'b1, r: m_ref, slot: m_slot, side: m_side, idx: a_idx, sh: m_sh};
                 if (a_ok && fr_hit) o_we[fr_w] = 1'b1;
                 l_ra = {a_b, a_idx};
-                b_ra = {a_b, word_of(a_idx)};
+                b_ra = badr(a_b, word_of(a_idx));
             end
             ALAD: begin
                 l_we = 1'b1;
@@ -227,7 +241,7 @@ module md_book #(
                 o_wd.v  = mt_e.sh != r_dec;
                 if (mt_hit) o_we[mt_w] = 1'b1;
                 l_ra = {BB'({mt_e.slot, mt_e.side}), mt_e.idx};
-                b_ra = {BB'({mt_e.slot, mt_e.side}), word_of(mt_e.idx)};
+                b_ra = badr(BB'({mt_e.slot, mt_e.side}), word_of(mt_e.idx));
             end
             RLAD: begin
                 l_we = 1'b1;
@@ -235,12 +249,12 @@ module md_book #(
                 b_we = 1'b1;
                 b_wd = l_rd == r_take ? b_rd & ~onehot(r_idx) : b_rd;
             end
-            TOP:  b_ra = {dirty_b, t_w};
+            TOP:  b_ra = badr(dirty_b, t_w);
             TOP1: l_ra = {dirty_b, t_idx};
             CLR: begin
                 o_we = '1;                       // o_wd = 0: invalid
                 b_we = 32'(ccnt) < NB * LW;
-                b_wa = (BB + WB)'(ccnt);
+                b_wa = BAW'(ccnt);
             end
             default: ;
         endcase

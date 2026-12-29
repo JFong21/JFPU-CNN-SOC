@@ -88,7 +88,7 @@ module net_ptp #(
         .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq, .tx_ts_v, .tx_ts,
         .tm_tvalid, .tm_tready, .tm_tdata, .tm_tlast, .tm_tuser,
         .ts_tvalid, .ts_tready, .ts_tdata, .ts_tlast, .ts_tuser,
-        .stats, .tcp_rx, .tcp_tx
+        .stats, .tcp_rx, .tcp_tx, .rx_pend ()
     );
 
     // ---- the web server -------------------------------------------------------------------
