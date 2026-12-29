@@ -200,6 +200,9 @@ builds:
   rtrace:
     what: "stand-alone real-time ray tracer: a 43-stage ring of threads (one pixel each) through a primary ray generator, two ray-sphere units, a ray-floor divider, shading and lighting units, in fixed point; spheres, checkered mirror floor, sun shadows, up to 3 reflections at 320 x 240 into a double framebuffer, VGA 2x, camera from a PS/2 keyboard; no CPU"
     select: "rtrace/ (separate top rtrace/board/nexys_a7_rt_top.sv)"
+  wifi:
+    what: "stand-alone 802.11a/g OFDM receiver: packet detection, timing, carrier offset, 64-point FFT, channel estimate and equalizer, pilot phase tracking, soft demapper (BPSK..64-QAM), deinterleaver, depuncturer, K=7 soft Viterbi, descrambler and CRC-32 in RTL with no CPU, at 50 MHz; baseband int8 I/Q in and decoded frames out over netstack UDP (the board has no radio). PC side wifi/host/wf_send.py; generated test packets only"
+    select: "wifi/ (separate top wifi/board/nexys_a7_wifi_top.sv)"
 
 sections:
 
@@ -3616,3 +3619,90 @@ sections:
     tests: []
     status: gap
     open: "Vivado 2023.2 at 55281f5 meets 100 MHz (WNS +0.297 ns, WHS +0.013 ns); board not run yet"
+
+# ==================================================================================================
+- id: WIFI
+  title: "802.11a/g Wi-Fi receiver: the whole OFDM receive chain in RTL (separate top, guide 72)"
+  builds: [wifi]
+  about: |
+    wifi/model/wf_model.py is the specification: a bit-exact model of the receiver, so the RTL
+    must give the model's reports (start sample, carrier offset, status, rate, length, SIGNAL bits,
+    PSDU bytes) for any input. The test packets come from wifi/model/wf_tx.py, a floating-point
+    transmitter and channel written from the standard apart from the model (no shared code or
+    tables) and checked against the standard's published example (Annex I.1); no third-party
+    transmitter was used. wifi/dv/test_rx.py runs wf_rx (dv/tb/wf_rx_tb.sv), wifi/dv/test_board.py
+    the whole board top with a Python PC on its RMII pins.
+  scenarios:
+  - id: WIFI-01
+    kind: feature
+    title: "test transmitter vs the standard: Annex I.1 message CRC (67 33 21 B6), its SIGNAL field bits and length (880 samples), first short and long training samples, pilot polarity sequence (the model's copy equal)"
+    stimulus: "the Annex I.1 PSDU at 36 Mbit/s; the preamble"
+    check: "exact bytes / bits; samples within 0.0015 of the printed values"
+    no_bins: "published figures"
+    tests: [py/wifi/dv/test_model.py::test_annex_message_fcs, py/wifi/dv/test_model.py::test_annex_signal_field, py/wifi/dv/test_model.py::test_annex_packet_length, py/wifi/dv/test_model.py::test_preamble_samples, py/wifi/dv/test_model.py::test_pilot_polarity]
+    status: covered
+  - id: WIFI-02
+    kind: feature
+    title: "receiver model vs the transmitter: decodes the Annex packet, no losses a few dB above each rate's need (AWGN and 50 ns multipath), carrier offset reported to +-3 kHz up to +-230 kHz, no detections on noise alone at three levels"
+    stimulus: "20 packets x 5 rate/SNR/channel points; 5 offsets; 200,000 noise samples x 3"
+    check: "PSDU == sent with good FCS; |cfo - f| < 3 kHz; zero detections"
+    no_bins: "independent transmitter"
+    tests: [py/wifi/dv/test_model.py::test_model_decodes_annex, py/wifi/dv/test_model.py::test_model_per, py/wifi/dv/test_model.py::test_model_noise_only, py/wifi/dv/test_model.py::test_model_cfo_estimate]
+    status: covered
+  - id: WIFI-03
+    kind: feature
+    title: "front end and FFT: autocorrelation detection, end of the short preamble, long-preamble timing peak, coarse + fine carrier offset (CORDIC), false-alarm and detection counters; streaming 64-point FFT"
+    stimulus: "packet streams with noise, offsets, multipath; random FFT inputs incl. full scale"
+    check: "every peak index, CFO word and counter == model; FFT == model bit for bit and near numpy"
+    no_bins: "bit-exact model"
+    tests: [py/wifi/dv/test_front.py::test_front_packets, py/wifi/dv/test_units.py::test_fft_matches_model]
+    status: covered
+  - id: WIFI-04
+    kind: feature
+    title: "the whole receiver core at every rate: derotation, channel estimate, equalizer, pilot phase, demapper, deinterleaver, depuncturer, Viterbi, descrambler, CRC, report queue and output buffers"
+    stimulus: "3 packets of 30..300 octets at each of 6, 9, 12, 18, 24, 36, 48, 54 Mbit/s, CFO +-200 kHz, 50 ns multipath, input gaps"
+    check: "every report == model; PSDUs == the sent ones"
+    no_bins: "bit-exact model"
+    tests: [py/wifi/dv/test_rx.py::test_rx_each_rate]
+    status: covered
+  - id: WIFI-05
+    kind: error
+    title: "weak and odd packets: bad SIGNAL fields (parity, rate, length), bad FCS, missed packets, PSDUs of 1..5 octets (no room for an FCS), 1500 and 4095 octets, packets 50 samples apart, a slow reader of the reports"
+    stimulus: "24 packets at 1..14 dB SNR with offsets and multipath; length edge cases back to back"
+    check: "same reports, counters and every soft value as the model, including every failure"
+    no_bins: "bit-exact model"
+    tests: [py/wifi/dv/test_rx.py::test_rx_low_snr_mixed, py/wifi/dv/test_rx.py::test_rx_lengths_and_back_to_back]
+    status: covered
+  - id: WIFI-06
+    kind: perf
+    title: "throughput: 1500-octet 54 Mbit/s frames back to back with a sample on every clock (the front end stalls while the decoder catches up)"
+    stimulus: "3 frames, 16,000 samples"
+    check: "reports == model; under 6 clocks a sample (measured 5.38 = 9.3 Msample/s at 50 MHz, above the 6.1 Msample/s 100 Mbit/s Ethernet can bring)"
+    no_bins: "measured"
+    tests: [py/wifi/dv/test_rx.py::test_rx_throughput]
+    status: covered
+  - id: WIFI-07
+    kind: system
+    title: "the whole board top with a PC on the RMII pins: ARP, sample datagrams into the FIFO, frame reports in 1024-byte pieces back to the sender, statistics query, sequence gaps (lost), wrong magic (bad), duplicated / reordered (late, dropped), another port (ignored), many short frames at line rate without a stack drop"
+    stimulus: "make -C wifi board: 3 streams of 4..16 packets as datagrams at line rate (host/wf_send.py packing), one datagram removed, two foreign ones"
+    check: "frames == model on the samples that arrived; IP/UDP checksums; counters exact; stack rx_drop 0; no ARP from the board"
+    no_bins: "system test"
+    tests: [py/wifi/dv/test_board.py::test_board_frames, py/wifi/dv/test_board.py::test_board_lost_and_bad, py/wifi/dv/test_board.py::test_board_many_short]
+    status: covered
+  - id: WIFI-09
+    kind: feature
+    title: "sample clock offset tracking: pilot phase slope, drift loop, window slips both ways, up to +-40 ppm with the matching carrier offset; 1500..4095-octet frames"
+    stimulus: "model: 4 rate/length/+-40 ppm points x 3 frames; core: 4 long frames at +-20..40 ppm, 232 kHz, multipath"
+    check: "every frame decoded; core reports and every soft value == model; slips reach +4 and -1"
+    no_bins: "bit-exact model"
+    tests: [py/wifi/dv/test_model.py::test_model_clock_offset, py/wifi/dv/test_rx.py::test_rx_clock_offset]
+    status: covered
+  - id: WIFI-08
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz, wf_send.py from a PC over a real cable, frames back"
+    stimulus: "wifi/scripts/build.tcl in Vivado; the board and a PC"
+    check: "WNS/WHS >= 0; every packet decoded at 30 dB"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado 2023.2 at 9bdbdfd meets 50 MHz (WNS +3.197 ns at an RMII input, internal +4.03, WHS +0.026, no critical warnings), 14,961 LUT, 8,411 FF, 9 BRAM, 54 DSP; board not run yet"
