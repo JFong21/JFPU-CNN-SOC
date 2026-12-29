@@ -172,12 +172,13 @@ As in guide 64, these are open-source estimates: the real check is the next Viva
 detector, the drone and GPS boards. The debug module's own path (a debugger request into the
 CSR file, 10.5 raw here) only runs while the debugger works, and Vivado hasn't reported it.
 
-**Checks added:** formal `instret_eq` (the delayed counter always reads as the old one) and
-`jmp_flag` (the two-bit jump check equals the adder's bit 1), and mutants `instret_pend_lost`,
-`instret_own_counted`, `mis_jalr_carry`, `fwd_mem_we_stale`: all caught.
+**Checks added:** formal `instret_eq` (the delayed counter always reads as the old one),
+`jmp_flag` (the two-bit jump check equals the adder's bit 1) and `alu_ops` (the ALU's own
+selects give the old inputs), and mutants `instret_pend_lost`, `instret_own_counted`,
+`mis_jalr_carry`, `fwd_mem_we_stale`, `alu_fwd_srca`: all caught.
 
 ## 68.8 What's left
 
-If the next ex_mem path shows up, it will be the ALU result itself: `op_a` -> the adder ->
+If the next ex_mem path shows up, it will be the ALU result itself: `alu_op_a` -> the adder ->
 `ex_result` (the ALU, the CSR read and the M unit's answer muxed together) -> the EX/MEM flop.
 That one has no cheap fix: the add has to happen in the cycle.
