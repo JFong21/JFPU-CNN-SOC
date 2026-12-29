@@ -63,6 +63,10 @@
 #                               RMII pins: Linux pings xv6, UDP both ways, hostile frames (needs root)
 #   make xv6-net-run            the same model on a pseudo-terminal, TAP device xv6tap0 at 192.168.7.1
 #   make xv6-net-smp-test       the network test's quick steps on two harts with the NIC (HARTS=2 NIC=1)
+#   make xv6-board-image        os/xv6/build/sd_board.img: the bootable microSD card for the board (guide 67)
+#   make xv6-board-test         xv6 on the board top (board/nexys_a7_xv6_top.sv): boots from the card
+#                               model through fw/sdboot.c, shell, ping/UDP over a TAP device, reset (root)
+#   make xv6-board-run          the same model on a pseudo-terminal, TAP device xv6tap0 at 192.168.7.1
 #   make nic-test               the Ethernet controller's block tests (nic/dv, cocotb)
 #   make soc-cov                systest, count, memtest and infer with Verilator coverage, into
 #                               dv/build/cov and dv/build/fcov (dv/Makefile cov-regress calls it)
@@ -210,7 +214,7 @@ fw:
 
 # one model per program, since the firmware is baked in through a parameter
 FW_DEPS = $(if $(IS_DDR),fw/hex/ddrboot.hex fw/hex/$(PROG).ddr.hex,fw/hex/$(PROG).hex)
-$(MODEL)/Vsoc_top: $(RTL) $(wildcard $(CORE)/rtl/*.sv) sim/tb_soc.cpp $(FW_DEPS) $(MEMDIR)/weights.hex $(IMGDIR)/images.hex $(if $(filter llm llmchat,$(PROG)),mem/llm/model.hex)
+$(MODEL)/Vsoc_top: $(RTL) $(wildcard $(CORE)/rtl/*.sv) sim/tb_soc.cpp sim/tb_models.hpp $(FW_DEPS) $(MEMDIR)/weights.hex $(IMGDIR)/images.hex $(if $(filter llm llmchat,$(PROG)),mem/llm/model.hex)
 	@mkdir -p $(MODEL)
 	verilator $(VFLAGS) $(SIM_PARAMS) -Mdir $(MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp $(GPS_SRC) -o Vsoc_top > $(MODEL).log 2>&1 || (tail -40 $(MODEL).log; false)
 
@@ -431,9 +435,9 @@ define sb_model
 	verilator $(VFLAGS) $(SB_PARAMS) -GSB_DBG_OK=$(2) -GFW_HEX='"$(ROOT)/fw/hex/$(1).hex"' -Mdir $(@D) -F $(CORE)/rv32i_core.f \
 		$(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(@D).log 2>&1 || (tail -40 $(@D).log; false)
 endef
-$(SB_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/sboot.hex $(SB_KEY)
+$(SB_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp sim/tb_models.hpp $(CORE)/rv32i_core.f fw/hex/sboot.hex $(SB_KEY)
 	$(call sb_model,sboot,1)
-$(SB_MODEL_SW)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/sboot_sw.hex $(SB_KEY)
+$(SB_MODEL_SW)/Vsoc_top: $(RTL) sim/tb_soc.cpp sim/tb_models.hpp $(CORE)/rv32i_core.f fw/hex/sboot_sw.hex $(SB_KEY)
 	$(call sb_model,sboot_sw,0)
 
 sb-sim: fw $(SB_MODEL)/Vsoc_top $(SB_MODEL_SW)/Vsoc_top
@@ -454,7 +458,7 @@ XV6_PARAMS = -GFW_HEX='"$(ROOT)/fw/hex/ddrboot.hex"' -GDDR_IMAGE='"$(XV6_IMAGE)"
 xv6:
 	$(MAKE) -C os/xv6
 
-$(XV6_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
+$(XV6_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp sim/tb_models.hpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
 	@mkdir -p $(XV6_MODEL)
 	verilator $(VFLAGS) $(XV6_PARAMS) -Mdir $(XV6_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(XV6_MODEL).log 2>&1 || (tail -40 $(XV6_MODEL).log; false)
 
@@ -473,7 +477,7 @@ SD_SDHC    ?= 1
 XV6SD_MODEL = $(SIM_DIR)/xv6sd$(if $(filter 0,$(SD_SDHC)),_sc)
 XV6SD_IMAGE = $(ROOT)/os/xv6/build/sd.img
 
-$(XV6SD_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex sd/model/sd_img.c
+$(XV6SD_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp sim/tb_models.hpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex sd/model/sd_img.c
 	@mkdir -p $(XV6SD_MODEL)
 	verilator $(VFLAGS) $(XV6_PARAMS) -GSD=1 -GSD_SDHC=$(SD_SDHC) -Mdir $(XV6SD_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(XV6SD_MODEL).log 2>&1 || (tail -40 $(XV6SD_MODEL).log; false)
 
@@ -499,7 +503,7 @@ xv6-sd-run: xv6-sd-sim
 XV6NET_MODEL = $(SIM_DIR)/xv6net
 NET_TAP     ?= xv6tap0
 
-$(XV6NET_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
+$(XV6NET_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp sim/tb_models.hpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
 	@mkdir -p $(XV6NET_MODEL)
 	verilator $(VFLAGS) $(XV6_PARAMS) -GNIC=1 -Mdir $(XV6NET_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(XV6NET_MODEL).log 2>&1 || (tail -40 $(XV6NET_MODEL).log; false)
 
@@ -518,7 +522,7 @@ xv6-net-run: xv6-net-sim
 # send's atomic on a page not yet in the TLB froze this build until the core's lock fix
 XV6NETSMP_MODEL = $(SIM_DIR)/xv6net_smp
 
-$(XV6NETSMP_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
+$(XV6NETSMP_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp sim/tb_models.hpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
 	@mkdir -p $(XV6NETSMP_MODEL)
 	verilator $(VFLAGS) $(SMP_PARAMS) -GNIC=1 -Mdir $(XV6NETSMP_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(XV6NETSMP_MODEL).log 2>&1 || (tail -40 $(XV6NETSMP_MODEL).log; false)
 
@@ -530,6 +534,44 @@ xv6-net-smp-test: xv6-net-smp-sim
 nic-test:
 	$(MAKE) -C nic/dv
 
+# xv6 on the board top (guide 67): board/nexys_a7_xv6_top.sv through its pins only, the Xilinx
+# parts stubbed (dv/tb/xilinx_stubs.sv: the MIG's DDR2 model starts empty), the microSD card model
+# on the slot holding a bootable card image (os/xv6/mksdimg.py --kernel), a Linux TAP device behind
+# the PHY's RMII pins, clocked by the FPGA's own ETH_REFCLK (sim/tb_xv6_board.cpp). fw/sdboot.c
+# reads the kernel off the card into DDR2; then the shell, a file, ping and UDP both ways, the CPU
+# reset button (the card boot again, the file still there) and an empty slot
+# (scripts/xv6_board_sim.py, root for the TAP device, ~25 min). The model's UART runs at
+# 3.125 Mbaud (the board: 115200) so the console isn't the slow part.
+XV6BOARD_MODEL = $(SIM_DIR)/xv6board
+XV6BOARD_BAUD  = 3125000
+XV6BOARD_IMAGE = $(ROOT)/os/xv6/build/sd_board.img
+
+$(XV6BOARD_MODEL)/Vxv6_board_tb: $(RTL) board/nexys_a7_xv6_top.sv sim/xv6_board_tb.sv sim/tb_xv6_board.cpp sim/tb_models.hpp dv/tb/xilinx_stubs.sv $(CORE)/rv32i_core.f fw/hex/sdboot.hex sd/model/sd_img.c
+	@mkdir -p $(XV6BOARD_MODEL)
+	verilator --cc --exe --build -j 0 --top-module xv6_board_tb --assert -Wno-fatal -Wno-lint -Wno-style \
+		-Wno-MULTIDRIVEN -Wno-TIMESCALEMOD -O3 -CFLAGS -O1 -I$(ROOT)/beamformer/rtl -I$(ROOT)/spectro/rtl -I$(ROOT)/kws/rtl \
+		-CFLAGS -I$(ROOT)/$(CORE)/tb -CFLAGS -I$(ROOT)/sim '+define+FW_HEX="$(ROOT)/fw/hex/sdboot.hex"' +define+MIG_AW=19 \
+		-GUART_BAUD=$(XV6BOARD_BAUD) -Mdir $(XV6BOARD_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) \
+		$(ROOT)/dv/tb/xilinx_stubs.sv $(ROOT)/board/nexys_a7_xv6_top.sv $(ROOT)/sim/xv6_board_tb.sv \
+		$(ROOT)/sim/tb_xv6_board.cpp $(ROOT)/sd/model/sd_img.c -o Vxv6_board_tb > $(XV6BOARD_MODEL).log 2>&1 \
+		|| (tail -40 $(XV6BOARD_MODEL).log; false)
+
+# the card image to write to a real microSD card (guide 67): MBR, the kernel partition, the file system
+xv6-board-image: xv6
+	python3 os/xv6/mksdimg.py os/xv6/build/fs.img $(XV6BOARD_IMAGE) --kernel os/xv6/build/xv6.img
+
+xv6-board-sim: fw xv6-board-image $(XV6BOARD_MODEL)/Vxv6_board_tb
+
+xv6-board-test: xv6-board-sim
+	python3 scripts/xv6_board_sim.py $(XV6BOARD_MODEL)/Vxv6_board_tb --port $(XV6_PORT) --tap $(NET_TAP) \
+		--uart-div $$((100000000 / $(XV6BOARD_BAUD)))
+
+xv6-board-run: xv6-board-sim
+	python3 scripts/xv6_net_sim.py $(XV6NET_MODEL)/Vsoc_top --port $(XV6_PORT) --tap $(NET_TAP) --setup-only
+	cp $(XV6BOARD_IMAGE) $(XV6BOARD_MODEL)/run.img
+	$(XV6BOARD_MODEL)/Vxv6_board_tb +sd_image=$(XV6BOARD_MODEL)/run.img +tap=$(NET_TAP) +pty \
+		+uart_div=$$((100000000 / $(XV6BOARD_BAUD)))
+
 # two harts (guide 42): HARTS=2, coherent write-through caches (rv32i_coh), the shared CLINT, the
 # bus lock for atomics. One model; the DDR2 image is chosen when it starts (+ddr_image=):
 #   make smp-test       fw/smptest.c: coherence, atomics, IPIs, per-hart timers, code, speedup
@@ -540,7 +582,7 @@ SMP_PARAMS = -GFW_HEX='"$(ROOT)/fw/hex/ddrboot.hex"' -GHARTS=2 \
              -GICACHE_SETS=256 -GDCACHE_SETS=256 -GDC_WB=0 -GMMU=1 -GA_EXT=1 -GDDR_SIM_AW=19 \
              -CFLAGS -DDDR_CLK -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 -GUART_DIV=$(UART_DIV)
 
-$(SMP_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
+$(SMP_MODEL)/Vsoc_top: $(RTL) sim/tb_soc.cpp sim/tb_models.hpp $(CORE)/rv32i_core.f fw/hex/ddrboot.hex
 	@mkdir -p $(SMP_MODEL)
 	verilator $(VFLAGS) $(SMP_PARAMS) -Mdir $(SMP_MODEL) -F $(CORE)/rv32i_core.f $(addprefix $(ROOT)/,$(RTL)) $(ROOT)/sim/tb_soc.cpp -o Vsoc_top > $(SMP_MODEL).log 2>&1 || (tail -40 $(SMP_MODEL).log; false)
 
@@ -600,5 +642,5 @@ clean:
 	rm -rf sim/obj sim/obj_* sim/obj.*.log fw/build
 	$(MAKE) -C dv clean
 
-.PHONY: fw sim run test wg-test wg-soc-test wg-soc-test-50 sb-sim sb-test gdb-test learn-test learn-board-test gps-test gps-soc-test gps-eth-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test \
+.PHONY: fw sim run test wg-test wg-soc-test wg-soc-test-50 sb-sim sb-test gdb-test learn-test learn-board-test gps-test gps-soc-test gps-eth-test llm-test llm-chat-test llm-board-test kws-sim uart-sim uart-proto dv soc-cov ml export clean xv6 xv6-sim xv6-test xv6-run smp-sim smp-test xv6-smp-test xv6-smp-run xv6-net-smp-sim xv6-net-smp-test xv6-board-image xv6-board-sim xv6-board-test xv6-board-run \
         sd-test xv6-sd-sim xv6-sd-test xv6-sd-cut-test xv6-sd-run xv6-net-sim xv6-net-test xv6-net-run nic-test

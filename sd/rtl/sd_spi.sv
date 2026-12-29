@@ -86,7 +86,7 @@ module sd_spi
     logic [8:0]  dlen;               // 0 = 512
     logic [23:0] timeout;
     logic [15:0] crc_rx, crc_calc;
-    logic        cd_q, cd_qq;              // the card-detect switch, synchronized
+    (* ASYNC_REG = "TRUE" *) logic cd_q, cd_qq;   // the card-detect switch, synchronized
 
     logic        busy;
     /* verilator lint_off UNUSEDSIGNAL */  // off[1:0]: word registers only

@@ -19,6 +19,11 @@
 # with the matrix-vector engine in slot 8, 4 KiB + 4 KiB CPU caches, 64 KiB of on-chip memory (the
 # top's own MEM_WORDS), and the model in DDR2 behind the MIG (generated as for -wmem 1). DDR2
 # starts empty: after programming, python host/llm_chat.py loads the model and asks for prompts.
+# xv6 on the board (guide 67): -top nexys_a7_xv6_top -prog sdboot. The MNIST-size SoC with the
+# MMU core (S/U modes, Sv32, atomics), 4 KiB caches, DDR2 behind the MIG, the microSD slot and the
+# Ethernet controller. 50 MHz unless -clk_mhz 100 is given. The boot loader reads the kernel from
+# the card (os/xv6/build/sd_board.img, written with Etcher / Win32 Disk Imager), see
+# docs/learn/67-xv6-on-the-board.md. Outputs: build/sdboot/nexys_a7_sdboot.bit.
 # The learning build (guides 50-51): -top nexys_a7_learn_top -prog learn. The MNIST-size SoC with
 # the on-device learning engine in slot 8, 32 KiB of CPU memory, and the 130-image ROM of
 # mem/learn/images.hex (picked automatically; the weights and biases are mem/'s). No DDR2. After
@@ -45,7 +50,7 @@
 
 set part    xc7a100tcsg324-1
 set prog    infer
-set clk_mhz 100
+set clk_mhz ""
 set synth_xdc 0
 set top     nexys_a7_top
 set mem     mem
@@ -72,6 +77,10 @@ for {set i 0} {$i < [llength $argv]} {incr i 2} {
 }
 
 set root   [file normalize [file dirname [info script]]/..]
+set xv6_top [expr {$top eq "nexys_a7_xv6_top"}]
+if {$clk_mhz eq ""} { set clk_mhz [expr {$xv6_top ? 50 : 100}] }
+if {$xv6_top != ($prog eq "sdboot")} { error "-top nexys_a7_xv6_top and -prog sdboot go together" }
+if {$xv6_top && $clk_mhz != 50 && $clk_mhz != 100} { error "nexys_a7_xv6_top runs at 50 or 100 MHz" }
 set outdir $root/build/$prog$tag
 file mkdir $outdir
 
@@ -110,7 +119,7 @@ if {$wmem && !$det_top} { error "-wmem 1 needs -top nexys_a7_det_top" }
 set gfx_top [expr {$top eq "nexys_a7_gfx_top"}]
 set llm_top [expr {$top eq "nexys_a7_llm_top"}]
 if {$llm_top && $prog ne "llmchat"} { error "-top nexys_a7_llm_top runs the chat program: add -prog llmchat" }
-set use_mig [expr {$wmem || $gfx_top || $llm_top}]
+set use_mig [expr {$wmem || $gfx_top || $llm_top || $xv6_top}]
 if {$use_mig} {
     set ::mig_part $part
     source $root/scripts/mig/mig_ddr2.tcl
@@ -134,10 +143,11 @@ set kws_top [expr {$top eq "nexys_a7_kws_top"}]
 if {$kws_top} { lappend xdcs $root/constraints/nexys_a7_kws.xdc }
 if {$gfx_top} { lappend xdcs $root/constraints/nexys_a7_gfx.xdc $root/constraints/nexys_a7_ddr.xdc }
 if {$llm_top} { lappend xdcs $root/constraints/nexys_a7_ddr.xdc }
+if {$xv6_top} { lappend xdcs $root/constraints/nexys_a7_ddr.xdc $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_sd.xdc }
 # JTAG debug on Pmod JA (the detector top uses JA for its microphones and builds without it)
-if {$top eq "nexys_a7_top" || $kws_top || $gfx_top || $llm_top || $learn_top || $eth_top} { lappend xdcs $root/constraints/nexys_a7_jtag.xdc }
+if {$top eq "nexys_a7_top" || $kws_top || $gfx_top || $llm_top || $learn_top || $eth_top || $xv6_top} { lappend xdcs $root/constraints/nexys_a7_jtag.xdc }
 if {$eth_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc }
-if {$top ne "nexys_a7_top" && !$kws_top && !$gfx_top && !$llm_top && !$learn_top && !$eth_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
+if {$top ne "nexys_a7_top" && !$kws_top && !$gfx_top && !$llm_top && !$learn_top && !$eth_top && !$xv6_top} { lappend xdcs $root/constraints/nexys_a7_eth.xdc $root/constraints/nexys_a7_cam.xdc $root/constraints/nexys_a7_track.xdc $root/constraints/nexys_a7_sar.xdc }
 # DDR2: the clock crossing into the MIG's ui_clk, or the idle pins when there's no MIG
 if {$det_top} { lappend xdcs $root/constraints/[expr {$wmem ? "nexys_a7_ddr.xdc" : "nexys_a7_ddr_idle.xdc"}] }
 if {$synth_xdc} { read_xdc $xdcs }
@@ -151,7 +161,7 @@ if {$kws_top} {
                            -generic "KWS_TW=\"$root/spectro/mem/sp_twiddle.hex\"" \
                            -generic "KWS_MEL=\"$root/kws/mem/kws_mel.hex\""]
     set defines [list -verilog_define BF_NMIC_OVERRIDE=2]
-} elseif {$top ne "nexys_a7_top" && !$gfx_top && !$llm_top && !$learn_top && !$eth_top} {
+} elseif {$top ne "nexys_a7_top" && !$gfx_top && !$llm_top && !$learn_top && !$eth_top && !$xv6_top} {
     set ring [expr {$mics eq "ring"}]
     set dtab [expr {$ring ? "delay_tab_ring.hex" : "delay_tab.hex"}]
     set snd_generics [list -generic "SND_COEF=\"$root/beamformer/mem/fir_coef.hex\"" \

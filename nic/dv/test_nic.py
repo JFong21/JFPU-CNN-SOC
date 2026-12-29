@@ -158,9 +158,13 @@ async def test_regs(dut):
     assert await nic.rd(MAC1) & 0xFF == 0xCD
     await nic.wr(MDIO, 0x7)
     assert (int(dut.mdc.value), int(dut.mdio_o.value), int(dut.mdio_oe.value)) == (1, 1, 1)
-    dut.mdio_i.value = 0
+    dut.mdio_i.value = 0                                 # through a 2-flop synchronizer
+    for _ in range(3):
+        await RisingEdge(dut.clk)
     assert await nic.rd(MDIO) == 0x7
     dut.mdio_i.value = 1
+    for _ in range(3):
+        await RisingEdge(dut.clk)
     assert await nic.rd(MDIO) == 0xF
     st = await nic.rd(STATUS)
     assert st == ST_TXIDLE, hex(st)
