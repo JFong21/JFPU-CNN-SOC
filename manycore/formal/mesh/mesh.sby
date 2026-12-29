@@ -1,0 +1,37 @@
+# noc_mesh end to end (mesh_formal.sv, docs/learn/66): the real mesh, every router and link,
+# against free network-interface stand-ins, for any length of run (ABC PDR)
+# BOUNDED (abc bmc3): every run of up to the given number of cycles from reset. The unbounded
+# guarantee comes from the router proofs + the link graph (guide 66); these check the whole
+# mesh directly, with no reasoning in between, as far as the solver gets in minutes (it slows ~4x a cycle)
+#   bmc_2x2     M1 + M2 for 10 cycles: packets arrive at their node whole and alone; any chosen
+#               flit arrives unchanged, in order, after exactly the flits sent before it on that pair
+#   bmc_3x3     the same for 7 cycles on nine routers (the middle one with all five ports)
+#   cover       a chosen flit gets across; every node sends and receives in the same cycle
+[tasks]
+bmc_2x2
+bmc_3x3
+cover
+
+[options]
+bmc_2x2: mode bmc
+bmc_2x2: depth 10
+bmc_3x3: mode bmc
+bmc_3x3: depth 7
+cover: mode cover
+cover: depth 14
+
+[engines]
+cover: smtbmc yices
+~cover: abc bmc3
+
+[script]
+bmc_2x2: read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv noc_mesh.sv mesh_formal.sv --top mesh_formal -G W=2 -G H=2 -G TS=3 -G TD=0
+bmc_3x3: read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv noc_mesh.sv mesh_formal.sv --top mesh_formal -G W=3 -G H=3 -G TS=2 -G TD=6
+cover:     read_slang -j 1 -D FORMAL noc_pkg.sv noc_router.sv noc_mesh.sv mesh_formal.sv --top mesh_formal -G W=2 -G H=2 -G TS=3 -G TD=0
+prep -top mesh_formal
+
+[files]
+../../rtl/noc_pkg.sv
+../../rtl/noc_router.sv
+../../rtl/noc_mesh.sv
+mesh_formal.sv

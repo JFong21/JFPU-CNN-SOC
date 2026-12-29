@@ -1,0 +1,32 @@
+# noc_ni: the network interface's side of the network's contract (ni_formal.sv, docs/learn/66),
+# for any length of run (ABC PDR), against any CPU access pattern and any network behaviour
+#   prove      N1-N5 on a 3 x 2 mesh at (2, 1): a size that isn't a power of 2, so the "is
+#              the destination inside the mesh" compare really refuses some
+#   prove_16   the same at (15, 15) of a 16 x 16 mesh (every 4-bit destination is inside)
+#   cover      a full packet goes out; a chosen flit is read back from a full receive FIFO
+[tasks]
+prove
+prove_16
+cover
+
+[options]
+prove: mode prove
+prove_16: mode prove
+cover: mode cover
+cover: depth 20
+
+[engines]
+cover: smtbmc yices
+~cover: abc pdr
+
+[script]
+prove:    read_slang -j 1 -D FORMAL noc_pkg.sv noc_fifo.sv noc_ni.sv ni_formal.sv --top ni_formal -G W=3 -G H=2 -G X=2 -G Y=1
+prove_16: read_slang -j 1 -D FORMAL noc_pkg.sv noc_fifo.sv noc_ni.sv ni_formal.sv --top ni_formal -G W=16 -G H=16 -G X=15 -G Y=15
+cover:    read_slang -j 1 -D FORMAL noc_pkg.sv noc_fifo.sv noc_ni.sv ni_formal.sv --top ni_formal -G W=3 -G H=2 -G X=2 -G Y=1
+prep -top ni_formal
+
+[files]
+../../rtl/noc_pkg.sv
+../../rtl/noc_fifo.sv
+../../rtl/noc_ni.sv
+ni_formal.sv

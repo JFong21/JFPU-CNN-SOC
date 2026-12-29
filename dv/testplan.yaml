@@ -3249,6 +3249,79 @@ sections:
     tests: []
     status: gap
     open: "Vivado done: 50 MHz met (WNS +0.091, WHS +0.022), 10,085 LUT (2,848 LUTRAM), 4,231 FF, 53.5 BRAM after the LUT-RAM fix (first build 23.6k LUT / 19.3k FF); the board and a real PC still to do"
+  - id: MC-01
+    kind: feature
+    title: "many-core network: packets arrive at the right tile, whole and alone, unchanged, in order per pair, none lost or doubled; the network empties after traffic stops (no lock-up) on meshes 1x1..8x8"
+    stimulus: "dv/tb/tb_noc.sv random packets 0-64 words from every node: uniform, transpose, hotspot, bit complement, neighbour, all-to-one; loads to 100% with sinks ready 10-100%; sources pausing mid-packet; DEPTH 2/4/8; 23 cases x 2 seeds"
+    check: "per-flit scoreboard at every ejection port (destination, len, last, source + sequence, payload hash); every packet sent arrives within the drain time"
+    no_bins: "scoreboard checks every flit"
+    tests: [py/manycore/dv/test_noc.py::test_mesh, make/manycore:test]
+    status: covered
+  - id: MC-02
+    kind: feature
+    title: "router contract (G1 unchanged/no loss/order, G2 XY turn rule + never off the mesh, G3 wormhole, G4 valid/ready, G5 no idling + round-robin fairness <= 4) for any length of run at all 16 kinds of position (middle, 4 corners, 4 edges, 1x3 column, 3x1 row, 1x1) plus (15,9) and (15,15) of 16x16, under only the neighbours' guarantees"
+    stimulus: "formal/router/router_formal.sv, free inputs under E1-E3 (assume-guarantee); ABC PDR"
+    check: "all 18 prove_* tasks PASS; covers (packet end with other outputs busy, all five outputs at once, fairness bound 4 reached)"
+    no_bins: "formal"
+    tests: [make/manycore/formal:all, py/manycore/formal/mutate.py]
+    status: covered
+  - id: MC-03
+    kind: feature
+    title: "deadlock freedom: the channel dependency graph built from the router's proven rules has no cycle for every mesh 1x1..16x16 (Dally and Seitz); a router allowing X-first or Y-first has one"
+    stimulus: "formal/cdg.py, and --both"
+    check: "no cycle (XY); a cycle found in 2x2 (--both)"
+    no_bins: "exhaustive graph check"
+    tests: [make/manycore/formal:cdg]
+    status: covered
+  - id: MC-04
+    kind: feature
+    title: "whole mesh, no router reasoning: packets at the right node whole and alone; any chosen flit arrives unchanged, in order after exactly the flits sent before it on its pair (BOUNDED: 10 cycles 2x2, 7 cycles 3x3)"
+    stimulus: "formal/mesh/mesh_formal.sv: real noc_mesh, free network-interface stand-ins (whole packets, <= 3 flits)"
+    check: "bmc_2x2, bmc_3x3 PASS; cover a chosen flit across, every node sending and receiving at once"
+    no_bins: "formal (bounded)"
+    tests: [make/manycore/formal:all]
+    status: covered
+  - id: MC-05
+    kind: feature
+    title: "network interface: every register; destination outside the mesh and 65th word set TX_ERR (cleared by W1C) and send nothing; empty and 64-word packets; send to self; RX_LAST; RXDATA empty reads 0; round trip with every tile; replies from all tiles at once; receive buffer flooded past full backs up without loss"
+    stimulus: "fw/nitest.c on 1x1, 2x2, 3x2 and 4x4 chips"
+    check: "every check prints ok, ALL OK"
+    no_bins: "self-checking firmware"
+    tests: [py/manycore/dv/test_demo.py::test_nitest]
+    status: covered
+  - id: MC-06
+    kind: system
+    title: "many-core chip running the demo: ping map, Mandelbrot and heat (halo exchange) on 1..15 workers; results identical to the single-core run and to the Python model; more workers always faster"
+    stimulus: "fw/demo.c on 2x2 and 4x4 (make -C manycore run)"
+    check: "sums + picture == model/mc_model.py; 'yes' on every run; cycles strictly falling; 15 workers >= 11x on Mandelbrot (12.25x)"
+    no_bins: "self-checking + model"
+    tests: [py/manycore/dv/test_demo.py::test_demo, make/manycore:run]
+    status: covered
+  - id: MC-08
+    kind: feature
+    title: "network interface contract: valid/ready on inject, header inside the mesh with own source and len = words appended, packet = words appended in order with last on the final flit only, no gaps once started, SEND outside the mesh sends nothing; receive FIFO returns any chosen flit after exactly the ones before it, none lost or doubled (any length of run)"
+    stimulus: "formal/ni/ni_formal.sv: real noc_ni + noc_fifo, free CPU (stalled request held) and free network; ABC PDR on a 3x2 mesh at (2,1) and 16x16 at (15,15)"
+    check: "ni:prove, ni:prove_16 PASS; covers (full packet out, followed flit read from a full FIFO); mutate.py ni_* 6/6 caught"
+    no_bins: "formal"
+    tests: [make/manycore/formal:all, py/manycore/formal/mutate.py]
+    status: covered
+  - id: MC-09
+    kind: system
+    title: "demo protocol robust to timing: heat strips handed out with a pause, so a neighbour's first edge row arrives before a worker's start message (used to hang at 8 workers); tile registers not reset (RF_RESET=0) with every uninitialised flop and memory random"
+    stimulus: "fw/demo.c built with HEAT_GAP=400 (demo_gap), Verilator --x-initial unique +verilator+rand+reset+2"
+    check: "DONE, heat sum == model, every run 'yes'"
+    no_bins: "self-checking + model"
+    tests: [py/manycore/dv/test_demo.py::test_demo_gap]
+    status: covered
+  - id: MC-07
+    kind: system
+    title: "on the board: Vivado fit and timing of the 4x4 chip at 50 MHz, the demo on the console, LEDs per tile"
+    stimulus: "manycore/scripts/build.tcl in Vivado; a terminal at 1 Mbaud"
+    check: "fits; WNS/WHS >= 0; demo output as in simulation"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "board not run. Vivado 2023.2 at c45fd38 fits + 50 MHz met: 44,798 LUT (70.7%, 2,968 LUTRAM), 18,023 FF, 94 BRAM, 64 DSP, slices 80.1%, WNS +5.994 / WHS +0.026 ns, no critical warnings (register files RAM32M). Earlier builds 33c64c3/7335416 53.5k LUT, 33.9k FF (regfile as FFs). Fallback 4x3 (-tclargs -h 3)"
 # ==================================================================================================
 - id: XB
   title: "xv6 on the board top: boot from the microSD card, Ethernet (guide 67)"
