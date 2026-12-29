@@ -3529,10 +3529,10 @@ sections:
     status: covered
   - id: CHS-08
     kind: system
-    title: "on the board: Vivado timing and resources at 100 MHz, a game on the VGA monitor with a USB keyboard, ch_uci.py in a chess GUI over the USB-UART"
+    title: "on the board: Vivado timing and resources at 75 MHz, a game on the VGA monitor with a USB keyboard, ch_uci.py in a chess GUI over the USB-UART"
     stimulus: "chesshw/scripts/build.tcl in Vivado; the board"
     check: "WNS/WHS >= 0; games played"
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~21k Yosys LUTs, 9.9k FF, 8 DSP, 4.5 BRAM; worst path about 9.9 ns est, so 100 MHz is not certain)"
+    open: "Vivado at 245cb31 (100 MHz, no MMCM): missed by 4.189 ns (eval blend into an unregistered DSP input; board-register fanout -1.6 ns), 20,126 LUT, 11,943 FF, 5.5 BRAM, 2 DSP, and no UART_RXD_OUT pin; fixed: blend stage, UART pin, 75 MHz MMCM clock. The 75 MHz build and the board still to do"

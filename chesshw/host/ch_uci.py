@@ -4,7 +4,7 @@ another engine's match runner) talk UCI to this script, which talks to the board
 
     python3 ch_uci.py --port COM6                  the board over its USB-UART (1 Mbaud)
     python3 ch_uci.py --port /dev/pts/5            the board simulation (make -C chesshw pty)
-    python3 ch_uci.py --model --nps 5000000        the reference model (model/ch_fast) instead
+    python3 ch_uci.py --model --nps 3540000        the reference model (model/ch_fast) instead
                                                    of hardware: identical moves for the same
                                                    node limit; time becomes nodes at --nps
 
@@ -121,14 +121,14 @@ class Board:
 
 class Model:
     """the C reference model: same moves as the hardware for the same node limit"""
-    def __init__(self, nps):
+    def __init__(self, nps, clk):
         exe = os.path.join(HERE, "..", "model", "ch_fast")
         src = exe + ".c"
         if not os.path.exists(exe) or os.path.getmtime(exe) < os.path.getmtime(src):
             subprocess.run(["cc", "-O2", "-o", exe, src], check=True)
         self.p = subprocess.Popen([exe, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.nps = nps
-        self.clk = 100_000_000
+        self.clk = clk
 
     def hello(self):
         return "model"
@@ -182,12 +182,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", help="serial port of the board (or a pty of the simulation)")
     ap.add_argument("--baud", type=int, default=1_000_000)
-    ap.add_argument("--clk", type=int, default=100_000_000, help="board clock, Hz (time -> cycles)")
+    ap.add_argument("--clk", type=int, default=75_000_000, help="board clock, Hz (time -> cycles)")
     ap.add_argument("--model", action="store_true", help="use the reference model instead of a board")
-    ap.add_argument("--nps", type=int, default=5_000_000, help="with --model: nodes per second to assume")
+    ap.add_argument("--nps", type=int, default=3_540_000, help="with --model: nodes per second to assume (the board: 3.54 M at 75 MHz)")
     ap.add_argument("--overhead", type=int, default=30, help="ms kept back per move for the link")
     args = ap.parse_args()
-    eng = Model(args.nps) if args.model else Board(args.port, args.baud, args.clk)
+    eng = Model(args.nps, args.clk) if args.model else Board(args.port, args.baud, args.clk)
 
     board = chess.Board()
     worker = None

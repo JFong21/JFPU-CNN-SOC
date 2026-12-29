@@ -9,10 +9,13 @@
 //           15..8 number of legal moves
 //   7-seg   depth of the last search, kilo-nodes per second
 //   UART    1 Mbaud 8N1 (BAUD_DIV clocks per bit), protocol in rtl/ch_link.sv
+//   clock   everything runs on 75 MHz from an MMCM (100 MHz x 9 / 12): Vivado missed 100 MHz
+//           by 4.2 ns at 245cb31; VGA pixels are every 3rd clock (25 MHz). In simulation
+//           (no SYNTHESIS macro) the MMCM is left out and the testbench clock is used as is.
 module nexys_a7_chess_top #(
-    parameter int CLK_HZ   = 100_000_000,
-    parameter int BAUD_DIV = 100,
-    parameter int DEB      = 1_000_000,             // button debounce, clocks (10 ms)
+    parameter int CLK_HZ   = 75_000_000,
+    parameter int BAUD_DIV = CLK_HZ / 1_000_000,
+    parameter int DEB      = CLK_HZ / 100,          // button debounce, clocks (10 ms)
     parameter int THINK_Q  = CLK_HZ / 4             // think time at SW[2:0] = 0, clocks
 )(
     input  logic        CLK100MHZ,
@@ -33,11 +36,26 @@ module nexys_a7_chess_top #(
     output logic        VGA_VS
 );
     import ch_pkg::*;
-    wire clk = CLK100MHZ;
+    logic clk, locked;
+`ifdef SYNTHESIS
+    logic clk_fb, clk_u;
+    MMCME2_BASE #(.CLKIN1_PERIOD (10.0), .CLKFBOUT_MULT_F (9.0), .DIVCLK_DIVIDE (1),
+                  .CLKOUT0_DIVIDE_F (100.0 * 9.0 / (CLK_HZ / 1.0e6))) u_mmcm (
+        .CLKIN1 (CLK100MHZ), .CLKFBIN (clk_fb), .CLKFBOUT (clk_fb), .CLKOUT0 (clk_u),
+        .LOCKED (locked), .RST (1'b0), .PWRDWN (1'b0),
+        .CLKFBOUTB (), .CLKOUT0B (), .CLKOUT1 (), .CLKOUT1B (), .CLKOUT2 (), .CLKOUT2B (),
+        .CLKOUT3 (), .CLKOUT3B (), .CLKOUT4 (), .CLKOUT5 (), .CLKOUT6 ());
+    BUFG u_bufg (.I (clk_u), .O (clk));
+`else
+    assign clk    = CLK100MHZ;
+    assign locked = 1'b1;
+`endif
 
+    // reset: held while the button is down or the MMCM isn't locked, released synchronously
     logic [3:0] rst_sr;
-    always_ff @(posedge clk or negedge CPU_RESETN)
-        if (!CPU_RESETN) rst_sr <= '0; else rst_sr <= {rst_sr[2:0], 1'b1};
+    wire rst_in_n = CPU_RESETN && locked;
+    always_ff @(posedge clk or negedge rst_in_n)
+        if (!rst_in_n) rst_sr <= '0; else rst_sr <= {rst_sr[2:0], 1'b1};
     wire rst_n = rst_sr[3];
 
     logic [15:0] sw1, sw2;

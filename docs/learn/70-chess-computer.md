@@ -63,7 +63,7 @@ Mate scores are `±(30000 − ply)`, so the engine prefers the quickest mate and
                        ch_engine  (one state machine, board stack + frame stack)
                         |      \
              ch_make (one move,  ch_gen: ch_att (attack matrix) -> move matrix -> ch_iter
-             one clock)          ch_eval (4-stage evaluation pipeline)
+             one clock)          ch_eval (5-stage evaluation pipeline)
 ```
 
 | file | what it is |
@@ -137,7 +137,7 @@ S_MAKE   push the position, make the move in the registers (one clock)
 S_LEGAL  2 clocks later the new attack matrix is ready: if the mover's king is attacked,
          pop and try the next move; else count the node
 S_PUSH   push the frame, open the child window (-beta, -alpha), depth - 1
-S_ENTER  depth 0 -> quiescence: stand pat on the evaluation (4 clocks of pipeline)
+S_ENTER  depth 0 -> quiescence: stand pat on the evaluation (5 clocks of pipeline)
 ...
 S_RET    pop the frame and position, S_UPD: best / alpha / beta cutoff / killers
 ```
@@ -175,7 +175,7 @@ blended by the game phase (`(mg x ph + eg x (32 − ph)) / 32`, one DSP multiply
 (popcounts of the attack matrix), bishop pair, doubled / isolated / passed pawns.
 
 Written the obvious way it was correct and, in the open-source timing estimate, 171 ns deep:
-the pawn terms were a serial chain of 266 logic levels. Restructured as four pipeline stages
+the pawn terms were a serial chain of 266 logic levels. Restructured as pipeline stages
 with adder trees (per-file and per-rank partial sums registered before the final tree), the
 whole block fits a 10 ns clock. The search waits for the pipeline in its quiescence state,
 so the extra latency costs a few clocks per leaf, not correctness.
@@ -214,25 +214,31 @@ on a Linux pseudo-terminal, and the same tool works against it.
 
 **Speed.** `make nps` searches 48 middle-game positions (the 16 match openings plus a few
 moves of the engine's own play) to 20,000 nodes each in the RTL simulation, checks every
-answer against the model, and counts clocks: **20.2 clocks per node, about 4.96 million
-nodes per second at 100 MHz.** A node is a legal move made (the same count the model and
+answer against the model, and counts clocks: **21.2 clocks per node, about 3.54 million
+nodes per second at the board's 75 MHz** (4.7 million if it ran at 100 MHz). A node is a legal move made (the same count the model and
 the UCI `nodes` field use). The single-threaded C model of the same algorithm does about
 0.7 million on one core of the cloud container, so the board is roughly 7x a straightforward
 C implementation of itself, and far behind a modern engine (Stockfish searches tens of
 millions of nodes per second per core, with much better pruning).
 
-**Size and timing** (open-source estimate, `make est`; Vivado not yet run): about 21k Yosys
-LUTs (Yosys usually counts ~20% more than Vivado), 9.9k flip-flops, 8 DSP, 4 RAMB36 + 1
-RAMB18 (piece art and font), the stacks in LUT RAM. The worst path is about 9.9 ns
-estimated (the iterator's last stage: a 384-bit find-first-set and the key mux), with four
-more paths between 9.2 and 9.5 ns, so 100 MHz is close and only Vivado can decide. `CLK_HZ`
-and the think times are parameters if it has to run slower.
+**Size and timing.** The first Vivado 2023.2 build (commit 245cb31, everything on the 100
+MHz board clock) used 20,126 LUTs, 11,943 flip-flops, 5.5 block RAMs and 2 DSPs, and missed
+100 MHz by 4.2 ns. The open-source estimate had said 9.9 ns; it missed two things. The worst
+path was the evaluation's phase blend: the game-phase sum and its clamp fed straight into a
+DSP's unregistered adder input, which costs far more inside a real DSP than the estimate's
+generic cell. That blend now has its own pipeline stage with registered inputs (one more
+clock per leaf). The rest were about 1.6 ns over and nearly all routing: the 268-bit board
+register fans out to every column of the attack matrix and the move generator. Those wires
+are what makes the design what it is, so instead of fighting them the board now runs on 75
+MHz from an MMCM (100 x 9 / 12): the VGA pixel is every 3rd clock and the UART bit 75
+clocks. `scripts/build.tcl -clk_mhz 100` tries 100 MHz again. (The 75 MHz build's result
+goes here once Vivado has run it.)
 
 **Strength.** Only games actually played count. Games were run with `host/ch_match.py`
 against Stockfish 16 limited by its `UCI_Elo` option, at 0.25 s per move for both (the
-board's lowest think-time setting). The board's side was played by the model at 1,090,000
+board's lowest think-time setting). The board's side was played by the model at 780,000
 nodes per move, which is what the board searches in 0.25 s minus the 30 ms the UCI tool
-keeps back for the link (4.96 M/s x 0.22 s); by 70.6 those are the board's moves.
+keeps back for the link (3.54 M/s x 0.22 s); by 70.6 those are the board's moves.
 
 | opponent (0.25 s per move) | games | won | drawn | lost | score | Elo difference (rough 95%) |
 |---|---|---|---|---|---|---|

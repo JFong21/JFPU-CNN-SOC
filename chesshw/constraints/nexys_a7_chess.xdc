@@ -80,6 +80,7 @@ set_property -dict { PACKAGE_PIN P17 IOSTANDARD LVCMOS33 } [get_ports BTNL]
 set_property -dict { PACKAGE_PIN M17 IOSTANDARD LVCMOS33 } [get_ports BTNR]
 set_property -dict { PACKAGE_PIN P18 IOSTANDARD LVCMOS33 } [get_ports BTND]
 set_property -dict { PACKAGE_PIN C4  IOSTANDARD LVCMOS33 } [get_ports UART_TXD_IN]
+set_property -dict { PACKAGE_PIN D4  IOSTANDARD LVCMOS33 } [get_ports UART_RXD_OUT]
 ## Inputs are synchronized (2 flops) or quasi-static; outputs are slow next to the clock
 ## (LEDs, display, VGA at 25 MHz, UART at 1 Mbaud).
 set_false_path -from [get_ports {CPU_RESETN SW[*] BTNC BTNU BTND BTNL BTNR PS2_CLK PS2_DATA UART_TXD_IN}]

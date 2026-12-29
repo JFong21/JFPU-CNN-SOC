@@ -214,7 +214,7 @@ module ch_engine (
                 st       <= S_ENTER;
             end
 
-            S_ENTER: if (stab >= 3'd4 && !perft_m && ply != 6'd0 && !rchk) begin
+            S_ENTER: if (stab >= 3'd5 && !perft_m && ply != 6'd0 && !rchk) begin
                 // draw check first (once per node)
                 if (pos.hm >= 7'd100 || dead_r) begin
                     ret_v <= '0;
@@ -224,7 +224,7 @@ module ch_engine (
                     rph <= 1'b0;
                     st  <= S_REP;
                 end
-            end else if (stab >= 3'd4) begin
+            end else if (stab >= 3'd5) begin
                 if (ply == 6'd0) res_chk <= chk_r[pos.stm];
                 fr.first <= 1'b1;
                 if (perft_m) begin

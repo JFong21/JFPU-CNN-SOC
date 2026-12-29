@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Play games between two UCI engines and write them out as PGN, with a score summary.
 
-    python3 ch_match.py --a "python3 ch_uci.py --model --nps 4800000" \
+    python3 ch_match.py --a "python3 ch_uci.py --model --nps 3540000" \
                         --b /usr/games/stockfish --b-opt UCI_LimitStrength=true --b-opt UCI_Elo=1500 \
                         --movetime 1.0 --games 20 --pgn games.pgn
 

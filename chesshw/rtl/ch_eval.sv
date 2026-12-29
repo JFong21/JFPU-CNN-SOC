@@ -1,5 +1,5 @@
-// Static evaluation (ch_model.evaluate), in 4 pipeline stages straight from the board
-// registers. The result is valid 4 clocks after the board last changed (stage 3 also needs
+// Static evaluation (ch_model.evaluate), in 5 pipeline stages straight from the board
+// registers. The result is valid 5 clocks after the board last changed (stage 3 also needs
 // the attacked-square masks, valid 2 clocks after a change).
 //
 //   material + piece-square tables: one small table per square (13 piece codes), summed
@@ -9,8 +9,9 @@
 //
 //   E1  per-square table values summed in 16 groups of 4; piece masks
 //   E2  16 -> 4 partial sums; piece counts; king squares -> king table values; pawn terms
-//   E3  material total; phase blend (a multiply); mobility counts
-//   E4  everything added; negated if black is to move
+//   E3  material total; game phase; king table values; mobility counts
+//   E4  phase blend (two multiplies, inputs from registers); the other terms added
+//   E5  the two added; negated if black is to move
 module ch_eval (
     input  logic          clk,
     input  ch_pkg::pos_t  p,
@@ -155,22 +156,19 @@ module ch_eval (
 
     // ---------------- E3
     logic signed [15:0] mat3;
-    logic signed [15:0] blend3;            // (mg * ph + eg * (32 - ph)) >>> 5
+    logic [5:0]  ph3;                      // game phase 0..32
+    logic signed [8:0]  mg3, eg3;          // king tables, white - black
     logic [6:0]  mw3, mb3;
     logic signed [7:0] bp3;
     logic signed [11:0] pawn3;
     logic        stm3;
     always_ff @(posedge clk) begin
         logic [9:0] ph;
-        logic signed [15:0] prod;
-        logic signed [8:0]  mg, eg;
         mat3  <= g4[0] + g4[1] + g4[2] + g4[3];
         ph     = 10'(c_n) + 10'(c_bw) + 10'(c_bb) + 10'd3 * 10'(c_r) + 10'd6 * 10'(c_q);
-        if (ph > 10'd32) ph = 10'd32;
-        mg     = (kwv2 ? 9'(ch_kmg(kw2)) : 9'sd0) - (kbv2 ? 9'(ch_kmg(kb2)) : 9'sd0);
-        eg     = (kwv2 ? 9'(ch_keg(kw2)) : 9'sd0) - (kbv2 ? 9'(ch_keg(kb2)) : 9'sd0);
-        prod   = 16'(mg) * $signed({6'd0, ph}) + 16'(eg) * $signed({6'd0, 10'd32 - ph});
-        blend3 <= prod >>> 5;
+        ph3   <= ph > 10'd32 ? 6'd32 : 6'(ph);
+        mg3   <= (kwv2 ? 9'(ch_kmg(kw2)) : 9'sd0) - (kbv2 ? 9'(ch_kmg(kb2)) : 9'sd0);
+        eg3   <= (kwv2 ? 9'(ch_keg(kw2)) : 9'sd0) - (kbv2 ? 9'(ch_keg(kb2)) : 9'sd0);
         mw3   <= pop64(by_r[0] & ~ow2);
         mb3   <= pop64(by_r[1] & ~ob2);
         bp3   <= (c_bw >= 7'd2 ? 8'(CH_BPAIR) : 8'sd0) - (c_bb >= 7'd2 ? 8'(CH_BPAIR) : 8'sd0);
@@ -181,10 +179,22 @@ module ch_eval (
         stm3  <= stm2;
     end
 
-    // ---------------- E4
+    // ---------------- E4: the phase blend (multiplies from registers only); the other terms
+    logic signed [15:0] blend4;            // (mg * ph + eg * (32 - ph)) >>> 5
+    logic signed [15:0] rest4;
+    logic        stm4;
+    always_ff @(posedge clk) begin
+        logic signed [15:0] prod;
+        prod   = 16'(mg3) * $signed({10'd0, ph3}) + 16'(eg3) * $signed({10'd0, 6'd32 - ph3});
+        blend4 <= prod >>> 5;
+        rest4  <= mat3 + 16'(CH_MOB) * (16'(mw3) - 16'(mb3)) + 16'(bp3) + 16'(pawn3);
+        stm4   <= stm3;
+    end
+
+    // ---------------- E5
     always_ff @(posedge clk) begin
         logic signed [15:0] e;
-        e  = mat3 + blend3 + 16'(CH_MOB) * (16'(mw3) - 16'(mb3)) + 16'(bp3) + 16'(pawn3);
-        ev <= stm3 ? -e : e;
+        e  = rest4 + blend4;
+        ev <= stm4 ? -e : e;
     end
 endmodule

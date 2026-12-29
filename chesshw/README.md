@@ -18,5 +18,5 @@ Run: `make -C chesshw model | test | board | nps | pty | formal | formal-mut | c
 (see the Makefile header). Tests need Verilator 5, `pip install chess pytest`; games need a
 UCI engine such as Stockfish.
 
-Speed in RTL simulation: 20.2 clocks per node, about 4.96 million nodes per second at 100 MHz.
-Not yet built in Vivado or run on the board.
+Clock 75 MHz (MMCM). Speed in RTL simulation: 21.2 clocks per node, about 3.54 million nodes per
+second. Vivado at 245cb31 (100 MHz then) missed by 4.2 ns, hence 75 MHz; not yet run on the board.
