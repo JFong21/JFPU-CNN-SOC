@@ -9,6 +9,14 @@ BLE is made of (wire hops, input muxes, LUTs, and whether it starts at a flip-fl
 pad). Least squares on wire and ipin + lut (clk_q and pad_in held: they are a small, fixed part
 of every path), then the spread: the largest Vivado / estimate ratio is what Device.margin must
 cover. Prints the fit and how the current table does; changes nothing.
+
+Only the long paths matter for the divider, so by default only BLEs whose estimate is at least
+half their design's slowest are fitted (--min-frac). Short paths (5 to 15 ns: a LUT or two next
+to its source) run up to 1.6x the estimate in Vivado, because a fixed part of every path (the
+source's clock-to-out and its first net) is larger than the table's clk_q/pad_in; fitted with
+everything, they pull the wire delay down and the LUT delay up. Second Vivado run (2026-12-29):
+the long paths are 0.74x to 1.15x the estimate and every design's slowest Vivado path is
+0.94x to 0.99x its slowest estimate.
 """
 import argparse
 import os
@@ -26,15 +34,17 @@ def read_csv(path):
     return [dict(zip(head, ln.split(','))) for ln in lines[1:]]
 
 
-def rows_for(fabric_ends_path):
-    """-> [(vivado_ns, counts dict)] for every BLE that Vivado found a path to."""
+def rows_for(fabric_ends_path, min_frac=0.0):
+    """-> [(vivado_ns, counts dict)] for every BLE that Vivado found a path to whose estimate is
+    at least min_frac of the design's slowest."""
     ends_path = fabric_ends_path.replace('.fabric_ends.csv', '.ends.csv')
     flow = {(r['x'], r['y'], r['k']): r for r in read_csv(ends_path)}
     out = []
+    top = max((float(f['est_ns']) for f in flow.values()), default=0.0)
     for r in read_csv(fabric_ends_path):
         v = float(r['vivado_ns'])
         f = flow.get((r['x'], r['y'], r['k']))
-        if v <= 0 or f is None:
+        if v <= 0 or f is None or float(f['est_ns']) < min_frac * top:
             continue
         out.append((v, {k: int(f[k]) for k in ('clk_q', 'pad_in', 'wire', 'ipin', 'lut')}))
     return out
@@ -65,10 +75,12 @@ def ratios(rows, d):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('csv', nargs='+', help='<name>.fabric_ends.csv files (with <name>.ends.csv beside each)')
+    ap.add_argument('--min-frac', type=float, default=0.5,
+                    help="fit only BLEs whose estimate is at least this fraction of their design's slowest (default 0.5)")
     a = ap.parse_args()
     rows = []
     for p in a.csv:
-        rs = rows_for(p)
+        rs = rows_for(p, a.min_frac)
         print(f'{p}: {len(rs)} endpoints')
         rows += rs
     d = Delays()

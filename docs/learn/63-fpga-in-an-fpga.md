@@ -181,6 +181,26 @@ one) or a new design can come out differently, so a bitstream's clock is only ch
 `make fabric-sta` has passed on it. `flow/calibrate.py` redoes the fit
 from new Vivado results.
 
+That check came next, on a fresh route of the board (the loader changed) with the new dividers.
+All four clocked examples pass, and every slowest path is now just under its estimate:
+
+| example | Vivado slowest path | estimate | x 1.25 | clock period (div) | slack |
+|---|---|---|---|---|---|
+| blinky | 67.9 ns | 70.3 ns | 87.9 ns | 90 ns (9) | +22.2 ns |
+| knight | 92.4 ns | 98.4 ns | 123.0 ns | 130 ns (13) | +37.7 ns |
+| hexcount | 141.3 ns | 144.5 ns | 180.6 ns | 190 ns (19) | +48.6 ns |
+| lock | 61.1 ns | 65.0 ns | 81.3 ns | 90 ns (9) | +29.0 ns |
+
+Paths from `ghigh` have about 10,250 ns of slack against `SETTLE` + `div`. Adder and mult have
+no flip-flops, so nothing is timed. The run also wrote Vivado's arrival at every used BLE, 392 of
+them. The long paths (at least half their design's slowest) are 0.83x to 1.15x the estimate.
+The short ones, a LUT or two from their source, run up to 1.6x. That is because every path pays
+a fixed start-up cost (the source's clock-to-out and its first net) that is bigger than the
+table's 0.5 ns. Short paths never set the clock, so `flow/calibrate.py` fits only the long
+ones by default. On this run it gives wire 3.46 ns and input mux + LUT 5.70 ns. The split
+moves between runs because longer paths have more of both. The table stays as it is: its
+estimates already sit slightly above Vivado for every slowest path.
+
 Why not let Vivado time it? Vivado sees the fabric, not your design: every wire mux can select
 a wire that leads back to itself through other muxes, so the netlist is full of combinational
 loops, and which paths exist depends on bits Vivado never sees. So the board's XDC tells Vivado
@@ -321,12 +341,14 @@ area is routing.
 
 ## 63.10 What's left
 
-- The board (testplan EF-10): Vivado 2023.2 builds the fabric at 100 MHz (WNS +1.669 ns, WHS
-  +0.028 ns, 23,812 LUTs, 17,364 flip-flops; synthesis not timing driven, the XDC read after
-  it); nobody has loaded a design on the board yet.
-- Fabric timing is a fit to one Vivado run plus a 1.25 margin. The run with the new dividers
-  (`make fabric-sta`) should show every example passing. Measuring a few paths on the board
-  (a ring oscillator in the fabric, counted by the host) would check the fit against silicon.
+- The board (testplan EF-10): Vivado 2023.2 builds the fabric at 100 MHz (WNS +2.718 ns, WHS
+  +0.026 ns, 23,827 LUTs, 17,375 flip-flops; synthesis not timing driven, the XDC read after
+  it), and `make fabric-sta` passes for every example with the dividers above. Nobody has
+  loaded a design on the board yet.
+- Fabric timing is a fit to Vivado plus a 1.25 margin. It was checked on two routes of the
+  board, but only for these six designs; a new design is signed off only by its own
+  `make fabric-sta`. Measuring a few paths on the board (a ring oscillator in the fabric,
+  counted by the host) would check the fit against silicon.
 - Carry chains, longer wires (length 2 or 4), clusters with local crossbars, block RAM tiles,
   timing-driven placement: each is a step toward a real architecture and a good next exercise.
 
