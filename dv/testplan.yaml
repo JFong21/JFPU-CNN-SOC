@@ -197,6 +197,9 @@ builds:
   chess:
     what: "stand-alone chess computer: legal move generation (64 x 64 attack matrix, move matrix, ordered move iterator), evaluation pipeline and alpha-beta search (negamax, quiescence, killers, check extension, iterative deepening, node/clock limits) in RTL with no CPU; VGA board with own piece art, PS/2 keyboard, 7-segment display, UART link (host/ch_uci.py speaks UCI to chess programs)"
     select: "chesshw/ (separate top chesshw/board/nexys_a7_chess_top.sv)"
+  rtrace:
+    what: "stand-alone real-time ray tracer: a 43-stage ring of threads (one pixel each) through a primary ray generator, two ray-sphere units, a ray-floor divider, shading and lighting units, in fixed point; spheres, checkered mirror floor, sun shadows, up to 3 reflections at 320 x 240 into a double framebuffer, VGA 2x, camera from a PS/2 keyboard; no CPU"
+    select: "rtrace/ (separate top rtrace/board/nexys_a7_rt_top.sv)"
 
 sections:
 
@@ -3544,3 +3547,72 @@ sections:
     tests: []
     status: gap
     open: "Vivado 2023.2 at 9b9570f: 75 MHz met (WNS +0.958, WHS +0.030, no failing endpoints, no critical warnings), 21,908 LUT, 13,015 FF, 6 BRAM, 2 DSP; worst path pos -> u_gen.chk_r, 12.2 ns, 85% routing. (245cb31 at 100 MHz missed by 4.189 ns; a4f1065 at 75 MHz by 16.8 ns from ch_dead; both fixed.) The board still to do"
+
+# ==================================================================================================
+- id: RT
+  title: "Real-time ray tracer: primary, shadow and mirror rays in RTL (separate top, guide 71)"
+  builds: [rtrace]
+  about: |
+    rtrace/model/rt_model.py is the specification: every number is an integer with the RTL's
+    width and binary point, so the RTL must draw the model's frame bit for bit (and take the
+    model's number of thread steps). The model itself is checked against a floating-point ray
+    tracer of the same scene. rtrace/dv/test_core.py runs rt_scene + rt_core (dv/tb/rt_tb.sv),
+    rtrace/dv/test_board.py the whole board top on its pins with the VGA picture grabbed off them.
+  scenarios:
+  - id: RT-01
+    kind: feature
+    title: "reference model: exact integer square root, unit primary rays (table + Newton) for every pixel and heading, picture vs a double-precision ray tracer, number ranges on random scenes, camera rules (steps, clamps, pitch limit, Home), spheres per pass change only the pass count, a camera inside a sphere sees only its shadowed inner wall"
+    stimulus: "20,000 square roots; 40 headings x 76,800 rays; 3 camera views; 300 random scenes with 3 bounces"
+    check: "isqrt == math.isqrt; | |d| - 1 | < 2^-14; PSNR >= 28 dB (4x4 box filter); no intermediate leaves its RTL width"
+    no_bins: "independent floating-point implementation"
+    tests: [py/rtrace/dv/test_model.py::test_isqrt_exact, py/rtrace/dv/test_model.py::test_primary_rays_are_unit, py/rtrace/dv/test_model.py::test_matches_float_ray_tracer, py/rtrace/dv/test_model.py::test_random_scenes_fit_number_ranges, py/rtrace/dv/test_model.py::test_camera_update_rules, py/rtrace/dv/test_model.py::test_spp_changes_only_the_pass_count, py/rtrace/dv/test_model.py::test_inside_a_sphere_sees_only_its_inner_wall]
+    status: covered
+  - id: RT-02
+    kind: feature
+    title: "arithmetic blocks: 16-stage bit-serial square root of 32 bits, 19-stage restoring divider 40 / 18 bits"
+    stimulus: "20,000 random square roots of every width plus squares and squares - 1; every one of the 2^20 inputs rt_sphere can give (disc << 12); 20,000 divisions with the quotient below 2^19 (as rt_plane checks), extremes"
+    check: "root == floor(sqrt(x)); quotient == floor(num / den)"
+    no_bins: "random + exhaustive against Python"
+    tests: [py/rtrace/dv/test_units.py::test_isqrt_and_divider, py/rtrace/dv/test_units.py::test_isqrt_every_sphere_input]
+    status: covered
+  - id: RT-03
+    kind: feature
+    title: "ray tracer core: primary rays, nearest of 8 spheres and the floor (2 spheres a pass), shading, shadow rays (stopping at the first blocker), mirror rays up to 3 bounces, sky and sun, fog, dithering; every pixel written once; the ring never idles mid-frame"
+    stimulus: "the board's scene at 320 x 240 from two cameras; 320 random scenes (0..8 spheres, any size, colour, reflectivity, sun, floor, camera, 0..3 bounces, shadows on/off; 1 and 2 spheres a pass); edge cases (camera inside a sphere, no spheres, all mirrors, grazing sun, sunk sphere, spheres at the camera, the world's corner)"
+    check: "frame == rt_model.render bit for bit; thread steps == model passes; 76,800 writes, none twice; frame under 1.67 M clocks (60 frames/s at 100 MHz)"
+    no_bins: "bit-exact model"
+    tests: [py/rtrace/dv/test_core.py::test_default_frame_320x240, py/rtrace/dv/test_core.py::test_random_scenes, py/rtrace/dv/test_core.py::test_edge_scenes]
+    status: covered
+  - id: RT-04
+    kind: feature
+    title: "frame setup: camera moved by the held keys n vsyncs' worth (old heading, world box and height clamps, pitch limit, Home), animation (orbit, bounce), camera vectors from the sine table"
+    stimulus: "120 random key sets with 0..15 vsyncs, long pushes to the limits; frames rendered on the way"
+    check: "camera == rt_model.update_camera after every setup; frames == model with the animated scene"
+    no_bins: "bit-exact model"
+    tests: [py/rtrace/dv/test_core.py::test_camera_keys_and_animation]
+    status: covered
+  - id: RT-05
+    kind: system
+    title: "the whole board top on its pins: PS/2 keys (plain and E0 extended, make and break, keys of no use), held-key flight, frame loop (setup, render to the back picture, swap in vertical blanking), VGA timing and 2x2 pixels"
+    stimulus: "make -C rtrace board: scan codes on the keyboard pins, VGA grabbed off the pins"
+    check: "each picture on the screen == model for its frame's camera, animation time and switches; camera path == update_camera of the keys and vsync counts seen; 513 hsyncs, 480 lines"
+    no_bins: "system test"
+    tests: [py/rtrace/dv/test_board.py::test_keyboard_flight]
+    status: covered
+  - id: RT-06
+    kind: system
+    title: "switches (reflections off, shadows off, animation stopped, 3 bounces), buttons (move, turn, home), 7-segment frame time and frames per second, LEDs; the 75 MHz build (VGA pixel every 3 clocks)"
+    stimulus: "switches and buttons on the pins; 7-segment display read off its pins over a full scan"
+    check: "pictures == model with those settings; render time shown == rt_core's clock count / 10,000 with the point; LED state"
+    no_bins: "system test"
+    tests: [py/rtrace/dv/test_board.py::test_switches_buttons_display, py/rtrace/dv/test_board.py::test_75mhz_clock]
+    status: covered
+  - id: RT-07
+    kind: system
+    title: "on the board: Vivado timing and resources at 100 MHz, the picture on a VGA monitor, flying with a USB keyboard, frame rate on the display"
+    stimulus: "rtrace/scripts/build.tcl in Vivado; the board"
+    check: "WNS/WHS >= 0; 60 frames/s shown"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado 2023.2 at 55281f5 meets 100 MHz (WNS +0.297 ns, WHS +0.013 ns); board not run yet"
