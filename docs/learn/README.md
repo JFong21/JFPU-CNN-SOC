@@ -80,6 +80,7 @@ boxes on the screen, and links every step to the guide that covers it.
 | 66 | [A many-core chip: 16 RISC-V cores on a network](66-many-core-chip.md) | a network-on-chip instead of a bus: flits and packets, valid/ready links, wormhole switching, XY routing and why it can't deadlock (channel dependency graph, Dally and Seitz), a 5-port router with round-robin output holding and a turn-pruned crossbar, a CPU network interface, assume-guarantee proofs of the router (and what they leave to software: protocol deadlock), speed-up vs communication (Mandelbrot 12.3x on 15 cores, heat 3.5x) |
 | 67 | [xv6 on the board](67-xv6-on-the-board.md) | a board top for a Unix: the MMU core, DDR2 behind the MIG, the microSD slot and the Ethernet PHY on one chip; a boot loader that runs the SD spec's SPI start-up and reads the kernel out of an MBR partition into DDR2; a two-partition card written from Windows; a 50 MHz clock for a first try; testing a board top through its pins only, with a card model in the slot and a Linux TAP device behind a PHY clocked by the FPGA |
 | 69 | [A market data engine in hardware](69-market-data-engine.md) | an exchange's order feed (ITCH 5.0 messages in MoldUDP64 packets, synthetic data) into live order books with no CPU; sequence numbers, gaps and re-requests over UDP; a hash table that finds an order in one RAM read; the best of 1,024 price levels from a two-level bitmap and priority encoders; conflation so the output never falls behind; deadlock rules with the stack; wire-to-wire latency from hardware timestamps; a 2-clocks-a-byte bottleneck in the stack found at line rate |
+| 70 | [A chess computer in hardware](70-chess-computer.md) | a chess engine with no CPU: a 64 x 64 attack matrix in logic, moves generated in MVV/LVA order by a "next move after this one" priority encoder instead of a sorted list, alpha-beta search with quiescence, killers and iterative deepening as one state machine with a board stack (copy-make), a 4-stage evaluation pipeline; perft and a model that the RTL matches node for node; VGA board, USB keyboard, UCI over the UART; ~5 million nodes/s and 48 games against Stockfish |
 
 ## Runnable examples (numpy only)
 
@@ -164,5 +165,9 @@ is the detector build's real worst timing path, used in guide 11.
 | **sequence gap** | a sequence number higher than the next one expected: messages were lost, so the receiver asks for them again before applying more | 69 |
 | **conflation** | folding several updates into one when the output is busy, so it carries only the latest state and never queues up | 69 |
 | **store-and-forward** | a receiver that keeps a whole frame and checks its FCS before handing any of it on, so the frame's own wire time is part of the latency | 69 |
+| **alpha-beta** | minimax search that skips a move's remaining replies once one of them proves the move is worse than an alternative already found | 70 |
+| **perft** | the number of leaf nodes of the full legal-move tree to a fixed depth; published counts test a move generator | 70 |
+| **quiescence search** | searching captures only past the nominal depth, so the evaluation is never taken in the middle of an exchange | 70 |
+| **copy-make** | doing a move on a copy of the position and throwing the copy away afterwards, instead of undoing the move | 70 |
 | **UART** | a simple serial line: start bit, 8 data bits, stop bit | 6, 8 |
 | **Wishbone** | the simple on-chip bus between the CPU and the peripherals | 5, 6 |

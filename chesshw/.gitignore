@@ -5,3 +5,4 @@ __pycache__/
 formal/*/*/
 formal/results.txt
 build/
+pty.txt

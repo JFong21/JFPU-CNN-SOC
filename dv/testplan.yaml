@@ -194,6 +194,9 @@ builds:
   mde:
     what: "stand-alone market data engine: netstack on the RMII pins with a MoldUDP64 / ITCH 5.0-style feed parser (md_rx: sequence numbers, gaps, re-requests), order books (md_book: 1,024 x 4-way hash table of orders, 1,024-level ladders with two-level bitmaps per stock and side) and a top-of-book publisher with wire-to-wire latency counters (md_engine); no CPU; synthetic feed only. PC side mde/host/md_feed.py, md_watch.py"
     select: "mde/ (separate top mde/board/nexys_a7_mde_top.sv)"
+  chess:
+    what: "stand-alone chess computer: legal move generation (64 x 64 attack matrix, move matrix, ordered move iterator), evaluation pipeline and alpha-beta search (negamax, quiescence, killers, check extension, iterative deepening, node/clock limits) in RTL with no CPU; VGA board with own piece art, PS/2 keyboard, 7-segment display, UART link (host/ch_uci.py speaks UCI to chess programs)"
+    select: "chesshw/ (separate top chesshw/board/nexys_a7_chess_top.sv)"
 
 sections:
 
@@ -3455,3 +3458,81 @@ sections:
     tests: []
     status: gap
     open: "Vivado done (55cdc70): 50 MHz met (WNS +1.885, WHS +0.015), 7,681 LUT, 9,425 FF, 32.5 BRAM, 12 DSP; PC tools run unchanged on Linux's network stack against the simulated board (sudo make -C mde tap: TAP device, 10% loss caught up, every update received); the board, Windows and the real cable still to do"
+
+# ==================================================================================================
+- id: CHS
+  title: "Chess computer: move generation, evaluation and alpha-beta search in RTL (separate top, guide 70)"
+  builds: [chess]
+  about: |
+    chesshw/model/ch_model.py is the specification, checked against python-chess and the
+    published perft counts; chesshw/model/ch_fast.c is the same model in C. The RTL must equal
+    the model exactly: the legal moves in generator order, perft counts, and for searches the
+    move, score, depth, node count and every iteration's report. chesshw/dv/test_engine.py
+    runs the engine alone (dv/tb/ch_tb.sv), chesshw/dv/test_board.py the whole board top on its
+    pins. Formal: chesshw/formal (attack matrix vs a geometric spec, move iterator k-induction).
+  scenarios:
+  - id: CHS-01
+    kind: feature
+    title: "reference model: legal moves (pins, checks, castling rights and attacked paths, en passant, promotion), perft, evaluation and search; C port identical"
+    stimulus: "3,000 random reachable positions; the 7 standard perft positions; 200 random positions for evaluation and searches"
+    check: "legal moves == python-chess; perft == published counts; C == Python in moves, evaluation, search results"
+    no_bins: "independent implementation + published numbers"
+    tests: [py/chesshw/dv/test_model.py::test_legal_moves_vs_python_chess, py/chesshw/dv/test_model.py::test_perft_python_model, py/chesshw/dv/test_model.py::test_perft_fast_model, py/chesshw/dv/test_model.py::test_fast_equals_python_moves_eval, py/chesshw/dv/test_model.py::test_fast_equals_python_search, make/chesshw:model]
+    status: covered
+  - id: CHS-02
+    kind: feature
+    title: "RTL move generation: attack matrix, move matrix, MVV/LVA order iterator, make (castling rook, en passant, promotion, rights), check flag"
+    stimulus: "perft of the 7 standard positions (depth 3, 4 for the endgame); legal moves of 400 random positions; perft 3 of 40 random positions"
+    check: "published perft counts; move list == ch_model.legal_moves in generator order; in-check flag; perft == ch_fast"
+    no_bins: "bit-exact model + published numbers"
+    tests: [py/chesshw/dv/test_engine.py::test_perft_standard, py/chesshw/dv/test_engine.py::test_move_order_random, py/chesshw/dv/test_engine.py::test_perft_random]
+    status: covered
+  - id: CHS-03
+    kind: feature
+    title: "RTL search: negamax alpha-beta, quiescence with stand pat, PV move first, two killers per ply, check extension, mate/stalemate scores, iterative deepening, node limit mid-iteration, clock-cycle limit, evaluation pipeline"
+    stimulus: "120 random positions to depth 3, 40 to depth 4, 60 at depth 9 with a 1,500-node limit; tactics positions (mates, stalemate, mate in 2, promotion, en passant); clock limits"
+    check: "move, score, depth, nodes and every iteration report == model; clock limit stops within 200 clocks of the limit"
+    no_bins: "bit-exact model"
+    tests: [py/chesshw/dv/test_engine.py::test_search_random, py/chesshw/dv/test_engine.py::test_search_tactics, py/chesshw/dv/test_engine.py::test_cycle_limit]
+    status: covered
+  - id: CHS-04
+    kind: system
+    title: "the whole board top on its pins: keyboard game (cursor, pick up / put down, illegal target refused, engine reply), take back, swap, flip, promotion choice, mate and stalemate screens, F3 move now, VGA frame timing and pixels"
+    stimulus: "make -C chesshw board: PS/2 scan codes on the pins, UART bytes, VGA grabbed off the pins"
+    check: "board state after each key; the engine's reply == model at the node count it reached; pixels of the board, pieces and text panel"
+    no_bins: "system test"
+    tests: [py/chesshw/dv/test_board.py::test_keyboard_game, py/chesshw/dv/test_board.py::test_promotion_mate_screen]
+    status: covered
+  - id: CHS-05
+    kind: flow
+    title: "UART link: V version, P set position (bad checksum -> E), T perft, G search with depth / node / clock limits -> I per iteration then B, S stop; link mode and Esc back to the keyboard"
+    stimulus: "packets on the UART pin, including corrupted ones"
+    check: "replies byte exact; perft and searches == model"
+    no_bins: "system test"
+    tests: [py/chesshw/dv/test_board.py::test_uart_link]
+    status: covered
+  - id: CHS-06
+    kind: feature
+    title: "formal: the attack matrix equals a geometric definition for every board; the move iterator returns the next valid key above the last one, never skipping or repeating (k-induction); 7 mutants caught"
+    stimulus: "make -C chesshw formal; make -C chesshw formal-mut"
+    check: "att prove PASS, iter prove PASS, every mutant FAIL"
+    no_bins: "formal"
+    tests: [make/chesshw:formal, make/chesshw:formal-mut]
+    status: covered
+  - id: CHS-07
+    kind: system
+    title: "PC side: host/ch_uci.py as a UCI engine over a pseudo-terminal into the board simulation; games against Stockfish 16; speed measurement"
+    stimulus: "make -C chesshw pty + ch_uci.py --port; ch_match.py; make -C chesshw nps"
+    check: "every move the simulated board played == model at the same node limit (dv/check_pgn.py); nps answers == model"
+    no_bins: "system test"
+    tests: [make/chesshw:nps]
+    status: covered
+  - id: CHS-08
+    kind: system
+    title: "on the board: Vivado timing and resources at 100 MHz, a game on the VGA monitor with a USB keyboard, ch_uci.py in a chess GUI over the USB-UART"
+    stimulus: "chesshw/scripts/build.tcl in Vivado; the board"
+    check: "WNS/WHS >= 0; games played"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built or run: Vivado and the board need Joseph's PC (open-source estimate: ~21k Yosys LUTs, 9.9k FF, 8 DSP, 4.5 BRAM; worst path about 9.9 ns est, so 100 MHz is not certain)"

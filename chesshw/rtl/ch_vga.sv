@@ -298,12 +298,16 @@ module ch_vga #(
         end
     end
 
-    // text character under the beam, looked up ahead of time: the next column's character
-    // and column 0's are computed from stable counters, then loaded as the counters step
+    // text character under the beam, looked up ahead of time: the whole row's characters are
+    // computed from stable counters, then the next one is loaded as the counters step
     logic [5:0] t_next, t_first, t_cur;
+    logic [11:0][5:0] t_row;               // every character of the current text row
+    logic [11:0][5:0] t_row_c;
+    always_comb for (int c = 0; c < 12; c++) t_row_c[c] = text_at(ctr, 4'(c));
     always_ff @(posedge clk) begin
-        t_next  <= text_at(ctr, ctc + 4'd1);
-        t_first <= text_at(ctr, 4'd0);
+        t_row   <= t_row_c;
+        t_next  <= ctc < 4'd11 ? t_row[ctc + 4'd1] : 6'd0;
+        t_first <= t_row[0];
         if (ce) begin
             if (hx == 10'(PX - 1)) t_cur <= t_first;
             else if (ctp == 4'd15) t_cur <= t_next;

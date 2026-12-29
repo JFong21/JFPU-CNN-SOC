@@ -86,7 +86,8 @@ module ch_eval (
     // ---------------- E2
     logic signed [15:0] g4 [4];
     logic [6:0]  c_n, c_bw, c_bb, c_r, c_q;
-    logic signed [8:0] mg2, eg2;
+    logic [5:0]  kw2, kb2;                     // king squares (black's mirrored)
+    logic        kwv2, kbv2;
     logic signed [8:0]  pf_c [8], pf2 [8];       // doubled + isolated, per file
     logic signed [9:0]  pp_c [8], pp2 [8];       // passed, per rank (8 squares each)
     always_comb begin
@@ -141,8 +142,10 @@ module ch_eval (
         c_r  <= pop64(m_r);
         c_q  <= pop64(m_q);
         // a missing king contributes 0 (never happens in a legal position)
-        mg2  <= (|m_kw ? 9'(ch_kmg(sq_of(m_kw))) : 9'sd0) - (|m_kb ? 9'(ch_kmg(sq_of(m_kb) ^ 6'd56)) : 9'sd0);
-        eg2  <= (|m_kw ? 9'(ch_keg(sq_of(m_kw))) : 9'sd0) - (|m_kb ? 9'(ch_keg(sq_of(m_kb) ^ 6'd56)) : 9'sd0);
+        kw2  <= sq_of(m_kw);
+        kb2  <= sq_of(m_kb) ^ 6'd56;
+        kwv2 <= |m_kw;
+        kbv2 <= |m_kb;
         pf2   <= pf_c;
         pp2   <= pp_c;
         ow2  <= m_ow;
@@ -160,10 +163,13 @@ module ch_eval (
     always_ff @(posedge clk) begin
         logic [9:0] ph;
         logic signed [15:0] prod;
+        logic signed [8:0]  mg, eg;
         mat3  <= g4[0] + g4[1] + g4[2] + g4[3];
         ph     = 10'(c_n) + 10'(c_bw) + 10'(c_bb) + 10'd3 * 10'(c_r) + 10'd6 * 10'(c_q);
         if (ph > 10'd32) ph = 10'd32;
-        prod   = 16'(mg2) * $signed({6'd0, ph}) + 16'(eg2) * $signed({6'd0, 10'd32 - ph});
+        mg     = (kwv2 ? 9'(ch_kmg(kw2)) : 9'sd0) - (kbv2 ? 9'(ch_kmg(kb2)) : 9'sd0);
+        eg     = (kwv2 ? 9'(ch_keg(kw2)) : 9'sd0) - (kbv2 ? 9'(ch_keg(kb2)) : 9'sd0);
+        prod   = 16'(mg) * $signed({6'd0, ph}) + 16'(eg) * $signed({6'd0, 10'd32 - ph});
         blend3 <= prod >>> 5;
         mw3   <= pop64(by_r[0] & ~ow2);
         mb3   <= pop64(by_r[1] & ~ob2);
