@@ -278,7 +278,8 @@ typedef struct {
 
 /* see ch_model.Search.is_draw */
 static int is_draw(Srch *S, const Pos *p, int ply) {
-    if (p->hm >= 100 || dead_position(p)) return 1;
+    if (p->hm >= 100) { Att a; attacks(p, &a); if (!in_check_a(&a, p->stm)) return 1; }
+    if (dead_position(p)) return 1;
     for (int d = 4; d <= p->hm; d += 2) {
         const Pos *q;
         if (d <= ply) q = &S->path[ply - d];
@@ -325,6 +326,7 @@ static int negamax(Srch *S, const Pos *p, int depth, int alpha, int beta, int pl
     if (ply >= CH_MAXPLY - 1) return evaluate(p, &a);
     int chk = in_check_a(&a, p->stm);
     if (chk && ply > 0) depth++;
+    int fifty = ply > 0 && p->hm >= 100;   /* in check here: see is_draw */
     if (depth <= 0) return qsearch(S, p, alpha, beta, ply);
     MList L; gen(p, &a, &L);
     /* build the order: pv, captures, killers, quiets */
@@ -373,6 +375,7 @@ static int negamax(Srch *S, const Pos *p, int depth, int alpha, int beta, int pl
         }
     }
     if (!legal) return chk ? -(CH_MATE - ply) : 0;
+    if (fifty) { *bmo = bm; return 0; }
     *bmo = bm;
     return best;
 }

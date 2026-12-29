@@ -155,7 +155,7 @@ module ch_game #(
         h_q <= hist[h_ra];
     end
     logic dead;
-    ch_dead u_dead (.bd (root.bd), .dead);
+    ch_dead u_dead (.clk, .bd (root.bd), .dead);           // 2 clocks behind root (G_LIST takes longer)
 
     assign lk_busy   = go_p || perft_p || pos_p || (owner_link && gs == G_LINK);
     assign lk_info_v = owner_link && e_info;

@@ -197,3 +197,16 @@ def test_search_repetition_rescue():
     o = run_rtl("rescue", [req(fen, 0, 4, 0, 0, hist), req(fen, 0, 4)])
     assert o[0]["res"]["score"] == 0 and o[0]["res"]["move"] == (7, 15, 0)
     assert o[1]["res"]["score"] < -300
+
+
+def test_fifty_move_mate_stands():
+    """with the halfmove clock at 99, Rd8# is still mate (FIDE 9.3), a check that isn't mate
+    is the fifty-move draw, and a quiet move is a draw at once; == model node for node"""
+    cases = ["6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 99 1", "6k1/8/8/8/8/8/8/3R2K1 w - - 99 1",
+             "7k/8/8/8/8/8/8/R6K w - - 99 1", "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 98 1"]
+    outs = run_rtl("fifty", [req(f, 0, 4) for f in cases])
+    for fen, o in zip(cases, outs):
+        r = o["res"]
+        assert (uci(fen, r["mv_v"], r["move"]), r["score"], r["depth"], r["nodes"]) == fast().search(fen, 4, 0), fen
+    assert outs[0]["res"]["score"] == M.MATE - 1
+    assert outs[1]["res"]["score"] == 0 and outs[2]["res"]["score"] == 0

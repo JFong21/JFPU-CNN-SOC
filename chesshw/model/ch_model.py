@@ -504,7 +504,11 @@ def evaluate(p, att=None):
 #     informed). A stopped iteration's depth isn't reported as completed.
 #   - draws: every node but the root (main search and quiescence) first checks, before
 #     anything else, whether its position is a draw and if so scores 0 with no moves made:
-#     the halfmove clock has reached 100 (fifty-move rule), it is a dead position
+#     the halfmove clock has reached 100 (fifty-move rule; but a side in check is searched as
+#     usual and scores 0 at the end only if it has a legal move, so a mate on that move
+#     stands, as FIDE 9.3 says. Such a node is never a quiescence node: the check extension
+#     keeps it in the main search, and quiescence moves are captures, which reset the
+#     clock), it is a dead position
 #     (dead_position), or it repeats an earlier position. Earlier positions are the line from
 #     the root and then the game before the root (hist, oldest first); only those 4, 6, ...
 #     plies back and no further back than the halfmove clock can be the same (an
@@ -533,7 +537,9 @@ class Search:
         self.nodes += 1
 
     def is_draw(self, p, ply):
-        if p.hm >= 100 or dead_position(p):
+        # fifty-move rule: a draw now unless the side to move is in check, which might be
+        # mate (FIDE 9.3: a mate on that move stands); negamax settles that case at its end
+        if (p.hm >= 100 and not in_check(p, p.stm)) or dead_position(p):
             return True
         k = p.key()
         d = 4
@@ -606,6 +612,7 @@ class Search:
         chk = in_check(p, p.stm, att)
         if chk and ply > 0:
             depth += 1
+        fifty = ply > 0 and p.hm >= 100     # (in check here, see is_draw)
         if depth <= 0:
             return self.qsearch(p, alpha, beta, ply), None
         best, bm, legal = -INF, None, False
@@ -630,6 +637,8 @@ class Search:
                         break
         if not legal:
             return (-(MATE - ply) if chk else 0), None
+        if fifty:                           # not mate: the fifty-move draw
+            return 0, bm
         return best, bm
 
     def run(self):

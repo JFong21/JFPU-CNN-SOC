@@ -107,6 +107,13 @@ def test_draw_rules_in_search():
     # fifty-move rule: with the clock at 99 every move but a capture or pawn move draws
     assert M.search(M.from_fen("7k/8/8/8/8/8/8/R6K w - - 99 1"), 3)["score"] == 0
     assert M.search(M.from_fen("7k/8/8/8/8/8/8/R6K w - - 0 1"), 3)["score"] > 300
+    # ... but a mate on the hundredth halfmove stands (FIDE 9.3): Rd8# with the clock at 99
+    mate = "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 99 1"
+    r = M.search(M.from_fen(mate), 3)
+    assert r["score"] == M.MATE - 1 and M.uci_str(M.from_fen(mate), r["move"]) == "d1d8"
+    assert f.search(mate, 3, 0) == ("d1d8", r["score"], r["depth"], r["nodes"])
+    # a check on that move that isn't mate is still the fifty-move draw
+    assert M.search(M.from_fen("6k1/8/8/8/8/8/8/3R2K1 w - - 99 1"), 3)["score"] == 0
     # repetition: white, a queen for a rook down, has played Kh2 Qc5 Kh1 Qc4; Kh2 again repeats
     p = M.from_fen("7k/8/8/8/2q5/8/8/R6K w - - 0 1")
     game = [p]

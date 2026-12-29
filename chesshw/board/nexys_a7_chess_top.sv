@@ -38,6 +38,7 @@ module nexys_a7_chess_top #(
     import ch_pkg::*;
     logic clk, locked;
 `ifdef SYNTHESIS
+`ifndef CH_NO_MMCM          // (scripts/est.sh: the open-source estimate has no MMCM model)
     logic clk_fb, clk_u;
     MMCME2_BASE #(.CLKIN1_PERIOD (10.0), .CLKFBOUT_MULT_F (9.0), .DIVCLK_DIVIDE (1),
                   .CLKOUT0_DIVIDE_F (100.0 * 9.0 / (CLK_HZ / 1.0e6))) u_mmcm (
@@ -46,6 +47,10 @@ module nexys_a7_chess_top #(
         .CLKFBOUTB (), .CLKOUT0B (), .CLKOUT1 (), .CLKOUT1B (), .CLKOUT2 (), .CLKOUT2B (),
         .CLKOUT3 (), .CLKOUT3B (), .CLKOUT4 (), .CLKOUT5 (), .CLKOUT6 ());
     BUFG u_bufg (.I (clk_u), .O (clk));
+`else
+    assign clk    = CLK100MHZ;
+    assign locked = 1'b1;
+`endif
 `else
     assign clk    = CLK100MHZ;
     assign locked = 1'b1;

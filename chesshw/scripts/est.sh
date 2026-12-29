@@ -13,7 +13,7 @@ NEXTPNR=${NEXTPNR:-$TOOLS/nextpnr-xilinx/build/nextpnr-xilinx}; CHIPDB=${CHIPDB:
 O=$R/build/timing/chess; mkdir -p "$O"
 cd "$R"          # yowasp (WebAssembly) only sees files under the directory it starts in
 SRCS="$(sed -e 's#^\.\./\.\./##' -e 's#^\(ch_[a-z_]*\.sv\)#chesshw/rtl/\1#' chesshw/rtl/board.f | tr '\n' ' ')"
-yowasp-yosys -q -l "$O/read.log" -p "read_slang -j 1 --allow-use-before-declare --unroll-limit=10000000 -DSYNTHESIS \
+yowasp-yosys -q -l "$O/read.log" -p "read_slang -j 1 --allow-use-before-declare --unroll-limit=10000000 -DSYNTHESIS -DCH_NO_MMCM \
   -I chesshw/rtl $SRCS chesshw/board/nexys_a7_chess_top.sv --top nexys_a7_chess_top; \
   hierarchy -top nexys_a7_chess_top; write_rtlil -readable $O/chess.il"
 "$YOSYS" -q -l "$O/synth_flat.log" -p "read_rtlil $O/chess.il; synth_xilinx -flatten -abc9 -arch xc7 -top nexys_a7_chess_top; \

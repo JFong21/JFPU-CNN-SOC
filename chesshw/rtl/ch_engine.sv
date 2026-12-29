@@ -91,15 +91,22 @@ module ch_engine (
     logic [39:0] clim;
     logic [5:0]  maxd;
     // draw check
-    logic        rchk, rph, rsrc, dead_c, dead_r;
+    logic        rchk, rph, rsrc, dead_r;
     logic [7:0]  rd;                       // plies back of the candidate
     pos_t        rep_q;                    // the candidate from the board stack
-    wire  [7:0]  rd_g = rd - 8'(ply);      // ... or this many plies before the root
-    wire         rd_ok = rd <= {1'b0, pos.hm} && (rd <= 8'(ply) || rd_g <= gh_n);
+    // the next candidate's checks and addresses are worked out a clock ahead, into registers
+    // (S_ENTER for 4 plies back, then each compare clock for 2 more)
+    logic        rd_ok, rsrc_n;
+    logic [5:0]  rd_ba;                    // its board stack address (ply - rd)
+    logic [7:0]  rd_ga;                    // its history address (gh_wp - (rd - ply))
+    wire  [7:0]  rn   = st == S_ENTER ? 8'd4 : rd + 8'd2;
+    wire  [7:0]  rn_g = rn - 8'(ply);      // ... this many plies before the root
     assign gh_re = st == S_REP && !rph;
     // a candidate 4 plies back exists (else no repetition is possible)
-    wire         rep4 = pos.hm >= 7'd4 && (ply >= 6'd4 || 8'd4 - 8'(ply) <= gh_n);
-    assign gh_ra = gh_wp - rd_g;
+    // (registered: ply and pos have settled for a clock by the time S_ENTER reaches stab 5)
+    logic        rep4;
+    always_ff @(posedge clk) rep4 <= pos.hm >= 7'd4 && (ply >= 6'd4 || 8'd4 - 8'(ply) <= gh_n);
+    assign gh_ra = rd_ga;
 
     // ---------------- position logic
     logic [63:0] by_r [2];
@@ -116,9 +123,14 @@ module ch_engine (
         .clk, .p (pos), .by_r, .chk_r, .vr_r, .it_req, .it_chk, .it_first, .it_start, .it_max,
         .it_last (fr.last), .it_q, .it_quiet, .it_done, .it_found, .it_key);
     ch_eval u_eval (.clk, .p (pos), .by_r, .ev);
+    // fifty-move rule: a draw at once unless the side to move is in check (it might be mated:
+    // FIDE 9.3, the mate stands); in check, the node is searched and scores 0 at the end if
+    // it had a legal move. Never a quiescence node: the check extension keeps a checked node
+    // in the main search, and quiescence moves are captures, which reset the clock.
+    wire         fifty    = ply != 6'd0 && pos.hm >= 7'd100;
+    wire         fifty_nc = pos.hm >= 7'd100 && !chk_r[pos.stm];
     ch_make u_make (.p (pos), .m (cand), .q (made));
-    ch_dead u_dead (.bd (pos.bd), .dead (dead_c));
-    always_ff @(posedge clk) dead_r <= dead_c;
+    ch_dead u_dead (.clk, .bd (pos.bd), .dead (dead_r));     // valid 2 clocks after pos changes
 
     // ---------------- stacks (distributed RAM: written in one clock, read without a clock)
     pos_t   bstk [MAXPLY];
@@ -128,12 +140,21 @@ module ch_engine (
     logic   bstk_we, fstk_we, kst_we, kill_upd;
     logic [5:0] fstk_ra;
     move_t  k1, k2;
+    // the killer tables are written a clock after S_UPD decides (from registers, so the
+    // write enables don't hang off the score compares); that ply's killers aren't read
+    // again before then (S_UPD goes on to S_RET or S_SEL, and S_RET leaves the ply)
+    logic       kw_q;
+    logic [5:0] kw_a;
+    move_t      kw_d;
     always_ff @(posedge clk) begin
+        kw_q <= kst_we;
+        kw_a <= ply;
+        kw_d <= fr.cur;
         if (bstk_we) bstk[ply] <= pos;
         if (fstk_we) fstk[ply] <= fr;
-        if (kst_we) begin
-            kst1[ply] <= fr.cur;
-            kst2[ply] <= kst1[ply];
+        if (kw_q) begin
+            kst1[kw_a] <= kw_d;
+            kst2[kw_a] <= kst1[kw_a];
         end
     end
     assign k1 = kst1[ply];
@@ -179,6 +200,7 @@ module ch_engine (
             stop_q <= 1'b0; it_have <= 1'b0; pvm <= '0; pvv <= 1'b0; it_best <= '0; cand <= '0;
             it_score <= '0; ret_v <= '0; nlim <= '0; clim <= '0; maxd <= '0; kv1 <= '0; kv2 <= '0;
             rchk <= 1'b0; rph <= 1'b0; rsrc <= 1'b0; rd <= '0; rep_q <= '0;
+            rd_ok <= 1'b0; rsrc_n <= 1'b0; rd_ba <= '0; rd_ga <= '0;
             res_move <= '0; res_mv_v <= 1'b0; res_score <= '0; res_depth <= '0; res_chk <= 1'b0;
             nodes <= '0; cycles <= '0; pcount <= '0; list_idx <= '0; list_mv <= '0;
         end else begin
@@ -186,6 +208,16 @@ module ch_engine (
             info_v  <= 1'b0;
             list_we <= 1'b0;
             if (stab != 3'd7) stab <= stab + 3'd1;
+            if (st == S_ENTER || (st == S_REP && rph)) begin
+                rd_ok  <= rn <= {1'b0, pos.hm} && (rn <= 8'(ply) || rn_g <= gh_n);
+                rsrc_n <= rn <= 8'(ply);
+                rd_ba  <= ply - rn[5:0];
+                rd_ga  <= gh_wp - rn_g;
+            end
+            if (kw_q) begin                    // the killer update decided last clock
+                kv1[kw_a] <= 1'b1;
+                kv2[kw_a] <= kv1[kw_a];
+            end
             if (busy) cycles <= cycles + 40'd1;
             if (stop) stop_q <= 1'b1;
 
@@ -216,9 +248,9 @@ module ch_engine (
                 st       <= S_ENTER;
             end
 
-            S_ENTER: if (stab >= 3'd5 && !perft_m && ply != 6'd0 && !rchk && (pos.hm >= 7'd100 || dead_r || rep4)) begin
+            S_ENTER: if (stab >= 3'd5 && !perft_m && ply != 6'd0 && !rchk && (fifty_nc || dead_r || rep4)) begin
                 // draw check first (once per node; no clock spent when there is nothing to check)
-                if (pos.hm >= 7'd100 || dead_r) begin
+                if (fifty_nc || dead_r) begin
                     ret_v <= '0;
                     st    <= S_RET;
                 end else begin
@@ -267,8 +299,8 @@ module ch_engine (
                         rchk <= 1'b1;
                         st   <= S_ENTER;
                     end else begin
-                        rep_q <= bstk[ply - rd[5:0]];
-                        rsrc  <= rd <= 8'(ply);
+                        rep_q <= bstk[rd_ba];
+                        rsrc  <= rsrc_n;
                         rph   <= 1'b1;
                     end
                 end else begin
@@ -377,7 +409,8 @@ module ch_engine (
             end
 
             S_NODEDONE: begin
-                if (fr.qs || fr.legal) ret_v <= fr.best;
+                if (fr.legal && fifty)  ret_v <= '0;     // in check but not mate: fifty-move draw
+                else if (fr.qs || fr.legal) ret_v <= fr.best;
                 else                   ret_v <= fr.chk ? -(MATE - 16'(ply)) : 16'sd0;
                 st <= S_RET;
             end
@@ -406,11 +439,7 @@ module ch_engine (
                         if (s_child > fr.alpha) begin
                             fr.alpha <= s_child;
                             if (s_child >= fr.beta) begin
-                                if (kill_upd) begin
-                                    kv1[ply] <= 1'b1;
-                                    kv2[ply] <= kv1[ply];
-                                end
-                                ret_v <= s_child;
+                                ret_v <= fifty ? 16'sd0 : s_child;
                                 st    <= S_RET;
                             end
                         end

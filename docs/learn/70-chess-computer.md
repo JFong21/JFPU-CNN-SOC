@@ -155,8 +155,12 @@ saves the hardest, most bug-prone part of a software engine.
 position worth +5. So every node but the root first asks whether it is a draw, and scores 0
 if so: the **fifty-move rule** (the position carries a halfmove clock, plies since the last
 capture or pawn move, kept by `ch_make`), a **dead position** (no pawns, rooks or queens and
-at most one minor piece, or only bishops all on one colour: `ch_dead`, a few gates), or a
-**repetition**. A position can only equal one 4, 6, 8 ... plies earlier, and only as far back
+at most one minor piece, or only bishops all on one colour: `ch_dead`), or a
+**repetition**. One exception to the fifty-move rule: FIDE's rule 9.3 lets a mate made on the
+hundredth halfmove stand. So a side to move that is in check at halfmove 100 is searched as
+usual and scores 0 only at the end, if it had a legal move; such a node is never a
+quiescence node (the check extension keeps it in the main search, and the captures
+quiescence plays reset the clock). A position can only equal one 4, 6, 8 ... plies earlier, and only as far back
 as the halfmove clock reaches (a capture or pawn move can't be undone), so `S_REP` compares
 those candidates one at a time, 2 clocks each: first on the board stack (the line from the
 root), then in the game's history memory (the moves played before the root, the same block
@@ -164,6 +168,14 @@ RAM that take-back uses; over the UART the PC sends them as 'H' packets). One re
 counts as a draw, as in most engines: whoever repeated can repeat again. In middle games the
 halfmove clock is usually small and this costs nothing; in long shuffling endgames it costs a
 few clocks per node and is worth it.
+
+`ch_dead` is a good example of logic that's obviously correct and still too slow. The first
+version walked the 64 squares with a saturating "minor pieces so far" counter: correct, but
+synthesis built it as written, a 61-level chain from the board register, and the Vivado
+build missed 75 MHz by 16.8 ns. Now it's two stages: per-square masks, then 64-input ORs
+and a tree that answers "two or more?" ({any, many} pairs: `many = many_a | many_b | (any_a
+& any_b)`). The search waits for the evaluation pipeline in `S_ENTER` anyway, so the 2
+clocks cost nothing.
 
 ## 70.6 Perft and a model that must match exactly
 
