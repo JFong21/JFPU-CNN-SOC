@@ -2,7 +2,7 @@
 // to +out=<file>. One request per line:
 //   <64 hex digits: piece code of a1, b1, ... h8> <stm> <castle> <ep_v> <ep> <mode> <depth> <nodes> <cycles>
 // Answers:
-//   I <depth> <score> <nodes> <cycles> <f> <t> <pr>        one per finished iteration
+//   I <depth> <score> <nodes> <cycles> <mv_v> <f> <t> <pr>      one per finished iteration
 //   L <idx> <f> <t> <pr>                                   legal moves (perft depth 1)
 //   R <mv_v> <f> <t> <pr> <score> <depth> <nodes> <cycles> <pcount> <chk>
 module ch_tb;
@@ -51,8 +51,8 @@ module ch_tb;
             do begin
                 @(posedge clk);
                 if (info_v)
-                    $fwrite(fo, "I %0d %0d %0d %0d %0d %0d %0d\n", res_depth, res_score, nodes, cycles,
-                            res_move.f, res_move.t, res_move.pr);
+                    $fwrite(fo, "I %0d %0d %0d %0d %0d %0d %0d %0d\n", res_depth, res_score, nodes, cycles,
+                            res_mv_v, res_move.f, res_move.t, res_move.pr);
                 if (list_we)
                     $fwrite(fo, "L %0d %0d %0d %0d\n", list_idx, list_mv.f, list_mv.t, list_mv.pr);
             end while (!done);

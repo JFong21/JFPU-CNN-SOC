@@ -19,7 +19,9 @@ module ch_att (
     always_comb begin
         for (int f = 0; f < 64; f++) begin
             logic [3:0] pc;
-            int fx, fy;
+            int fx, fy, dx, dy, x, y;
+            logic open;
+            dx = 0; dy = 0; x = 0; y = 0; open = 1'b0;
             pc = bd[4*f +: 4];
             fx = f % 8;
             fy = f / 8;
@@ -36,7 +38,6 @@ module ch_att (
                 end
                 T_N: begin
                     for (int i = 0; i < 8; i++) begin
-                        int dx, dy;
                         dx = (i == 0 || i == 3) ? 1 : (i == 1 || i == 2) ? 2 : (i == 4 || i == 7) ? -1 : -2;
                         dy = (i == 0 || i == 7) ? 2 : (i == 1 || i == 6) ? 1 : (i == 2 || i == 5) ? -1 : -2;
                         if (fx + dx >= 0 && fx + dx < 8 && fy + dy >= 0 && fy + dy < 8)
@@ -44,15 +45,13 @@ module ch_att (
                     end
                 end
                 T_K: begin
-                    for (int dy = -1; dy <= 1; dy++)
-                        for (int dx = -1; dx <= 1; dx++)
-                            if ((dx != 0 || dy != 0) && fx + dx >= 0 && fx + dx < 8 && fy + dy >= 0 && fy + dy < 8)
-                                att[f][(fy + dy) * 8 + fx + dx] = 1'b1;
+                    for (int ky = -1; ky <= 1; ky++)
+                        for (int kx = -1; kx <= 1; kx++)
+                            if ((kx != 0 || ky != 0) && fx + kx >= 0 && fx + kx < 8 && fy + ky >= 0 && fy + ky < 8)
+                                att[f][(fy + ky) * 8 + fx + kx] = 1'b1;
                 end
                 T_B, T_R, T_Q: begin
                     for (int d = 0; d < 8; d++) begin
-                        int dx, dy, x, y;
-                        logic open;
                         dx = (d == 0 || d == 4 || d == 7) ? 1 : (d == 2 || d == 5 || d == 6) ? -1 : 0;
                         dy = (d == 1 || d == 4 || d == 5) ? 1 : (d == 3 || d == 6 || d == 7) ? -1 : 0;
                         if ((d < 4 && pc[2:0] != T_B) || (d >= 4 && pc[2:0] != T_R)) begin
