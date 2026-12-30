@@ -1,0 +1,34 @@
+# wind: the wind tunnel's control logic (wind_formal.sv; wind/rtl, guide 80)
+#   pos    every stage position counter of wt_core stays locked to the read counter: position,
+#          step parity (which settings bank it uses) and live bit (k-induction, unbounded)
+#   ctl    the painter only writes the mask while the solver is held, the solver never runs while
+#          the painter works, and a single step lets exactly one step run (k-induction, unbounded;
+#          the solver is abstracted to its hold/held protocol)
+#   cover  a brush stamp, a preset drawn and a single step, each with the solver stopping for it
+[tasks]
+pos
+ctl
+cover
+
+[options]
+pos: mode prove
+pos: depth 4
+ctl: mode prove
+ctl: depth 8
+cover: mode cover
+cover: depth 80
+
+[engines]
+smtbmc yices
+
+[script]
+pos: read_slang -j 1 -D POS -I . wt_prims.sv wind_formal.sv --top wind_formal
+ctl: read_slang -j 1 -D CTL -I . wt_ctl.sv wind_formal.sv --top wind_formal
+cover: read_slang -j 1 -D CTL -D COVER -I . wt_ctl.sv wind_formal.sv --top wind_formal
+prep -top wind_formal
+
+[files]
+../../wind/rtl/wt_prims.sv
+../../wind/rtl/wt_ctl.sv
+../../wind/rtl/wt_tables.svh
+wind_formal.sv
