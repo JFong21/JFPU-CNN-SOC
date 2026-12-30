@@ -43,6 +43,15 @@ module mp_board_tb;
     int  cyc = 0;
     always @(posedge eclk) cyc <= cyc + 1;
 
+    // +sw2=<hex> +sw2_at=<clock>: the switches change to sw2 at that clock (e.g. a pause ends)
+    logic [15:0] sw2;
+    int          sw2_at = -1;
+    initial if (!($value$plusargs("sw2=%h", sw2) && $value$plusargs("sw2_at=%d", sw2_at))) sw2_at = -1;
+    always @(posedge eclk) if (cyc == sw2_at) begin
+        sw <= sw2;
+        $display("%0d switches -> %04x", cyc, sw2);
+    end
+
     function automatic logic [31:0] crc32(input byte unsigned b [2048], input int n);
         logic [31:0] c;
         c = '1;

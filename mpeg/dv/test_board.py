@@ -14,6 +14,8 @@ line rate whenever the flow control allows. Checks:
     with a gap mark where the bytes are missing
   * a new stream in the middle ends the last one (end-of-stream entry), and a stream that just
     stops is ended by the timeout: its last picture is still completed and shown
+  * a pause (SW9) much longer than the end-of-stream timeout, with the PC waiting for room:
+    not an end of stream, the video goes on where it stopped
   * a PC that ignores the flow control overflows the FIFO: datagrams are dropped whole and
     counted, nothing hangs, decoding carries on
 """
@@ -43,7 +45,7 @@ SRCS = NET + core_srcs() + [os.path.join(ROOT, "rtl", "mp_udp.sv"),
 class Board:
     """the simulated board and the PC on its cable"""
 
-    def __init__(self, name, sw=0x100):
+    def __init__(self, name, sw=0x100, sw2=None):
         exe = build("mp_board_tb", SRCS, tag="board")
         d = os.path.join(BUILD, name)
         os.makedirs(d, exist_ok=True)
@@ -51,6 +53,8 @@ class Board:
         cable = os.path.join(d, "cable")
         self.log = open(os.path.join(d, "sim.log"), "w")
         args = ["stdbuf", "-oL", exe, "+net=unix:" + cable, "+out=out", "+sw=%x" % sw, "+verilator+rand+reset+2"]
+        if sw2 is not None:                       # (switches, clock): the switches change then
+            args += ["+sw2=%x" % sw2[0], "+sw2_at=%d" % sw2[1]]
         if VCOV:
             os.makedirs(os.path.join(BUILD, "cov"), exist_ok=True)
             args.append("+cov=" + os.path.join(BUILD, "cov", name + ".dat"))
@@ -210,6 +214,25 @@ def test_board_new_stream_and_timeout():
     dec = check(r, items, st)
     assert st["stream_ends"] == 2 and st["datagrams_lost"] == 0
     assert r.show == r.push == dec.shown
+
+
+def test_board_long_pause():
+    """SW9 (pause) for 4x the end-of-stream timeout while the PC waits for FIFO room: the FIFO
+    holds data the whole time, so that is not the end of the stream; after the pause the video
+    goes on as if nothing happened (one stream end, from the 'E')"""
+    data = stream("board_o", frames=12, size="320x240", opts=("-bf", "2", "-g", "6", "-q:v", "2"))
+    assert len(data) > 3 * H.FIFO                 # (more than the FIFO: the PC has to wait)
+    dg = H.datagrams(data, chunk=1024)
+    b = Board("board_pause", sw=0x300, sw2=(0x100, 10_000_000))
+    for d in dg:
+        b.send(d)
+    b.send(b"E", H.CPORT)
+    st = b.wait_idle()
+    _, r = b.finish()
+    dec = check(r, [M.GAP, data], st)
+    assert st["stream_ends"] == 1 and st["skipped"] == 0 and st["errors"] == 0
+    assert r.show == r.push == dec.shown and len(dec.done) == 12
+    assert r.cnt["clocks"] > 10_000_000           # (the pause really happened)
 
 
 def test_board_overflow():

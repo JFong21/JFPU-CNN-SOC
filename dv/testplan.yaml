@@ -3772,11 +3772,11 @@ sections:
     status: covered
   - id: MPEG-07
     kind: system
-    title: "the whole board top with a PC on the RMII pins: flow-controlled play, statistics, 'E'; lost / bad / other-port / duplicated / reordered datagrams; a new stream cutting the last; the end-of-stream timeout; a PC flooding the FIFO"
+    title: "the whole board top with a PC on the RMII pins: flow-controlled play, statistics, 'E'; lost / bad / other-port / duplicated / reordered datagrams; a new stream cutting the last; the end-of-stream timeout; a pause (SW9) 4x longer than the timeout is not an end of stream; a PC flooding the FIFO"
     stimulus: "make -C mpeg board (host/mp_send.py packing and flow control)"
     check: "pictures == model on the bytes that arrived (gap marks where missing) and == ffmpeg; counters exact; IP/UDP checksums; stack rx_drop 0 under flow control"
     no_bins: "system test"
-    tests: [py/mpeg/dv/test_board.py::test_board_play, py/mpeg/dv/test_board.py::test_board_lost_late_bad, py/mpeg/dv/test_board.py::test_board_new_stream_and_timeout, py/mpeg/dv/test_board.py::test_board_overflow]
+    tests: [py/mpeg/dv/test_board.py::test_board_play, py/mpeg/dv/test_board.py::test_board_lost_late_bad, py/mpeg/dv/test_board.py::test_board_new_stream_and_timeout, py/mpeg/dv/test_board.py::test_board_long_pause, py/mpeg/dv/test_board.py::test_board_overflow]
     status: covered
   - id: MPEG-08
     kind: system

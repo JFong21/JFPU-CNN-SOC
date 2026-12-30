@@ -200,7 +200,8 @@ header (`model/mp_model.py`), and the RTL must follow them exactly:
 - a P picture with no reference, or a B picture without two, is skipped.
 
 The end of a stream needed care. The board appends a sequence end code (`00 00 01 B7`) when the
-PC says the stream is over, after half a second with no data, or when a new stream starts. The
+PC says the stream is over, after half a second with nothing in its FIFO (a paused player keeps
+its FIFO full, so pausing doesn't end the stream), or when a new stream starts. The
 tests found that a bare end code isn't enough. A stream cut in the middle of a sequence header
 that loads a quantizer matrix makes the parser read the next 64 bytes as matrix entries, and the
 end code goes with them. The last picture then never reaches the screen. So the end of a stream

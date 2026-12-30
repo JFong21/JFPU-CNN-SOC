@@ -12,8 +12,9 @@
 // A datagram older than the next one expected (reordered or repeated on the way) is dropped as
 // late: its bytes no longer fit where they belong. m_tready is always 1.
 //
-// End of stream: a datagram to port 28201 starting with 'E', or no stream datagram for TIMEOUT
-// clocks after one came, puts one EOS entry in the FIFO, which the decoder reads as a gap mark
+// End of stream: a datagram to port 28201 starting with 'E', or the FIFO empty for TIMEOUT
+// clocks after a stream datagram came (a paused or busy decoder that leaves data in the FIFO
+// doesn't end the stream), puts one EOS entry in the FIFO, which the decoder reads as a gap mark
 // and a sequence end code (mp_model.EOS): the last picture is finished (missing macroblocks
 // concealed) and shown, and the references forgotten.
 //
@@ -133,9 +134,13 @@ module mp_udp #(
             f_we <= 1'b0;
             if (f_we) wp <= wp + 1'b1;
             if (tx_st == T_IDLE && q_req && may_go) q_req <= 1'b0;
-            // the end-of-stream timer runs from the last stream datagram taken
+            // the end-of-stream timer: TIMEOUT clocks with the FIFO empty after a stream datagram
+            // was taken. While the FIFO holds data the decoder simply hasn't wanted it yet (SW9
+            // pause, or waiting for a free frame buffer), and the PC is waiting for room: that is
+            // not the end of the stream, so the timer starts again.
             if (armed) begin
-                if (idle_t == '0) begin armed <= 1'b0; eos_req <= 1'b1; end
+                if (fifo_any) idle_t <= $bits(idle_t)'(TIMEOUT);
+                else if (idle_t == '0) begin armed <= 1'b0; eos_req <= 1'b1; end
                 else idle_t <= idle_t - 1'b1;
             end
             // an EOS entry goes in on a clock with no byte arriving (so no other write)
@@ -174,6 +179,10 @@ module mp_udp #(
                                     expect_seq <= sq + 1'b1; have_seq <= 1'b1;
                                     if (!room) begin
                                         rs <= R_SKIP; n_drop <= n_drop + 1'b1; pend_gap <= 1'b1;
+                                        // a new stream's first datagram dropped: the old stream
+                                        // still ends (else the new one's pictures could be
+                                        // predicted from the old one's references)
+                                        if (hb[3][0] && have_seq) eos_req <= 1'b1;
                                     end else begin
                                         rs <= R_DATA; n_dgram <= n_dgram + 1'b1; n_acc <= n_acc + 32'(plen);
                                         armed <= 1'b1; idle_t <= $bits(idle_t)'(TIMEOUT);

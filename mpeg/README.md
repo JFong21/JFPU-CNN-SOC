@@ -70,7 +70,7 @@ UDP, numbers big-endian. The board is 192.168.7.10, or 192.168.7.SW[7:0] when SW
 A datagram goes into the 16 KiB FIFO whole or is dropped whole. A lost, dropped or late
 datagram leaves a gap mark in the FIFO, so the decoder abandons what it was parsing there and
 looks for the next start code. The macroblocks it missed are concealed (copied from the last
-reference) when the picture ends. A new stream, an `'E'`, or half a second with no data puts an
+reference) when the picture ends. A new stream, an `'E'`, or half a second with the FIFO empty (no data, and none waiting) puts an
 end-of-stream entry in the FIFO (a gap mark and a sequence end code). The PC keeps the FIFO from
 overflowing. It sends only while what it has sent but the board hasn't seen, plus what the FIFO
 holds, fits. The board plays at the stream's frame rate, so the file goes at the speed the board
