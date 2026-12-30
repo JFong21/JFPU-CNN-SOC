@@ -97,16 +97,19 @@ module vs_core_tb;
 
     // which input frame each buffer holds, and which one the estimator works on
     int  buf_frame [NBUF];
-    int  me_frame = -1;
+    int  me_frame = -1, me_buf = -1;
     always @(posedge clk) if (rst_n) begin
-        if (dut.u_ctl.wr_open && dut.u_ctl.wr_grant) buf_frame[dut.u_ctl.gbuf] <= in_frame;
-        if (dut.u_ctl.me_start) me_frame <= buf_frame[dut.me_buf];
+        if (dut.u_ctl.wr_open && dut.u_ctl.wr_grant) begin
+            buf_frame[dut.u_ctl.gbuf] <= in_frame;
+            if (fme != 0) $fwrite(fme, "W %0d %0d\n", in_frame, dut.u_ctl.gbuf);
+        end
+        if (dut.u_ctl.me_start) begin me_frame <= buf_frame[dut.me_buf]; me_buf <= int'(dut.me_buf); end
     end
 
     // ---- the estimator's results ---------------------------------------------------------------------
     always @(posedge clk) if (rst_n && dut.u_me.me_done && fme != 0) begin
-        $fwrite(fme, "F %0d %0d ok %0d match %0d inl %0d feat %0d cycles %0d news %0d\n", dut.n_proc + 1, me_frame,
-                dut.u_me.fit_ok, dut.u_me.n_match, dut.u_me.n_inl, dut.u_me.n_feat, dut.u_me.cycles, dut.u_me.news);
+        $fwrite(fme, "F %0d %0d ok %0d match %0d inl %0d feat %0d cycles %0d news %0d buf %0d\n", dut.n_proc + 1, me_frame,
+                dut.u_me.fit_ok, dut.u_me.n_match, dut.u_me.n_inl, dut.u_me.n_feat, dut.u_me.cycles, dut.u_me.news, me_buf);
         $fwrite(fme, "M %0d %0d %0d %0d\n", dut.u_me.motion.tx, dut.u_me.motion.ty, dut.u_me.motion.r, dut.u_me.motion.z);
         $fwrite(fme, "C %0d %0d %0d %0d\n", dut.u_me.corr.tx, dut.u_me.corr.ty, dut.u_me.corr.r, dut.u_me.corr.z);
         for (int k = 0; k < NF; k++)

@@ -99,7 +99,7 @@ def parse_me(path):
             continue
         if t[0] == "F":
             cur = dict(n=int(t[1]), frame=int(t[2]), ok=int(t[4]), match=int(t[6]), inl=int(t[8]),
-                       feat=int(t[10]), cycles=int(t[12]), news=int(t[14]), feats={}, matches=[])
+                       feat=int(t[10]), cycles=int(t[12]), news=int(t[14]), buf=int(t[16]), feats={}, matches=[])
         elif t[0] == "M":
             cur["motion"] = [int(v) for v in t[1:5]]
         elif t[0] == "C":
@@ -136,6 +136,32 @@ def parse_vga(path):
 
 
 # ---- the model over what the hardware processed -----------------------------------------------------
+def parse_writes(path):
+    """[(input frame, buffer)] for every frame the writer started, in order"""
+    return [(int(l.split()[1]), int(l.split()[2])) for l in open(path) if l.startswith("W ")]
+
+
+def buffer_frames(frames, writes, pairs_of):
+    """what each written frame's buffer held once written: the buffer's earlier contents with the
+    pairs that arrived (pairs_of(frame) -> set) written over. {frame: (Y, C)}"""
+    bufs = [None] * 3
+    snap = {}
+    for f, b in writes:
+        Y, C = frames[f]
+        got = pairs_of(f)
+        if bufs[b] is None:
+            assert len(got) == 120, "frame %d: first frame in buffer %d must be whole" % (f, b)
+            bufs[b] = (Y.copy(), C.copy())
+        else:
+            by, bc = bufs[b][0].copy(), bufs[b][1].copy()
+            for p in got:
+                by[2 * p:2 * p + 2] = Y[2 * p:2 * p + 2]
+                bc[p] = C[p]
+            bufs[b] = (by, bc)
+        snap[f] = bufs[b]
+    return snap
+
+
 def model_run(frames, me, ash=4):
     """run the model over the input frames the hardware processed (me: parse_me's list, in
     order), with a new stream where the hardware had one. Returns the model's results, one per
