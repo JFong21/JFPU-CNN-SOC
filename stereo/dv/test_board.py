@@ -227,13 +227,14 @@ def test_board_line_rate():
 
 def test_board_stale_restart():
     """the sender stops in the middle of a frame (given up after TIMEOUT), then the PC tool starts
-    again with frame numbers from 0 and its 'new stream' datagram lost: frames go on"""
-    frames = {7: V.scene(70)[:2], 8: V.scene(71)[:2], 0: V.scene(72)[:2], 1: V.scene(73)[:2]}
+    again with frame numbers from 0 and its 'new stream' datagram lost: frames go on. (The old
+    run must be more than 64 frames along: a frame up to 64 behind the last is a late datagram.)"""
+    frames = {300: V.scene(70)[:2], 301: V.scene(71)[:2], 0: V.scene(72)[:2], 1: V.scene(73)[:2]}
     b = Board("board_stale", extra=["+btnc_at=50000", "+btnc_len=100"])
-    for d in H.datagrams(*frames[7], 7, new_stream=True):
+    for d in H.datagrams(*frames[300], 300, new_stream=True):
         b.send(d)
     b.wait_processed(1)
-    for d in H.datagrams(*frames[8], 8)[:100]:
+    for d in H.datagrams(*frames[301], 301)[:100]:
         b.send(d)
     t = time.monotonic()
     while b.query()["given_up"] < 1:
@@ -245,10 +246,10 @@ def test_board_stale_restart():
     st = b.wait_processed(3)
     b.finish()
     dsp = V.parse_dsp(os.path.join(b.dir, "out.dsp"))
-    assert [h["frame"] for h, *_ in dsp] == [7, 0, 1], [h["frame"] for h, *_ in dsp]
-    sent = [(7, r) for r in range(240)] + [(8, r) for r in range(100)] + [(0, r) for r in range(1, 240)] + \
+    assert [h["frame"] for h, *_ in dsp] == [300, 0, 1], [h["frame"] for h, *_ in dsp]
+    sent = [(300, r) for r in range(240)] + [(301, r) for r in range(100)] + [(0, r) for r in range(1, 240)] + \
            [(1, r) for r in range(240)]
-    order = {7: 0, 8: 1, 0: 2, 1: 3}
+    order = {300: 0, 301: 1, 0: 2, 1: 3}
     eff = V.effective_frames({order[k]: v for k, v in frames.items()}, [(order[f], r) for f, r in sent])
     bad = V.check_dsp([(dict(h, frame=order[h["frame"]]), d, v, u) for h, d, v, u in dsp], eff)
     assert not bad, bad
