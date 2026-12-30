@@ -16,6 +16,7 @@ module sat_tb #(
     logic clk = 0, rst_n = 0;
     always #5 clk = ~clk;
 
+    logic ld_bad = 0;
     logic ce, ld_start, tk_v, tk_end, tk_rdy, go, stop, busy, done;
     logic [VW-1:0] ld_nv, mr_var, vm_var, st_nv;
     logic [15:0] tk_lit;

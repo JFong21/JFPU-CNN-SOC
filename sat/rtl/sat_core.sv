@@ -35,6 +35,7 @@ module sat_core #(
     // load: ld_start (with the variable count), then tokens: literal codes, an end per clause
     input  logic                 ld_start,
     input  logic [$clog2(NV+1)-1:0] ld_nv,
+    input  logic                 ld_bad,       // the variable count was out of range: load error
     input  logic                 tk_v,
     input  logic                 tk_end,
     input  logic [15:0]          tk_lit,
@@ -244,8 +245,11 @@ module sat_core #(
     logic [VW-1:0] as_lev;
 
     // ---------------------------------------------------------------- next state
+    logic [LW-1:0] bl;
+    logic [15:0]   stv;
     always_comb begin
         n = r;
+        bl = '0; stv = '0;
         val_we = 0; val_wa = '0; val_wd = '0; val_ra = mr_var;
         vr_we = 0;  vr_wa = '0;  vr_wd = '0;  vr_ra = '0;
         seen_we = 0; seen_wa = '0; seen_wd = 0; seen_ra = '0;
@@ -490,7 +494,6 @@ module sat_core #(
             n.ai = '0; n.ab_v = 0; n.ac_v = 0; n.state = ALITS;
         end
         ALITS: begin
-            logic [LW-1:0] bl;
             // stage C: decide on the literal whose SEEN / VR came back
             if (r.ac_v) begin
                 if (!(!r.pnone && vof(r.ac_lit) == vof(r.p)) && !seen_rd && vr_lev != '0) begin
@@ -542,7 +545,6 @@ module sat_core #(
             // stage C: level stamp back (bypass the write of the clock before)
             n.pw_v = 0;
             if (r.xc_v) begin
-                logic [15:0] stv;
                 stv = (r.pw_v && r.pw_lev == r.xc_lev) ? r.cur : ls_rd;
                 if (stv != r.cur && r.lbd != 6'd63) n.lbd = r.lbd + 1'b1;
                 ls_we = 1; ls_wa = r.xc_lev; ls_wd = r.cur;
@@ -878,7 +880,7 @@ module sat_core #(
         if (ld_start) begin
             n.state = CLR; n.ci = '0; n.nv = ld_nv;
             n.ncl = '0; n.norig = '0; n.nlearnt = '0; n.lfree = '0; n.lorig = '0;
-            n.status = '0; n.loaded = 1; n.dl = '0; n.tsize = '0; n.qhead = '0;
+            n.status = ld_bad ? R_LOAD : 3'd0; n.loaded = 1; n.dl = '0; n.tsize = '0; n.qhead = '0;
             n.first = 1; n.last = ld_nv; n.search = ld_nv; n.enq = STW'(ld_nv); n.sstamp = STW'(ld_nv);
             n.ln = '0; n.taut = 0; n.proof = 0;
         end
