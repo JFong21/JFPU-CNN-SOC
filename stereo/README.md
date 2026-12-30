@@ -25,16 +25,21 @@ opencv-python`; `eval` needs `data/fetch.sh` first.
 
 | | Middlebury bad-1 non-occluded | KITTI 2015 D1-all |
 |---|---|---|
-| this engine, raw (invalid pixels count as wrong) | **9.72 %** | **15.34 %** |
+| this engine, whole picture, raw (invalid pixels count as wrong) | **9.72 %** | **15.34 %** |
 | OpenCV StereoSGBM, tuned | 16.30 % | 27.50 % |
 | OpenCV SGBM MODE_HH (8 paths), tuned | 15.82 % | 27.57 % |
 | OpenCV StereoBM, tuned | 28.62 % | 41.94 % |
-| this engine, holes filled | 6.06 % | 13.48 % |
-| OpenCV SGBM MODE_HH, holes filled | 6.54 % | 18.01 % |
+| this engine, without the left 64 columns, raw | 9.67 % | 12.94 % |
+| OpenCV StereoSGBM, without the left 64 columns, raw | 6.34 % | 12.27 % |
+| OpenCV SGBM MODE_HH, without the left 64 columns, raw | 5.79 % | 12.35 % |
 
-Full tables, per picture and per preset: [model/results.md](model/results.md). The 9x7 census
-is what beats OpenCV's SGBM (which matches on intensity gradients); OpenCV with 8 paths and
-filled holes comes close on Middlebury. KITTI pairs are shrunk 4x to fit 64 disparities.
+Over the whole picture the engine looks much better than OpenCV, but most of that gap is the
+leftmost 64 columns, where OpenCV gives no answer at all (x < numDisparities) and this engine
+does. Scored only where both answer, OpenCV's SGBM is better on Middlebury (5.8-6.3 % vs
+9.7 %) and level on KITTI (12.3 % vs 12.9 %; holes filled 11.2-11.6 % vs 11.1 %). That is a
+good result for 4 raster-order paths, 8-bit costs and no frame buffer, at 2 clocks a pixel.
+Full tables, per picture, per preset and with holes filled: [model/results.md](model/results.md).
+KITTI pairs are shrunk 4x to fit 64 disparities.
 
 ## How it works
 
@@ -45,8 +50,11 @@ filled holes comes close on Middlebury. KITTI pairs are shrunk 4x to fit 64 disp
   only, right-image disparity from the same sums, left-right check (+-1), 3x3 median.
 - Two clocks a pixel: ~190k clocks (3.8 ms) a frame at 50 MHz, so the Ethernet link
   (~70 pairs/s at 100 Mb/s) is the limit, not the engine.
-- The engine follows the input 11 rows behind it through a 16-row ring; a frame it can't
-  keep up with is given up and counted, never shown half-done.
+- The engine follows the input through a 16-row ring and must stay less than 11 rows behind;
+  a frame it can't keep up with (or whose sender stops, or that the next frame cuts short) is
+  given up and counted, never shown half-done. A lost row is not a reason to give up: like
+  the video stabilizer, the ring keeps what it had in that row's place (16 rows up, or the last frame's), so
+  the depth around a lost row is wrong in that frame, and `rows_lost` counts it.
 
 ## Board
 

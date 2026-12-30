@@ -134,8 +134,13 @@ of both pictures) into `sd_in`, a ring of 16 rows in block RAM, 8 banks so the 9
 window can read 7 rows at once. The engine starts row y as soon as row y + 3 has arrived (the bottom of the census window)
 and must finish it before the input reaches row y + 11, or the ring would overwrite rows it
 still needs. If the PC sends
-faster than the engine can go, or rows go missing for too long, the engine **gives up** that
-frame, counts it, and waits for the next: a half-finished depth map is never shown.
+faster than the engine can go, the sender stops for a quarter of a second, or the next frame
+starts before this one's last row came, the engine **gives up** that frame, counts it, and
+waits for the next: a half-finished depth map is never shown. A single lost row is different:
+the engine can't wait for a row that will never come, so it uses what the ring holds in that
+row's place (a row 16 further up, or the last frame's). The depth around a lost row is wrong
+in that one frame, and the `rows_lost` counter shows it happened. On a direct cable to the PC
+rows are almost never lost.
 
 **Two clocks a pixel, 64 disparities wide.** For each pixel the engine computes the census of
 the left pixel and the 64 costs against the right picture's last 64 census strings (a shift
@@ -181,19 +186,29 @@ Three layers, each checked against the next:
 3. **The controller against its rules**: the formal proof above, plus 5 deliberately broken
    copies (mutants) that it must catch.
 
-Results on the test pictures (no setting was chosen on them):
+Results on the test pictures (no setting was chosen on them), raw: pixels a matcher leaves
+blank count as wrong:
 
 | | Middlebury bad-1, non-occluded | KITTI 2015 D1-all |
 |---|---|---|
-| this engine | 9.72 % | 15.34 % |
-| OpenCV StereoSGBM | 16.30 % | 27.50 % |
-| OpenCV SGBM 8 paths | 15.82 % | 27.57 % |
-| OpenCV StereoBM | 28.62 % | 41.94 % |
+| this engine, whole picture | 9.72 % | 15.34 % |
+| OpenCV StereoSGBM, whole picture | 16.30 % | 27.50 % |
+| OpenCV SGBM 8 paths, whole picture | 15.82 % | 27.57 % |
+| OpenCV StereoBM, whole picture | 28.62 % | 41.94 % |
+| this engine, without the left 64 columns | 9.67 % | 12.94 % |
+| OpenCV StereoSGBM, without the left 64 columns | 6.34 % | 12.27 % |
+| OpenCV SGBM 8 paths, without the left 64 columns | 5.79 % | 12.35 % |
 
-Pixels a matcher leaves blank count as wrong here. If every blank is filled from its
-neighbour, the gap narrows (Middlebury 6.06 % vs 6.54 %, KITTI 13.48 % vs 18.01 %). The engine
-wins mainly because of the census window: OpenCV's SGBM matches brightness gradients, which
-suffer from the two cameras' different exposure. The median stage is worth about a point.
+The first four rows make the engine look twice as good as OpenCV. It isn't, and this is the
+kind of trap an honest benchmark has to look for: OpenCV gives **no answer at all** in the
+leftmost 64 columns (it only matches where all 64 disparities fit), and those blanks count as
+wrong. This engine answers there with the disparities that do fit. Scored only where both
+answer, OpenCV's SGBM is better on Middlebury (5.8-6.3 % vs 9.7 %) and level on KITTI (12.3 %
+vs 12.9 %; with holes filled 11.2-11.6 % vs 11.1 %). OpenCV's SGBM runs 5 or 8 paths over a
+whole stored frame, with Birchfield-Tomasi pixel costs and a speckle filter; the board runs 4
+raster-order paths with 8-bit costs and no frame buffer, at 2 clocks a pixel. Being level with
+it on real street scenes is a good result. The median stage is worth about a point.
+`model/results.md` has every table, per picture and per preset.
 
 (The dataset pictures can't be put in the repo, so there is no picture of them here;
 `stereo/data/fetch.sh` downloads them, and `make eval` draws the same comparison.)

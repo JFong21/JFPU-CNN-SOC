@@ -122,11 +122,18 @@ def query(sock, addr, timeout=1.0):
 
 
 def send_pair(sock, ip, left, right, fno, first, period):
+    """the pair's rows spread over 80 % of the frame period. A sleep can't be shorter than about
+    1 ms (15.6 ms on older Windows Pythons), so the rows go out on a schedule and the sender only
+    sleeps when it is 2 ms or more ahead of it: a sleep after every row would cap the frame rate
+    at a few frames a second. The board keeps up with rows at the full 100 Mbit/s line rate."""
     dg = datagrams(left, right, fno, new_stream=first)
-    gap = period / len(dg) * 0.8 if period else 0.0001
-    for d in dg:
+    gap = period / len(dg) * 0.8 if period else 0.0
+    t0 = time.monotonic()
+    for i, d in enumerate(dg):
+        ahead = t0 + i * gap - time.monotonic()
+        if ahead >= 0.002:
+            time.sleep(ahead)
         sock.sendto(d, (ip, PORT))
-        time.sleep(gap)
 
 
 def main():
