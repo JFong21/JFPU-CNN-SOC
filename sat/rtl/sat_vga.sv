@@ -66,20 +66,25 @@ module sat_vga #(
     logic [5:0] gxo, gyo, mxo, myo;                         // offsets in gcell
     logic [6:0] gxc, gyc, mxc, myc;                         // gcell index
     logic [6:0] gcell, grow;                                // grid cell gyc*9 + gxc, and gyc*9
+    logic [1:0] gxm, gym;                                   // gxc % 3, gyc % 3
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             gxo <= '0; gxc <= '0; gyo <= '0; gyc <= '0; mxo <= '0; mxc <= '0; myo <= '0; myc <= '0;
-            gcell <= '0; grow <= '0;
+            gcell <= '0; grow <= '0; gxm <= '0; gym <= '0;
         end else if (pix_en) begin
-            if (hc == 10'(GX - 1)) begin gxo <= '0; gxc <= '0; gcell <= grow; end
-            else if (gxo == 6'(CS - 1)) begin gxo <= '0; gxc <= gxc + 1'b1; gcell <= gcell + 1'b1; end
+            if (hc == 10'(GX - 1)) begin gxo <= '0; gxc <= '0; gxm <= '0; gcell <= grow; end
+            else if (gxo == 6'(CS - 1)) begin
+                gxo <= '0; gxc <= gxc + 1'b1; gcell <= gcell + 1'b1; gxm <= (gxm == 2'd2) ? 2'd0 : gxm + 1'b1;
+            end
             else gxo <= gxo + 1'b1;
             if (hc == 10'(MX - 1)) begin mxo <= '0; mxc <= '0; end
             else if (mxo == 6'(MS - 1)) begin mxo <= '0; mxc <= mxc + 1'b1; end
             else mxo <= mxo + 1'b1;
             if (hc == 10'd799) begin
-                if (vc == 10'(GY - 1)) begin gyo <= '0; gyc <= '0; grow <= '0; end
-                else if (gyo == 6'(CS - 1)) begin gyo <= '0; gyc <= gyc + 1'b1; grow <= grow + 7'd9; end
+                if (vc == 10'(GY - 1)) begin gyo <= '0; gyc <= '0; gym <= '0; grow <= '0; end
+                else if (gyo == 6'(CS - 1)) begin
+                    gyo <= '0; gyc <= gyc + 1'b1; grow <= grow + 7'd9; gym <= (gym == 2'd2) ? 2'd0 : gym + 1'b1;
+                end
                 else gyo <= gyo + 1'b1;
                 if (vc == 10'(MY - 1)) begin myo <= '0; myc <= '0; end
                 else if (myo == 6'(MS - 1)) begin myo <= '0; myc <= myc + 1'b1; end
@@ -301,8 +306,8 @@ module sat_vga #(
             t_ch <= tchar; t_x <= tx[3:1]; t_y <= vc[3:1]; t_head <= rhead_q;
             g_given <= gv_d != '0;
             g_d     <= (gv_d != '0) ? gv_d : show_sol ? dig[4 * gcell +: 4] : 4'd0;
-            g_thick <= ((gxc % 3) == 0 && gxo < 6'd2) || ((gxc % 3) == 2 && gxo >= 6'd38) ||
-                       ((gyc % 3) == 0 && gyo < 6'd2) || ((gyc % 3) == 2 && gyo >= 6'd38);
+            g_thick <= (gxm == 2'd0 && gxo < 6'd2) || (gxm == 2'd2 && gxo >= 6'd38) ||
+                       (gym == 2'd0 && gyo < 6'd2) || (gym == 2'd2 && gyo >= 6'd38);
             g_line  <= gxo == '0 || gyo == '0;
             g_cur   <= gcell == cursor;
             g_in    <= gxo >= 6'd4 && gxo < 6'd36 && gyo >= 6'd4 && gyo < 6'd36;

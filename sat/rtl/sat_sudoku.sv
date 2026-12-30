@@ -28,15 +28,34 @@ module sat_sudoku (
     logic [1:0] half;                      // AMO: first literal, second literal, end
     logic [6:0] gi;
 
-    // cell of unit g (0..26), member k (0..8)
+    // x / 3 and x % 3 for x = 0..8 as tables (a divider here was the slowest path of the board)
+    function automatic logic [1:0] div3(input logic [3:0] x);
+        logic [1:0] q;
+        case (x)
+            4'd0, 4'd1, 4'd2: q = 2'd0;
+            4'd3, 4'd4, 4'd5: q = 2'd1;
+            default:          q = 2'd2;
+        endcase
+        return q;
+    endfunction
+    function automatic logic [1:0] mod3(input logic [3:0] x);
+        logic [1:0] m;
+        case (x)
+            4'd0, 4'd3, 4'd6: m = 2'd0;
+            4'd1, 4'd4, 4'd7: m = 2'd1;
+            default:          m = 2'd2;
+        endcase
+        return m;
+    endfunction
+    // cell of unit g (0..26: rows, columns, boxes), member k (0..8)
     function automatic logic [6:0] ucell(input logic [4:0] g, input logic [3:0] k);
         logic [3:0] r, c, b;
+        b = 4'(g - 5'd18);
         if (g < 5'd9) begin r = 4'(g); c = k; end
         else if (g < 5'd18) begin r = k; c = 4'(g - 5'd9); end
         else begin
-            b = 4'(g - 5'd18);
-            r = 4'(3 * (b / 3) + k / 3);
-            c = 4'(3 * (b % 3) + k % 3);
+            r = {div3(b), 1'b0} + 4'(div3(b)) + 4'(div3(k));       // 3 * (b / 3) + k / 3
+            c = {mod3(b), 1'b0} + 4'(mod3(b)) + 4'(mod3(k));       // 3 * (b % 3) + k % 3
         end
         return {r, 3'd0} + 7'(r) + 7'(c);               // 9 * r + c
     endfunction
