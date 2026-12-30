@@ -4412,4 +4412,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado not yet run; board not run"
+    open: "Vivado 50 MHz met (eff32c8, WNS +0.101 ns, WHS +0.033 ns, 30,121 LUT, 13,312 FF, 127.5 BRAM, 0 DSP); board not run"

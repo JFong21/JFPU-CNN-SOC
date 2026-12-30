@@ -64,4 +64,6 @@ port 28501 answers 'Q' with 18 counters (`sd_send.py --stats`). Address 192.168.
 scale x2, SW12:11 preset, SW10 median off, SW9 left-right check off, SW8 7-segment shows
 rows lost | frames given up instead of frames processed | shown a second; BTNC held shows the last frame's clock count. Clock 50 MHz.
 
-Vivado and the board: not run yet (see the testplan, DEPTH-08).
+Vivado 2023.2 (eff32c8): 50 MHz met, WNS +0.101 ns (sd_engine path lanes lh -> lane minimum mh,
+21 levels, 68% routing: the place to pipeline for margin), WHS +0.033 ns; 30,121 LUT, 13,312 FF,
+127.5 of 135 BRAM (no room for bigger pictures), 0 DSP. Board not run yet (DEPTH-08).
