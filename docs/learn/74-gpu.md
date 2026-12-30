@@ -310,7 +310,16 @@ changing a single clock of behaviour:
   5,000 flip-flops.
 
 The worst path is now the decoded instruction's delay line (8.45 ns est). nextpnr-xilinx says
-about 75 MHz, but it has read 30-45% slow against Vivado on this repository; Vivado will tell.
+about 75 MHz, but it has read 30-45% slow against Vivado on this repository.
+
+Vivado 2023.2 (commit 0576fad, default effort): 100 MHz met with 0.445 ns to spare (hold
++0.030 ns); 13,109 LUTs (398 as memory), 8,029 flip-flops, 64 DSP48s, 93 of 135 block RAM tiles
+(77 RAMB36 + 32 RAMB18). The slowest path is an instruction's immediate through a lane's ALU
+carry chain into the result delay line (9 levels). The first Vivado build used 130 tiles:
+the framebuffer was one memory of 2 x 4800 = 9600 words, and Vivado built it from 16K x 2
+block RAMs, 96 of them for 192 bits. Split into a memory of 8192 words and one of 1408 it
+takes 59. Block RAMs come in fixed shapes, so a depth just past a power of two can cost almost
+double; the open-source estimate (which packs bits, not shapes) didn't see it.
 
 ## 74.9 Things to try
 

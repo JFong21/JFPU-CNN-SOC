@@ -27,8 +27,9 @@ Sizes: 16 lanes (one warp = 16 neighbouring pixels of a row), 8 warps, 16 regist
 2048 instructions, 1024 constant words per lane, 16-entry stack per warp. Clock 100 MHz
 (`-clk_mhz 75` or `50` builds an MMCM). Frame times at 100 MHz: plasma 4.2 ms, Mandelbrot
 zoom 28 ms (30 frames/s), Julia set 11.6 ms. Open-source estimate (`make est`): ~15.7k LUTs +
-1.6k shift registers, 4.9k FFs, 65 DSP48, 73 RAMB36 + 32 RAMB18, worst path ~8.45 ns. Vivado
-and the board have not been run yet.
+1.6k shift registers, 4.9k FFs, 65 DSP48, worst path ~8.45 ns. Vivado 2023.2 (commit 0576fad):
+100 MHz met, WNS +0.445 ns, WHS +0.030 ns; 13,109 LUTs, 8,029 FFs, 64 DSP48, 93 of 135 BRAM
+tiles (77 RAMB36 + 32 RAMB18). The board has not been run yet.
 
 Board: SW2..SW0 pick the demo effect (plasma, Mandelbrot, Julia, rings, rotozoomer,
 divergence map, colour bars), SW15 pauses, BTNC restarts from frame 0, BTNU/D/L/R are the
