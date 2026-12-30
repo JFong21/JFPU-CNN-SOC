@@ -192,7 +192,8 @@ RMII pins -> netstack (rmii_rx, unchanged MAC) ---- tap: every received byte
 
 Everything runs on the 50 MHz clock that RMII already needs. 100 Mb/s is 12.5 MB/s, one byte
 every 4 clocks; the matcher takes one per clock, so it keeps up with a full wire even with
-the per-packet work (header parsing, flow state load and store) and a few hits.
+the per-packet work (header parsing, the checksum pass that reads each segment a second time,
+flow state load and store) and a few hits.
 
 ## 79.5 Following TCP streams
 
@@ -273,7 +274,8 @@ to send alerts from now on.
 A commit carries a **generation** number, which must be the current one plus one. Commands go
 over UDP, which can lose or duplicate datagrams; the tool retries until it gets an answer. A
 repeated commit with the current generation is only answered, so a retry can't swap the banks
-back. Before the swap the board waits until the alert FIFO is empty, so every alert is sent to
+back. Load from one PC at a time: a write that arrives after a commit was asked for but before
+the swap lands in the rule set being committed. Before the swap the board waits until the alert FIFO is empty, so every alert is sent to
 the collector of the rule set that produced it. The formal proof of `ids_ctl` checks the
 datagram framing and that a reply or an alert is never mixed up while the stack waits.
 
@@ -351,7 +353,10 @@ Vivado) for the whole board top, netstack included: about 18.8k LUTs, 16k flip-f
 them the five position masks the step reads every clock), 34 RAMB36 + 6 RAMB18 and 832 carry
 blocks (the 64-bit subtractions). The worst path is estimated at 15.6 ns against the 20 ns of
 50 MHz: the flow table's tag read into the parser's compare. The step itself, a 64-bit
-subtraction and a few gates per bit, is 13.6 ns. Vivado 2023.2 (commit 554b727) met 50 MHz with WNS +2.832 ns and WHS +0.034 ns, no critical
+subtraction and a few gates per bit, is 13.6 ns. After the review's parser changes the
+estimate is about 19.5k LUTs and 37 RAMB36 + 1 RAMB18; the parser's worst path dropped to
+12.4 ns (the hit way's flags and the SYN check are registered one clock before they're used),
+so the matcher's step (13.6 ns) is the estimated worst path. Vivado 2023.2 (commit 554b727) met 50 MHz with WNS +2.832 ns and WHS +0.034 ns, no critical
 warnings: 15,045 LUTs (582 of them LUT RAM: the mask image), 16,178 flip-flops, 37 RAMB36 + 1
 RAMB18 and no DSPs. The estimate was close on everything except LUTs (18.8k est against 15.0k).
 Vivado's worst path is the matcher's hit vector, 32 logic levels of which 22 are carry blocks:

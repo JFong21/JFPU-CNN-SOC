@@ -128,6 +128,8 @@ module ids_parse #(
     logic [NWB-1:0] pw, vw, c_vw;
     logic [33:0]    vkey, c_key;           // {free, closed, age}: the larger goes first
     logic           v_live, p_hit;
+    logic           p_rep, p_closed;       // (FLOW, from the hit way) its own SYN repeated; closed
+    logic [31:0]    s0q;                   // (CLS) seq + SYN: the first byte's sequence number
     // the current packet's scan
     logic [RL-1:0] sa;                   // ring address of the next payload byte to read
     logic [10:0]   left;                 // payload bytes still to read
@@ -152,9 +154,9 @@ module ids_parse #(
         c_key   = fvalid[h] ? {1'b0, fm_q.closed, d_fno - fm_q.last} : {1'b1, 33'd0};
         c_vw    = (pw == '0 || c_key > vkey) ? pw : vw;
         // (FDEC) a SYN restarts the stream unless it repeats the stream's own SYN
-        f_init  = !p_hit || (syn && (fm_q.closed || seq + 32'd1 != fm_q.base));
-        f_restart = p_hit && f_init && !fm_q.closed;
-        f_s0    = seq + 32'(syn);
+        f_init  = !p_hit || (syn && (p_closed || !p_rep));
+        f_restart = p_hit && f_init && !p_closed;
+        f_s0    = s0q;
         f_nxt   = f_init ? f_s0 : fm_q.nxt;
         f_base  = f_init ? f_s0 : fm_q.base;
         f_anch  = f_init ? syn : fm_q.anch;
@@ -190,6 +192,7 @@ module ids_parse #(
             n_gaps <= '0; n_trimmed <= '0; n_flows <= '0; n_evict <= '0;
             e_closed <= 1'b0; ip_acc <= '0; cs_acc <= '0; cs_odd <= 1'b0; cs_v <= 1'b0; cs_hi <= 1'b0;
             cs_none <= 1'b0; pw <= '0; vw <= '0; vkey <= '0; v_live <= 1'b0; p_hit <= 1'b0;
+            p_rep <= 1'b0; p_closed <= 1'b0; s0q <= '0;
         end else begin
             commit_go <= 1'b0; commit_done <= 1'b0; pkt_start <= 1'b0; d_clear <= 1'b0;
             g_v <= 1'b0; fm_we <= 1'b0; fm_re <= 1'b0; dr_we <= 1'b0;
@@ -252,6 +255,7 @@ module ids_parse #(
                     // the order of these checks is the model's
                     is_tcp <= proto == 8'd6;
                     syn <= flags[1]; fin <= flags[0]; rst <= flags[2];
+                    s0q <= seq + 32'(flags[1]);
                     h <= FB'(hx << NWB);                  // the set's way 0
                     pkt <= '{sip: sip, dip: dip, sport: sport, dport: dport, proto: proto, fno: d_fno};
                     st <= DONE;
@@ -310,6 +314,8 @@ module ids_parse #(
                 FLOW: if (!fm_re) begin                       // way pw is on fm_q now
                     vw <= c_vw;
                     if (c_vw == pw) begin vkey <= c_key; v_live <= fvalid[h] && !fm_q.closed; end
+                    p_rep <= s0q == fm_q.base;
+                    p_closed <= fm_q.closed;
                     if (f_hit) begin
                         p_hit <= 1'b1;
                         st <= FDEC;                           // (fm_q holds while nothing reads)
@@ -328,7 +334,7 @@ module ids_parse #(
                         n_flows <= n_flows + 1'b1;
                         if (!p_hit && v_live) n_evict <= n_evict + 1'b1;
                     end
-                    e_closed <= !f_init && fm_q.closed;
+                    e_closed <= !f_init && p_closed;
                     s0 <= f_s0; e_nxt <= f_nxt; e_base <= f_base; e_anch <= f_anch;
                     skip <= '0;
                     if (plen != '0 && f_delta != '0 && f_delta[31]) begin
