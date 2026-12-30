@@ -36,6 +36,7 @@ module vs_in import vs_pkg::*; (
     output logic [31:0] n_plost       // pairs missing from closed frames
 );
     logic       open;
+    logic       close_q;              // pair 119 just ended
     logic [9:0] cnt;                  // byte of the pair, 0..959
     logic [6:0] pair;
     logic       in_pair;              // inside a pair we keep
@@ -52,6 +53,9 @@ module vs_in import vs_pkg::*; (
         // the byte is written if it belongs to an open frame
         b_keep      = vin_valid && (vin_sop ? (vin_newf ? wr_grant : open) : (open && in_pair));
     end
+    // a frame cut short closes in the same clock as the next one opens (the controller handles
+    // the close first), so there is never a second frame being written
+    assign wr_close = close_q || b_close_old;
 
     logic [9:0] c;                    // this byte's place in its pair
     logic [6:0] p;
@@ -65,11 +69,10 @@ module vs_in import vs_pkg::*; (
         if (!rst_n) begin
             open <= 1'b0; cnt <= '0; pair <= '0; in_pair <= 1'b0; got <= '0; ysh <= '0; cb <= '0;
             wy_en <= 1'b0; wy_addr <= '0; wy_data <= '0; wc_en <= 1'b0; wc_addr <= '0; wc_data <= '0;
-            wr_close <= 1'b0; n_frames <= '0; n_fdrop <= '0; n_plost <= '0;
+            close_q <= 1'b0; n_frames <= '0; n_fdrop <= '0; n_plost <= '0;
         end else begin
-            wy_en <= 1'b0; wc_en <= 1'b0; wr_close <= 1'b0;
+            wy_en <= 1'b0; wc_en <= 1'b0; close_q <= 1'b0;
             if (b_close_old) begin
-                wr_close <= 1'b1;
                 n_plost <= n_plost + ((got >= 7'd120) ? 32'd0 : 32'(7'd120 - got));
             end
             if (wr_open) begin
@@ -104,7 +107,7 @@ module vs_in import vs_pkg::*; (
             if (last_byte) begin
                 if (p == 7'd119) begin
                     open <= 1'b0;
-                    wr_close <= 1'b1;
+                    close_q <= 1'b1;
                     n_plost <= n_plost + ((got >= 7'd119) ? 32'd0 : 32'(7'd119 - got));
                 end else if (got != 7'd127) got <= got + 1'b1;
                 in_pair <= 1'b0;

@@ -68,7 +68,7 @@ module vs_bufctl import vs_pkg::*; (
             end
         // take
         take = 1'b0; tbuf = 2'd3;
-        if (me_idle)
+        if (me_idle && !me_start)       // me_idle falls a clock after me_start
             for (int i = NBUF - 1; i >= 0; i--) if (nst[i] == B_FULL) begin take = 1'b1; tbuf = 2'(i); end
         if (take) nst[tbuf] = B_PROC;
         // wr_open

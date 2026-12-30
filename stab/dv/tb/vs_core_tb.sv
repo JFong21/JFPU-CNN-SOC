@@ -106,6 +106,13 @@ module vs_core_tb;
         if (dut.u_ctl.me_start) begin me_frame <= buf_frame[dut.me_buf]; me_buf <= int'(dut.me_buf); end
     end
 
+    // bufctl events (debug trace in the log)
+    always @(posedge clk) if (rst_n && (dut.u_ctl.wr_open || dut.u_ctl.wr_close || dut.u_ctl.me_done ||
+                                        dut.u_ctl.swap_hit || dut.u_ctl.me_start))
+        $display("T %0d open %0d grant %0d close %0d idle %0d done %0d swap %0d start %0d st %0d %0d %0d", cyc,
+                 dut.u_ctl.wr_open, dut.u_ctl.wr_grant, dut.u_ctl.wr_close, dut.u_ctl.me_idle, dut.u_ctl.me_done,
+                 dut.u_ctl.swap_hit, dut.u_ctl.me_start, dut.u_ctl.st[0], dut.u_ctl.st[1], dut.u_ctl.st[2]);
+
     // ---- the estimator's results ---------------------------------------------------------------------
     always @(posedge clk) if (rst_n && dut.u_me.me_done && fme != 0) begin
         $fwrite(fme, "F %0d %0d ok %0d match %0d inl %0d feat %0d cycles %0d news %0d buf %0d\n", dut.n_proc + 1, me_frame,
