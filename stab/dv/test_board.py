@@ -240,3 +240,31 @@ def test_board_camera():
     assert [r["frame"] for r in me] == list(range(len(me))) and len(me) >= n - 1
     assert all(r["ok"] for r in me[1:])
     assert st["datagrams"] == 0 and st["pairs_lost"] == 0
+
+
+def test_board_sender_restart():
+    """the PC tool restarts (frame numbers from 0 again) and its 'new stream' datagram is lost:
+    frames far behind the last number start frames instead of being dropped as late (which
+    would blank the input for up to 32768 frames); one a few frames behind is still late"""
+    frames = clip_frames("pan", 4)
+    nums = [1000, 1001, 0, 1]
+    b = Board("board_restart")
+    for k, (Y, C) in enumerate(frames):
+        dg = H.datagrams(Y, C, nums[k], new_stream=(k == 0))
+        for p, d in enumerate(dg):
+            b.send(d)
+            if k == 3 and p == 20:
+                b.send(H.datagrams(*frames[2], nums[3] - 2 & 0xFFFF)[7])   # 2 behind: late
+        b.wait_processed(k + 1)
+    st = b.query()
+    b.finish()
+    # the board logs the PC's frame numbers: key the frames by them
+    path = os.path.join(b.dir, "out.me")
+    me = vsdv.parse_me(path)
+    snap = vsdv.buffer_frames(dict(zip(nums, frames)), vsdv.parse_writes(path), lambda f: set(range(120)))
+    mo = vsdv.model_run(snap, me)
+    for h, m in zip(me, mo):
+        bad = vsdv.compare_me(h, m)
+        assert not bad, (h["n"], h["frame"], bad)
+    assert [r["frame"] for r in me] == nums and [r["news"] for r in me] == [1, 0, 0, 0]
+    assert st["frames"] == 4 and st["processed"] == 4 and st["late_datagrams"] == 1 and st["pairs_lost"] == 0

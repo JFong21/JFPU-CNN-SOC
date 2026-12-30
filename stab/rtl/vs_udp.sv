@@ -4,8 +4,9 @@
 //     'V' 'S'  flags (bit 0: a new stream starts)  pair (0..119)  frame number (16 bits, big-endian)
 //     then the pair's 960 bytes: luma rows 2p and 2p+1, chroma row p as (Cb, Cr) pairs
 // A datagram of another length, with another magic or pair number is dropped (bad). A frame
-// number other than the last one starts a new frame (vin_newf); one older than the last one
-// (reordered on the way; 16-bit serial-number order) is dropped as late. Lost datagrams are
+// number other than the last one starts a new frame (vin_newf); one 1..64 frames older than the
+// last one (reordered on the way; 16-bit serial-number order) is dropped as late. One further
+// back means the sender restarted (its 'new stream' datagram lost): it starts a frame. Lost datagrams are
 // just missing pairs: the frame buffer keeps what it had there.
 //
 // Control: a datagram to port 28301 starting with 'Q' is answered (to its sender, from port
@@ -43,6 +44,10 @@ module vs_udp import vs_pkg::*; #(
     output logic [31:0]           n_late
 );
     localparam logic [10:0] DLEN = 11'd966;
+    // a frame number at most 64 behind the last one is a late datagram; further behind, the
+    // sender has started again (vs_send.py numbers each run from 0) without the 'new stream'
+    // datagram reaching us, so it starts a frame instead of being dropped for up to 32768 frames
+    localparam logic [15:0] LATE_WIN = 16'hFFC0;
     typedef enum logic [1:0] {R_FIRST, R_HDR, R_DATA, R_SKIP} rst_t;
     rst_t       rs;
     logic [2:0] hi;
@@ -89,7 +94,7 @@ module vs_udp import vs_pkg::*; #(
                             automatic logic        news = hb[2][0];
                             if (hb[0] != "V" || hb[1] != "S" || hb[3] >= 8'd120) begin
                                 rs <= R_SKIP; n_bad <= n_bad + 1'b1;
-                            end else if (have_f && !news && jump[15]) begin
+                            end else if (have_f && !news && jump[15] && jump >= LATE_WIN) begin
                                 rs <= R_SKIP; n_late <= n_late + 1'b1;
                             end else begin
                                 rs <= R_DATA; first_b <= 1'b1; n_dgram <= n_dgram + 1'b1;
