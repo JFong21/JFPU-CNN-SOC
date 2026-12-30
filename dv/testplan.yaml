@@ -4255,4 +4255,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado not run yet (needs Joseph's PC); board not run"
+    open: "Vivado 2023.2 (554b727): 50 MHz met, WNS +2.832 ns (ids_match hit vector carry chain), WHS +0.034 ns, 15,045 LUT, 16,178 FF, 37 RAMB36 + 1 RAMB18, 0 DSP; board not run (PC steps /mnt/project-files/ids/pc-steps.md)"

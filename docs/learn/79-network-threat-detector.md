@@ -351,7 +351,11 @@ Vivado) for the whole board top, netstack included: about 18.8k LUTs, 16k flip-f
 them the five position masks the step reads every clock), 34 RAMB36 + 6 RAMB18 and 832 carry
 blocks (the 64-bit subtractions). The worst path is estimated at 15.6 ns against the 20 ns of
 50 MHz: the flow table's tag read into the parser's compare. The step itself, a 64-bit
-subtraction and a few gates per bit, is 13.6 ns. Vivado numbers will be added when it is run.
+subtraction and a few gates per bit, is 13.6 ns. Vivado 2023.2 (commit 554b727) met 50 MHz with WNS +2.832 ns and WHS +0.034 ns, no critical
+warnings: 15,045 LUTs (582 of them LUT RAM: the mask image), 16,178 flip-flops, 37 RAMB36 + 1
+RAMB18 and no DSPs. The estimate was close on everything except LUTs (18.8k est against 15.0k).
+Vivado's worst path is the matcher's hit vector, 32 logic levels of which 22 are carry blocks:
+the hand-out of hits after the step, not the flow table the estimate named.
 
 Nothing here limits the rule count but the masks: 2,048 positions would double the step's
 flip-flops and LUTs and the B-row RAMs, and still run at one byte per clock.
