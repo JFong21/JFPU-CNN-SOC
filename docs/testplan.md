@@ -58,6 +58,7 @@ so in the coverage column.
 | `chess` | stand-alone chess computer: legal move generation (64 x 64 attack matrix, move matrix, ordered move iterator), evaluation pipeline and alpha-beta search (negamax, quiescence, killers, check extension, iterative deepening, node/clock limits) in RTL with no CPU; VGA board with own piece art, PS/2 keyboard, 7-segment display, UART link (host/ch_uci.py speaks UCI to chess programs) | chesshw/ (separate top chesshw/board/nexys_a7_chess_top.sv) |
 | `rtrace` | stand-alone real-time ray tracer: a 43-stage ring of threads (one pixel each) through a primary ray generator, two ray-sphere units, a ray-floor divider, shading and lighting units, in fixed point; spheres, checkered mirror floor, sun shadows, up to 3 reflections at 320 x 240 into a double framebuffer, VGA 2x, camera from a PS/2 keyboard; no CPU | rtrace/ (separate top rtrace/board/nexys_a7_rt_top.sv) |
 | `wifi` | stand-alone 802.11a/g OFDM receiver: packet detection, timing, carrier offset, 64-point FFT, channel estimate and equalizer, pilot phase tracking, soft demapper (BPSK..64-QAM), deinterleaver, depuncturer, K=7 soft Viterbi, descrambler and CRC-32 in RTL with no CPU, at 50 MHz; baseband int8 I/Q in and decoded frames out over netstack UDP (the board has no radio). PC side wifi/host/wf_send.py; generated test packets only | wifi/ (separate top wifi/board/nexys_a7_wifi_top.sv) |
+| `mpeg` | stand-alone MPEG-1 video decoder and player: start-code search, header and macroblock parsing, VLC tables, dequantizer, ffmpeg's integer IDCT, half-pel motion compensation (I/P/B), 4 frame buffers in block RAM, decode-to-display reordering, 640x480 VGA at the stream's frame rate, in RTL with no CPU at 50 MHz; the stream in over netstack UDP with flow control. PC side mpeg/host/mp_send.py; generated / freely licensed video only | mpeg/ (separate top mpeg/board/nexys_a7_mpeg_top.sv) |
 
 ## How to read the tables
 
@@ -77,7 +78,7 @@ so in the coverage column.
 
 ## Summary
 
-383 scenarios: 20 closed, 335 covered, 28 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+391 scenarios: 20 closed, 342 covered, 29 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -114,6 +115,7 @@ so in the coverage column.
 | [CHS](#chs) Chess computer: move generation, evaluation and alpha-beta search in RTL (separate top, guide 70) | 9 | 8 | 0 | 1 | 0 |
 | [RT](#rt) Real-time ray tracer: primary, shadow and mirror rays in RTL (separate top, guide 71) | 7 | 6 | 0 | 1 | 0 |
 | [WIFI](#wifi) 802.11a/g Wi-Fi receiver: the whole OFDM receive chain in RTL (separate top, guide 72) | 9 | 8 | 0 | 1 | 0 |
+| [MPEG](#mpeg) MPEG-1 video player (mpeg/, guide 73) | 8 | 7 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -169,6 +171,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | CHS-08 | on the board: Vivado timing and resources at 75 MHz, a game on the VGA monitor with a USB keyboard, ch_uci.py in a chess GUI over the USB-UART | gap | Vivado 2023.2 at 9b9570f: 75 MHz met (WNS +0.958, WHS +0.030, no failing endpoints, no critical warnings), 21,908 LUT, 13,015 FF, 6 BRAM, 2 DSP; worst path pos -> u_gen.chk_r, 12.2 ns, 85% routing. (245cb31 at 100 MHz missed by 4.189 ns; a4f1065 at 75 MHz by 16.8 ns from ch_dead; both fixed.) The board still to do |
 | RT-07 | on the board: Vivado timing and resources at 100 MHz, the picture on a VGA monitor, flying with a USB keyboard, frame rate on the display | gap | Vivado 2023.2 at 55281f5 meets 100 MHz (WNS +0.297 ns, WHS +0.013 ns); board not run yet |
 | WIFI-08 | on the board: Vivado timing and resources at 50 MHz, wf_send.py from a PC over a real cable, frames back | gap | Vivado 2023.2 at 9bdbdfd meets 50 MHz (WNS +3.197 ns at an RMII input, internal +4.03, WHS +0.026, no critical warnings), 14,961 LUT, 8,411 FF, 9 BRAM, 54 DSP; board not run yet |
+| MPEG-08 | on the board: Vivado timing and resources at 50 MHz, mp_send.py from a PC over a real cable, a monitor | gap | Vivado done (38249f7: 50 MHz met, WNS +0.635 ns, WHS +0.016, 12,575 LUT, 122.5 BRAM, 34 DSP); board not run |
 
 ## CORE
 
@@ -983,6 +986,28 @@ the whole board top with a Python PC on its RMII pins.
 | WIFI-07 | system | the whole board top with a PC on the RMII pins: ARP, sample datagrams into the FIFO, frame reports in 1024-byte pieces back to the sender, statistics query, sequence gaps (lost), wrong magic (bad), duplicated / reordered (late, dropped), another port (ignored), many short frames at line rate without a stack drop | make -C wifi board: 3 streams of 4..16 packets as datagrams at line rate (host/wf_send.py packing), one datagram removed, two foreign ones | frames == model on the samples that arrived; IP/UDP checksums; counters exact; stack rx_drop 0; no ARP from the board | _system test_ | `py/wifi/dv/test_board.py::test_board_frames`<br>`py/wifi/dv/test_board.py::test_board_lost_and_bad`<br>`py/wifi/dv/test_board.py::test_board_many_short` | covered |
 | WIFI-09 | feature | sample clock offset tracking: pilot phase slope, drift loop, window slips both ways, up to +-40 ppm with the matching carrier offset; 1500..4095-octet frames | model: 4 rate/length/+-40 ppm points x 3 frames; core: 4 long frames at +-20..40 ppm, 232 kHz, multipath | every frame decoded; core reports and every soft value == model; slips reach +4 and -1 | _bit-exact model_ | `py/wifi/dv/test_model.py::test_model_clock_offset`<br>`py/wifi/dv/test_rx.py::test_rx_clock_offset` | covered |
 | WIFI-08 | system | on the board: Vivado timing and resources at 50 MHz, wf_send.py from a PC over a real cable, frames back | wifi/scripts/build.tcl in Vivado; the board and a PC | WNS/WHS >= 0; every packet decoded at 30 dB | _lab_ |  | gap: Vivado 2023.2 at 9bdbdfd meets 50 MHz (WNS +3.197 ns at an RMII input, internal +4.03, WHS +0.026, no critical warnings), 14,961 LUT, 8,411 FF, 9 BRAM, 54 DSP; board not run yet |
+
+## MPEG
+
+**MPEG-1 video player (mpeg/, guide 73)** (builds: mpeg)
+
+mpeg/model/mp_model.py is the specification: a bit-exact model of the decoder, including the
+rules for damaged data (its header). The model is tested against tools written by others:
+ffmpeg 6.1.1 bit for bit (its "simple" integer IDCT, which the decoder copies), mjpegtools
+mpeg2enc streams, libmpeg2 and ffmpeg's float IDCT (drift limits), IEEE 1180-1990. The RTL
+is tested against the model and ffmpeg's frames (mpeg/dv/test_core.py, tb/mp_core_tb.sv)
+and as a whole board with a simulated PC on the RMII pins (test_board.py, tb/mp_board_tb.sv).
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| MPEG-01 | feature | model vs ffmpeg bit for bit: 7 ffmpeg encoder settings (B pictures, custom matrices, odd sizes, multi-row slices, rd/trellis, low rate with long vectors) and an mjpegtools mpeg2enc stream | generated lavfi sources (testsrc2, mandelbrot, life, smptehdbars), 12..30 pictures each | every frame, all planes, display order == ffmpeg -threads 1 -cpuflags 0 -idct simple | _reference decoder_ | `py/mpeg/dv/test_model.py::test_ffmpeg_encoder_streams`<br>`py/mpeg/dv/test_model.py::test_mpeg2enc_stream` | covered |
+| MPEG-02 | feature | random-syntax streams: escapes (both lengths), skip runs past 33 with escapes, stuffing, slices across rows, every macroblock type, f_code 1..7, full-pel vectors, custom matrices, extra information, user data | mpeg/model/mp_gen.py seeds 0..39 (half with small coefficients) | model == ffmpeg bit for bit, no errors; small-coefficient ones within 3 of libmpeg2 | _reference decoder_ | `py/mpeg/dv/test_model.py::test_random_syntax`<br>`py/mpeg/dv/test_model.py::test_random_syntax_libmpeg2` | covered |
+| MPEG-03 | feature | IDCT accuracy and drift: IEEE 1180-1990 (3 ranges x 2 signs x 10,000 blocks, its generator); drift against libmpeg2 and a float IDCT | the standard's random blocks; 6 streams | peak 1, mse/mean limits, zero in -> zero out; drift max <= 3, PSNR >= 55 dB | _published limits_ | `py/mpeg/dv/test_model.py::test_idct_ieee1180`<br>`py/mpeg/dv/test_model.py::test_other_idcts_drift` | covered |
+| MPEG-04 | feature | decoder core RTL: every picture == model and == ffmpeg's frames on the encoder streams and 24 random-syntax streams; speed (clocks a 320x240 picture) | make -C mpeg test | every pixel of every picture, display order, counters; < 833k clocks a picture | _bit-exact model_ | `py/mpeg/dv/test_core.py::test_streams`<br>`py/mpeg/dv/test_core.py::test_random_syntax` | covered |
+| MPEG-05 | feature | damaged, cut and late data: bit flips, junk, cuts, holes (gap marks); MPEG-2 and too-large streams refused; a second stream with a new size; never hangs | 60 damaged streams (core), 300 (model); stream sequences | RTL == model on pictures, counters, display order; no timeout; every decoded picture shown after the end of stream | _bit-exact model_ | `py/mpeg/dv/test_core.py::test_damaged`<br>`py/mpeg/dv/test_model.py::test_damaged_streams_finish`<br>`py/mpeg/dv/test_core.py::test_not_playable`<br>`py/mpeg/dv/test_core.py::test_two_streams_sizes` | covered |
+| MPEG-06 | feature | frame buffers and display: input stalls, a display slower than the decoder (waits for a free buffer), 24/25/30 picture/s cadence on the 60 Hz vsyncs, every VGA pixel == the display model (written from BT.601), never a write into the shown, waiting or reference buffer | stall 70/90%, ticks every 50k/300k clocks; real VGA timing, 3 sizes | pictures == model; vsyncs per picture in {floor, ceil}(60/rate) averaging 60/rate; pins pixel-exact; testbench buffer-role assertions | _bit-exact model_ | `py/mpeg/dv/test_core.py::test_stalls_and_slow_display`<br>`py/mpeg/dv/test_core.py::test_display_rate_and_vga`<br>`py/mpeg/dv/test_model.py::test_display_colours`<br>`py/mpeg/dv/test_model.py::test_display_dither_mean` | covered |
+| MPEG-07 | system | the whole board top with a PC on the RMII pins: flow-controlled play, statistics, 'E'; lost / bad / other-port / duplicated / reordered datagrams; a new stream cutting the last; the end-of-stream timeout; a pause (SW9) 4x longer than the timeout is not an end of stream; a PC flooding the FIFO | make -C mpeg board (host/mp_send.py packing and flow control) | pictures == model on the bytes that arrived (gap marks where missing) and == ffmpeg; counters exact; IP/UDP checksums; stack rx_drop 0 under flow control | _system test_ | `py/mpeg/dv/test_board.py::test_board_play`<br>`py/mpeg/dv/test_board.py::test_board_lost_late_bad`<br>`py/mpeg/dv/test_board.py::test_board_new_stream_and_timeout`<br>`py/mpeg/dv/test_board.py::test_board_long_pause`<br>`py/mpeg/dv/test_board.py::test_board_overflow` | covered |
+| MPEG-08 | system | on the board: Vivado timing and resources at 50 MHz, mp_send.py from a PC over a real cable, a monitor | mpeg/scripts/build.tcl in Vivado; the board, a PC and a VGA monitor | WNS/WHS >= 0; a converted video plays at its frame rate | _lab_ |  | gap: Vivado done (38249f7: 50 MHz met, WNS +0.635 ns, WHS +0.016, 12,575 LUT, 122.5 BRAM, 34 DSP); board not run |
 
 ## Test reference forms
 
