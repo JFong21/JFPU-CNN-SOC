@@ -686,11 +686,15 @@ module sat_core #(
         // ---------------------------------------------- reduce the learnt clauses (at level 0)
         RSTART: begin
             n.tight = !room;
-            n.keep_from = r.norig + (r.nlearnt >> 1);
             n.rc = '0; n.rnew = r.norig; n.rlw = r.lorig; n.ci = '0;
             n.state = RCLR;
         end
         RCLR: begin
+            // the learnt clauses kept: the newer half, rounded down when tight so that every
+            // tight round drops at least one (nlearnt >> 1 kept a lone learnt clause, and the
+            // reduction repeated forever, deaf to the limit and to stop). From the tight flop:
+            // first used in RHDR2, after at least two clocks here
+            n.keep_from = r.norig + CW'(({1'b0, r.nlearnt} + (CW+1)'(r.tight)) >> 1);
             hd_we = 1; hd_wa = r.ci[LW-1:0]; hd_wd = NONE;
             n.ci = r.ci + 1'b1;
             if (r.ci[LW-1:0] == {r.nv, 1'b1}) n.state = RHDR;

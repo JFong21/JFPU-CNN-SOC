@@ -105,10 +105,23 @@ def test_reduce_memory_and_renumber():
            for v in range(1, 450)]
     big = [list(dict.fromkeys(c)) for c in big]
     probs.append(S.Prob(nv, big, name="full"))
+    # originals that leave exactly nv free literal slots: room at the start, none after the first
+    # learnt clause. Tight reductions must still drop a lone learnt clause (they used to keep it
+    # and repeat forever, deaf to the conflict limit and to stop); now the limit answers UNKNOWN
+    nv, php = Z.pigeonhole(5)
+    used = sum(len(c) - 2 for c in php if len(c) > 2)
+    pad, target = [], (1 << S.SIZES["small"]["AW"]) - nv
+    while target - used >= nv - 1:
+        pad.append(list(range(1, nv + 1)))
+        used += nv - 2
+    if target > used:
+        pad.append(list(range(1, target - used + 3)))
+    probs.append(S.Prob(nv, php + pad, limit=300, name="full_after_learn"))
     res = check_all("reduce", "small", probs)
     tr = [e[0] for s, _ in res for e in s.trace]
     assert "N" in tr and "G" in tr
     assert res[3][0].result in (M.UNK_MEM, M.ERR_LOAD)
+    assert res[4][0].result == M.UNK_LIMIT and res[4][1]["stats"]["reduces"] >= 300
 
 
 def test_load_edge_cases():

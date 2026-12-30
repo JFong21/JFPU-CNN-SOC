@@ -293,7 +293,9 @@ class Solver:
 
     def reduce(self, tight):
         """tight (the memories were nearly full): glue clauses are not kept for their LBD"""
-        keep_from = self.norig + self.nlearnt // 2
+        # tight: the newer half rounded down, so every tight round drops at least one learnt
+        # clause (nlearnt // 2 kept a lone learnt clause forever and the reduction never ended)
+        keep_from = self.norig + (self.nlearnt + (1 if tight else 0)) // 2
         self.head = [NONE] * len(self.head)
         new, lw = self.norig, self.lorig
         old = (self.w0, self.w1, self.start, self.ln, self.lbd, self.lrn)
@@ -448,7 +450,9 @@ def read_dimacs(text):
     nv, cls, cur = 0, [], []
     for line in text.splitlines():
         line = line.strip()
-        if not line or line[0] in "c%":
+        if line.startswith("%"):          # SATLIB end marker: a "0" line follows, not a clause
+            break
+        if not line or line[0] == "c":
             continue
         if line[0] == "p":
             nv = int(line.split()[2])
@@ -582,3 +586,5 @@ if __name__ == "__main__":
             n_unsat += 1
     print("random 3-SAT: %d SAT, %d UNSAT, all agree with the reference; proofs check (%.1f s)"
           % (n_sat, n_unsat, time.time() - t0))
+    # SATLIB files (uf20-91 ...) end with "%" and then "0": the end, not an empty clause
+    assert read_dimacs("p cnf 3 2\n1 -2 3 0\n-1 2 0\n%\n0\n\n") == (3, [[1, -2, 3], [-1, 2]])

@@ -218,6 +218,15 @@ If the memories are still nearly full after that, the reduction runs again witho
 exception. A multiplier miter needed this: it learns glue clauses faster than anything else,
 and without it the solver ran out of room and answered MEMORY.
 
+These tight rounds keep the newer half **rounded down**, so each one forgets at least one learnt
+clause. The first version kept the half rounded up: with one learnt clause left
+it kept that clause, found the memories still full, and reduced again, forever. The solver never
+reached a decision again, so neither the conflict limit nor stop could end it. Random fuzzing of
+the model against CaDiCaL found it (problems whose original clauses leave just `nv` free literal
+slots), and `make -C sat test` now has such a problem. With very little room the solver can still
+thrash (every learnt clause triggers a reduction), but it keeps deciding, so a limit or stop
+answers UNKNOWN.
+
 ## 77.7 Trusting the answer
 
 A solver is software you can't easily review, and this one is hardware I wrote. So neither
