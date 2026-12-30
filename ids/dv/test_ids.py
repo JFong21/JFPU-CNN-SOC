@@ -31,18 +31,21 @@ TB = os.path.join(HERE, "tb", "ids_tb.sv")
 PC = (0xC0A80701, 40000)
 MASK = {M.S_RING_DROP, M.S_DGRAMS, M.S_BAD_FCS}       # what the model can't know
 VCOV = os.environ.get("IDS_VCOV")
+COV_MAIN = os.path.join(REPO, "beamformer", "dv", "tb", "bf_cov_main.cpp")
 
 
 def build(top, srcs, params, tag, extra=()):
-    obj = os.path.join(BUILD, "obj_%s_%s" % (top, tag))
+    obj = os.path.join(BUILD, "obj_%s_%s%s" % (top, tag, "_cov" if VCOV else ""))
     exe = os.path.join(obj, "V" + top)
     if os.path.exists(exe) and all(os.path.getmtime(exe) > os.path.getmtime(s) for s in srcs):
         return exe
     os.makedirs(obj, exist_ok=True)
-    cov = ["--coverage-line", "--coverage-toggle"] if VCOV else []
-    cmd = (["verilator", "--binary", "--timing", "-j", "0", "-O3", "--assert", "-Wno-fatal", "-Wno-lint",
+    # Verilator 5.020's --binary main never writes coverage: the beamformer's main writes +cov=<file>
+    head = (["--cc", "--exe", "--build", COV_MAIN, "-CFLAGS", "-DVTOP=V%s -DVTOP_H=V%s.h" % (top, top),
+             "--coverage-line", "--coverage-toggle", "--coverage-underscore"] if VCOV else ["--binary"])
+    cmd = (["verilator"] + head + ["--timing", "-j", "0", "-O3", "--assert", "-Wno-fatal", "-Wno-lint",
             "-Wno-style", "-Wno-UNOPTFLAT", "-Wno-INITIALDLY", "--x-initial", "unique", "--x-assign", "unique",
-            "--top-module", top, "--Mdir", obj, "-o", "V" + top] + cov
+            "--top-module", top, "--Mdir", obj, "-o", "V" + top]
            + list(extra) + ["-G%s=%d" % kv for kv in params.items()] + srcs)
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
     return exe
@@ -111,7 +114,7 @@ class Run:
         args = [exe, "+in=" + fin, "+out=" + fout, "+stall=%d" % stall, "+mgap=%d" % mgap, "+gap=%d" % gap,
                 "+verilator+rand+reset+2", "+verilator+seed+7"]
         if VCOV:
-            args.append("+verilator+coverage+file+" + os.path.join(BUILD, "cov", self.name + ".dat"))
+            args.append("+cov=" + os.path.join(BUILD, "cov", self.name + ".dat"))
             os.makedirs(os.path.join(BUILD, "cov"), exist_ok=True)
         r = subprocess.run(args, cwd=d, capture_output=True, text=True, timeout=3600)
         assert "DONE" in r.stdout and "RULE" not in r.stdout, r.stdout[-3000:] + r.stderr[-3000:]

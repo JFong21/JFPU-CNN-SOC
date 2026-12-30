@@ -6,7 +6,8 @@ planted that match the rules (made from the compiled positions, so any rule set 
 Everything stays on the private test link: made-up addresses, harmless patterns.
 
     python3 ids_traffic.py <rules> <out.pcap> [--seed N] [--flows N] [--udp N]
-        writes a pcap for tcpreplay (ids/host/README in docs/learn/79 has the board steps)
+        writes a pcap for tcpreplay (docs/learn/79 has the board steps) and prints how many
+        alerts the reference model expects for it on a freshly loaded board
 """
 import argparse
 import os
@@ -208,6 +209,16 @@ def main():
     frames = Gen(rules, a.seed).mix(a.flows, a.udp, a.faults)
     wrpcap(a.pcap, [Ether(f) for f in frames])
     print("%d frames -> %s" % (len(frames), a.pcap))
+    import ids_model as M
+    m = M.IDS()
+    m.load_image(R.Image(rules))
+    for f in frames:
+        m.frame(f)
+    by = {}
+    for al in m.alerts:
+        k = "gap" if al[0] == 1 else al[2]
+        by[k] = by.get(k, 0) + 1
+    print("the model expects %d alerts: %s" % (len(m.alerts), ", ".join("%s x%d" % kv for kv in sorted(by.items(), key=str))))
 
 
 if __name__ == "__main__":

@@ -26,5 +26,5 @@ python3 "$T/group.py" "$O/ids.il" 20 < "$O/paths_all.txt" > "$O/paths.txt"
 "$YOSYS" -q -l "$O/synth_hier.log" -p "read_rtlil $O/ids.il; synth_xilinx -abc9 -arch xc7 -top nexys_a7_ids_top; \
     tee -q -o $O/stat_hier.txt stat"
 python3 "$T/hier.py" "$O/stat_hier.txt" nexys_a7_ids_top 300 4 > "$O/blocks.txt" 2>/dev/null || true
-grep -A40 "Number of cells" "$O/stat_flat.txt" | head -45
+grep -E "cells|LUT|FD|RAM|CARRY|DSP" "$O/stat_flat.txt" | head -30 || true
 head -30 "$O/paths.txt"

@@ -63,6 +63,7 @@ so in the coverage column.
 | `stab` | stand-alone video stabilizer: 320 x 240 YCbCr 4:2:0 frames from Ethernet (UDP line pairs, stab/host/vs_send.py) or an OV7670 camera, Harris corners on a half-size picture, two-level block matching with sub-pixel parabola, RANSAC + least-squares similarity fit, alpha-beta smoothing of the camera path with margins, bilinear warp with crop zoom on VGA (4 layouts); 3 frame buffers newest-wins; no CPU | stab/ (separate top stab/board/nexys_a7_vs_top.sv) |
 | `sat` | stand-alone Boolean SAT solver: CDCL (two watched literals in clause headers, 1-UIP learning, VMTF, Luby restarts, reduction, model check, DRAT proof) in RTL with no CPU; CNFs over the USB-UART, Sudokus typed on a USB keyboard and encoded on the board, VGA view | sat/board/nexys_a7_sat_top.sv, sat/scripts/build.tcl |
 | `sr` | stand-alone neural-network video upscaler: 160 x 120 YCbCr 4:2:0 frames from Ethernet (UDP line pairs, sr/host/sr_send.py), a 4-layer int8 CNN (1-16-16-16-4, 3x3, pixel shuffle) as four streaming convolution stages (~160 multipliers) adds detail to MATLAB-exact integer bicubic x2, 320 x 240 shown at 640 x 480 VGA with a split screen against bicubic or nearest; 3 frame buffers newest-wins (stab's vs_bufctl); no CPU, 50 MHz | sr/ (separate top sr/board/nexys_a7_sr_top.sv) |
+| `ids` | stand-alone passive network intrusion detection sensor: every sniffed frame (netstack's receiver tapped) -> capture ring -> Ethernet/VLAN/IPv4/TCP/UDP parsing -> 256-entry TCP flow table with per-stream match state (retransmits trimmed, holes reported) -> 256 regex rules as one 1,024-position bit-parallel shift-and NFA (Navarro-Raffinot subtraction for optionals), 1 byte per clock -> alerts over UDP; rules loaded over UDP (double banked, generations); no CPU, 50 MHz. PC side ids/host/ids_load.py, ids_alerts.py, ids_traffic.py; harmless synthetic test patterns only | ids/ (separate top ids/board/nexys_a7_ids_top.sv) |
 
 ## How to read the tables
 
@@ -82,7 +83,7 @@ so in the coverage column.
 
 ## Summary
 
-430 scenarios: 20 closed, 376 covered, 34 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+439 scenarios: 20 closed, 384 covered, 35 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -124,6 +125,7 @@ so in the coverage column.
 | [STAB](#stab) Hardware video stabilizer: camera motion from corners, RANSAC, path smoothing, warp on VGA (separate top, guide 75) | 17 | 15 | 0 | 2 | 0 |
 | [SAT](#sat) Boolean SAT solver: CDCL with watched literals, learning, VMTF, restarts, reduction and DRAT proofs in RTL (separate top, guide 77) | 6 | 5 | 0 | 1 | 0 |
 | [SR](#sr) Neural-network video upscaler: int8 CNN super-resolution x2 over bicubic, streaming convolution stages, split-screen VGA (separate top, guide 78) | 8 | 7 | 0 | 1 | 0 |
+| [IDS](#ids) Network threat detector: regex rules on every TCP/UDP payload at line rate, TCP streams across segments, rules loaded over UDP (separate top, guide 79) | 9 | 8 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -185,6 +187,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | KVS-08 | on the board: Vivado timing and resources at 50 MHz with the MIG, kv_client.py / memcaslap from a PC over a real cable | gap | Vivado 2023.2 (024f6f1): 50 MHz met, WNS +1.316 ns, WHS +0.024 ns, 12,532 LUT (MIG 3,385), 11,163 FF, 12 RAMB36, 0 DSP; board not run |
 | SAT-06 | on the board: Vivado timing and resources at 100 MHz, sat_host.py CNFs and Sudokus from a PC, a typed Sudoku on the VGA monitor | gap | Vivado 2023.2 (0da6af1, reviewed RTL): 100 MHz met, WNS +0.363 ns, WHS +0.052 ns, 6,426 LUT, 3,619 FF, 75 RAMB36 + 12 RAMB18, 0 DSP; board not run |
 | SR-08 | on the board: Vivado timing and resources at 50 MHz, sr_send.py pictures and video from a PC over a real cable, a monitor showing the split screen | gap | Vivado 2023.2 (f046f46): 50 MHz met, WNS +3.197 ns (RMII input), worst internal +5.929 ns (frame buffer -> display bank), WHS +0.023 ns, 24,199 LUT, 21,287 FF, 106.5 BRAM tiles, 12 DSP; board not run (PC steps /mnt/project-files/sr/pc-steps.md) |
+| IDS-09 | on the board: Vivado timing and resources at 50 MHz; rules loaded and tcpreplay traffic from a PC over a real cable, alerts collected | gap | Vivado not run yet (needs Joseph's PC); board not run |
 
 ## CORE
 
@@ -1116,6 +1119,30 @@ a PC on the RMII cable (dv/tb/sr_board_tb.sv). formal/sr_conv proves the convolu
 | SR-06 | proof | sr_conv (k-induction, 1->5 and 2->2 channels on 3x6 frames so the 4-row ring wraps): outputs in order and exactly W*H a frame, every window value read from a row already written and not yet reused, the requant never overwrites a waiting output, outputs held until taken; 60-clock BMC from reset; covers a whole frame and a held output | make -C formal sr_conv | formal/mutate.py: 6 sr_* mutants caught (input running a row too far ahead was missed on the first 3x2 frame, which never wraps the ring) | _formal_ | `formal/sr_conv/sr_conv.sby:prove_l1`<br>`formal/sr_conv/sr_conv.sby:prove_c2`<br>`formal/sr_conv/sr_conv.sby:bmc`<br>`formal/sr_conv/sr_conv.sby:cover` | covered |
 | SR-07 | system | the whole board top with a PC on the RMII pins: frames upscaled with statistics replies and VGA pins; lost / bad / late / duplicated datagrams; the PC tool restarting (frame numbers from 0, its 'new stream' datagram lost); flooding at line rate; the BTNL/BTNR divider | make -C sr board (host/sr_send.py packing) | results == model on what arrived; VGA pins exact; counters exact | _system test_ | `py/sr/dv/test_board.py` | covered |
 | SR-08 | system | on the board: Vivado timing and resources at 50 MHz, sr_send.py pictures and video from a PC over a real cable, a monitor showing the split screen | sr/scripts/build.tcl in Vivado; the board, a PC and a VGA monitor | WNS/WHS >= 0; the network side visibly sharper | _lab_ |  | gap: Vivado 2023.2 (f046f46): 50 MHz met, WNS +3.197 ns (RMII input), worst internal +5.929 ns (frame buffer -> display bank), WHS +0.023 ns, 24,199 LUT, 21,287 FF, 106.5 BRAM tiles, 12 DSP; board not run (PC steps /mnt/project-files/sr/pc-steps.md) |
+
+## IDS
+
+**Network threat detector: regex rules on every TCP/UDP payload at line rate, TCP streams across segments, rules loaded over UDP (separate top, guide 79)** (builds: ids)
+
+ids/model/ids_model.py is the specification: from the frames on the wire it gives every alert
+(in order), control reply and counter. Its rule compiler ids/model/ids_rules.py is checked
+against Python re and Hyperscan. ids/dv/test_ids.py runs ids_engine (dv/tb/ids_tb.sv) against
+the model; test_oracle.py against Hyperscan (independent reassembler) and Suricata 7;
+test_board.py the whole board top on its pins (dv/tb/ids_board_tb.sv); test_tap.py the PC tools
+on Linux's stack through a TAP device. ids/formal proves the matcher step, the capture ring and
+the alert framing.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| IDS-01 | feature | rule compiler and model: the regex subset (literals, '.', escapes, classes, ? * + {m} {m,} {m,n}, groups with \| expanded, top-level \|, ^ per alternative, i flag) compiled to shift-and masks with the 64-bit layout rule; matches at every end offset equal Python re (brute force) and Hyperscan (DOTALL) | make -C ids model: 1,000 random regexes vs re, 150 random rule sets vs Hyperscan, the demo split probe | identical match end sets | _differential test against two independent matchers_ | `py/ids/model/selftest.py`<br>`make/ids:model` | covered |
+| IDS-02 | feature | engine == model on mixed traffic: TCP streams with retransmits, reordering, losses, overlaps, FIN/RST, patterns split across segments, UDP, VLAN tags, IPv4 options, fragments, ARP/IPv6/ICMP noise, malformed headers; rule proto/port filters, once per packet, first matching byte | ids_traffic.py Gen.mix with faults; demo rules and random rule sets | every alert (in order, with its collector), control reply and counter = ids_model | _bit-exact model_ | `py/ids/dv/test_ids.py::test_demo_split`<br>`py/ids/dv/test_ids.py::test_random_traffic` | covered |
+| IDS-03 | feature | flow table: collisions evict (4-entry table), SYN pickup vs mid-stream pickup (^ only after SYN), gap alerts and state reset, trimming of retransmitted bytes | FB=2 with many flows; random traffic faults | alerts and evict/gaps/trimmed/flows counters = model | _bit-exact model_ | `py/ids/dv/test_ids.py::test_flow_collisions` | covered |
+| IDS-04 | feature | rule loading: writes to the shadow bank, commit with generation (next, repeat answered only, other refused), commit waits for frame boundary and empty alert FIFO, flows cleared, collector changed; bad control datagrams | commit in the middle of traffic; hand-made bad commands | replies, alerts and counters = model | _bit-exact model_ | `py/ids/dv/test_ids.py::test_commit_midstream`<br>`py/ids/dv/test_ids.py::test_control_edges` | covered |
+| IDS-05 | error | pressure: slow stack (backpressure), alert FIFO overflow (lost counted, header lost field), capture ring overflow (ring_drop), bad FCS, frames to the board's own MAC left to the stack, a 256-position build | stall 90; AF=4 flood; RL=11 with no gaps; bad and own frames; NPOS=256 | kept alerts and counters = model; losses exactly where the model's lossy run puts them | _bit-exact model_ | `py/ids/dv/test_ids.py::test_backpressure`<br>`py/ids/dv/test_ids.py::test_alert_flood`<br>`py/ids/dv/test_ids.py::test_ring_overflow`<br>`py/ids/dv/test_ids.py::test_bad_and_own_frames`<br>`py/ids/dv/test_ids.py::test_npos_256_small_ring` | covered |
+| IDS-06 | feature | independent judges: the RTL's alerts equal Hyperscan's matches on the reassembled streams and Suricata 7's alerts (rule, flow direction) on the same pcap | make -C ids oracle: 4 random seeds for Hyperscan, the demo rules + traffic for Suricata | identical alert sets | _differential test against production matchers_ | `py/ids/dv/test_oracle.py::test_hyperscan_packets`<br>`py/ids/dv/test_oracle.py::test_suricata`<br>`make/ids:oracle` | covered |
+| IDS-07 | system | the whole board top on its RMII pins: rules loaded over UDP, traffic, alert datagrams; 400 back-to-back frames at line rate (full and minimum size) with no drop and every byte scanned; real PC tools and tcpreplay through a TAP device | make -C ids board; sudo make -C ids tap | alerts and counters = model; ring_drop 0 | _system test_ | `py/ids/dv/test_board.py::test_board_demo`<br>`py/ids/dv/test_board.py::test_board_line_rate`<br>`py/ids/dv/test_tap.py` | covered |
+| IDS-08 | feature | formal: one segmented shift-and step == the reference NFA for any state, byte and masks obeying the layout rule (64/16, 128/32, 64/64), and a counterexample without the rule; capture ring never overwrites a frame the parser owns and its descriptors tile the used bytes (k-induction); alert/reply datagrams framed right, steady while the stack waits, alerts in order (k-induction) | make -C ids formal | 8 sby tasks PASS; hand mutants of the step fail | _formal_ | `make/ids:formal` | covered |
+| IDS-09 | system | on the board: Vivado timing and resources at 50 MHz; rules loaded and tcpreplay traffic from a PC over a real cable, alerts collected | ids/scripts/build.tcl in Vivado; the board and a PC at 192.168.7.1 | WNS/WHS >= 0; alerts equal the model's for the demo pcap | _lab_ |  | gap: Vivado not run yet (needs Joseph's PC); board not run |
 
 ## Test reference forms
 

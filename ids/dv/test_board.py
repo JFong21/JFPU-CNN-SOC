@@ -36,9 +36,13 @@ class Board:
         d = os.path.join(BUILD, name)
         os.makedirs(d, exist_ok=True)
         self.dir = d
+        cov = []
+        if TI.VCOV:
+            os.makedirs(os.path.join(BUILD, "cov"), exist_ok=True)
+            cov = ["+cov=" + os.path.join(BUILD, "cov", "board_" + name + ".dat")]
         self.log = open(os.path.join(d, "sim.log"), "w")
         self.p = subprocess.Popen(["stdbuf", "-oL", exe, "+net=unix:" + os.path.join(d, "cable"),
-                                   "+verilator+rand+reset+2"] + list(plus), stdout=self.log,
+                                   "+verilator+rand+reset+2"] + list(plus) + cov, stdout=self.log,
                                   stderr=subprocess.STDOUT, cwd=d)
         self.net = simnet.SimNet(os.path.join(d, "cable"))
         self.model = M.IDS()
