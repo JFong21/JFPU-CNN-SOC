@@ -1,0 +1,13 @@
+{
+ "zoomspeed": {
+  "kind": "uniform",
+  "type": "int",
+  "addr": 0
+ },
+ "pal": {
+  "kind": "array",
+  "type": "int",
+  "addr": 1,
+  "len": 16
+ }
+}
