@@ -368,6 +368,21 @@ MUTANTS = {
     "kv_rx_short_header": ("../kvs/rtl/kv_rx.sv",
         "if (cnt >= 11'd7 && hdr_ok)", "if (cnt >= 11'd6 && hdr_ok)",
         "kv_rx/kv_rx.sby:prove2"),
+    "wt_pos_start_off_by_one": ("../wind/rtl/wt_prims.sv",
+        "localparam int P0 = (OFF == 0) ? 0 : N - (OFF % N);", "localparam int P0 = (OFF == 0) ? 0 : N - (OFF % N) + 1;",
+        "wind/wind.sby:pos"),
+    "wt_pos_parity_reset": ("../wind/rtl/wt_prims.sv",
+        "par <= (OFF != 0); live <= (OFF == 0);", "par <= 1'b0; live <= (OFF == 0);",
+        "wind/wind.sby:pos"),
+    "wt_paint_without_held": ("../wind/rtl/wt_ctl.sv",
+        "P_WAIT: if (core_held) ps <= P_FETCH;", "P_WAIT: ps <= P_FETCH;",
+        "wind/wind.sby:ctl"),
+    "wt_hold_forgets_brush": ("../wind/rtl/wt_ctl.sv",
+        "(ps != P_IDLE) || want_prog || want_brush;", "(ps != P_IDLE) || want_prog;",
+        "wind/wind.sby:ctl"),
+    "wt_step_while_running": ("../wind/rtl/wt_ctl.sv",
+        "kp[15] && paused && core_held && ps == P_IDLE", "kp[15] && paused && ps == P_IDLE",
+        "wind/wind.sby:ctl"),
 }
 
 
@@ -380,7 +395,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",

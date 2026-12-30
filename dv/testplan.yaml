@@ -221,6 +221,9 @@ builds:
   ids:
     what: "stand-alone passive network intrusion detection sensor: every sniffed frame (netstack's receiver tapped) -> capture ring -> Ethernet/VLAN/IPv4/TCP/UDP parsing -> 256-entry TCP flow table with per-stream match state (retransmits trimmed, holes reported) -> 256 regex rules as one 1,024-position bit-parallel shift-and NFA (Navarro-Raffinot subtraction for optionals), 1 byte per clock -> alerts over UDP; rules loaded over UDP (double banked, generations); no CPU, 50 MHz. PC side ids/host/ids_load.py, ids_alerts.py, ids_traffic.py; harmless synthetic test patterns only"
     select: "ids/ (separate top ids/board/nexys_a7_ids_top.sv)"
+  wind:
+    what: "stand-alone wind tunnel: a D2Q9 lattice Boltzmann fluid solver (incompressible BGK, 16-bit fixed point, exact mass and momentum conservation) on a 256 x 64 grid in place in one block RAM, one cell per clock (~6,100 steps/s at 100 MHz), bounce-back obstacles drawn with a PS/2 keyboard (brush, presets, painter), velocity inlet, pressure outlet, no-slip walls; speed and vorticity shown live on VGA; no CPU"
+    select: "wind/ (separate top wind/board/nexys_a7_wt_top.sv)"
 
 sections:
 
@@ -4256,3 +4259,82 @@ sections:
     tests: []
     status: gap
     open: "Vivado 2023.2 (8170571, reviewed RTL): 50 MHz met, WNS +3.197 ns (RMII input; worst internal +3.645 ns ids_ctl collector address), WHS +0.034 ns, 15,402 LUT, 16,355 FF, 37 RAMB36 + 2 RAMB18, 0 DSP; board not run (PC steps /mnt/project-files/ids/pc-steps.md)"
+
+# ==================================================================================================
+- id: WT
+  title: "Hardware wind tunnel: lattice Boltzmann fluid solver with keyboard-drawn obstacles on VGA (separate top, guide 80)"
+  builds: [wind]
+  about: |
+    wind/model/wt_model.py is the specification: every number is an integer with the RTL's width,
+    so the solver must give the model's lattice and display words bit for bit. The model itself is
+    checked against a floating-point solver of the same scheme and against known flows (plane
+    Poiseuille, the Schafer-Turek cylinder benchmark). wind/dv/test_core.py runs wt_core
+    (dv/tb/wt_tb.sv), wind/dv/test_board.py the whole board top on its pins with the VGA picture
+    grabbed off them (dv/tb/wt_board_tb.sv). formal/wind proves the stage counters' lock and the
+    painter/solver hold protocol.
+  scenarios:
+  - id: WT-01
+    kind: feature
+    title: "reference model: collision conserves mass and momentum exactly in integers, equilibrium is a fixed point, no intermediate leaves its RTL width (random saturated populations), integer vs double-precision solver, plane Poiseuille flow (u_max/u_mean = 3/2, parabola), the board's cylinder sheds steadily, tables"
+    stimulus: "make -C wind model: 100,000 random cells; 200,000 saturated cells; a 128 x 32 cylinder flow for 3,000 steps; a 256 x 32 channel for 6,000 steps; 14,000 steps of the board's default"
+    check: "sums exact; ratio within 0.5%, shape within 0.5% of u_max; int vs float rms < 0.5% of the inflow; Strouhal 0.17..0.27 (0.232 measured) with a steady period"
+    no_bins: "independent floating-point implementation and analytic solution"
+    tests: [py/wind/dv/test_model.py::test_collision_conserves_mass_and_momentum, py/wind/dv/test_model.py::test_equilibrium_is_a_fixed_point, py/wind/dv/test_model.py::test_number_ranges, py/wind/dv/test_model.py::test_matches_float_model, py/wind/dv/test_model.py::test_channel_flow_is_poiseuille, py/wind/dv/test_model.py::test_board_cylinder_sheds, py/wind/dv/test_model.py::test_tables]
+    status: covered
+  - id: WT-02
+    kind: feature
+    title: "benchmark: Schafer & Turek 2D-2 (cylinder in a channel, parabolic inflow, Re 100) at D = 16 cells"
+    stimulus: "make -C wind model-slow: 352 x 66 grid, 30,000 steps"
+    check: "Strouhal number 0.285..0.31 (published 0.295..0.305; 0.294 measured, float model the same)"
+    no_bins: "published benchmark"
+    tests: [py/wind/dv/test_model.py::test_cylinder_shedding_schafer_turek]
+    status: covered
+  - id: WT-03
+    kind: feature
+    title: "building blocks: wt_delay at lengths 3, 4, 5, 17, 254, 255 with a random clock enable; 9-stage square root on all 65,536 inputs with stalls"
+    stimulus: "make -C wind units"
+    check: "delay output == the input K enabled clocks earlier; root^2 <= a < (root+1)^2, tag carried"
+    no_bins: "exhaustive / reference queue"
+    tests: [py/wind/dv/test_units.py::test_delay_lines_and_isqrt]
+    status: covered
+  - id: WT-04
+    kind: feature
+    title: "solver core: in-place streaming through the 9-tap stencil (two RAM delay lines), gather with bounce-back, wall, inlet and outlet clamps, collision, write-back, speed root and curl stencil; settings banked per step; hold at a step boundary and resume; no idle clock while running"
+    stimulus: "make -C wind test: random 16-bit states (saturation everywhere) and random masks on 16x8, 32x16, 64x8, 16x32; small-deviation 30-step run; solid cells on every edge and corner; random settings, mask edits and restarts between steps; the board's 256 x 64 grid for 600 steps from its cylinder preset"
+    check: "lattice and display words == wt_model.step after every checked step; running clocks == steps x cells"
+    no_bins: "bit-exact model"
+    tests: [py/wind/dv/test_core.py::test_random_states, py/wind/dv/test_core.py::test_small_deviations, py/wind/dv/test_core.py::test_settings_edits_restarts, py/wind/dv/test_core.py::test_edges_and_corners, py/wind/dv/test_core.py::test_board_grid_cylinder]
+    status: covered
+  - id: WT-05
+    kind: system
+    title: "the whole board top on its pins: PS/2 keys (plain and E0, make and break), cursor (taps and held repeat), brush draw and erase strokes while the solver runs, brush size, settings (speed, tau, gain, profile), presets, pause, single steps, restart; VGA timing, two 2x views, colour and setting bars, brush overlay, live mask"
+    stimulus: "make -C wind board (test_keyboard_drawing): scan codes on the keyboard pins, VGA grabbed off the pins while paused"
+    check: "display RAM == model replay of the logged settings and mask edits (each edit between two steps); mask == presets / strokes; picture == wt_screen.render of the RAMs; 513 hsyncs, 480 lines; exactly 3 steps for 3 N presses"
+    no_bins: "system test"
+    tests: [py/wind/dv/test_board.py::test_keyboard_drawing]
+    status: covered
+  - id: WT-06
+    kind: system
+    title: "switches (parabolic inflow, pause), buttons (speed, restart, presets back and forth), 7-segment inflow speed and tau with decimal points, LEDs; the 75 and 50 MHz builds (VGA pixel every 3 / 2 clocks)"
+    stimulus: "switches and buttons on the pins; 7-segment display read off its pins over a full scan"
+    check: "pictures and RAMs == model with those settings; digits == U/tau tables; LED state"
+    no_bins: "system test"
+    tests: [py/wind/dv/test_board.py::test_switches_buttons_display, py/wind/dv/test_board.py::test_75_and_50mhz_clock]
+    status: covered
+  - id: WT-07
+    kind: feature
+    title: "formal: every wt_core stage counter stays locked to the read counter (position, settings bank parity, live bit) for any clock-enable pattern; the painter writes the mask only while the solver is held, hold stays up while the painter has work, a single step is a one-clock hold release taken only while held (k-induction, solver abstracted to its hold protocol)"
+    stimulus: "make -C wind formal"
+    check: "3 sby tasks PASS; formal/mutate.py: 5 wt_* mutants caught"
+    no_bins: "formal"
+    tests: [formal/wind/wind.sby:pos, formal/wind/wind.sby:ctl, formal/wind/wind.sby:cover]
+    status: covered
+  - id: WT-08
+    kind: system
+    title: "on the board: Vivado timing and resources at 100 MHz, the flow on a VGA monitor, drawing with a USB keyboard"
+    stimulus: "wind/scripts/build.tcl in Vivado; the board"
+    check: "WNS/WHS >= 0; vortex street behind the cylinder preset; strokes appear where drawn"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado not run yet; board not run"
