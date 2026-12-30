@@ -1,5 +1,6 @@
 ## Nexys A7-100T (xc7a100tcsg324-1) pins for stab/board/nexys_a7_vs_top: netstack's board
-## constraints (netstack/constraints/nexys_a7_net.xdc, same clocking and RMII timing) + VGA.
+## constraints (netstack/constraints/nexys_a7_net.xdc, same clocking and RMII timing) + VGA,
+## BTNU and the OV7670 camera on Pmods JC/JD (as jpeg/constraints/nexys_a7_jpeg.xdc).
 ## Pins from the Digilent master XDC.
 
 set_property -dict { PACKAGE_PIN E3  IOSTANDARD LVCMOS33 } [get_ports CLK100MHZ]
@@ -108,3 +109,30 @@ set_false_path -to   [get_ports {ETH_MDC ETH_MDIO ETH_RSTN}]
 ## rises. Keep Vivado from pulling unused pins down (RXER is one), which could override them.
 set_property BITSTREAM.CONFIG.UNUSEDPIN PULLNONE [current_design]
 
+## BTNU: the video source (Ethernet / camera), sampled through flops
+set_property -dict { PACKAGE_PIN M18 IOSTANDARD LVCMOS33 } [get_ports BTNU]
+set_false_path -from [get_ports BTNU]
+
+## OV7670: pixel data on JC (pins 1-4, 7-10 = D0..D7)
+set_property -dict { PACKAGE_PIN K1  IOSTANDARD LVCMOS33 } [get_ports {CAM_D[0]}]
+set_property -dict { PACKAGE_PIN F6  IOSTANDARD LVCMOS33 } [get_ports {CAM_D[1]}]
+set_property -dict { PACKAGE_PIN J2  IOSTANDARD LVCMOS33 } [get_ports {CAM_D[2]}]
+set_property -dict { PACKAGE_PIN G6  IOSTANDARD LVCMOS33 } [get_ports {CAM_D[3]}]
+set_property -dict { PACKAGE_PIN E7  IOSTANDARD LVCMOS33 } [get_ports {CAM_D[4]}]
+set_property -dict { PACKAGE_PIN J3  IOSTANDARD LVCMOS33 } [get_ports {CAM_D[5]}]
+set_property -dict { PACKAGE_PIN J4  IOSTANDARD LVCMOS33 } [get_ports {CAM_D[6]}]
+set_property -dict { PACKAGE_PIN E6  IOSTANDARD LVCMOS33 } [get_ports {CAM_D[7]}]
+## control on JD: 1 PCLK, 2 HREF, 3 VSYNC, 4 XCLK, 7 SIOC, 8 SIOD, 9 RESET, 10 PWDN
+set_property -dict { PACKAGE_PIN H4  IOSTANDARD LVCMOS33 } [get_ports CAM_PCLK]
+set_property -dict { PACKAGE_PIN H1  IOSTANDARD LVCMOS33 } [get_ports CAM_HREF]
+set_property -dict { PACKAGE_PIN G1  IOSTANDARD LVCMOS33 } [get_ports CAM_VSYNC]
+set_property -dict { PACKAGE_PIN G3  IOSTANDARD LVCMOS33 } [get_ports CAM_XCLK]
+set_property -dict { PACKAGE_PIN H2  IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports CAM_SIOC]
+set_property -dict { PACKAGE_PIN G4  IOSTANDARD LVCMOS33 PULLUP TRUE } [get_ports CAM_SIOD]
+set_property -dict { PACKAGE_PIN G2  IOSTANDARD LVCMOS33 } [get_ports CAM_RESET]
+set_property -dict { PACKAGE_PIN F3  IOSTANDARD LVCMOS33 } [get_ports CAM_PWDN]
+## The camera's pins are sampled on eth_clk through two flops (jpeg_cam.sv), not clocked by
+## PCLK, so they have no timing relationship to constrain. XCLK is a free-running 25 MHz clock
+## to the sensor whose phase doesn't matter; SCCB, reset and power-down are paced by counters.
+set_false_path -from [get_ports {CAM_D[*] CAM_PCLK CAM_HREF CAM_VSYNC CAM_SIOD}]
+set_false_path -to   [get_ports {CAM_XCLK CAM_SIOC CAM_SIOD CAM_RESET CAM_PWDN}]

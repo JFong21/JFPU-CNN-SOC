@@ -11,9 +11,12 @@
 //   SW11      no crop zoom (shows the moving black edges)
 //   SW[15:14] layout: 00 stabilized, 01 original (both doubled to 640x480),
 //             1x: original (left) and stabilized (right) side by side
+//   BTNU      video source: Ethernet (at power-up) or an OV7670 camera on Pmods JC/JD
+//             (stab/rtl/vs_cam.sv; same pins as the JPEG streamer); LED7 lit = camera
 //   LED0/1    an Ethernet frame received / sent       LED2  a frame processed (blinks)
 //   LED3      a frame with no motion found (blinks)   LED4  a line pair lost or a frame dropped
 //   LED5      the estimator is working                LED6  stabilization on
+//   LED7      the camera is the source
 //   LED15..8  the IP's last octet
 //   7-segment picked by SW[13:12]:  00 frames processed | shown (16 bits each)
 //             01 correction x | y (1/16 pixel, signed)  10 pairs lost | frames dropped
@@ -25,7 +28,10 @@ module nexys_a7_vs_top #(
     parameter int PHY_RST_CYCLES = 50_000,
     parameter int ARP_TIMEOUT    = 5_000_000,
     parameter int FLASH_CYCLES   = 2_500_000,
-    parameter int SCAN_LOG2      = 16
+    parameter int SCAN_LOG2      = 16,
+    parameter int CAM_STEP       = 250,          // ov7670_init timing (smaller in simulation)
+    parameter int CAM_WAIT       = 500_000,
+    parameter int BTN_LOG2       = 16            // button sampled every 2^BTN_LOG2 clocks
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,
@@ -46,7 +52,18 @@ module nexys_a7_vs_top #(
     output logic        ETH_TXEN,
     output logic [1:0]  ETH_TXD,
     output logic        ETH_MDC,
-    inout  wire         ETH_MDIO
+    inout  wire         ETH_MDIO,
+    input  logic        BTNU,
+    // OV7670 camera (Pmods JC/JD)
+    input  logic [7:0]  CAM_D,
+    input  logic        CAM_PCLK,
+    input  logic        CAM_HREF,
+    input  logic        CAM_VSYNC,
+    output logic        CAM_XCLK,
+    output logic        CAM_SIOC,
+    inout  wire         CAM_SIOD,
+    output logic        CAM_RESET,
+    output logic        CAM_PWDN
 );
     import net_pkg::*;
 
@@ -167,6 +184,9 @@ module nexys_a7_vs_top #(
     logic        vin_valid, vin_sop, vin_newf, vin_news, busy;
     logic [7:0]  vin_data;
     logic [6:0]  vin_pair;
+    logic        ev_valid, ev_sop, ev_newf, ev_news, cv_valid, cv_sop, cv_newf, cv_news;
+    logic [7:0]  ev_data, cv_data;
+    logic [6:0]  ev_pair, cv_pair;
     logic [31:0] n_frames, n_fdrop, n_plost, n_proc, n_shown, n_skip, n_nofit, last_cycles, shown_id;
     logic [31:0] n_dgram, n_bad, n_late;
     vs_pkg::corr_t last_motion, last_corr;
@@ -180,9 +200,58 @@ module nexys_a7_vs_top #(
     vs_udp u_udp (
         .clk (eth_clk), .rst_n, .m_tvalid, .m_tready, .m_tdata, .m_tlast, .m_tuser, .rx_pend,
         .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser,
-        .vin_valid, .vin_data, .vin_sop, .vin_pair, .vin_newf, .vin_news,
+        .vin_valid (ev_valid), .vin_data (ev_data), .vin_sop (ev_sop), .vin_pair (ev_pair),
+        .vin_newf (ev_newf), .vin_news (ev_news),
         .stv, .n_dgram, .n_bad, .n_late
     );
+
+    // ---- the camera ------------------------------------------------------------------------------
+    logic        cam_done, siod_oe, px_valid, px_sof, px_sol, use_cam;
+    logic [15:0] px_data, n_camf;
+    logic [31:0] n_cpairs, n_cbusy;
+    ov7670_init #(.STEP (CAM_STEP), .RST_WAIT (CAM_WAIT), .COM7_WAIT (CAM_WAIT)) u_init (
+        .clk (eth_clk), .rst_n, .cam_rst_n (CAM_RESET), .cam_pwdn (CAM_PWDN), .sioc (CAM_SIOC),
+        .siod_oe, .done (cam_done)
+    );
+    assign CAM_SIOD = siod_oe ? 1'b0 : 1'bz;
+    jpeg_cam u_cam (
+        .clk (eth_clk), .rst_n, .run (use_cam && cam_done), .xclk_on (1'b1),
+        .pclk (CAM_PCLK), .href (CAM_HREF), .vsync (CAM_VSYNC), .d (CAM_D), .xclk (CAM_XCLK),
+        .px_valid, .px_sof, .px_sol, .px_data, .n_frames (n_camf)
+    );
+    vs_cam u_vcam (
+        .clk (eth_clk), .rst_n, .run (use_cam && cam_done), .px_valid, .px_sof, .px_sol, .px_data,
+        .vin_valid (cv_valid), .vin_data (cv_data), .vin_sop (cv_sop), .vin_pair (cv_pair),
+        .vin_newf (cv_newf), .vin_news (cv_news), .n_pairs (n_cpairs), .n_busy (n_cbusy)
+    );
+
+    // ---- the source: BTNU toggles it, and the switch happens between line pairs (vs_in wants a
+    // started pair whole) ----------------------------------------------------------------------------
+    logic [BTN_LOG2-1:0] btn_t;
+    logic [2:0]  btn_s;
+    logic        want_cam;
+    logic [9:0]  pb;                     // bytes of the selected source's pair still to come
+    always_ff @(posedge eth_clk or negedge rst_n) begin
+        if (!rst_n) begin btn_t <= '0; btn_s <= '0; want_cam <= 1'b0; use_cam <= 1'b0; pb <= '0; end
+        else begin
+            btn_t <= btn_t + 1'b1;
+            if (btn_t == '0) begin
+                btn_s <= {btn_s[1:0], BTNU};
+                if (btn_s[1] && !btn_s[2]) want_cam <= !want_cam;
+            end
+            if (vin_valid) pb <= vin_sop ? 10'd959 : (pb != 0 ? pb - 1'b1 : pb);
+            if (pb == 0 && !(vin_valid && vin_sop)) use_cam <= want_cam;
+        end
+    end
+    always_comb begin
+        if (use_cam) begin
+            vin_valid = cv_valid; vin_data = cv_data; vin_sop = cv_sop; vin_pair = cv_pair;
+            vin_newf = cv_newf; vin_news = cv_news;
+        end else begin
+            vin_valid = ev_valid; vin_data = ev_data; vin_sop = ev_sop; vin_pair = ev_pair;
+            vin_newf = ev_newf; vin_news = ev_news;
+        end
+    end
     vs_core u_core (
         .clk (eth_clk), .rst_n, .vin_valid, .vin_data, .vin_sop, .vin_pair, .vin_newf, .vin_news,
         .ash_sel (sw_s[9:8]), .bypass (sw_s[10]), .zoom (!sw_s[11]), .layout (sw_s[15:14]),
@@ -213,7 +282,7 @@ module nexys_a7_vs_top #(
             lost_fl  <= (lost_q != n_gone)      ? FW'(FLASH_CYCLES) : (lost_fl  != '0 ? lost_fl  - 1'b1 : lost_fl);
         end
     end
-    assign LED = {octet, 1'b0, !sw_s[10], busy, lost_fl != 0, nofit_fl != 0, proc_fl != 0, tx_fl != 0, rx_fl != 0};
+    assign LED = {octet, use_cam, !sw_s[10], busy, lost_fl != 0, nofit_fl != 0, proc_fl != 0, tx_fl != 0, rx_fl != 0};
 
     // ---- 7-segment: eight hex digits -------------------------------------------------------------
     logic [31:0] shown;

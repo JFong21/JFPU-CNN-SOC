@@ -29,7 +29,9 @@ sys.path.insert(0, os.path.join(ROOT, "host"))
 import wfnet             # noqa: E402
 import vs_send as H      # noqa: E402
 
-SRCS = NET + core_srcs() + [os.path.join(ROOT, "rtl", "vs_udp.sv"),
+SRCS = NET + core_srcs() + [os.path.join(ROOT, "rtl", "vs_udp.sv"), os.path.join(ROOT, "rtl", "vs_cam.sv"),
+                            os.path.join(REPO, "jpeg", "rtl", "jpeg_cam.sv"),
+                            os.path.join(REPO, "jpeg", "rtl", "ov7670_init.sv"),
                             os.path.join(ROOT, "board", "nexys_a7_vs_top.sv"),
                             os.path.join(REPO, "netstack", "dv", "xilinx_stubs.sv"),
                             os.path.join(HERE, "tb", "vs_board_tb.sv"),
@@ -39,7 +41,7 @@ SRCS = NET + core_srcs() + [os.path.join(ROOT, "rtl", "vs_udp.sv"),
 class Board:
     """the simulated board and the PC on its cable"""
 
-    def __init__(self, name, sw=0x0000, vga=False):
+    def __init__(self, name, sw=0x0000, vga=False, extra=()):
         exe = build("vs_board_tb", SRCS, tag="board")
         d = os.path.join(BUILD, name)
         os.makedirs(d, exist_ok=True)
@@ -49,6 +51,7 @@ class Board:
         args = ["stdbuf", "-oL", exe, "+net=unix:" + cable, "+out=out", "+sw=%x" % sw, "+verilator+rand+reset+2"]
         if vga:
             args.append("+vga")
+        args += list(extra)
         if VCOV:
             os.makedirs(os.path.join(BUILD, "cov"), exist_ok=True)
             args.append("+cov=" + os.path.join(BUILD, "cov", name + ".dat"))
@@ -214,3 +217,26 @@ def test_board_flood():
     assert st["frames_dropped"] > 0, st
     assert st["frames"] + st["frames_dropped"] == 8
     assert len(me) == st["processed"]
+
+
+def test_board_camera():
+    """BTNU switches the source to an OV7670 on the camera pins (set up over SCCB by the board):
+    its frames go through vs_cam into the same core; the results are the model's on
+    vs_model.cam_pixels of the camera's RGB565 frames, the first a new stream"""
+    c = vsdv.clips.clip("rough")
+    n = 4
+    words = [vsdv.M.rgb565(c["rgb"][k]) for k in range(n)]
+    d = os.path.join(BUILD, "board_cam")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "cam.hex"), "w") as f:
+        for w in words:
+            f.write("\n".join("%04x" % v for v in w.reshape(-1)) + "\n")
+    b = Board("board_cam", vga=True, extra=["+cam=cam.hex", "+cam_frames=%d" % n, "+btn_at=1000"])
+    st = b.wait_processed(n - 1, secs=1200)
+    b.finish()
+    frames = [vsdv.M.cam_pixels(w) for w in words]
+    me, mo, v = check(b, frames, vga=True)
+    assert me[0]["frame"] == 0 and me[0]["news"] == 1 and all(r["news"] == 0 for r in me[1:])
+    assert [r["frame"] for r in me] == list(range(len(me))) and len(me) >= n - 1
+    assert all(r["ok"] for r in me[1:])
+    assert st["datagrams"] == 0 and st["pairs_lost"] == 0

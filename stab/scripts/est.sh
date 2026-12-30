@@ -15,7 +15,7 @@ cd "$R"          # yowasp (WebAssembly) only sees files under the directory it s
 NET="$(for f in net_pkg rmii_rx rmii_tx net_rx net_engine net_ram net_stack; do printf 'netstack/rtl/%s.sv ' $f; done)"
 SRCS="$NET$(sed 's#^#stab/rtl/#' stab/rtl/stab.f | tr '\n' ' ')"
 yowasp-yosys -q -l "$O/read.log" -p "read_slang -j 1 --allow-use-before-declare --unroll-limit=10000000 -DSYNTHESIS -DOSS_EST \
-  -I stab/rtl $SRCS stab/rtl/vs_udp.sv stab/board/nexys_a7_vs_top.sv --top nexys_a7_vs_top; \
+  -I stab/rtl $SRCS stab/rtl/vs_udp.sv stab/rtl/vs_cam.sv jpeg/rtl/jpeg_cam.sv jpeg/rtl/ov7670_init.sv stab/board/nexys_a7_vs_top.sv --top nexys_a7_vs_top; \
   hierarchy -top nexys_a7_vs_top; write_rtlil -readable $O/stab.il"
 "$YOSYS" -q -l "$O/synth_flat.log" -p "read_rtlil $O/stab.il; synth_xilinx -flatten -abc9 -arch xc7 -top nexys_a7_vs_top; \
     tee -q -o $O/stat_flat.txt stat; write_json $O/net.json"

@@ -6,6 +6,9 @@
 //   +net=<spec>      the cable (required)
 //   +cycles=<n>      stop after n clocks of 50 MHz (default: run until the PC says it's done)
 //   +sw=<hex>        the switches (+sw2=<hex> +sw2_at=<clock>: they change then)
+//   +cam=<hex> +cam_frames=<n>   an OV7670 on the camera pins sending these RGB565 frames
+//                    (240 x 320 words each) once the board has set it up, as stab/dv/tb/vs_cam_tb.sv
+//   +btn_at=<clock>  BTNU pressed then (the source toggles to the camera)
 //   +out=<prefix>    <prefix>.me: the estimator's results per frame, as stab/dv/tb/vs_core_tb.sv,
 //                    with the PC's frame numbers; +vga: <prefix>.vga, the VGA pins
 `timescale 1ns/1ps
@@ -27,13 +30,22 @@ module vs_board_tb;
 
     logic [3:0]  vga_r, vga_g, vga_b;
     logic        vga_hs, vga_vs;
+    logic        btnu = 1'b0;
+    logic        cam_pclk = 1'b0, cam_href = 1'b0, cam_vsync = 1'b0;
+    logic [7:0]  cam_d = '0;
+    logic        cam_xclk, cam_sioc, cam_reset, cam_pwdn;
+    wire         cam_siod;
+    pullup (cam_siod);
     nexys_a7_vs_top #(.PHY_RST_CYCLES (100), .ARP_TIMEOUT (200_000), .FLASH_CYCLES (1000),
-                      .SCAN_LOG2 (4)) dut (
+                      .SCAN_LOG2 (4), .CAM_STEP (4), .CAM_WAIT (2000), .BTN_LOG2 (4)) dut (
         .CLK100MHZ (clk100), .CPU_RESETN (1'b1), .SW (sw), .LED (led),
         .VGA_R (vga_r), .VGA_G (vga_g), .VGA_B (vga_b), .VGA_HS (vga_hs), .VGA_VS (vga_vs),
         .CA (ca), .CB (cb), .CC (cc), .CD (cd), .CE (ce), .CF (cf), .CG (cg), .DP (dp), .AN (an),
         .ETH_REFCLK (refclk), .ETH_RSTN (eth_rstn), .ETH_CRSDV (crs_dv), .ETH_RXD (rxd),
-        .ETH_TXEN (tx_en), .ETH_TXD (txd), .ETH_MDC (mdc), .ETH_MDIO (mdio)
+        .ETH_TXEN (tx_en), .ETH_TXD (txd), .ETH_MDC (mdc), .ETH_MDIO (mdio), .BTNU (btnu),
+        .CAM_D (cam_d), .CAM_PCLK (cam_pclk), .CAM_HREF (cam_href), .CAM_VSYNC (cam_vsync),
+        .CAM_XCLK (cam_xclk), .CAM_SIOC (cam_sioc), .CAM_SIOD (cam_siod), .CAM_RESET (cam_reset),
+        .CAM_PWDN (cam_pwdn)
     );
     wire eclk = dut.eth_clk;
     int  cyc = 0;
@@ -46,6 +58,47 @@ module vs_board_tb;
     always @(posedge eclk) if (cyc == sw2_at) begin
         sw <= sw2;
         $display("%0d switches -> %04x", cyc, sw2);
+    end
+
+    // ---- BTNU and the camera -----------------------------------------------------------------------
+    int btn_at = -1;
+    initial void'($value$plusargs("btn_at=%d", btn_at));
+    always @(posedge eclk) if (btn_at >= 0) btnu <= cyc >= btn_at && cyc < btn_at + 200;
+
+    int cam_n = 0;
+    logic [15:0] cam_mem [8 * 76800];
+    initial begin
+        string f;
+        if ($value$plusargs("cam=%s", f)) begin
+            void'($value$plusargs("cam_frames=%d", cam_n));
+            $readmemh(f, cam_mem);
+        end
+    end
+    int pdiv = 0, px_b = 0, ln = -1, blank = 0, cam_fr = 0;
+    logic [15:0] cpx;
+    always @(posedge eclk) if (cam_n > 0 && dut.cam_done && cam_fr < cam_n) begin
+        pdiv <= (pdiv == 7) ? 0 : pdiv + 1;
+        if (pdiv == 0) cam_pclk <= 1'b1;
+        if (pdiv == 4) begin
+            cam_pclk <= 1'b0;
+            if (ln < 0) begin
+                blank <= blank + 1;
+                cam_vsync <= blank < 64;
+                if (blank == 128) begin ln <= 0; px_b <= 0; blank <= 0; end
+            end else if (px_b < 640) begin
+                cpx = cam_mem[cam_fr * 76800 + ln * 320 + px_b / 2];
+                cam_href <= 1'b1;
+                cam_d <= (px_b % 2 == 0) ? cpx[15:8] : cpx[7:0];
+                px_b <= px_b + 1;
+            end else begin
+                cam_href <= 1'b0;
+                px_b <= px_b + 1;
+                if (px_b == 640 + 16) begin
+                    px_b <= 0;
+                    if (ln == 239) begin ln <= -1; blank <= 0; cam_fr <= cam_fr + 1; end else ln <= ln + 1;
+                end
+            end
+        end
     end
 
     function automatic logic [31:0] crc32(input byte unsigned b [2048], input int n);
@@ -115,8 +168,9 @@ module vs_board_tb;
     int me_frame = -1, me_bufi = -1;
     always @(posedge eclk) if (dut.rst_n && cyc > 16) begin
         if (dut.u_core.u_ctl.wr_open && dut.u_core.u_ctl.wr_grant) begin
-            buf_frame[dut.u_core.u_ctl.gbuf] <= int'(dut.u_udp.last_f);
-            if (fme != 0) $fwrite(fme, "W %0d %0d\n", dut.u_udp.last_f, dut.u_core.u_ctl.gbuf);
+            automatic int fno = dut.use_cam ? cam_fr : int'(dut.u_udp.last_f);   // the camera's: the frame on its pins
+            buf_frame[dut.u_core.u_ctl.gbuf] <= fno;
+            if (fme != 0) $fwrite(fme, "W %0d %0d\n", fno, dut.u_core.u_ctl.gbuf);
         end
         if (dut.u_core.u_ctl.me_start) begin me_frame <= buf_frame[dut.u_core.me_buf]; me_bufi <= int'(dut.u_core.me_buf); end
         if (dut.u_core.u_me.me_done && fme != 0) begin

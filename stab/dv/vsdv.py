@@ -53,6 +53,22 @@ def core_exe():
     return build("vs_core_tb", core_srcs() + [os.path.join(TB, "vs_core_tb.sv")])
 
 
+def cam_exe():
+    return build("vs_cam_tb", [os.path.join(REPO, "jpeg", "rtl", "jpeg_cam.sv"), os.path.join(RTL, "vs_cam.sv"),
+                               os.path.join(TB, "vs_cam_tb.sv")])
+
+
+def parse_cam(path):
+    """[(pair, newf, news, 960 bytes)] from vs_cam_tb's output"""
+    lines = open(path).read().split("\n")
+    out = []
+    for i, l in enumerate(lines):
+        if l.startswith("P "):
+            _, p, nf, ns = l.split()
+            out.append((int(p), int(nf), int(ns), bytes.fromhex(lines[i + 1])))
+    return out
+
+
 def run(exe, name, args, timeout=3600):
     d = os.path.join(BUILD, name)
     os.makedirs(d, exist_ok=True)

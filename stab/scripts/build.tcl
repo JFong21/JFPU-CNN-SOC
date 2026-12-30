@@ -23,7 +23,7 @@ set net    [file normalize $root/../netstack]
 set outdir $root/build
 file mkdir $outdir
 
-# the stack's files that the top uses (TCP and PTP are off), then the stabilizer (its Ethernet front end vs_udp is not in stab.f)
+# the stack's files that the top uses (TCP and PTP are off), then the stabilizer core (stab.f)
 foreach f {net_pkg.sv rmii_rx.sv rmii_tx.sv net_rx.sv net_engine.sv net_ram.sv net_stack.sv} {
     read_verilog -sv $net/rtl/$f
 }
@@ -32,7 +32,12 @@ foreach f [split [string trim [read $fh]] "\n"] {
     if {[string trim $f] ne ""} { read_verilog -sv $root/rtl/[string trim $f] }
 }
 close $fh
+# the board's inputs: Ethernet (vs_udp) and the camera (vs_cam behind the JPEG streamer's
+# jpeg_cam + ov7670_init)
 read_verilog -sv $root/rtl/vs_udp.sv
+read_verilog -sv $root/rtl/vs_cam.sv
+read_verilog -sv $root/../jpeg/rtl/jpeg_cam.sv
+read_verilog -sv $root/../jpeg/rtl/ov7670_init.sv
 read_verilog -sv $root/board/$top.sv
 
 set xdc $root/constraints/nexys_a7_vs.xdc

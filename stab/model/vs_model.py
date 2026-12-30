@@ -363,6 +363,29 @@ def screen(stab_rgb, orig_rgb, layout):
     return out
 
 
+# ---- the camera input (vs_cam.sv) -----------------------------------------------------------------
+def cam_pixels(px):
+    """an OV7670 RGB565 frame (240x320 uint16) -> (Y, C) as vs_cam makes them: 8-bit widening by
+    repeating the top bits, JFIF weights /256, chroma from each 2x2 block's sums /1024"""
+    px = np.asarray(px, np.int64)
+    r5, g6, b5 = px >> 11, (px >> 5) & 63, px & 31
+    r = (r5 << 3) | (r5 >> 2)
+    g = (g6 << 2) | (g6 >> 4)
+    b = (b5 << 3) | (b5 >> 2)
+    Y = (77 * r + 150 * g + 29 * b + 128) >> 8
+    blk = lambda c: c[0::2, 0::2] + c[0::2, 1::2] + c[1::2, 0::2] + c[1::2, 1::2]
+    sr, sg, sb = blk(r), blk(g), blk(b)
+    cb = np.clip(128 + ((-43 * sr - 85 * sg + 128 * sb + 512) >> 10), 0, 255)
+    cr = np.clip(128 + ((128 * sr - 107 * sg - 21 * sb + 512) >> 10), 0, 255)
+    return Y.astype(np.uint8), np.stack([cb, cr], -1).astype(np.uint8)
+
+
+def rgb565(rgb):
+    """an RGB8 picture as the camera's RGB565 words"""
+    rgb = np.asarray(rgb, np.int64)
+    return ((rgb[..., 0] >> 3) << 11) | ((rgb[..., 1] >> 2) << 5) | (rgb[..., 2] >> 3)
+
+
 # ---- the whole frame step -----------------------------------------------------------------------------
 class Stabilizer:
     """the hardware's state across frames. process() is one frame's DOWN .. SMOOTH."""
