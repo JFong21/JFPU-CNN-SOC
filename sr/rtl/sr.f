@@ -1,0 +1,10 @@
+sr_pkg.sv
+sr_ram.sv
+sr_fbuf.sv
+sr_conv.sv
+sr_engine.sv
+sr_in.sv
+sr_disp.sv
+../../stab/rtl/vs_pkg.sv
+../../stab/rtl/vs_bufctl.sv
+sr_core.sv

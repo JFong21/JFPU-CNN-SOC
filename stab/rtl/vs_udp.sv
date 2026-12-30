@@ -13,9 +13,14 @@
 // 28301) with 'V' 'S' 'R' and 18 32-bit counters, big-endian (stab/host/vs_send.py STATS).
 // A reply waits until no received frame waits in the stack and the last one has gone out (as in
 // mpeg/rtl/mp_udp.sv).
+// The neural-network upscaler (sr/) reuses this with its own port, magic, pair count and length.
 module vs_udp import vs_pkg::*; #(
-    parameter logic [15:0] PORT  = 16'd28300,
-    parameter logic [15:0] CPORT = 16'd28301
+    parameter logic [15:0] PORT   = 16'd28300,
+    parameter logic [15:0] CPORT  = 16'd28301,
+    parameter logic [7:0]  MAGIC0 = "V",
+    parameter logic [7:0]  MAGIC1 = "S",
+    parameter int          NPAIR  = 120,
+    parameter int          PBYTES = 960        // bytes of a pair (the datagram has 6 more)
 )(
     input  logic                  clk,
     input  logic                  rst_n,
@@ -43,7 +48,7 @@ module vs_udp import vs_pkg::*; #(
     output logic [31:0]           n_bad,
     output logic [31:0]           n_late
 );
-    localparam logic [10:0] DLEN = 11'd966;
+    localparam logic [10:0] DLEN = 11'(PBYTES + 6);
     // a frame number at most 64 behind the last one is a late datagram; further behind, the
     // sender has started again (vs_send.py numbers each run from 0) without the 'new stream'
     // datagram reaching us, so it starts a frame instead of being dropped for up to 32768 frames
@@ -92,7 +97,7 @@ module vs_udp import vs_pkg::*; #(
                             automatic logic [15:0] fr = {hb[4], m_tdata};
                             automatic logic [15:0] jump = fr - last_f;
                             automatic logic        news = hb[2][0];
-                            if (hb[0] != "V" || hb[1] != "S" || hb[3] >= 8'd120) begin
+                            if (hb[0] != MAGIC0 || hb[1] != MAGIC1 || hb[3] >= 8'(NPAIR)) begin
                                 rs <= R_SKIP; n_bad <= n_bad + 1'b1;
                             end else if (have_f && !news && jump[15] && jump >= LATE_WIN) begin
                                 rs <= R_SKIP; n_late <= n_late + 1'b1;
@@ -126,8 +131,8 @@ module vs_udp import vs_pkg::*; #(
         automatic logic [6:0] o = bi - 7'd3;
         automatic logic [31:0] v = stv[5'(o >> 2)];
         case (bi)
-            7'd0:    s_tdata = "V";
-            7'd1:    s_tdata = "S";
+            7'd0:    s_tdata = MAGIC0;
+            7'd1:    s_tdata = MAGIC1;
             7'd2:    s_tdata = "R";
             default: s_tdata = v[8 * (3 - int'(o[1:0])) +: 8];
         endcase
