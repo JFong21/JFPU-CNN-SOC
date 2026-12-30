@@ -117,5 +117,8 @@ python3 sr/host/sr_send.py --stats
 
 Open-source estimate (`make est`, Yosys, which runs ~20% high on LUTs): ~16.4k LUT, 19.6k FF,
 202 DSP48 (of 240), 92 RAMB36 + 7 RAMB18 (of 135), worst path ~11.8 ns estimated (Ethernet
-stack; the network's worst ~10.3 ns) against the 20 ns clock. Vivado and board: not run yet
-(testplan SR-08).
+stack; the network's worst ~10.3 ns) against the 20 ns clock.
+
+Vivado 2023.2 (f046f46): 50 MHz met, WNS +3.197 ns (RMII input), worst internal +5.929 ns (frame buffer -> display bank), WHS +0.023 ns, 24,199 LUT, 21,287 FF, 106.5 BRAM tiles, 12 DSP. Vivado
+builds the 8-bit multipliers from LUTs, not DSP48s, so it uses 12 DSPs where the estimate said
+202, and more LUTs. Board: not run yet (testplan SR-08).

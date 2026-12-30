@@ -8,7 +8,7 @@
 # netstack/scripts/build.tcl (whose stack this uses, with the same RMII constraints).
 # The network's weights are read from sr/mem/*.hex ($readmemh, path passed as the MEM generic) and
 # the requant shifts from sr/mem/sr_shifts.svh (include path).
-# Vivado results: not built yet (open-source estimate: ~16.4k LUT, 202 DSP, 92 RAMB36 + 7 RAMB18).
+# Vivado 2023.2 (f046f46): 50 MHz met, WNS +3.197 ns (RMII input), worst internal +5.929 ns (frame buffer -> display bank), WHS +0.023 ns, 24,199 LUT, 21,287 FF, 106.5 BRAM tiles, 12 DSP.
 set part      xc7a100tcsg324-1
 set top       nexys_a7_sr_top
 set synth_xdc 1

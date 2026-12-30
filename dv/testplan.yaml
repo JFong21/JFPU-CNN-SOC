@@ -4159,4 +4159,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built yet: Vivado runs on Joseph's PC (PC steps /mnt/project-files/sr/pc-steps.md)"
+    open: "Vivado 2023.2 (f046f46): 50 MHz met, WNS +3.197 ns (RMII input), worst internal +5.929 ns (frame buffer -> display bank), WHS +0.023 ns, 24,199 LUT, 21,287 FF, 106.5 BRAM tiles, 12 DSP; board not run (PC steps /mnt/project-files/sr/pc-steps.md)"
