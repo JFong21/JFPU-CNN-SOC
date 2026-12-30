@@ -84,6 +84,8 @@ cd stab && vivado -mode batch -nojournal -log build/vivado.log -source scripts/b
 
 Testplan: STAB-01..09 in dv/testplan.yaml.
 
+Vivado 2023.2 (c46946b): 50 MHz met, WNS +3.021 ns, WHS +0.025 ns, 12,981 LUT, 16,222 FF, 107.5 BRAM tiles (frame buffers 90 RAMB36), 67 DSP; worst path in vs_disp (colour conversion into the line buffer). Board not run yet.
+
 ## Board
 
 | control | |

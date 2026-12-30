@@ -6,7 +6,7 @@
 # Outputs in stab/build/: nexys_a7_vs.bit, utilization.rpt, timing.rpt, drc.rpt,
 # timing_summary.txt (one line: WNS / WHS). Everything is clocked at 50 MHz (20 ns), as in
 # netstack/scripts/build.tcl (whose stack this uses, with the same RMII constraints).
-# Vivado results: not run yet.
+# Vivado results (c46946b): 50 MHz met, WNS +3.021 ns, WHS +0.025 ns, 12,981 LUT, 16,222 FF, 107.5 BRAM tiles (frame buffers 90 RAMB36), 67 DSP; worst path vs_disp colour -> line buffer.
 set part      xc7a100tcsg324-1
 set top       nexys_a7_vs_top
 set synth_xdc 1
