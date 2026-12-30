@@ -116,31 +116,38 @@ module wt_ctl #(
         return (a < b) ? a : b;
     endfunction
 
-    // cell test of the op (disc and bitmap), one stage before the write
-    logic        pass;
-    always_comb begin
-        logic signed [10:0] dx, dy;
-        logic [21:0] d2;
-        logic [9:0]  bx, by;
-        dx = $signed({1'b0, x}) - $signed({1'b0, ox0});
-        dy = $signed({1'b0, y}) - $signed({1'b0, oy0});
-        d2 = 22'(dx * dx) + 22'(dy * dy);
+    // cell test of the op, in two stages after the cell is visited (q1: offsets, bitmap bit,
+    // r^2 + r; q2: dx^2 + dy^2), then the write: no multiply and compare in one clock.
+    logic               q1v, q1c, q1p, q1d, q2v, q2c, q2p, q2d;
+    logic signed [10:0] q1dx, q1dy;
+    logic [21:0]        q1rr, q2rr, q2d2;
+    logic [XW+YW-1:0]   q1a, q2a;
+    always_ff @(posedge clk) begin
+        logic [9:0] bx, by;
         bx = x - ox0;
         by = y - oy0;
-        case (opc)
-            OP_CIRC: pass = d2 <= 22'(ox1 * ox1 + ox1);
-            OP_BMP:  pass = BMP[by[3:0]][bx[5:0]];
-            default: pass = 1'b1;
-        endcase
+        q1c  <= (opc == OP_CIRC);
+        q1p  <= (opc == OP_BMP) ? BMP[by[3:0]][bx[5:0]] : 1'b1;
+        q1dx <= $signed({1'b0, x}) - $signed({1'b0, ox0});
+        q1dy <= $signed({1'b0, y}) - $signed({1'b0, oy0});
+        q1rr <= 22'(ox1 * ox1 + ox1);
+        q1a  <= {y[YW-1:0], x[XW-1:0]};
+        q1d  <= oval;
+        q2c  <= q1c; q2p <= q1p; q2rr <= q1rr; q2a <= q1a; q2d <= q1d;
+        q2d2 <= 22'(q1dx * q1dx) + 22'(q1dy * q1dy);
     end
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ps <= P_IDLE; pc <= '0; op <= '0; want_prog_run <= 1'b0;
             xs <= '0; xe <= '0; ys <= '0; ye <= '0; x <= '0; y <= '0;
-            mw_en <= 1'b0; mw_addr <= '0; mw_d <= 1'b0;
+            mw_en <= 1'b0; mw_addr <= '0; mw_d <= 1'b0; q1v <= 1'b0; q2v <= 1'b0;
         end else begin
-            mw_en <= 1'b0;
+            q1v     <= (ps == P_RUN);
+            q2v     <= q1v;
+            mw_en   <= q2v && (q2c ? q2d2 <= q2rr : q2p);
+            mw_addr <= q2a;
+            mw_d    <= q2d;
             case (ps)
                 P_IDLE: if (want_prog) begin
                             ps <= P_WAIT; want_prog_run <= 1'b1; pc <= PRESET_AT[want_k];
@@ -172,9 +179,6 @@ module wt_ctl #(
                     end else ps <= P_RUN;
                 end
                 P_RUN: begin
-                    mw_en   <= pass;
-                    mw_addr <= {y[YW-1:0], x[XW-1:0]};
-                    mw_d    <= oval;
                     if (x == xe) begin
                         x <= xs;
                         if (y == ye) begin
@@ -183,7 +187,7 @@ module wt_ctl #(
                         end else y <= y + 10'd1;
                     end else x <= x + 10'd1;
                 end
-                P_END: ps <= P_IDLE;
+                P_END: if (!q1v && !q2v) ps <= P_IDLE;   // the last cells' writes drain first
                 default: ps <= P_IDLE;
             endcase
         end

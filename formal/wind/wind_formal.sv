@@ -96,6 +96,7 @@ module wind_formal (
         assert (dut.ps <= 3'd4);
         if (dut.ps == 3'd2 || dut.ps == 3'd3 || dut.ps == 3'd4) assert (held);
         if (mw_en) assert (dut.ps == 3'd2 || dut.ps == 3'd3 || dut.ps == 3'd4);
+        if (dut.q1v || dut.q2v) assert (dut.ps == 3'd2 || dut.ps == 3'd3 || dut.ps == 3'd4);
         if (dut.ps != 3'd0 || dut.want_prog || dut.want_brush) assert (hold);  // b
         if (paused && !dut.step_go) assert (hold);                                   // c
         if (dut.step_go) assert (!step_q);

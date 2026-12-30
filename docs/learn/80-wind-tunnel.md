@@ -223,7 +223,10 @@ is 49 bits wide, not 145.
 The delay lines are circular buffers in block RAM (`wt_delay`): written at a pointer, read
 one place ahead (the oldest entry), two output registers. The whole pipeline, RAMs included,
 moves with one clock enable, so when the solver is held everything stops exactly where it
-is and resumes without losing a cell.
+is and resumes without losing a cell. That one enable reaches about 13,000 flip-flops and
+80 block RAMs; from a single register it took ~10 ns just in wiring, so `wt_core` keeps six
+copies of it (one per block, marked `keep` so synthesis doesn't merge them back) and lets
+`max_fanout` clone each further.
 
 Steps follow each other with no gap: the reads of step n+1 start while the last row of step
 n is still in the pipeline (its cells are written W + 24 clocks after they are read; the
@@ -263,7 +266,8 @@ can never drift apart.
 
 **Editing whole steps.** The painter (`wt_ctl`) never writes the mask while the solver runs:
 it raises `hold`, the solver stops after the next step's last read, the painter writes the
-disc, rectangle or bitmap one cell per clock, and lets go. A brush stamp costs at most one
+disc, rectangle or bitmap one cell per clock (the disc test dx^2 + dy^2 <= r^2 + r takes
+two pipeline stages, and the painter waits for the last writes to drain), and lets go. A brush stamp costs at most one
 step plus 225 clocks. Because edits fall between steps, the model can replay a whole
 session exactly (the board test does), and formal/wind proves the rule.
 
@@ -296,7 +300,7 @@ BTNU/BTND wind, BTNC restart, BTNL/BTNR presets. SW0 parabolic inflow, SW1 pause
 | building blocks | `make units`: delay lines of every length the core uses (and the shortest), random clock enables; the square root on all 65,536 inputs |
 | the solver | `make test`: lattice and display words == model after every checked step, on random 16-bit states (saturation everywhere) and random obstacles on 5 grid shapes, solid cells on every edge and corner, settings, edits and restarts between steps, 600 steps on the board's grid; no idle clock while running |
 | the board | `make board`: keys on the PS/2 pins, VGA grabbed off the pins: display RAM == model replay of the logged settings and edits; picture == `wt_screen.render`; switches, buttons, 7-segment, LEDs; 75 and 50 MHz builds |
-| the controls | `make formal`: stage counters locked (k-induction); the painter writes only while the solver is held, single steps run exactly one step; 5 mutants caught |
+| the controls | `make formal`: stage counters locked (k-induction); the painter writes only while the solver is held, single steps run exactly one step; 6 mutants caught |
 
 The solver was bit exact on its first run: the model was written first, to the bit, and the
 RTL followed it stage by stage. The bugs were in the physics (the outlet, the momentum leak)

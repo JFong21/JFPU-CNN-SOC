@@ -58,7 +58,14 @@ module wt_core #(
     logic [XW-1:0] xr;
     logic [YW-1:0] yr;
     logic          parr, liver, lastr;
-    assign ce = !held;
+    // The clock enable reaches ~13k flops and ~85 BRAMs: one copy of !held per block (kept apart
+    // so synthesis doesn't merge them back into one net), each cloned further by max_fanout.
+    wire held_nx = held ? hold : (lastr && hold);
+    (* keep = "true", max_fanout = 48 *) logic ce_r, ce_w, ce_c, ce_k, ce_s, ce_d;
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) {ce_r, ce_w, ce_c, ce_k, ce_s, ce_d} <= '0;
+        else        {ce_r, ce_w, ce_c, ce_k, ce_s, ce_d} <= {6{!held_nx}};
+    assign ce = ce_r;
     wt_pos #(.W (W), .H (H), .OFF (0)) u_pr (.clk, .rst_n, .ce, .x (xr), .y (yr), .par (parr), .live (liver), .last (lastr));
 
     typedef struct packed {
@@ -76,8 +83,7 @@ module wt_core #(
             bank[0] <= '0; bank[1] <= '0;
         end else begin
             reinit_ack <= 1'b0;
-            if (held) held <= hold;
-            else if (lastr && hold) held <= 1'b1;
+            held <= held_nx;
             if (ce && lastr) steps <= steps + 1'b1;
             if (ce && first) begin
                 bank[parr] <= '{ju: ju, om: om, parab: parab, reinit: reinit_req, gain: gain};
@@ -92,8 +98,8 @@ module wt_core #(
     logic [XW-1:0] xw;
     logic [YW-1:0] yw;
     logic          parw, livew, lastw;
-    wt_pos #(.W (W), .H (H), .OFF (OFF_WR)) u_pw (.clk, .rst_n, .ce, .x (xw), .y (yw), .par (parw), .live (livew), .last (lastw));
-    wt_ram #(.WD (144), .DEPTH (N)) u_lat (.clk, .we (ce && livew), .waddr ({yw, xw}), .wd (lat_wd),
+    wt_pos #(.W (W), .H (H), .OFF (OFF_WR)) u_pw (.clk, .rst_n, .ce (ce_w), .x (xw), .y (yw), .par (parw), .live (livew), .last (lastw));
+    wt_ram #(.WD (144), .DEPTH (N)) u_lat (.clk, .we (ce_w && livew), .waddr ({yw, xw}), .wd (lat_wd),
                                            .re (ce), .raddr ({yr, xr}), .rd (lat_rd));
     wt_ram #(.WD (1), .DEPTH (N)) u_msk (.clk, .we (mw_en), .waddr (mw_addr), .wd (mw_d),
                                          .re (ce), .raddr ({yr, xr}), .rd (msk_rd));
@@ -107,8 +113,8 @@ module wt_core #(
         m1 <= m0; m2 <= m1;
         o1 <= o0; o2 <= o1;
     end
-    wt_delay #(.WD (145), .K (W - 2)) u_dl1 (.clk, .ce, .din (s2), .dout (m0));
-    wt_delay #(.WD (49), .K (W - 2)) u_dl2 (.clk, .ce, .din ({m2[144], m2[143:128], m2[127:112], m2[79:64]}), .dout (o0));
+    wt_delay #(.WD (145), .K (W - 2)) u_dl1 (.clk, .ce (ce_c), .din (s2), .dout (m0));
+    wt_delay #(.WD (49), .K (W - 2)) u_dl2 (.clk, .ce (ce_c), .din ({m2[144], m2[143:128], m2[127:112], m2[79:64]}), .dout (o0));
 
     function automatic logic signed [15:0] dd(input logic [144:0] wd, input int i);
         return wd[16*i +: 16];
@@ -118,7 +124,7 @@ module wt_core #(
     logic [XW-1:0] xj;
     logic [YW-1:0] yj;
     logic          parj, livej, lastj;
-    wt_pos #(.W (W), .H (H), .OFF (OFF_J)) u_pj (.clk, .rst_n, .ce, .x (xj), .y (yj), .par (parj), .live (livej), .last (lastj));
+    wt_pos #(.W (W), .H (H), .OFF (OFF_J)) u_pj (.clk, .rst_n, .ce (ce_c), .x (xj), .y (yj), .par (parj), .live (livej), .last (lastj));
     logic [YW+1:0]  pa, pb;
     logic [2*YW+3:0] pp;
     logic [15:0]    pq;
@@ -126,7 +132,7 @@ module wt_core #(
     logic           pr1, pr5;
     logic [33:0]    pm, pp5;
     logic signed [17:0] jin;
-    always_ff @(posedge clk) if (ce) begin
+    always_ff @(posedge clk) if (ce_c) begin
         pa  <= {yj, 1'b1};                                     // J1
         pb  <= (YW+2)'(2 * H - 1) - {yj, 1'b0};
         ju1 <= bank[parj].ju;
@@ -138,20 +144,20 @@ module wt_core #(
         jin <= pr5 ? 18'((pp5 + 34'd16384) >> 15) : ju5;       // J6
     end
     logic [17:0] ju5x;
-    wt_dly #(.WD (18), .N (2)) d_ju3 (.clk, .ce, .d (ju1), .q (ju5x));
-    wt_dly #(.WD (19), .N (4)) d_ju5 (.clk, .ce, .d ({pr1, ju1}), .q ({pr5, ju5}));
+    wt_dly #(.WD (18), .N (2)) d_ju3 (.clk, .ce (ce_c), .d (ju1), .q (ju5x));
+    wt_dly #(.WD (19), .N (4)) d_ju5 (.clk, .ce (ce_c), .d ({pr1, ju1}), .q ({pr5, ju5}));
 
     // ---------------- gather (centre at m1) -> C0
     logic [XW-1:0] xc;
     logic [YW-1:0] yc;
     logic          parc, livec, lastc;
-    wt_pos #(.W (W), .H (H), .OFF (OFF_C)) u_pc (.clk, .rst_n, .ce, .x (xc), .y (yc), .par (parc), .live (livec), .last (lastc));
+    wt_pos #(.W (W), .H (H), .OFF (OFF_C)) u_pc (.clk, .rst_n, .ce (ce_c), .x (xc), .y (yc), .par (parc), .live (livec), .last (lastc));
     localparam int OPP [9] = '{0, 3, 4, 1, 2, 7, 8, 5, 6};
     logic signed [15:0] fin [9];
     logic               solid0, inl0, outl0;
     logic [15:0]        om0;
     logic signed [17:0] jin0;
-    always_ff @(posedge clk) if (ce) begin
+    always_ff @(posedge clk) if (ce_c) begin
         logic x0, xe, yt, ybt, rein;
         logic [8:0]  bounce;
         logic signed [15:0] src [9];
@@ -185,7 +191,7 @@ module wt_core #(
     logic signed [17:0] jx_w, jy_w;
     logic [35:0]        usq_w;
     logic               tag_o;
-    wt_collide #(.TW (1)) u_col (.clk, .ce, .fin, .solid (solid0), .inl (inl0), .outl (outl0), .om (om0), .jin (jin0),
+    wt_collide #(.TW (1)) u_col (.clk, .ce (ce_k), .fin, .solid (solid0), .inl (inl0), .outl (outl0), .om (om0), .jin (jin0),
         .ti (1'b0), .dn, .solid_o (solid_w), .jx_o (jx_w), .jy_o (jy_w), .usq_o (usq_w), .to (tag_o));
     for (genvar i = 0; i < 9; i++) begin : g_wd
         assign lat_wd[16*i +: 16] = dn[i];
@@ -194,7 +200,7 @@ module wt_core #(
     // ---------------- picture: speed index (root), then the curl stencil
     logic [15:0] v16;
     logic [32:0] t1;
-    always_ff @(posedge clk) if (ce) begin
+    always_ff @(posedge clk) if (ce_s) begin
         logic [35:0] sh;
         sh  = usq_w >> (5'd20 - {bank[parw].gain, 1'b0});
         v16 <= (sh > 36'd65535) ? 16'hffff : sh[15:0];
@@ -202,24 +208,24 @@ module wt_core #(
     end
     logic [7:0]  sidx;
     logic [32:0] t10;
-    wt_isqrt #(.TW (33)) u_sq (.clk, .ce, .a (v16), .ti (t1), .r (sidx), .to (t10));
+    wt_isqrt #(.TW (33)) u_sq (.clk, .ce (ce_s), .a (v16), .ti (t1), .r (sidx), .to (t10));
     logic [40:0] e0, sa, sb, sc;                 // {solid, speed, jx/4, jy/4}
     logic [15:0] g;                              // jx/4 two rows up
     assign e0 = {t10[32], sidx, t10[31:0]};
-    wt_delay #(.WD (41), .K (W - 1)) u_dl3 (.clk, .ce, .din (e0), .dout (sa));
-    always_ff @(posedge clk) if (ce) begin sb <= sa; sc <= sb; end
-    wt_delay #(.WD (16), .K (W - 1)) u_dl4 (.clk, .ce, .din (sc[31:16]), .dout (g));
+    wt_delay #(.WD (41), .K (W - 1)) u_dl3 (.clk, .ce (ce_s), .din (e0), .dout (sa));
+    always_ff @(posedge clk) if (ce_s) begin sb <= sa; sc <= sb; end
+    wt_delay #(.WD (16), .K (W - 1)) u_dl4 (.clk, .ce (ce_s), .din (sc[31:16]), .dout (g));
 
     logic [XW-1:0] xb;
     logic [YW-1:0] yb;
     logic          parb, liveb, lastb;
-    wt_pos #(.W (W), .H (H), .OFF (OFF_B)) u_pb (.clk, .rst_n, .ce, .x (xb), .y (yb), .par (parb), .live (liveb), .last (lastb));
+    wt_pos #(.W (W), .H (H), .OFF (OFF_B)) u_pb (.clk, .rst_n, .ce (ce_d), .x (xb), .y (yb), .par (parb), .live (liveb), .last (lastb));
     logic signed [17:0] vort;
     logic               edg, solid_f, live_f;
     logic [7:0]         sidx_f;
     logic [3:0]         wsh_f;
     logic [AW-1:0]      addr_f;
-    always_ff @(posedge clk) if (ce) begin
+    always_ff @(posedge clk) if (ce_d) begin
         vort    <= (18'($signed(sa[15:0])) - 18'($signed(sc[15:0]))) - (18'($signed(e0[31:16])) - 18'($signed(g)));
         edg     <= (xb == '0) || (xb == XW'(W - 1)) || (yb == '0) || (yb == YW'(H - 1));
         solid_f <= sb[40];
@@ -232,8 +238,8 @@ module wt_core #(
         if (!rst_n) begin
             dw_en <= 1'b0; dw_addr <= '0; dw_d <= '0;
         end else begin
-            dw_en <= ce && live_f;
-            if (ce) begin
+            dw_en <= ce_d && live_f;
+            if (ce_d) begin
                 logic signed [17:0] v;
                 logic [7:0] vi;
                 v  = vort >>> wsh_f;
