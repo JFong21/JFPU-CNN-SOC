@@ -68,10 +68,14 @@ the RTL because a client could depend on them:
 - flags, expiry and length are parsed as 64-bit numbers and then silently cut to 32 bits, so
   `set k 4294967297 0 1` stores flags 1
 - `incr` of a value with room to spare rewrites it in place, padded with spaces: `set n 0 0 2`
-  `10`, `decr n 1` leaves the value `9 ` (two bytes)
+  `10`, `decr n 1` leaves the value `9 ` (two bytes). (memcached makes a new, shorter item
+  instead if one of its background threads holds the item at that moment, for example within
+  about a second of a `get` that queued it for an LRU move; the board always rewrites in place)
 - in `get a b c` with a key longer than 250 bytes, memcached throws away every answer since
   the last one it finished, and prints only the error
 - `flush_all` with no delay changes the cas counter; with a delay it doesn't
+- a NUL byte ends a command line (memcached reads it as a C string: `get k\0zz` asks for `k`),
+  while a value may contain NULs (`incr` on `12\0ab` gives 13)
 - numbers follow C's `strtoull`: leading spaces and a `+` are fine, `-1` is "negative unsigned"
   and rejected, `18446744073709551616` is out of range
 
@@ -209,7 +213,7 @@ must check that an answer's ID is the one it is waiting for and that its pieces 
 | | what | checked against |
 |---|---|---|
 | `make -C kvs memcached` | the model, 1,500 random plain commands over UDP and odd inputs over TCP, plus hand-picked cases | memcached 1.6.24, byte for byte |
-| `make -C kvs test` | `kv_engine` + `ddr_bridge` + a DDR2 model: random traffic with and without odd inputs, eviction with 300 keys, hash conflicts (8 buckets), cas, expiry, 8 KB answers, stalls everywhere, restarts, broken frames, bursts | the model: every answer datagram *and every word of DDR2* |
+| `make -C kvs test` | `kv_engine` + `ddr_bridge` + a DDR2 model: random traffic with and without odd inputs, eviction with 300 keys, hash conflicts (8 buckets), cas, expiry, 8 KB answers, stalls everywhere, restarts, broken frames, bursts, and a fuzzer (bytes flipped, inserted, cut; NULs, hundreds of keys, 600-byte keys, lines with no end) | the model: every answer datagram *and every word of DDR2* |
 | `make -C kvs board` | the whole board top, a Python PC on the RMII pins (ARP, UDP): 150 mixed requests, `noreply`, 1,400-byte values, a client restart, latency and throughput | the model; no drops with up to 2 requests in flight |
 | `sudo make -C kvs tap` | the board simulation behind a TAP device, so Linux's real network stack and real clients talk to it: `kv_client.py`, libmemcached's `memccp --udp` and `memcaslap -U` | the same commands sent to a real memcached; files read back; no client errors |
 | `make -C kvs formal` | `kv_tx`: each answer cut into the right pieces with the right headers, offered only when allowed, steady until taken; `kv_rx`: every datagram to 11211 kept or counted as dropped, requests out in order, the stack never held (k-induction) | properties; `formal/mutate.py` checks 10 planted bugs are all caught |
@@ -266,6 +270,13 @@ frames in/out, LED2 the store is ready (index cleared after DDR2 calibration), L
 each answered request, LED4 on an eviction, LED15..8 the address's last octet. `SW[12:11]`
 picks the 7-segment display: requests / datagrams sent, items stored, get hits / misses, or
 evictions.
+
+**Keep it on a private cable or LAN.** Like any memcached on UDP, the board has no access
+control and answers whatever address a request claims to come from. A forged 20-byte
+`get k k k k` can make it send 8 KB to someone else, which is the reflection attack that made
+memcached turn UDP off by default in 1.5.6 (2018). The hashes (CRC-32 and CRC-32C) have no secret
+key either, so anyone who can send requests can pick keys that all land in the same two buckets
+and push other keys out (`conflict_evictions`). Neither matters on a cable to your own PC.
 
 ## 76.12 Vivado
 

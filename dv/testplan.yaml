@@ -3964,10 +3964,10 @@ sections:
   - id: KVS-02
     kind: feature
     title: "engine (kv_engine + ddr_bridge + DDR2 model) runs the protocol exactly as the model: random traffic plain and quirky, cas uniques, expiry and lazy unlink, flush_all with delay, answers past 1,400 bytes cut into pieces, answers that would pass 8 KB replaced by the out-of-memory error"
-    stimulus: "mcgen.py random datagrams; small index (64 buckets, 8 pages)"
+    stimulus: "mcgen.py random datagrams, also mutated by test_fuzz (NULs, flipped/inserted/cut bytes, hundreds of keys, long keys, lines with no end); small index (64 buckets, 8 pages)"
     check: "every answer datagram and every DDR2 word = kv_model.KVS"
     no_bins: "bit-exact model, answers and memory"
-    tests: [py/kvs/dv/test_kvs.py::test_smoke, py/kvs/dv/test_kvs.py::test_random_plain, py/kvs/dv/test_kvs.py::test_random_quirky, py/kvs/dv/test_kvs.py::test_cas, py/kvs/dv/test_kvs.py::test_expiry, py/kvs/dv/test_kvs.py::test_big_answers]
+    tests: [py/kvs/dv/test_kvs.py::test_smoke, py/kvs/dv/test_kvs.py::test_random_plain, py/kvs/dv/test_kvs.py::test_random_quirky, py/kvs/dv/test_kvs.py::test_cas, py/kvs/dv/test_kvs.py::test_expiry, py/kvs/dv/test_kvs.py::test_big_answers, py/kvs/dv/test_kvs.py::test_fuzz]
     status: covered
   - id: KVS-03
     kind: feature

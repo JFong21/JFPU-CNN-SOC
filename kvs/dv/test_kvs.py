@@ -227,3 +227,64 @@ def test_burst():
     rtl, drops, _, _ = run_rtl("burst", d, quiet=0)
     ref, _, k = run_model(d, drops=drops)
     assert drops and rtl == ref, (len(drops), len(rtl), len(ref))
+
+
+def fuzz(seed, n):
+    """mcgen traffic with bytes flipped, inserted (NUL, CR, LF, tab, space, digits), cut out,
+    copied or cut short, plus lines memcached handles in odd ways (hundreds of keys or tokens,
+    keys of 249..600 bytes, lines with no end, runs of empty lines) and broken frame headers"""
+    r = random.Random(seed)
+    g = mcgen.Gen(seed, quirky=True, flush=0.05, max_vlen=600)
+
+    def mutate(b):
+        b = bytearray(b)
+        for _ in range(r.choice([1, 1, 2, 3, 6])):
+            k, i = r.random(), r.randrange(len(b) + 1)
+            if k < 0.25 and b:
+                b[min(i, len(b) - 1)] = r.choice([0, 9, 10, 13, 32, 0x7F, 0xFF, r.randrange(256)])
+            elif k < 0.45:
+                b[i:i] = r.choice([b"\r", b"\n", b" ", b"\t", b"\0", b"\r\n", b"noreply", b"-", b"9" * 25])
+            elif k < 0.6:
+                del b[i:i + r.randrange(1, 20)]
+            elif k < 0.7:
+                del b[i:]
+            elif k < 0.8:
+                j = r.randrange(len(b) + 1)
+                b[i:i] = b[j:j + r.randrange(1, 40)]
+            else:
+                b[i:i] = bytes(r.randrange(256) for _ in range(r.randrange(1, 30)))
+        return bytes(b)
+
+    def odd():
+        c = r.randrange(7)
+        if c == 0:
+            return b"get " + b" ".join(b"k%d" % r.randrange(12) for _ in range(r.randrange(20, 200))) + b"\r\n"
+        if c == 1:
+            return b"set " + b" ".join(b"%d" % r.randrange(100) for _ in range(r.randrange(5, 40))) + b"\r\nab\r\n"
+        if c == 2:
+            return b"get k1 " + b"z" * r.choice([249, 250, 251, 252, 600]) + b" k2\r\n"
+        if c == 3:
+            return bytes(r.choice(b"ab \t\r\0") for _ in range(r.randrange(100, 1390)))
+        if c == 4:
+            v = r.randrange(1300)
+            return b"set k%d 0 0 %d\r\n%s\r\n" % (r.randrange(12), v, bytes(r.randrange(256) for _ in range(v)))
+        if c == 5:
+            return b"\r\n" * r.randrange(1, 300)
+        return b"incr k%d %s\r\n" % (r.randrange(12), r.choice([b"18446744073709551615", b"1" * 30, b"0x10", b" 5"]))
+
+    now, out = 2, []
+    for _ in range(n):
+        now += r.choice((0, 0, 0, 1, 3))
+        if r.random() < 0.03:
+            out.append((now, M.PORT, PC_IP, 40000, bytes(r.randrange(256) for _ in range(r.randrange(12)))))
+            continue
+        k = r.random()
+        p = mutate(g.datagram()) if k < 0.4 else odd() if k < 0.6 else g.datagram()
+        out.append((now, M.PORT, PC_IP, 40000 + r.randrange(3), M.request(p[:1400], r.randrange(65536))))
+    return out
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_fuzz(seed):
+    cfg = [SMALL, dict(SMALL, hb=3), dict(SMALL, npages=16, mem_aw=13)][seed % 3]
+    check("fuzz%d" % seed, fuzz(seed, 300), cfg)

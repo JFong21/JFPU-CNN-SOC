@@ -90,7 +90,7 @@ class Gen:
                              b"flush_all x\r\n", b"flush_all -5\r\n"])
         return r.choice([b"version\r\n", b"verbosity 1\r\n", b"verbosity 1 noreply\r\n", b"bogus\r\n",
                          b"\r\n", b"get\r\n", b"delete\r\n", b"set a 0 0\r\n", b"incr a\r\n",
-                         b"touch a\r\n", b"stats x\r\n", b"verbosity\r\n",
+                         b"touch a\r\n", b"stats x\r\n", b"verbosity\r\n", b"verbosity x\r\n",
                          b"get  k1   k2  \r\n", b"set  k3  0  0  1\r\nq\r\n", b"gets k1\nget k2\n"])
 
     def datagram(self, limit=1300):

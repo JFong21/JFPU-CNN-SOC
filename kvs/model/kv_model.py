@@ -22,7 +22,8 @@ line whose last token starts with "HTTP/" (a web browser), which stops the datag
 See docs/learn/76-key-value-store.md for where this differs from memcached (item size, memory
 layout, eviction, stats).
 
-Lines end at '\\n' (a '\\r' right before it is dropped) and split on spaces (runs of spaces count
+Lines end at '\\n' (a '\\r' right before it is dropped; a NUL byte cuts the line short, as
+memcached reads it as a C string) and split on spaces (runs of spaces count
 as one). Numbers follow C's strtoull/strtol as memcached's safe_strto* use them (leading
 whitespace, sign, ERANGE, the "negative unsigned" check, and the silent truncation to 32 bits of
 flags, exptime and bytes): see parse_num().
@@ -421,6 +422,9 @@ class KVS:
             line = pl[pos:nl]
             if line.endswith(b"\r"):
                 line = line[:-1]
+            # memcached tokenizes the line with strlen(): a NUL byte ends it (checked against
+            # memcached 1.6.24: "get k\0zz" asks for k, "set a 65\0535 ..." is a short line)
+            line = line.split(b"\0", 1)[0]
             pos = nl + 1
             r = self.command(line, pl, pos, now, len(out))
             text, pos, stop, is_get = r
@@ -524,6 +528,8 @@ class KVS:
         if c == b"verbosity":
             if nt not in (3, 4):
                 return b"ERROR\r\n", pos, False, False
+            if parse_num(toks[1], kind="ul") is None:    # the level: safe_strtoul
+                return R(E_FMT), pos, False, False
             return R(b"OK\r\n"), pos, False, False
         if c == b"stats":
             return (self.stats_text(now) if nt == 2 else b"ERROR\r\n"), pos, False, False

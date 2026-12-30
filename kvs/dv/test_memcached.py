@@ -151,7 +151,13 @@ def test_hand_cases():
              b"set e 0 -1 1\r\nx\r\nget e\r\n", b"set e 0 99999999999 1\r\nx\r\nget e\r\n",
              b"set e 0 2000000000 1\r\nx\r\nget e\r\n", b"set e 0 3000000 1\r\nx\r\nget e\r\n",
              b"set f 4294967296 0 1\r\nx\r\ngets f\r\n", b"set a 0 0 4294967297\r\nx\r\n", b"stats x\r\n",
-             b"flush_all 0 0\r\n", b"flush_all noreply x\r\n", b"verbosity x y z\r\n", b"gat 10\r\n"]
+             b"flush_all 0 0\r\n", b"flush_all noreply x\r\n", b"verbosity x y z\r\n", b"gat 10\r\n",
+             # NUL bytes: memcached reads a line as a C string, but a value may hold them
+             b"set a 65\x00535 1000 1\r\n9\r\nget a\r\n", b"set v 0 0 5\r\n12\x00ab\r\nincr v 1\r\nget v\r\n",
+             b"set w 0 0 3\r\n\x0012\r\nincr w 1\r\n", b"get v\x00zz\r\nget v w\r\x00\r\n", b"flush_all\x00 junk\r\n",
+             b"gets \x00v\r\n", b"set n\x00 0 0 1\r\nx\r\n", b"incr v 1\x002\r\n",
+             b"verbosity x\r\nverbosity -1\r\nverbosity 5x noreply\r\nverbosity noreply\r\nverbosity 1 2\r\n",
+             b"verbosity 99999999999\r\nverbosity +3\r\nverbosity -0\r\n"]
     mc = Memcached()
     kv = M.KVS(hb=16, pw=16, npages=64)
     kv.boot_unix = int(mc.started) - 2

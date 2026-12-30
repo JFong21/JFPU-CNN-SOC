@@ -6,7 +6,8 @@
 //   1. tokenize: find the '\n' (none: the datagram ends there, as memcached would wait for more),
 //      note the first 8 tokens (start, length), the token count, the command word, and the last
 //      two tokens' first bytes (for "noreply" and "HTTP/"). A '\r' just before the '\n' is not
-//      part of the line.
+//      part of the line, and neither is anything from a NUL byte on (memcached reads the line as a
+//      C string).
 //   2. run the command: copy the key into the key buffer (for kv_store's compares) and the build
 //      buffer (the new item's bytes, from offset 0 = item byte 32), hashing it with CRC-32 and
 //      CRC-32C on the way; parse the numbers (C strtoull/strtol rules, see num_* below); call
@@ -116,7 +117,7 @@ module kv_cmd #(
 
     // ---- state ----------------------------------------------------------------------------------
     typedef enum logic [6:0] {
-        C_WAIT, C_IDLE, C_LINE, C_TW, C_TOK, C_DISP, C_NEXT, C_FIN, C_FIN2, C_ERRSTR,
+        C_WAIT, C_IDLE, C_LINE, C_TW, C_TOK, C_DISP, C_NEXT, C_FIN, C_FIN2, C_ERRSTR, C_VERB,
         C_OVF, C_OVF2,
         // calls
         C_OP, C_OPW, K_W, K_RUN, N_W, N_RUN, D_W, D_RUN, F_RUN, V_RUN,
@@ -149,6 +150,8 @@ module kv_cmd #(
     logic [10:0] ts [8];
     logic [10:0] tl [8];
     logic        topen, prev_cr;
+    logic        nul;                            // a NUL byte seen in this line (memcached: the line ends there)
+    logic [10:0] nulp;                           // ... where
     logic [79:0] t0c;                            // the command word's first 10 bytes
     logic [10:0] t0l;
     logic [10:0] lts, ltl, pts, ptl;             // last and previous token
@@ -397,7 +400,7 @@ module kv_cmd #(
         if (!rst_n) begin
             st <= C_WAIT; ret <= C_IDLE; pret <= C_IDLE; cret <= C_IDLE;
             plen <= '0; pos <= '0; ra <= '0; ls <= '0; le <= '0; ce <= '0;
-            tcnt <= '0; topen <= 1'b0; prev_cr <= 1'b0; t0c <= '0; t0l <= '0;
+            tcnt <= '0; topen <= 1'b0; prev_cr <= 1'b0; t0c <= '0; t0l <= '0; nul <= 1'b0; nulp <= '0;
             lts <= '0; ltl <= '0; pts <= '0; ptl <= '0; ltc <= '0; ptc <= '0; nt <= '0;
             for (int i = 0; i < 8; i++) begin ts[i] <= '0; tl[i] <= '0; end
             wh <= 1'b0; wp <= '0; cmd_start <= '0; run <= '0; ovf <= 1'b0; force_w <= 1'b0;
@@ -439,7 +442,7 @@ module kv_cmd #(
                                   if (nnext[67:64] != 4'd0) novf <= 1'b1;
                                   else nmag <= nnext[63:0];
                               end
-                          end else if (np == 3'd2 && is_ws(nb)) np <= 3'd3;
+                          end else if (np == 3'd2 && (is_ws(nb) || nb == 8'h00)) np <= 3'd3;   // (NUL: a C string ends)
                           else np <= 3'd4;
                     default: ;
                 endcase
@@ -468,7 +471,7 @@ module kv_cmd #(
                     if (pos >= plen) st <= C_FIN;
                     else begin
                         cmd_start <= wp; ls <= pos;
-                        tcnt <= '0; topen <= 1'b0; prev_cr <= 1'b0; t0l <= '0;
+                        tcnt <= '0; topen <= 1'b0; prev_cr <= 1'b0; t0l <= '0; nul <= 1'b0;
                         ltl <= '0; ptl <= '0;
                         ra <= pos; st <= C_TW;
                     end
@@ -479,7 +482,7 @@ module kv_cmd #(
                     if (ra_q >= plen) st <= C_FIN;           // no '\n': memcached waits; we stop
                     else if (rq_rdata == 8'h0A) begin
                         le <= ra_q;
-                        ce <= prev_cr ? ra_q - 11'd1 : ra_q;
+                        ce <= nul ? nulp : prev_cr ? ra_q - 11'd1 : ra_q;
                         if (prev_cr && topen) begin
                             // the '\r' belongs to the last token: drop it (and the token, if that
                             // was all of it)
@@ -494,6 +497,10 @@ module kv_cmd #(
                             end
                         end
                         st <= C_DISP;
+                    end else if (nul) begin
+                        // past a NUL: memcached reads the line with strlen(), so nothing here counts
+                    end else if (rq_rdata == 8'h00) begin
+                        nul <= 1'b1; nulp <= ra_q; topen <= 1'b0; prev_cr <= 1'b0;
                     end else begin
                         prev_cr <= rq_rdata == 8'h0D;
                         if (rq_rdata == 8'h20) topen <= 1'b0;
@@ -530,7 +537,11 @@ module kv_cmd #(
                         K_VERSION: begin pstr <= S_VERSION; st <= C_ERRSTR; end
                         K_VERBOSITY: begin
                             if (tcnt != 5'd2 && tcnt != 5'd3) begin pstr <= S_ERROR; st <= C_ERRSTR; end
-                            else begin pstr <= S_OK; st <= last_noreply ? C_NEXT : C_ERRSTR; end
+                            else begin           // the level must be a number (safe_strtoul)
+                                noreply <= last_noreply;
+                                ns <= ts[1]; nl <= tl[1]; nkind <= 2'd1; np <= '0; nneg <= 1'b0; novf <= 1'b0; nmag <= '0;
+                                ra <= ts[1]; cret <= C_VERB; st <= N_W;
+                            end
                         end
                         K_STATS: begin
                             if (tcnt == 5'd1) begin
@@ -544,6 +555,7 @@ module kv_cmd #(
                         end
                     endcase
                 end
+                C_VERB: begin pstr <= nok ? S_OK : S_E_FMT; st <= noreply ? C_NEXT : C_ERRSTR; end
                 // print the string pstr, then on to the next command
                 C_ERRSTR: begin prog <= PG_STR; pstep <= '0; pret <= C_NEXT; st <= P_NEXT; end
                 C_NEXT: begin                    // the command printed (or not); was it too much?
