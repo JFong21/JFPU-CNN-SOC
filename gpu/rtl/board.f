@@ -1,0 +1,10 @@
+gp_pkg.sv
+gp_simt.sv
+gp_lane.sv
+gp_core.sv
+gp_fb.sv
+gp_vga.sv
+gp_uart.sv
+gp_load.sv
+gp_gpu.sv
+../../rtrace/rtl/rt_seg.sv
