@@ -5,6 +5,7 @@
     python3 gpu/host/gp_load.py prog.s   --port /dev/ttyUSB1   assemble, load, start
     python3 gpu/host/gp_load.py demo.gsl --port COM6 --set zoomspeed=3   change a uniform live
     python3 gpu/host/gp_load.py --port COM6 --stat             frame time, divergence numbers
+                                     (add --mhz 75 or 50 for a build at that clock)
     python3 gpu/host/gp_load.py --port COM6 --halt | --go
 
 Commands (gpu/rtl/gp_load.sv): 'I' addr16 n16 words (halts), 'C' addr16 n16 words (live),
@@ -76,6 +77,7 @@ def main():
     ap.add_argument("--stat", action="store_true")
     ap.add_argument("--halt", action="store_true")
     ap.add_argument("--go", action="store_true")
+    ap.add_argument("--mhz", type=float, default=100.0, help="logic clock of the build (build.tcl -clk_mhz)")
     a = ap.parse_args()
     import serial
     s = serial.Serial(a.port, 1_000_000, timeout=2)
@@ -105,7 +107,7 @@ def main():
             print("%-28s %d" % (name, v))
         if st[1]:
             print("%-28s %.2f of 16" % ("threads active / instruction", st[2] / st[1]))
-            print("%-28s %.2f ms at 100 MHz" % ("frame time", st[0] / 1e5))
+            print("%-28s %.2f ms at %g MHz" % ("frame time", st[0] / (a.mhz * 1e3), a.mhz))
 
 
 if __name__ == "__main__":

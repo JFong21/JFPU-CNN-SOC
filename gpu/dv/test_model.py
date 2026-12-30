@@ -264,6 +264,27 @@ def test_compiler_fixed_point_and_builtins():
     assert (pic == expect(f)).all()
 
 
+def test_compiler_immediate_edges():
+    """Constants at the edges of the 18-bit immediate in every operator that can use one
+    (a - c is addi a, -c: c = -131072 must not become addi 131072, which doesn't fit)."""
+    ks = [131071, 131072, -131072, -131073, -1, 0]
+    ops = ["+", "-", "&", "|", "^", "<", ">=", "==", "!="]
+    terms = ["((x * 7919 - y * 104729) %s (%d))" % (op, k) for op in ops for k in ks]
+    src = "int a = 0;\n" + "".join("a = (a * 3) ^ %s;\n" % e for e in terms) + "pix(a ^ (a >> 12) ^ (a >> 24));\n"
+    pic, _ = run_gsl(src)
+
+    def f(x, y):
+        a = 0
+        v = s32(x * 7919 - y * 104729)
+        for op in ops:
+            for k in ks:
+                r = {"+": v + k, "-": v - k, "&": v & k, "|": v | k, "^": v ^ k, "<": int(v < k), ">=": int(v >= k),
+                     "==": int(v == k), "!=": int(v != k)}[op]
+                a = s32(s32(a * 3) ^ s32(r))
+        return a ^ (a >> 12) ^ (a >> 24)
+    assert (pic == expect(f)).all()
+
+
 def test_compiler_control_flow():
     """if/else chains, nested loops with per-thread trip counts, for, return in a branch,
     uniforms and constant arrays; the loops make warps diverge."""

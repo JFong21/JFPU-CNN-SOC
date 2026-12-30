@@ -3818,11 +3818,11 @@ sections:
     status: covered
   - id: GPU-03
     kind: feature
-    title: "shader compiler: int and Q16.16 expressions, builtins (sin/cos table, mulsh, rgb/rgbf, min/max), if/else, while, for, return, uniforms and const arrays, clear errors (types, unknown names, too many registers, nesting too deep); the committed demo hex is current"
+    title: "shader compiler: int and Q16.16 expressions, builtins (sin/cos table, mulsh, rgb/rgbf, min/max), if/else, while, for, return, uniforms and const arrays, constants at the edges of the 18-bit immediate in every operator, clear errors (types, unknown names, too many registers, nesting too deep); the committed demo hex is current"
     stimulus: "hand-written shader snippets; the demo"
     check: "compiled program in the model == Python evaluation of the same expressions; error text; demo.imem/cmem.hex == make mem"
     no_bins: "compiler tests"
-    tests: [py/gpu/dv/test_model.py::test_compiler_int_expressions, py/gpu/dv/test_model.py::test_compiler_fixed_point_and_builtins, py/gpu/dv/test_model.py::test_compiler_control_flow, py/gpu/dv/test_model.py::test_compiler_errors, py/gpu/dv/test_model.py::test_demo_model_vs_ref, py/gpu/dv/test_model.py::test_committed_demo_hex_is_current]
+    tests: [py/gpu/dv/test_model.py::test_compiler_int_expressions, py/gpu/dv/test_model.py::test_compiler_fixed_point_and_builtins, py/gpu/dv/test_model.py::test_compiler_immediate_edges, py/gpu/dv/test_model.py::test_compiler_control_flow, py/gpu/dv/test_model.py::test_compiler_errors, py/gpu/dv/test_model.py::test_demo_model_vs_ref, py/gpu/dv/test_model.py::test_committed_demo_hex_is_current]
     status: covered
   - id: GPU-04
     kind: feature
@@ -3842,11 +3842,11 @@ sections:
     status: covered
   - id: GPU-06
     kind: system
-    title: "board top on its pins: demo at power-up on VGA, program load over the UART pins with K acks, status words, a live uniform change, halt and go, switches/pause/restart, buttons into programs, 7-segment fps and LED bar, cut and garbage commands, the 50 MHz MMCM build"
+    title: "board top on its pins: demo at power-up on VGA, program load over the UART pins with K acks, status words, a live uniform change, halt and go, switches/pause/restart, buttons into programs, 7-segment fps and LED bar, error bits held until 'G', cut and garbage commands, the 50 MHz MMCM build"
     stimulus: "UART bytes at 1 Mbaud on the RX pin; switch and button pins; 2-3 VGA frames captured per check"
     check: "VGA picture off the pins == model for the frame's t/sw/btn; status words == model counts; display/LEDs decoded off their pins"
     no_bins: "pins-only testbench"
-    tests: [py/gpu/dv/test_board.py::test_demo_at_power_up, py/gpu/dv/test_board.py::test_uart_load_status_uniform_halt_go, py/gpu/dv/test_board.py::test_switches_buttons_display, py/gpu/dv/test_board.py::test_buttons_reach_programs, py/gpu/dv/test_board.py::test_cut_command_and_garbage, py/gpu/dv/test_board.py::test_50mhz_clock]
+    tests: [py/gpu/dv/test_board.py::test_demo_at_power_up, py/gpu/dv/test_board.py::test_uart_load_status_uniform_halt_go, py/gpu/dv/test_board.py::test_switches_buttons_display, py/gpu/dv/test_board.py::test_buttons_reach_programs, py/gpu/dv/test_board.py::test_error_bits_held_until_go, py/gpu/dv/test_board.py::test_cut_command_and_garbage, py/gpu/dv/test_board.py::test_50mhz_clock]
     status: covered
   - id: GPU-07
     kind: proof

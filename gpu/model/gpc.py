@@ -15,7 +15,8 @@ black). Example:
 
 Types: int (32-bit) and fix (signed Q16.16). Literals with a point are fix; an int literal
 next to a fix becomes fix. int*int and int*fix multiply exactly; fix*fix keeps 16 fraction
-bits. Otherwise mixing needs fix(i) or int(f) (floor). / and % only by a constant power of two.
+bits. Otherwise mixing needs fix(i) or int(f) (floor). / and % only by a constant power of two,
+and they round down (shift and mask), unlike C: -7 / 2 == -4, -7 % 2 == 1.
 Comparisons and ! && || give 0 or 1. c ? a : b selects without a branch.
 Statements: int/fix declarations (block scoped), = += -= *= &= |= ^= <<= >>=, if/else,
 while, for, return (this thread ends), pix(c), { }.
@@ -675,7 +676,8 @@ class Compiler:
         fits = lambda v: v.reg is None and -(1 << 17) <= isa.sx(v.const, 32) < (1 << 17)  # noqa: E731
         if op in ("+", "&", "|", "^", "==", "!=", "min", "max") and a.reg is None:
             a, b = b, a
-        if op in ("+", "-", "&", "|", "^") and fits(b):
+        # a - b becomes addi a, -b, so for "-" it is -b that has to fit (b = -131072 doesn't)
+        if op in ("+", "&", "|", "^") and fits(b) or op == "-" and fits(b) and isa.sx(b.const, 32) != -(1 << 17):
             c = isa.sx(b.const, 32)
             if op == "-":
                 c = -c

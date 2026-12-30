@@ -5,7 +5,7 @@
 // T + 1 (unless `pause`) -> draw ... At most 60 frames a second; 30 when a frame takes
 // between one and two vsync periods, and so on.
 // 'H' (or an 'I' program write) halts: the core drops its warps, the front picture stays.
-// 'G' or `restart` starts again from frame 0.
+// 'G' or `restart` starts again from frame 0, and clears the error bits.
 //
 // Status words for 'Q' (host/gp_load.py): 0 clocks of the last frame, 1 instructions issued,
 // 2 lane-instructions (active threads summed over instructions), 3 stack pops, 4 frames
@@ -48,11 +48,12 @@ module gp_gpu
     logic [31:0] wd;
     logic [31:0] st_instrs, st_laneops, st_pops, frame_t, shown;
     logic        front;
+    logic [1:0]  cerr, cerr_q;           // the core's error bits: they clear at every frame start
 
     gp_core #(.W (W), .H (H), .IMEM_INIT (IMEM_INIT), .CMEM_INIT (CMEM_INIT)) u_core (
         .clk, .rst_n, .go, .stop, .t (frame_t), .sw, .btn, .busy (core_busy), .done,
         .fb_we, .fb_addr, .fb_d, .iw, .iwa, .iwd (wd), .cw, .cwa, .cwd (wd),
-        .st_cycles, .st_instrs, .st_laneops, .st_pops, .err);
+        .st_cycles, .st_instrs, .st_laneops, .st_pops, .err (cerr));
     gp_fb #(.NWORD (NWORD)) u_fb (.clk, .we (fb_we), .wbuf (!front), .waddr (fb_addr), .wd (fb_d),
         .rbuf (front), .raddr, .rd);
     gp_vga #(.CE_DIV (CLK_HZ / 25_000_000), .W (W), .H (H)) u_vga (.clk, .rst_n, .raddr, .rd, .vblank,
@@ -104,6 +105,19 @@ module gp_gpu
         end
     end
     assign busy = gs == G_DRAW;
+
+    // error bits held until 'G' / restart: the core clears its own at the start of every frame,
+    // so an error in one frame only would otherwise show for a moment. A rising core bit is a
+    // new error (the old program's bits stay up until its next frame start, so no false set).
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            cerr_q <= '0; err <= '0;
+        end else begin
+            cerr_q <= cerr;
+            if (start_c || restart) err <= '0;
+            else                    err <= err | (cerr & ~cerr_q);
+        end
+    end
 
     assign stat[0] = st_cycles;
     assign stat[1] = st_instrs;

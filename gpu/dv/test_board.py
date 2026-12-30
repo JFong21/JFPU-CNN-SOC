@@ -151,6 +151,30 @@ def test_buttons_reach_programs():
     assert caps["q_1.ppm"][0] <= 2
 
 
+def test_error_bits_held_until_go():
+    """An undefined opcode run only in frame 0: the error bit stays up in the status word in
+    later frames (the core clears its own bits every frame start); loading a clean program
+    and 'G' clear it."""
+    isa = S.isa
+    bad = [isa.enc_i(isa.OP_SPR, 1, 0, isa.SPR["t"]),     # r1 = t
+           isa.enc_b(isa.OP_BNZ, 1, 3, 3),                 # t != 0: skip the next word
+           0x38 << 26,                                     # undefined opcode (frame 0 only)
+           isa.OP_EXIT << 26]
+    data, nk = gp_load.program_bytes(bad, {})
+    _, im, cm, _ = S.gpc.compile_src(PROG)
+    data2, nk2 = gp_load.program_bytes(im, cm)
+    d = os.path.join(S.BUILD, "run_board_err")
+    p_bad = write_bytes(d, "bad.bin", data)
+    p_good = write_bytes(d, "good.bin", data2)
+    p_q = write_bytes(d, "q.bin", b"Q")
+    L = ["U " + p_bad, "R %d" % nk, "V 4", "U " + p_q, "R 33", "U " + p_good, "R %d" % nk2, "V 2", "U " + p_q, "R 33"]
+    d, out = S.run(S.board_exe(), L, "board_err")
+    R = [o for o in out if o.startswith("R")]
+    st = stat_of(R[1])
+    assert st[5] == 0b101, st                                       # frames 1..3 ran clean, bit 0 held
+    assert stat_of(R[3])[5] == 0b100                               # new program + 'G': cleared
+
+
 def test_cut_command_and_garbage():
     """Bytes that are not commands are ignored; a command cut short is dropped after 10 ms
     (the parser listens for commands again); the GPU stays halted after a cut 'I'."""

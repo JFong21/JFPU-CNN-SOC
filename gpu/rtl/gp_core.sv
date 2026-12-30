@@ -47,7 +47,8 @@ module gp_core
     output logic [31:0] st_instrs,
     output logic [31:0] st_laneops,
     output logic [31:0] st_pops,
-    output logic [1:0]  err                    // sticky: [0] undefined opcode, [1] stack overflow
+    output logic [1:0]  err                    // held until the next frame start: [0] undefined opcode,
+                                               // [1] stack overflow (gp_gpu holds them until 'G')
 );
     localparam int NBLK = W * H / NL;
     localparam int BPR  = W / NL;

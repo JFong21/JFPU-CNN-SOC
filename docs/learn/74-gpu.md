@@ -51,7 +51,8 @@ fixed point: 16 integer bits, 16 fraction bits, so 1.0 is 65536). It has `if`/`e
 `while`, `for`, `return` (the thread ends), `?:`, `uniform` variables (in constant memory, so
 the PC can change them while the picture runs) and `const` arrays (palettes). `sin`/`cos`
 use a 512-entry table in constant memory. Special values: `x`, `y`, `t`, `sw`, `btn`, `lane`,
-`warp`, `width`, `height`.
+`warp`, `width`, `height`. `/` and `%` take only a constant power of two and round down (a
+shift and a mask), unlike C: `-7 / 2` is -4 and `-7 % 2` is 1.
 
 ## 74.2 Warps and lanes
 
@@ -147,7 +148,8 @@ A few cases make it complete:
   mask is ANDed with `alive`, so a dead thread never comes back.
 - **too deep**: the stack has 16 entries per warp; an `if`/`else` needs at most 2, an `if` or
   a loop 1. The compiler checks nesting depth at compile time; if a hand-written program
-  overflows anyway, the warp is killed and error bit 1 lights the top LEDs.
+  overflows anyway, the warp is killed and error bit 1 lights the top LEDs (until the next `G` or BTNC, so
+  an error in a single frame stays visible).
 
 The cost of divergence is time: while one path runs, the other threads' lanes do nothing.
 The status words count it: `lane-instructions / instructions` is the average number of threads
@@ -185,8 +187,10 @@ Memories: each lane has 2 copies of its register file in block RAM (two read por
 up 16 different table entries in one clock), 2048 words of instruction memory shared by
 everyone, and a 16-entry stack per warp in LUT RAM, in two banks so that the two pushes of a
 split happen in one clock. The framebuffer holds two 320 x 240 RGB444 pictures in block RAM
-(4800 words of 192 bits each). The GPU draws into one while VGA shows the other at 640 x 480
-(each pixel doubled), and swaps them at vertical blanking.
+(4800 words of 192 bits each, kept as an 8192-word and a 1408-word memory: one 9600-word
+memory made Vivado use 16K x 2 block RAMs, 96 RAMB36 for 51 RAMB36 of bits). The GPU draws
+into one while VGA shows the other at 640 x 480 (each pixel doubled), and swaps them at
+vertical blanking.
 
 Peak speed at 100 MHz is 16 thread-instructions a clock, 1.6 billion a second. The plasma
 takes 418 k clocks (4.2 ms, so 60 frames a second with room to spare); the Mandelbrot zoom
@@ -204,7 +208,7 @@ python gpu/host/gp_load.py --port COM6 --stat                 frame time, diverg
 
 The protocol (`gp_load.sv`) is five commands: `I` addr count words (instruction memory; halts
 the GPU), `C` addr count words (constant memory, live: this is how uniforms change while the
-picture runs), `G` start from frame 0, `H` halt, `Q` status (8 words). Each but `Q` answers
+picture runs), `G` start from frame 0 (and clear the error bits), `H` halt, `Q` status (8 words). Each but `Q` answers
 `K`, so the PC knows a chunk arrived; a command cut off for 10 ms is dropped, so a cable pulled
 mid-load can't leave the loader waiting forever.
 
@@ -226,16 +230,17 @@ The usual chain of this repository, from model to pins:
   invisible to the program.
 - `gp_gen.py` writes random structured programs (nested ifs, loops with per-thread trip
   counts, exits inside divergent code) and deliberately deep ones that overflow the stack.
-- `make -C gpu model` (232 tests): every instruction against Python on edge values, 150 random
+- `make -C gpu model` (233 tests): every instruction against Python on edge values, 150 random
   programs warp model == per-thread model, the compiler's programs, its error messages.
 - `make -C gpu test` (17 tests): the core in Verilator against the model: every ALU
   instruction on all 16 lanes, 60 random divergent programs, odd picture sizes, stack
   overflow, undefined opcodes, stopping mid-frame, constant writes during a frame, and every
   demo effect at full width.
-- `make -C gpu board` (6 tests): the whole board top with only its pins driven. The demo at
+- `make -C gpu board` (7 tests): the whole board top with only its pins driven. The demo at
   power-up captured off the VGA pins; a program loaded over the UART pins byte by byte;
   status words; a live uniform change; halt and go; switches, buttons, 7-segment and LEDs read
-  off their pins; garbage and cut-off commands; the 50 MHz build.
+  off their pins; an error in one frame held in the status until `G`; garbage and cut-off
+  commands; the 50 MHz build.
 - `make -C gpu formal` (30 seconds): see below.
 
 ### The formal proof
