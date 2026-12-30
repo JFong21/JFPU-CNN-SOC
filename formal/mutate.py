@@ -321,6 +321,38 @@ MUTANTS = {
     "vs_news_of_writer": ("../stab/rtl/vs_bufctl.sv",
         "if (take) me_news <= nnews[tbuf];", "if (take) me_news <= wr_news;",
         "vs_bufctl/vs_bufctl.sby:prove"),
+    "kv_tx_ignores_wire": ("../kvs/rtl/kv_tx.sv",
+        "if (full[sh] && !rx_pend && !tx_wire)", "if (full[sh] && !rx_pend)",
+        "kv_tx/kv_tx.sby:prove"),
+    "kv_tx_seq_stuck": ("../kvs/rtl/kv_tx.sv",
+        "seq <= seq + 1'b1; off <= off + 14'(PIECE);", "off <= off + 14'(PIECE);",
+        "kv_tx/kv_tx.sby:prove"),
+    "kv_tx_piece_long": ("../kvs/rtl/kv_tx.sv",
+        "plen <= rlen > 14'(PIECE) ? 11'(PIECE) : 11'(rlen);",
+        "plen <= rlen >= 14'(PIECE) ? 11'(PIECE) + 11'd1 : 11'(rlen);",
+        "kv_tx/kv_tx.sby:prove"),
+    "kv_tx_last_early": ("../kvs/rtl/kv_tx.sv",
+        "assign s_tlast  = b == plen + 11'd7;", "assign s_tlast  = b == plen + 11'd6;",
+        "kv_tx/kv_tx.sby:prove"),
+    "kv_tx_total_in_seq": ("../kvs/rtl/kv_tx.sv",
+        "11'd3:   s_tdata = {5'd0, seq};", "11'd3:   s_tdata = {5'd0, ntot[sh]};",
+        "kv_tx/kv_tx.sby:prove"),
+    "kv_rx_drop_any_port": ("../kvs/rtl/kv_rx.sv",
+        "if (m_tuser.dport == PORT && full[wslot]) ev_drop <= 1'b1;",
+        "if (full[wslot]) ev_drop <= 1'b1;",
+        "kv_rx/kv_rx.sby:prove2"),
+    "kv_rx_write_full_slot": ("../kvs/rtl/kv_rx.sv",
+        "(m_tuser.dport == PORT && !full[wslot])", "(m_tuser.dport == PORT)",
+        "kv_rx/kv_rx.sby:prove2"),
+    "kv_rx_no_total_check": ("../kvs/rtl/kv_rx.sv",
+        "11'd5: if (m_tdata != 8'd1) hdr_ok <= 1'b0;", "11'd5: ;",
+        "kv_rx/kv_rx.sby:prove2"),
+    "kv_rx_len_short": ("../kvs/rtl/kv_rx.sv",
+        "len[wslot]  <= cnt - 11'd7;", "len[wslot]  <= cnt - 11'd8;",
+        "kv_rx/kv_rx.sby:prove2"),
+    "kv_rx_short_header": ("../kvs/rtl/kv_rx.sv",
+        "if (cnt >= 11'd7 && hdr_ok)", "if (cnt >= 11'd6 && hdr_ok)",
+        "kv_rx/kv_rx.sby:prove2"),
 }
 
 
@@ -333,7 +365,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",

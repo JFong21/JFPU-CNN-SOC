@@ -1,0 +1,25 @@
+# kv_tx: memcached UDP framing of committed answers and the stack contract (k-induction with
+# the real 1400-byte pieces; the cover uses 4-byte pieces so a three-piece answer fits its depth)
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 40
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 -D FORMAL net_pkg.sv kv_pkg.sv kv_tx.sv kv_tx_formal.sv --top kv_tx_formal
+cover: read_slang -j 1 -D FORMAL -G P=4 net_pkg.sv kv_pkg.sv kv_tx.sv kv_tx_formal.sv --top kv_tx_formal
+prep -top kv_tx_formal
+
+[files]
+../../netstack/rtl/net_pkg.sv
+../../kvs/rtl/kv_pkg.sv
+../../kvs/rtl/kv_tx.sv
+kv_tx_formal.sv

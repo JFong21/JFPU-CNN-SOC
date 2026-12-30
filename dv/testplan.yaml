@@ -3953,3 +3953,68 @@ sections:
     tests: []
     status: gap
     open: "Vivado 2023.2 (c46946b): 50 MHz met, WNS +3.021 ns, WHS +0.025 ns, 12,981 LUT, 16,222 FF, 107.5 BRAM tiles (frame buffers 90 RAMB36), 67 DSP; board not run"
+  - id: KVS-01
+    kind: feature
+    title: "the reference model is memcached: get/gets/gat/gats/touch/set/add/replace/append/prepend/cas/incr/decr/delete/flush_all (with and without delay)/version/verbosity/stats/quit, noreply, numbers by C strtoull/strtol rules (sign, whitespace, range, 32-bit truncation of flags/exptime/bytes), bad data chunks, too-large items, the get-with-long-key quirk, incr in place padded with spaces, flush_all bumping cas, HTTP lines"
+    stimulus: "make -C kvs model; make -C kvs memcached: 1,500 random plain commands over UDP, odd inputs over TCP (memcached's UDP side misattributes answers there), hand-picked cases"
+    check: "every answer byte = memcached 1.6.24's (version and stats aside)"
+    no_bins: "differential test against the real server"
+    tests: [py/kvs/dv/test_memcached.py, make/kvs:model]
+    status: covered
+  - id: KVS-02
+    kind: feature
+    title: "engine (kv_engine + ddr_bridge + DDR2 model) runs the protocol exactly as the model: random traffic plain and quirky, cas uniques, expiry and lazy unlink, flush_all with delay, answers past 1,400 bytes cut into pieces, answers that would pass 8 KB replaced by the out-of-memory error"
+    stimulus: "mcgen.py random datagrams, also mutated by test_fuzz (NULs, flipped/inserted/cut bytes, hundreds of keys, long keys, lines with no end); small index (64 buckets, 8 pages)"
+    check: "every answer datagram and every DDR2 word = kv_model.KVS"
+    no_bins: "bit-exact model, answers and memory"
+    tests: [py/kvs/dv/test_kvs.py::test_smoke, py/kvs/dv/test_kvs.py::test_random_plain, py/kvs/dv/test_kvs.py::test_random_quirky, py/kvs/dv/test_kvs.py::test_cas, py/kvs/dv/test_kvs.py::test_expiry, py/kvs/dv/test_kvs.py::test_big_answers, py/kvs/dv/test_kvs.py::test_fuzz]
+    status: covered
+  - id: KVS-03
+    kind: feature
+    title: "memory full: slab classes take pages, CLOCK hand with ref second chances (SWEEP cap), expired/flushed items reclaimed first, protect of the old item in append/incr, out of memory when a class has no page; index full: two-choice buckets all taken -> conflict eviction"
+    stimulus: "300 keys into 8 pages; an 8-bucket index"
+    check: "answers, evictions/reclaimed/conflict counters and DDR2 = model"
+    no_bins: "bit-exact model"
+    tests: [py/kvs/dv/test_kvs.py::test_evict, py/kvs/dv/test_kvs.py::test_conflict]
+    status: covered
+  - id: KVS-04
+    kind: error
+    title: "bad input and pressure: frames to other ports, short frames, multi-datagram requests (total != 1), a full request buffer (dropped and counted in rx_dropped), DDR2 stalls, gaps in the input, a stack slow to take answers, a client restarting with request IDs from 0"
+    stimulus: "hand-made frames between good ones; ddr_stall 30, gap 20, stall 40; bursts with quiet=0"
+    check: "answers to kept requests = model; drops exactly those the testbench saw refused; stack contract checks per clock"
+    no_bins: "bit-exact model + testbench assertions"
+    tests: [py/kvs/dv/test_kvs.py::test_bad_frames, py/kvs/dv/test_kvs.py::test_handshakes, py/kvs/dv/test_kvs.py::test_burst, py/kvs/dv/test_kvs.py::test_restart]
+    status: covered
+  - id: KVS-05
+    kind: system
+    title: "the whole board top on its RMII pins: ARP, mixed traffic with at most 2 requests in flight and no drops, noreply-only requests, 1,400-byte values, a restarted client; wire-to-wire latency and a line-rate burst of gets"
+    stimulus: "make -C kvs board: simnet.py PC on a Unix socket into the board testbench"
+    check: "answers = model; no drops; perf.txt written (simulated numbers)"
+    no_bins: "system test"
+    tests: [py/kvs/dv/test_board.py::test_board_traffic, py/kvs/dv/test_board.py::test_latency_throughput]
+    status: covered
+  - id: KVS-06
+    kind: system
+    title: "real clients on Linux's network stack against the board simulation through a TAP device: kv_client.py (answers = a real memcached's), libmemcached memccp --udp (files read back), memcaslap -U (no errors, no disorder), a client restart"
+    stimulus: "sudo make -C kvs tap (needs root, /dev/net/tun, apt memcached libmemcached-tools)"
+    check: "byte-equal answers vs memcached; memccp files intact; memcaslap reports no failures"
+    no_bins: "system test with unmodified clients"
+    tests: [py/kvs/dv/test_tap.py]
+    status: covered
+  - id: KVS-07
+    kind: feature
+    title: "formal: kv_tx cuts each committed answer into the right pieces (sizes, sequence/total headers, destination, byte order), offers one only when the stack is neither sending nor holding received frames, and keeps it steady until taken; kv_rx keeps or counts every datagram to port 11211, hands requests over in arrival order with the right length and never holds the stack (k-induction, 2 and 4 slots)"
+    stimulus: "make -C kvs formal (formal/Makefile kvs)"
+    check: "tx prove + cover, rx prove2/prove4 + cover PASS; formal/mutate.py kv_* 10/10 caught"
+    no_bins: "formal"
+    tests: [formal/kv_tx/kv_tx.sby:prove, formal/kv_tx/kv_tx.sby:cover, formal/kv_rx/kv_rx.sby:prove2, formal/kv_rx/kv_rx.sby:prove4, formal/kv_rx/kv_rx.sby:cover, make/kvs:formal]
+    status: covered
+  - id: KVS-08
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz with the MIG, kv_client.py / memcaslap from a PC over a real cable"
+    stimulus: "kvs/scripts/build.tcl in Vivado; the board and a PC at 192.168.7.1"
+    check: "WNS/WHS >= 0; set/get/stats from the PC"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado 2023.2 (024f6f1): 50 MHz met, WNS +1.316 ns, WHS +0.024 ns, 12,532 LUT (MIG 3,385), 11,163 FF, 12 RAMB36, 0 DSP; board not run"

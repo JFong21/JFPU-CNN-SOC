@@ -113,16 +113,24 @@ TASKS := \
 	gp_simt/gp_simt.sby:cover_p2 \
 	gp_simt/gp_simt.sby:cover_p3 \
 	vs_bufctl/vs_bufctl.sby:prove \
-	vs_bufctl/vs_bufctl.sby:cover
+	vs_bufctl/vs_bufctl.sby:cover \
+	kv_tx/kv_tx.sby:prove \
+	kv_tx/kv_tx.sby:cover \
+	kv_rx/kv_rx.sby:prove2 \
+	kv_rx/kv_rx.sby:prove4 \
+	kv_rx/kv_rx.sby:cover
 
 DIRS := $(sort $(foreach t,$(TASKS),$(firstword $(subst /, ,$(t)))))
 
-.PHONY: all clean $(DIRS)
+.PHONY: all clean kvs $(DIRS)
 all:
 	@python3 run.py $(TASKS)
 
 $(DIRS):
 	@python3 run.py $(filter $@/%,$(TASKS))
 
+kvs:
+	@python3 run.py $(filter kv_%,$(TASKS))
+
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve odl/odl stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic gp_simt/gp_simt vs_bufctl/vs_bufctl systolic/gemm_*/ results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve odl/odl stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic gp_simt/gp_simt vs_bufctl/vs_bufctl kv_tx/kv_tx kv_rx/kv_rx systolic/gemm_*/ results.txt

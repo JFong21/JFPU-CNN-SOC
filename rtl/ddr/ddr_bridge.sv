@@ -195,7 +195,7 @@ module ddr_bridge #(
 `ifndef SYNTHESIS
     // UG586: a read once presented stays until app_rdy, except that a reset of this side may
     // drop it before the MIG took it; a write goes in whole or not at all
-    logic en_wait;
+    logic en_wait = 1'b0;                 // (starts clear: random start values made a false alarm)
     always @(posedge ui_clk) begin
         en_wait <= app_en && !app_rdy;
         if (u_rst_n && en_wait && !app_en)
