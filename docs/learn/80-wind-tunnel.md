@@ -306,7 +306,9 @@ and only measurements against known flows showed them.
 
 See `wind/README.md` for the current open-source estimate and Vivado numbers. The budget:
 the lattice is 16,384 x 144 bits = 72 RAMB36 when packed 16K deep (16K x 2 each) (the grid is a power of 2
-for this reason), plus the display RAM, the delay lines and the masks; about 20 DSP48s.
+for this reason), plus the display RAM, the delay lines and the masks; the open-source estimate counts 74
+RAMB36 + 8 RAMB18 and 36 DSP48s (mostly the collision's multiplies) in about 3.5k LUTs:
+a small design in logic, a big one in memory.
 
 ## 80.11 Things to try
 

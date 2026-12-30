@@ -31,5 +31,5 @@ if [ -x "$NEXTPNR" ] && [ -f "$CHIPDB" ]; then
         echo "seed $S: $(grep -E 'Max frequency' "$O/pnr_s$S.log" | tail -1 | sed 's/.*: //')"
     done
 fi
-grep -A40 "Number of cells" "$O/stat_flat.txt" | head -45
+grep -E "cells$|LUT|FD|RAMB|DSP|SRL|CARRY" "$O/stat_flat.txt" || true
 head -30 "$O/paths.txt"

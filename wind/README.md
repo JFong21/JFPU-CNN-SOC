@@ -36,5 +36,9 @@ BTNC restart, BTNL/BTNR presets. SW0 parabolic inflow, SW1 pause. 7-segment: inf
 (cells/step) and tau. LEDs: brush radius, paused, parabolic, painter, running, gain, step
 heartbeat.
 
-Clock 100 MHz (no MMCM; `-clk_mhz 75` or `50` builds one). Resources and timing: not
-measured yet.
+Clock 100 MHz (no MMCM; `-clk_mhz 75` or `50` builds one).
+
+Open-source estimate (`make est`, Yosys 0.60, no nextpnr; docs/learn/31): ~3.5k LUT + 690
+SRL, 3.2k FF, 36 DSP48, 74 RAMB36 + 8 RAMB18 (the lattice alone is 72 RAMB36), worst path
+8.9 ns est (wt_ctl painter bitmap/rectangle select, 13 levels), next 7.4 ns (collision DSP
+-> register). Vivado: not run yet.
