@@ -300,24 +300,26 @@ clauses); a conflict-free solve of an easy grid takes 0.5 ms of which about 0.47
 
 ## 77.10 Size and timing
 
-`make -C sat est` (the open-source estimate from guide 31; Vivado numbers once it has been run):
+`make -C sat est` (the open-source estimate from guide 31) next to Vivado 2023.2 (commit 3a0edeb, 100 MHz):
 
 | | estimate (Yosys, guide 31) | Vivado |
 |---|---|---|
-| LUTs | ~7,100 (+30 LUT RAM) | not run yet |
-| flip-flops | ~3,600 | |
-| block RAM | 56 RAMB36 + 49 RAMB18 (60% of the chip) | |
-| DSP | 1 | |
-| worst path | 9.6 ns est (Sudoku encoder's variable number), solver 8.5-8.9 ns | |
+| LUTs | ~7,100 (+30 LUT RAM) | 6,425 (+120 LUT RAM) |
+| flip-flops | ~3,600 | 3,620 |
+| block RAM | 56 RAMB36 + 49 RAMB18 (60% of the chip) | 75 RAMB36 + 12 RAMB18 = 81 tiles (60%) |
+| DSP | 1 | 0 |
+| worst path | 9.6 ns est (Sudoku encoder's variable number), solver 8.5-8.9 ns | 100 MHz met: WNS +0.108 ns, WHS +0.046 ns |
 
 Most of the block RAM is the clause and literal memories at the board's sizes. Every memory
 has one write and one registered read port, so none of them can turn into flip-flops (the
 LUT-RAM blind spot of guide 31 doesn't apply). The solver's own worst paths are the clock enable
 and memory write enables, 8.5-8.9 ns estimated: inside 10 ns, but the estimate is a few
 nanoseconds optimistic once routing is added on big designs (guide 70's chess engine: 9.9 ns
-estimated, missed 100 MHz), so Vivado has the last word. The build script takes `-clk_mhz 75`
-(an MMCM makes the clock; the UART divider, debounce and VGA pixel divider follow) if 100 MHz
-doesn't close.
+estimated, missed 100 MHz). Here Vivado closed 100 MHz with 0.108 ns to spare. Its worst path is
+inside the solver: a clause's length register through an 11-level carry chain (the literal
+address start + i) into the literal memory's address pins, 9.2 ns of which 65% is routing. The
+margin is thin, so a later change may need the build script's `-clk_mhz 75` (an MMCM makes the
+clock; the UART divider, debounce and VGA pixel divider follow).
 
 The first estimate found three slow paths, all outside the solver, all fixed before Vivado ever
 saw the design:
