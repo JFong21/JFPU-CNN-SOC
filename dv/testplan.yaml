@@ -215,6 +215,9 @@ builds:
   sat:
     what: "stand-alone Boolean SAT solver: CDCL (two watched literals in clause headers, 1-UIP learning, VMTF, Luby restarts, reduction, model check, DRAT proof) in RTL with no CPU; CNFs over the USB-UART, Sudokus typed on a USB keyboard and encoded on the board, VGA view"
     select: "sat/board/nexys_a7_sat_top.sv, sat/scripts/build.tcl"
+  sr:
+    what: "stand-alone neural-network video upscaler: 160 x 120 YCbCr 4:2:0 frames from Ethernet (UDP line pairs, sr/host/sr_send.py), a 4-layer int8 CNN (1-16-16-16-4, 3x3, pixel shuffle) as four streaming convolution stages (~160 multipliers) adds detail to MATLAB-exact integer bicubic x2, 320 x 240 shown at 640 x 480 VGA with a split screen against bicubic or nearest; 3 frame buffers newest-wins (stab's vs_bufctl); no CPU, 50 MHz"
+    select: "sr/ (separate top sr/board/nexys_a7_sr_top.sv)"
 
 sections:
 
@@ -4081,3 +4084,79 @@ sections:
     tests: []
     status: gap
     open: "Vivado 2023.2 (0da6af1, reviewed RTL): 100 MHz met, WNS +0.363 ns, WHS +0.052 ns, 6,426 LUT, 3,619 FF, 75 RAMB36 + 12 RAMB18, 0 DSP; board not run"
+- id: SR
+  title: "Neural-network video upscaler: int8 CNN super-resolution x2 over bicubic, streaming convolution stages, split-screen VGA (separate top, guide 78)"
+  builds: [sr]
+  about: |
+    sr/model/sr_model.py is the specification, bit exact: integer bicubic, the int8 network from
+    sr/mem/sr_params.npz, the screen. The network was trained and chosen on validation pictures
+    held out of the training set (sr/ml/train.py, quantize.py); sr/ml/evaluate.py scores it on
+    Set5/Set14/BSD100/Urban100, which chose nothing. sr/dv/test_conv.py runs sr_conv alone,
+    test_core.py sr_core (dv/tb/sr_core_tb.sv), test_board.py the whole board top on its pins with
+    a PC on the RMII cable (dv/tb/sr_board_tb.sv). formal/sr_conv proves the convolution stage.
+  scenarios:
+  - id: SR-01
+    kind: feature
+    title: "the model on known answers: integer bicubic == MATLAB imresize x2 within 1 level (differences only on rare ties), nearest == pixel repeat, convolution == a plain loop, requant rounding and clamps, the stored network inside the RTL's widths (int8, 16-bit M, 26-bit accumulators on extreme pictures), ROM word layout, sr/mem hex files == the parameters, chroma upsampling, the 4 layouts and the divider; no test picture in the training set"
+    stimulus: "make -C sr model"
+    check: "exact equality / stated tolerances"
+    no_bins: "unit tests of the specification"
+    tests: [py/sr/dv/test_model.py]
+    status: covered
+  - id: SR-02
+    kind: feature
+    title: "quality on unseen pictures: the int8 network (the hardware) vs MATLAB bicubic: +2.46 / +1.95 / +1.58 / +2.14 dB PSNR on Set5 / Set14 / BSD100 / Urban100, better on all 219 pictures (smallest gain +0.39 dB), int8 within 0.04 dB of float; 320 x 240 board-size crops +0.45 to +2.16 dB"
+    stimulus: "make -C sr eval (needs sr/ml/fetch.sh datasets); results in sr/ml/results.md"
+    check: "PSNR/SSIM on luma, 2-pixel border, MATLAB-made inputs"
+    no_bins: "measurement against a reference baseline"
+    tests: [make/sr:eval]
+    status: covered
+  - id: SR-03
+    kind: feature
+    title: "one convolution stage (sr_conv) == model: 9 shapes (layers 1, 2, 4 of the engine, K 2 / RQ 2, a 2x2 and a wide frame), random weights, biases and multipliers, 3 frames back to back, random stalls on input and output"
+    stimulus: "make -C sr units"
+    check: "every output pixel, all channels"
+    no_bins: "bit-exact model"
+    tests: [py/sr/dv/test_conv.py]
+    status: covered
+  - id: SR-04
+    kind: feature
+    title: "core RTL (input, buffers, network, display) == model: every residual the engine writes and every VGA pixel for clips, 11 settings (4 layouts, nearest, residual view, divider positions, screen off) with a change mid-run, hard pictures (flat, white, checkerboard, noise, edges); clocks a frame"
+    stimulus: "make -C sr test (test_clip, test_settings, test_hard_pictures)"
+    check: "bit exact per frame and per pixel"
+    no_bins: "bit-exact model"
+    tests: [py/sr/dv/test_core.py::test_clip, py/sr/dv/test_core.py::test_settings, py/sr/dv/test_core.py::test_hard_pictures]
+    status: covered
+  - id: SR-05
+    kind: error
+    title: "input faults: frames back to back (dropped when no buffer is free, newest wins), lost and reordered line pairs (stale rows kept, lost count exact), a frame closed by the next one, slow input, overrun"
+    stimulus: "test_core input tests"
+    check: "results == model on what each buffer held; counters exact"
+    no_bins: "bit-exact model"
+    tests: [py/sr/dv/test_core.py::test_input_faults, py/sr/dv/test_core.py::test_slow_input, py/sr/dv/test_core.py::test_overrun]
+    status: covered
+  - id: SR-06
+    kind: proof
+    title: "sr_conv (k-induction, 1->5 and 2->2 channels on 3x6 frames so the 4-row ring wraps): outputs in order and exactly W*H a frame, every window value read from a row already written and not yet reused, the requant never overwrites a waiting output, outputs held until taken; 60-clock BMC from reset; covers a whole frame and a held output"
+    stimulus: "make -C formal sr_conv"
+    check: "formal/mutate.py: 6 sr_* mutants caught (input running a row too far ahead was missed on the first 3x2 frame, which never wraps the ring)"
+    no_bins: "formal"
+    tests: [formal/sr_conv/sr_conv.sby:prove_l1, formal/sr_conv/sr_conv.sby:prove_c2, formal/sr_conv/sr_conv.sby:bmc, formal/sr_conv/sr_conv.sby:cover]
+    status: covered
+  - id: SR-07
+    kind: system
+    title: "the whole board top with a PC on the RMII pins: frames upscaled with statistics replies and VGA pins; lost / bad / late datagrams; flooding at line rate; the BTNL/BTNR divider"
+    stimulus: "make -C sr board (host/sr_send.py packing)"
+    check: "results == model on what arrived; VGA pins exact; counters exact"
+    no_bins: "system test"
+    tests: [py/sr/dv/test_board.py]
+    status: covered
+  - id: SR-08
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz, sr_send.py pictures and video from a PC over a real cable, a monitor showing the split screen"
+    stimulus: "sr/scripts/build.tcl in Vivado; the board, a PC and a VGA monitor"
+    check: "WNS/WHS >= 0; the network side visibly sharper"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built yet: Vivado runs on Joseph's PC (PC steps /mnt/project-files/sr/pc-steps.md)"

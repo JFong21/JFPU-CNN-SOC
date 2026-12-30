@@ -300,6 +300,21 @@ MUTANTS = {
         "gp_simt/gp_simt.sby:prove_p2"),
     # the real one, found by stab's core tests: me_idle falls a clock after me_start, so the
     # controller took a second FULL buffer in that clock
+    "sr_take_early": ("../sr/rtl/sr_conv.sv",
+        "assign take = lw_ok && inflight <= 2'd1", "assign take = lw_ok && inflight <= 2'd2",
+        "sr_conv/sr_conv.sby:prove_l1"),
+    "sr_ring_ahead": ("../sr/rtl/sr_conv.sv",
+        "wy <= ly + YW'(2);", "wy <= ly + YW'(3);", "sr_conv/sr_conv.sby:prove_l1"),
+    "sr_read_unwritten": ("../sr/rtl/sr_conv.sv",
+        "(wy == YW'(fr) && wx > fc)", "(wy == YW'(fr) && wx >= fc)", "sr_conv/sr_conv.sby:prove_l1"),
+    "sr_rq_over_output": ("../sr/rtl/sr_conv.sv",
+        "if (ob_full && !rq_on && !out_valid && !rq_last_out)", "if (ob_full && !rq_on && !rq_last_out)",
+        "sr_conv/sr_conv.sby:prove_l1"),
+    "sr_out_unheld": ("../sr/rtl/sr_conv.sv",
+        "if (out_fire) out_valid <= 1'b0;", "if (out_valid) out_valid <= 1'b0;", "sr_conv/sr_conv.sby:prove_c2"),
+    "sr_extra_row": ("../sr/rtl/sr_conv.sv",
+        "if (ly == YW'(H - 1)) frame_on <= 1'b0;", "if (ly == YW'(H)) frame_on <= 1'b0;",
+        "sr_conv/sr_conv.sby:prove_c2"),
     "vs_take_twice": ("../stab/rtl/vs_bufctl.sv",
         "if (me_idle && !me_start)", "if (me_idle)",
         "vs_bufctl/vs_bufctl.sby:prove"),
@@ -365,7 +380,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",

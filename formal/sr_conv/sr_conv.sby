@@ -1,0 +1,37 @@
+# sr_conv: one streaming convolution layer of the neural-network upscaler (sr_conv_formal.sv;
+# sr/rtl/sr_conv.sv, guide 78)
+#   prove_l1  the engine's first-layer shape with 5 outputs (requant just fits), 3 x 6 frame (the
+#             4-row ring goes round)
+#   prove_c2  2 -> 2 channels, K 1 (S = 18), 3 x 6 frame
+#   bmc       prove_l1's shape from reset for 60 clocks (finds the mutants' bugs as real traces)
+#   cover     a whole frame out (2 x 2); an output held while the next pixel's sums finish
+[tasks]
+prove_l1
+prove_c2
+bmc
+cover
+
+[options]
+prove_l1: mode prove
+prove_l1: depth 14
+prove_c2: mode prove
+prove_c2: depth 14
+bmc: mode bmc
+bmc: depth 60
+cover: mode cover
+cover: depth 90
+
+[engines]
+smtbmc yices
+
+[script]
+prove_l1: read_slang -j 1 -D FORMAL -G H=6 sr_ram.sv sr_conv.sv sr_conv_formal.sv --top sr_conv_formal
+prove_c2: read_slang -j 1 -D FORMAL -G CIN=2 -G COUT=2 -G H=6 sr_ram.sv sr_conv.sv sr_conv_formal.sv --top sr_conv_formal
+bmc: read_slang -j 1 -D FORMAL -G H=6 sr_ram.sv sr_conv.sv sr_conv_formal.sv --top sr_conv_formal
+cover: read_slang -j 1 -D FORMAL -D COVER -G W=2 -G H=2 sr_ram.sv sr_conv.sv sr_conv_formal.sv --top sr_conv_formal
+prep -top sr_conv_formal
+
+[files]
+../../sr/rtl/sr_ram.sv
+../../sr/rtl/sr_conv.sv
+sr_conv_formal.sv

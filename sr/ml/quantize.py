@@ -103,18 +103,23 @@ def save(params, path):
     np.savez(path, **z)
 
 
-def int_psnr(params, sets=("Set5", "Set14")):
-    out = {}
-    for s in sets:
-        out[s] = float(np.mean([D.psnr(M.upscale(lr, params), hr) for _, lr, hr in D.test_set(s)]))
-    return out
+_VAL = None
+
+
+def int_psnr(params):
+    """mean PSNR of the integer model on the validation pictures (the test sets are never used to
+    choose anything)"""
+    global _VAL
+    if _VAL is None:
+        _VAL = T.val_set()
+    return float(np.mean([D.psnr(M.upscale(lr, params), hr) for _, lr, hr in _VAL]))
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--float", required=True)
-    ap.add_argument("--iters", type=int, default=12000)
-    ap.add_argument("--lr", type=float, default=2e-4)
+    ap.add_argument("--iters", type=int, default=4000)
+    ap.add_argument("--lr", type=float, default=5e-5)
     ap.add_argument("--out", default=M.PARAMS)
     a = ap.parse_args()
     ck = torch.load(a.float)
@@ -128,7 +133,9 @@ def main():
     scales = calibrate(fnet, lrs, hrs, bics, rng)
     print("activation scales", ["%.4f" % s for s in scales])
     q = QNet(fnet, scales)
-    print("before fine-tuning:", int_psnr(q.export()), flush=True)
+    best = q.export()
+    best_v = int_psnr(best)
+    print("before fine-tuning: val %.3f dB" % best_v, flush=True)
     opt = torch.optim.Adam(q.parameters(), lr=a.lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.iters)
     gen = T.batches(lrs, hrs, bics, 32, rng)
@@ -136,15 +143,20 @@ def main():
     for it in range(1, a.iters + 1):
         xl, xh, xb = next(gen)
         d = (q(xl, xb) - xh)[:, :, T.EDGE:-T.EDGE, T.EDGE:-T.EDGE]
-        loss = (d * d).mean()
+        loss = torch.sqrt(d * d + 1e-2).mean()      # Charbonnier, as in training (MSE lost 0.05 dB)
         opt.zero_grad()
         loss.backward()
         opt.step()
         sched.step()
         run = 0.99 * run + 0.01 * loss.item()
-        if it % 4000 == 0 or it == a.iters:
-            print("it %d  loss %.3f  %s" % (it, run, int_psnr(q.export())), flush=True)
-    params = q.export()
+        if it % 2000 == 0 or it == a.iters:
+            p = q.export()
+            v = int_psnr(p)
+            if v > best_v:
+                best, best_v = p, v
+            print("it %d  loss %.3f  val %.3f dB" % (it, run, v), flush=True)
+    params = best
+    print("kept val %.3f dB" % best_v)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     save(params, a.out)
     M.write_hex(M.load_params(a.out), os.path.dirname(a.out))
