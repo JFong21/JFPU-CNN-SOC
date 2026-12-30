@@ -18,12 +18,14 @@ range: shrink more (--scale) for close scenes.
 
 Protocol (stereo/README.md): UDP 28500, one datagram per row: 'S' 'D' flags row frame_hi frame_lo,
 then the left row (320 bytes) and the right row (320 bytes). flags bit 0: a new stream.
-Each run numbers frames from 0 and flags its first datagram as a new stream; if that one datagram
-is lost and the board's last frame was at most 64 numbers ahead, the board drops the new frames
-as late until the count passes the old one.
+Each run flags its first datagram as a new stream and numbers its frames from a random start. If
+that one datagram is lost, the board would drop the new frames as late while they are at most 64
+numbers behind the last run's; with a random start that happens about once in a thousand runs
+(and then only until the count passes the old one), not whenever a short run is followed by another.
 UDP 28501: 'Q' -> 'S' 'D' 'R' + 18 big-endian 32-bit counters.
 """
 import argparse
+import random
 import socket
 import struct
 import subprocess
@@ -163,7 +165,7 @@ def main():
             print("%-16s %s" % (k, st[k]))
         return
     period = 1.0 / a.fps
-    fno = 0
+    fno = random.randrange(1 << 16)
     if a.left and a.right:
         from PIL import Image
         L, R = fit(grey(Image.open(a.left).convert("RGB")), grey(Image.open(a.right).convert("RGB")), a.scale, a.pad)
