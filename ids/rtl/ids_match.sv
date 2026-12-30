@@ -164,14 +164,14 @@ module ids_match #(
     end
 
     // ---- one step ------------------------------------------------------------------------------------
-    logic [NPOS-1:0] E, Df, X, Dn, hit;
-    always_comb begin
-        E  = ((({D[NPOS-2:0], 1'b0}) | I | (s_first ? IA : '0)) & Bc) | (D & R & Bc);
-        Df = E | F;
-        for (int s = 0; s < NW; s++) X[64*s +: 64] = Df[64*s +: 64] - L[64*s +: 64];
-        Dn  = E | (A & (~X ^ Df));
-        hit = Dn & M & ~done;
-    end
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [NPOS-1:0] E;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [NPOS-1:0] Dn, hit;
+    ids_step #(.NPOS (NPOS), .SEG (64)) u_step (
+        .D, .B (Bc), .first (s_first), .I, .IA, .R, .A, .F, .L, .E, .Dn
+    );
+    assign hit = Dn & M & ~done;
     assign st_d = D[64*st_w +: 64];
 
     // ---- hand the hits out, lowest position first ---------------------------------------------
@@ -215,7 +215,9 @@ module ids_match #(
 
     // ---- reporter: posmap -> rule -> filter -> alert ----------------------------------------------------
     logic [7:0]  pq;                            // the hit position's rule slot
-    logic [63:0] rq;                            // that slot's entry
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [63:0] rq;                            // that slot's entry (two padding bytes)
+    /* verilator lint_on UNUSEDSIGNAL */
     logic        r1_v, r2_v;
     logic [31:0] r1_off, r2_off;
     logic [7:0]  r2_r;

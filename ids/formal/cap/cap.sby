@@ -1,0 +1,22 @@
+# ids_cap: no write over a frame the parser owns; the descriptors tile the kept bytes (k-induction)
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 40
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 -D FORMAL ids_ram.sv ids_cap.sv cap_formal.sv --top cap_formal
+prep -top cap_formal
+
+[files]
+../../rtl/ids_ram.sv
+../../rtl/ids_cap.sv
+cap_formal.sv

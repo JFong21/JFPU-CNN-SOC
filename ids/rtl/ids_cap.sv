@@ -73,7 +73,7 @@ module ids_cap #(
                 else if (!to_us) begin
                     fno <= fno + 1'b1;
                     if (acc) begin
-                        fs       <= fs + RL'(len - 11'd4);
+                        fs       <= fs + RL'(len) - RL'(4);
                         wi       <= wi + 1'b1;
                         n_frames <= n_frames + 1'b1;
                     end else n_drop <= n_drop + 1'b1;

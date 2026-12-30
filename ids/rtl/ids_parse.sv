@@ -71,8 +71,10 @@ module ids_parse #(
     logic [7:0]  et_hi, o, l4;
     logic        vlan, ipv4;
     logic [3:0]  ver, ihl, doff;
-    logic [15:0] tot, frag;
-    logic [7:0]  proto, flags;
+    logic [15:0] tot;
+    logic [13:0] frag;                   // MF and the offset (the top two flag bits don't matter)
+    logic [7:0]  proto;
+    logic [2:0]  flags;                  // RST SYN FIN
     logic [31:0] sip, dip, seq;
     logic [15:0] sport, dport;
 
@@ -81,7 +83,10 @@ module ids_parse #(
     logic [FB-1:0]        h;
     flow_t                fm_q, fm_w;
     logic                 fm_we, fm_re;
-    logic [167:0]         fm_rd;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [167:0]         fm_rd;          // (the top bits are padding)
+    logic [31:0]          hx;             // (FB bits used)
+    /* verilator lint_on UNUSEDSIGNAL */
     ids_ram #(.W (168), .DEPTH (1 << FB)) u_meta (
         .clk, .we ({21{fm_we}}), .waddr (h), .wdata (168'(fm_w)), .ren (fm_re), .raddr (h),
         .rdata (fm_rd)
@@ -100,7 +105,7 @@ module ids_parse #(
     assign ld_d = dr_d;
 
     // ---- the packet's decisions ------------------------------------------------------------------------------
-    logic [11:0] p_end, pay;             // byte offsets in the frame
+    logic [11:0] pay;                    // byte offset of the payload in the frame
     logic [10:0] plen, skip;
     logic        syn, fin, rst, is_tcp;
     logic [31:0] s0, e_nxt, e_base, n_nxt;
@@ -118,7 +123,6 @@ module ids_parse #(
     assign c_end   = 12'(o) + 12'(tot);
     assign c_pay_t = 12'(l4) + {6'd0, doff, 2'b00};
     assign c_pay_u = 12'(l4) + 12'd8;
-    logic [31:0] hx;
     assign hx = flow_hash32(sip, dip, sport, dport);
     logic        f_hit, f_init, f_gap;
     logic [31:0] f_s0, f_nxt, f_base, f_delta, f_neg;
@@ -152,7 +156,7 @@ module ids_parse #(
             proto <= '0; flags <= '0; sip <= '0; dip <= '0; seq <= '0; sport <= '0; dport <= '0;
             fvalid <= '0; h <= '0; fm_w <= '0; fm_we <= 1'b0; fm_re <= 1'b0;
             dr_re <= 1'b0; dr_q <= 1'b0; dr_we <= 1'b0; dw <= '0; dw_q <= '0;
-            p_end <= '0; pay <= '0; plen <= '0; skip <= '0; syn <= 1'b0; fin <= 1'b0; rst <= 1'b0;
+            pay <= '0; plen <= '0; skip <= '0; syn <= 1'b0; fin <= 1'b0; rst <= 1'b0;
             is_tcp <= 1'b0; s0 <= '0; e_nxt <= '0; e_base <= '0; n_nxt <= '0; e_anch <= 1'b0;
             sa <= '0; left <= '0; so <= '0; s_anch <= 1'b0; sq_v <= 1'b0; sq_o <= '0;
             commit_go <= 1'b0; commit_done <= 1'b0; pkt_start <= 1'b0; pkt <= '0;
@@ -199,7 +203,7 @@ module ids_parse #(
                         end
                         if (qi == o + 8'd2)  tot[15:8]  <= r_data;
                         if (qi == o + 8'd3)  tot[7:0]   <= r_data;
-                        if (qi == o + 8'd6)  frag[15:8] <= r_data;
+                        if (qi == o + 8'd6)  frag[13:8] <= r_data[5:0];
                         if (qi == o + 8'd7)  frag[7:0]  <= r_data;
                         if (qi == o + 8'd9)  proto      <= r_data;
                         if (qi >= o + 8'd12 && qi < o + 8'd16) sip <= {sip[23:0], r_data};
@@ -208,7 +212,7 @@ module ids_parse #(
                         if (qi == l4 + 8'd2 || qi == l4 + 8'd3) dport <= {dport[7:0], r_data};
                         if (qi >= l4 + 8'd4 && qi < l4 + 8'd8) seq <= {seq[23:0], r_data};
                         if (qi == l4 + 8'd12) doff <= r_data[7:4];
-                        if (qi == l4 + 8'd13) flags <= r_data;
+                        if (qi == l4 + 8'd13) flags <= r_data[2:0];
                         if (qi + 8'd1 >= hdr_end) st <= CLS;
                     end
                 end
@@ -216,7 +220,6 @@ module ids_parse #(
                     // the order of these checks is the model's
                     is_tcp <= proto == 8'd6;
                     syn <= flags[1]; fin <= flags[0]; rst <= flags[2];
-                    p_end <= c_end;
                     h <= FB'(hx);
                     pkt <= '{sip: sip, dip: dip, sport: sport, dport: dport, proto: proto, fno: d_fno};
                     st <= DONE;
@@ -231,7 +234,7 @@ module ids_parse #(
                             n_inspected <= n_inspected + 1'b1;
                             pay <= c_pay_u; plen <= 11'(c_end - c_pay_u);
                             sa <= d_start + RL'(c_pay_u); left <= 11'(c_end - c_pay_u); so <= '0; s_anch <= 1'b1;
-                            n_bytes <= n_bytes + 32'(c_end - c_pay_u);
+                            n_bytes <= n_bytes + 32'(c_end) - 32'(c_pay_u);
                             pkt_start <= 1'b1; d_clear <= 1'b1;
                             st <= SCAN;
                         end
@@ -284,7 +287,7 @@ module ids_parse #(
                     left <= plen - skip;
                     so <= s0 + 32'(skip) - e_base;
                     s_anch <= e_anch;
-                    n_bytes <= n_bytes + 32'(plen - skip);
+                    n_bytes <= n_bytes + 32'(plen) - 32'(skip);
                     n_nxt <= (plen != '0 && skip < plen) ? s0 + 32'(plen) : e_nxt;
                     st <= SCAN;
                 end

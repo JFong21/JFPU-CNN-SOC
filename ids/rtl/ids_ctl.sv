@@ -16,7 +16,9 @@ module ids_ctl #(
     output logic                     m_tready,
     input  logic [7:0]               m_tdata,
     input  logic                     m_tlast,
-    input  net_pkg::udp_rx_meta_t    m_tuser,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  net_pkg::udp_rx_meta_t    m_tuser,    // (len isn't needed: tlast ends a datagram)
+    /* verilator lint_on UNUSEDSIGNAL */
     output logic                     s_tvalid,
     input  logic                     s_tready,
     output logic [7:0]               s_tdata,
@@ -65,6 +67,9 @@ module ids_ctl #(
     logic [7:0]  rp_kind, rp_b1;
     logic [31:0] rp_arg, rp_ip;
     logic [15:0] rp_n, rp_port;
+    // the collector (latched when a commit is done)
+    logic [31:0] coll_ip;
+    logic [15:0] coll_port;
     // a commit waiting for the parser
     logic        c_wait;
     logic [31:0] c_ip;
@@ -92,16 +97,18 @@ module ids_ctl #(
     logic [7:0]  tx_kind, tx_b1;         // the reply being sent (a new command may overwrite rp_*)
     logic [31:0] tx_arg;
     logic [15:0] tx_n;
+    logic [NSTAT-1:0][31:0] tx_st;       // the counters as they were when the reply started
+    logic [31:0] tx_lost;                // (bytes held still while the stack makes them wait)
     logic        rp_take;
     assign rp_take = ts == T_IDLE && rp_pend;
     logic [6:0]  rlen;
-    logic [4:0]  si;
+    logic [3:0]  si;
     logic [31:0] sv;
     always_comb begin
         // reply bytes
         rlen = tx_kind == "w" ? 7'd7 : tx_kind == "c" ? 7'd5 : tx_kind == "s" ? 7'(1 + 4 * NSTAT) : 7'd2;
-        si = 5'((tj - 7'd1) >> 2);
-        sv = stats[si[3:0]];
+        si = 4'((tj - 7'd1) >> 2);
+        sv = tx_st[si];
         case (tj)
             7'd0: rb = tx_kind;
             7'd1: rb = tx_kind == "e" ? tx_b1 : tx_kind == "s" ? sv[31:24] : tx_arg[31:24];
@@ -115,7 +122,7 @@ module ids_ctl #(
         case (tj)
             7'd0: hb = 8'h49; 7'd1: hb = 8'h44; 7'd2: hb = 8'h00; 7'd3: hb = 8'(tn);
             7'd4: hb = seq[31:24]; 7'd5: hb = seq[23:16]; 7'd6: hb = seq[15:8]; 7'd7: hb = seq[7:0];
-            7'd8: hb = n_lost[31:24]; 7'd9: hb = n_lost[23:16]; 7'd10: hb = n_lost[15:8]; default: hb = n_lost[7:0];
+            7'd8: hb = tx_lost[31:24]; 7'd9: hb = tx_lost[23:16]; 7'd10: hb = tx_lost[15:8]; default: hb = tx_lost[7:0];
         endcase
     end
     assign s_tvalid = ts != T_IDLE;
@@ -133,13 +140,13 @@ module ids_ctl #(
             c_wait <= 1'b0; c_ip <= '0; c_port <= '0; commit_req <= 1'b0;
             coll_set <= 1'b0; s_tuser <= '0;
             fn <= '0; fw <= '0; fr <= '0;
-            tx_kind <= '0; tx_b1 <= '0; tx_arg <= '0; tx_n <= '0;
+            tx_kind <= '0; tx_b1 <= '0; tx_arg <= '0; tx_n <= '0; tx_st <= '0; tx_lost <= '0;
             ts <= T_IDLE; tj <= '0; tn <= '0; tleft <= '0; rec <= '0; seq <= '0;
             n_alerts <= '0; n_lost <= '0; n_dgrams <= '0; n_gen <= '0;
         end else begin
             if (rp_take) begin
                 rp_pend <= 1'b0;
-                tx_kind <= rp_kind; tx_b1 <= rp_b1; tx_arg <= rp_arg; tx_n <= rp_n;
+                tx_kind <= rp_kind; tx_b1 <= rp_b1; tx_arg <= rp_arg; tx_n <= rp_n; tx_st <= stats;
             end
             // ---- receive ----
             if (beat) begin
@@ -160,7 +167,7 @@ module ids_ctl #(
                     rp_pend <= 1'b1;
                     rp_kind <= "e"; rp_b1 <= c;
                     if (c == "W" && k >= 11'd4) begin
-                        rp_kind <= "w"; rp_arg <= a; rp_n <= 16'(k - 11'd4);
+                        rp_kind <= "w"; rp_arg <= a; rp_n <= 16'(k) - 16'd4;
                     end else if (c == "S") rp_kind <= "s";
                     else if (c == "C" && k >= 11'd4) begin
                         if (a == n_gen) begin rp_kind <= "c"; rp_arg <= n_gen; end
@@ -199,6 +206,7 @@ module ids_ctl #(
                         s_tuser <= '{dip: rp_ip, dport: rp_port, sport: CTL_PORT};
                     end else if (fn != '0 && coll_set) begin
                         ts <= T_HDR;
+                        tx_lost <= n_lost;
                         tn <= 32'(fn) > 32'(MAX_REC) ? 6'(MAX_REC) : 6'(fn);
                         tleft <= 32'(fn) > 32'(MAX_REC) ? 6'(MAX_REC) : 6'(fn);
                         s_tuser <= '{dip: coll_ip, dport: coll_port, sport: CTL_PORT};
@@ -224,8 +232,6 @@ module ids_ctl #(
             endcase
         end
     end
-    logic [31:0] coll_ip;
-    logic [15:0] coll_port;
     always_ff @(posedge clk or negedge rst_n)
         if (!rst_n) begin coll_ip <= '0; coll_port <= '0; end
         else if (commit_done && c_wait) begin coll_ip <= c_ip; coll_port <= c_port; end

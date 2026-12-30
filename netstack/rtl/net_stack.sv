@@ -69,9 +69,18 @@ module net_stack #(
     output logic [15:0]             tcp_tx,      // segments sent for it
     output logic                    rx_pend,     // received frames wait in the buffer for the engine:
                                                  // an app that can choose when to send may let them go first
-    output logic                    tx_wire      // a frame is going out on the wire: a datagram handed
+    output logic                    tx_wire,     // a frame is going out on the wire: a datagram handed
                                                  // over now would, once built, wait for it, and the
                                                  // engine serves no received frame while it waits
+    // every received frame's bytes as rmii_rx gives them (whoever it is for), for a passive
+    // sniffer beside the stack (ids/): sof, a byte per bv (offset bn), eof with fcs_ok and len
+    output logic                    rx_sof,
+    output logic                    rx_bv,
+    output logic [7:0]              rx_bd,
+    output logic [10:0]             rx_bn,
+    output logic                    rx_eof,
+    output logic                    rx_fcs_ok,
+    output logic [10:0]             rx_len
 );
     import net_pkg::*;
 
@@ -82,6 +91,7 @@ module net_stack #(
         .clk, .rst_n, .crs_dv (rmii_crs_dv), .rxd (rmii_rxd),
         .sof, .sfd (rx_sfd), .bv, .bd, .bn, .eof, .fcs_ok, .len (rlen)
     );
+    assign {rx_sof, rx_bv, rx_bd, rx_bn, rx_eof, rx_fcs_ok, rx_len} = {sof, bv, bd, bn, eof, fcs_ok, rlen};
     logic [79:0] rx_ts;
     always_ff @(posedge clk) if (rx_sfd) rx_ts <= ts_now;
 
