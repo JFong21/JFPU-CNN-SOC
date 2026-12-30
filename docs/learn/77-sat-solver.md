@@ -228,12 +228,18 @@ slots), and `make -C sat test` now has such a problem.
 With very little room the solver can still **churn**: every learnt clause fills the memories,
 every fill means a reduction (a full rebuild of the watch lists) and a restart at level 0, and
 the search crawls. The rule that ends it: if the memories are full again fewer than 64 conflicts
-(one restart unit) after the last time they were full, the answer is MEMORY. The model and the
-RTL keep the same count (a 7-bit counter set to 64 at a full reduction and lowered at each
-conflict), so they still agree event for event. The same test problem used to churn hundreds of
-reductions until its conflict limit; it now answers MEMORY after one. A pigeonhole problem in
-the small test memories still reduces with full memories 653 times and finishes UNSAT, because
-its fills are further apart.
+(one restart unit) after the last time they were full, **256 times in a row**, the answer is
+MEMORY. The model and the RTL keep the same counts (a 7-bit counter set to 64 at a full reduction
+and lowered at each conflict, and an 8-bit count of quick refills in a row), so they still agree
+event for event. The same test problem used to churn until its conflict limit; it now answers
+MEMORY after 256 reductions.
+
+Why 256 in a row and not one: when the original clauses leave room for only a handful of learnt
+clauses, one quick refill is normal, and the search often still finishes. The first version of
+this rule gave up at the first quick refill. Run on 1,464 random problems in small test
+memories, it turned 29 answers the old solver found (some after 22 conflicts) into MEMORY.
+With 256 in a row it loses 7 (the ones checked had churned for 900 to 6,600 conflicts before
+answering) and still ends 16 searches that only churned until their conflict limit.
 
 ## 77.7 Trusting the answer
 

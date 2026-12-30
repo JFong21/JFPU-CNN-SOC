@@ -152,6 +152,7 @@ module sat_core #(
         // reduce
         logic           tight;
         logic [UNITL:0] fgap;           // conflicts left before a refill counts as churn
+        logic [7:0]     fq;             // quick refills in a row (the 256th answers MEMORY)
         logic [CW-1:0]  keep_from, rc, rnew, d;
         logic [AW:0]    rlw;
         logic [5:0]     rlbd;
@@ -399,7 +400,7 @@ module sat_core #(
         // ---------------------------------------------- solve
         GO: begin
             n.conf = '0; n.dec = '0; n.prop = '0; n.rest = '0; n.red = '0; n.cyc = '0;
-            n.lu = 16'd1; n.lv = 16'd1; n.rs_conf = '0; n.fgap = '0;
+            n.lu = 16'd1; n.lv = 16'd1; n.rs_conf = '0; n.fgap = '0; n.fq = '0;
             n.limit = g_limit; n.maxl = g_maxl; n.proof = g_proof;
             if (!r.loaded) begin n.result = R_LOAD; n.state = FIN; end
             else if (r.status != '0) begin
@@ -680,12 +681,16 @@ module sat_core #(
             n.state = POST;
         end
         POST: begin
-            // the memories full again fewer than UNIT conflicts after the last time: MEMORY
-            // (the solver would only churn, a reduction for every few conflicts)
-            if (!room && r.fgap != '0) begin
+            // the memories full again fewer than UNIT conflicts after the last time, 256 times
+            // in a row: MEMORY (the solver would only churn, a reduction every few conflicts;
+            // one quick refill alone is normal when the originals leave room for few clauses)
+            if (!room && r.fgap != '0 && r.fq == 8'hFF) begin
                 n.result = R_MEM; n.state = FIN;
             end else if (20'(r.nlearnt) >= r.maxl || !room) begin
-                if (!room) n.fgap = (UNITL+1)'(1) << UNITL;
+                if (!room) begin
+                    n.fgap = (UNITL+1)'(1) << UNITL;
+                    n.fq = (r.fgap != '0) ? r.fq + 1'b1 : 8'd0;
+                end
                 n.bt = '0; n.ret = RSTART; n.state = CSTART;
             end else n.state = PNEXT;
         end

@@ -4050,7 +4050,7 @@ sections:
     status: covered
   - id: SAT-03
     kind: error
-    title: "memory pressure and limits: reductions that find the memories nearly full drop glue clauses and repeat (each tight round drops at least one learnt clause, so originals leaving just nv free literal slots still end), memories full again within 64 conflicts answer MEMORY (no churn), 10-bit stamps run out and are renumbered, originals that leave no room answer MEMORY; loader edge cases (empty clause, tautology, duplicate literals, unit clauses, contradicting units, literal above nv, nv 0 or too big, clause/literal memory overflow while loading); conflict limit, stop at a decision, a solve after a finished solve"
+    title: "memory pressure and limits: reductions that find the memories nearly full drop glue clauses and repeat (each tight round drops at least one learnt clause, so originals leaving just nv free literal slots still end), memories full again within 64 conflicts of the last fill, 256 times in a row, answer MEMORY (no churn), 10-bit stamps run out and are renumbered, originals that leave no room answer MEMORY; loader edge cases (empty clause, tautology, duplicate literals, unit clauses, contradicting units, literal above nv, nv 0 or too big, clause/literal memory overflow while loading); conflict limit, stop at a decision, a solve after a finished solve"
     stimulus: "dv/test_core.py: php6/add6/r60 with small maxl and memories, php5 padded to fill the literal memory; hand-made loads; limits and stop_at"
     check: "trace and answer == model (MEMORY 4, LOADERR 6, UNKNOWN 3 where the model says so)"
     no_bins: "event-for-event reference model"
