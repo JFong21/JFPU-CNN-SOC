@@ -36,13 +36,20 @@ def sudoku_cmd(limit=0, proof=False):
 STOP, QUERY = b"X", b"Q"
 
 
-def parse_stream(data, progress=None):
+def parse_stream(data, progress=None, cancels=None):
     """bytes from the board -> list of answers: dict(result, conflicts, decisions, props, restarts,
     reduces, cycles, nv, model [None, bool..] (SAT only), proof bytes (the D chunks before it)).
-    'P' progress packets go to the list progress (if given)."""
+    'P' progress packets go to the list progress (if given). 'C' (a solve abandoned by a new load)
+    throws away the proof bytes so far; its position (answers before it) goes to cancels."""
     out, i, proof = [], 0, bytearray()
     while i < len(data):
         k = data[i]
+        if k == ord("C"):
+            proof = bytearray()
+            if cancels is not None:
+                cancels.append(len(out))
+            i += 1
+            continue
         if k in (ord("R"), ord("P")):
             f = data[i + 1:i + 29]
             if len(f) < 28:

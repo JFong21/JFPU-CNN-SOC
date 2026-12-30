@@ -4,6 +4,7 @@
 module sat_drat #(parameter int LW = 13) (
     input  logic          clk,
     input  logic          rst_n,
+    input  logic          clr,                // drop a pending second byte (abandoned proof)
     input  logic          t_v,
     input  logic [LW+1:0] t_tok,          // {kind, literal}: kind 0 literal, 1 'a', 2 'd', 3 end
     output logic          t_rdy,
@@ -36,7 +37,8 @@ module sat_drat #(parameter int LW = 13) (
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             hi <= 0; lit <= '0;
-        end else if (b_rdy) begin
+        end else if (clr) hi <= 0;
+        else if (b_rdy) begin
             if (hi) hi <= 0;
             else if (t_v && kind == 2'd0 && big) begin hi <= 1; lit <= tl; end
         end

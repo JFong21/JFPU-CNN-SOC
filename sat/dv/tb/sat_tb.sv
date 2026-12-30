@@ -29,7 +29,7 @@ module sat_tb #(
     logic b_v, b_rdy; logic [7:0] b_d;
 
     sat_core #(.NV(NV), .CW(CW), .AW(AW), .STW(STW), .UNITL(UNITL)) dut (.*);
-    sat_drat #(.LW(LW)) drat (.clk, .rst_n, .t_v(pt_v), .t_tok(pt_tok), .t_rdy(pt_rdy),
+    sat_drat #(.LW(LW)) drat (.clk, .rst_n, .clr(1'b0), .t_v(pt_v), .t_tok(pt_tok), .t_rdy(pt_rdy),
                               .b_v, .b_d, .b_rdy);
 
     int ce_n = 0, bp_n = 0;

@@ -44,7 +44,7 @@ python3 sat/host/sat_host.py --sudoku golden --port COM6
 | `rtl/sat_core.sv` | the solver: loader, propagation, analysis, learning, restarts, reduction, model check |
 | `rtl/sat_vmtf.sv` | the VMTF decision queue (formally proven) |
 | `rtl/sat_drat.sv` | proof tokens to binary DRAT bytes |
-| `rtl/sat_link.sv` | UART protocol: L load, S solve, G grid, Y Sudoku, X stop, Q progress; R/P/D answers |
+| `rtl/sat_link.sv` | UART protocol: L load, S solve, G grid, Y Sudoku, X stop, Q progress; R/P/D answers, C abandoned solve |
 | `rtl/sat_sudoku.sv` | grid to CNF on the board |
 | `rtl/sat_vga.sv`, `sat_keys.sv`, `sat_seg.sv` | VGA view, PS/2 keys, 7-segment |
 | `board/nexys_a7_sat_top.sv` | the board top |

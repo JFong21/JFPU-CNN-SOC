@@ -2,6 +2,7 @@
 //   U hexbytes   the PC sends these bytes on the UART (1 Mbaud 8N1)
 //   K hexbyte    the keyboard sends this scan-code byte (PS/2 frame, ~25 kHz clock)
 //   B c|u|d|l|r  press and release a button          S hex   set the switches
+//   Z n c|u|...  press a button n clocks from now, while the next steps go on
 //   W n          wait n clocks                        Q       wait until the board is idle
 //   A            wait for the next answer packet ('R') to arrive at the PC
 //   F path       write the next whole VGA frame to path (PPM)
@@ -34,6 +35,21 @@ module sat_board_tb;
             #1000;
             $fwrite(fo, "%02x", b);
         end
+    end
+
+    // 'Z': a button press later on, while the script goes on
+    int        z_n;
+    byte       z_b;
+    event      z_ev;
+    always begin
+        @(z_ev);
+        repeat (z_n) @(posedge clk);
+        case (z_b)
+            "c": BTNC = 1; "u": BTNU = 1; "d": BTND = 1; "l": BTNL = 1; "r": BTNR = 1;
+            default: ;
+        endcase
+        #10000;
+        BTNC = 0; BTNU = 0; BTND = 0; BTNL = 0; BTNR = 0;
     end
 
     task automatic uart_send(input logic [7:0] b);
@@ -95,6 +111,11 @@ module sat_board_tb;
                     #10000;
                     BTNC = 0; BTNU = 0; BTND = 0; BTNL = 0; BTNR = 0;
                     #10000;
+                end
+                "Z": begin
+                    void'($fscanf(fi, " %d %s", n, arg));
+                    z_n = n; z_b = arg[0];
+                    -> z_ev;
                 end
                 "S": begin void'($fscanf(fi, " %s", arg)); SW = 16'(arg.atohex()); end
                 "W": begin void'($fscanf(fi, " %d", n)); repeat (n) @(posedge clk); end

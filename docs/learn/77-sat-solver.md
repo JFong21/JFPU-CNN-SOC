@@ -223,9 +223,17 @@ clause. The first version kept the half rounded up: with one learnt clause left
 it kept that clause, found the memories still full, and reduced again, forever. The solver never
 reached a decision again, so neither the conflict limit nor stop could end it. Random fuzzing of
 the model against CaDiCaL found it (problems whose original clauses leave just `nv` free literal
-slots), and `make -C sat test` now has such a problem. With very little room the solver can still
-thrash (every learnt clause triggers a reduction), but it keeps deciding, so a limit or stop
-answers UNKNOWN.
+slots), and `make -C sat test` now has such a problem.
+
+With very little room the solver can still **churn**: every learnt clause fills the memories,
+every fill means a reduction (a full rebuild of the watch lists) and a restart at level 0, and
+the search crawls. The rule that ends it: if the memories are full again fewer than 64 conflicts
+(one restart unit) after the last time they were full, the answer is MEMORY. The model and the
+RTL keep the same count (a 7-bit counter set to 64 at a full reduction and lowered at each
+conflict), so they still agree event for event. The same test problem used to churn hundreds of
+reductions until its conflict limit; it now answers MEMORY after one. A pigeonhole problem in
+the small test memories still reduces with full memories 653 times and finishes UNSAT, because
+its fills are further apart.
 
 ## 77.7 Trusting the answer
 
@@ -251,7 +259,8 @@ answer is taken on trust:
    L load CNF                       |                         |     grid, variable map,
    S solve / G grid / Y Sudoku      +-- tokens -- sat_core ---+     counters (double dabble)
    X stop / Q progress              |    (loader, CDCL,       +-- 7-segment: conflicts
-   R answer + model, D proof bytes  |     VMTF, reduction,    +-- LEDs
+   R answer + model, D proof bytes, |     VMTF, reduction,    +-- LEDs
+   C solve abandoned                |
  USB keyboard (PS/2) -- sat_keys    |     model check)
    grid editing -- sat_sudoku ------+  on-board CNF for the grid
 ```
@@ -263,6 +272,14 @@ answer is taken on trust:
   reductions, clock cycles, then the model as a bitmap. With the proof flag set, proof bytes
   stream out in `D` chunks while the solver works (a FIFO absorbs bursts; the solver waits when
   it is full).
+- **Two masters, one solver**: the PC and the board's own keys both start solves, and a few
+  races used to freeze the link until reset. Now the board's solve key is ignored while the PC
+  is in the middle of a command. PC commands that load the solver or change the grid (`L` `S`
+  `Y` `G`) wait in a 256-byte receive buffer while the board's encoder runs: it takes 142.5k
+  clocks (1.43 ms, 143 bytes at 1 Mbaud). A new load in the middle of a solve abandons that solve:
+  its proof tokens and bytes still on the board are dropped, and a one-byte `C` packet tells
+  the PC to throw away the proof bytes it already has, so the next answer's proof is exactly its
+  own. Before this, the stale bytes came first and the next proof failed its check.
 - **Watching it think**: SW[15:12] slows the search to one clock in 2^(k+5), loading at full
   speed. In the Sudoku view the grid shows the solver's current digits in cyan as it assigns and
   unassigns them; in the CNF view, a 64x64 map shows every variable's value.
@@ -275,7 +292,9 @@ answer is taken on trust:
 statistics and proof as the model on `puzzles.sudoku`'s CNF), typing a grid on the
 keyboard and reading the solved grid and the counters back out of a dumped VGA frame, the
 progress and stop commands, and broken input (a literal out of range, too many variables, a solve
-with nothing loaded).
+with nothing loaded). It also runs the races: a button press during a PC upload, a PC load while
+the board's encoder runs, and reloads in the middle of a proof (the next proofs must check).
+Without the fixes the first of these gets a Sudoku answer in place of the CNF's.
 
 ## 77.9 Speed
 

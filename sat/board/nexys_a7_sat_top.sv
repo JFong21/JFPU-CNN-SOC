@@ -132,8 +132,11 @@ module nexys_a7_sat_top #(
     logic [15:0] sy_tk_lit;
     logic [6:0]  sy_gr_i;
     logic        sy_req, local_go;
-    assign sy_req = l_sy_go || (key_solve && !busy && !sy_busy);
-    assign local_go = key_solve && !busy && !sy_busy && !l_sy_go;
+    // the board's own solve is ignored while solving, encoding, or while
+    // the PC is in the middle of a command (it would take the solver from under an upload)
+    logic        l_act, pflush;
+    assign sy_req = l_sy_go || (key_solve && !busy && !sy_busy && !l_act);
+    assign local_go = key_solve && !busy && !sy_busy && !l_act && !l_sy_go;
 
     sat_link #(.VW (VW)) u_link (
         .clk, .rst_n, .rx_v, .rx_d, .tx_v, .tx_d, .tx_busy,
@@ -141,7 +144,7 @@ module nexys_a7_sat_top #(
         .tk_lit (l_tk_lit), .tk_rdy (tk_rdy && !sy_busy), .go (l_go), .go_limit (l_limit), .go_maxl (l_maxl),
         .go_proof (l_proof), .stop, .busy (busy || sy_busy), .done, .result, .st_conf, .st_dec, .st_prop,
         .st_rest, .st_red, .st_cyc, .st_nv, .mr_var, .mr_val, .pb_v, .pb_d, .pb_rdy,
-        .proof_idle (!pt_v && !u_drat.hi),
+        .proof_idle (!pt_v && !u_drat.hi), .flush (pflush), .sy_busy, .act (l_act),
         .gw_v, .gw_i, .gw_d, .sy_go (l_sy_go), .sudoku_view, .sy_go_local (local_go), .stop_local (key_stop));
 
     // ---------------------------------------------------------------- the grid
@@ -198,6 +201,8 @@ module nexys_a7_sat_top #(
 
     // ---------------------------------------------------------------- solver
     assign ld_start = sy_busy ? sy_ld_start : l_ld_start;
+    // a load while solving abandons that solve: its proof tokens and bytes are dropped
+    assign pflush = ld_start && busy;
     assign ld_nv    = sy_busy ? VW'(729) : l_ld_nv;
     assign tk_v     = sy_busy ? sy_tk_v : l_tk_v;
     assign tk_end   = sy_busy ? sy_tk_end : l_tk_end;
@@ -227,7 +232,7 @@ module nexys_a7_sat_top #(
         .st_conf, .st_dec, .st_prop, .st_rest, .st_red, .st_cyc, .st_nv, .mr_var, .mr_val,
         .pt_v, .pt_tok, .pt_rdy, .vm_we, .vm_var, .vm_val,
         .tr_v (), .tr_kind (), .tr_a (), .tr_b (), .tr_c (), .tr_lv (), .tr_lit ());
-    sat_drat #(.LW (LW)) u_drat (.clk, .rst_n, .t_v (pt_v), .t_tok (pt_tok), .t_rdy (pt_rdy),
+    sat_drat #(.LW (LW)) u_drat (.clk, .rst_n, .clr (pflush), .t_v (pt_v), .t_tok (pt_tok), .t_rdy (pt_rdy),
                                  .b_v (pb_v), .b_d (pb_d), .b_rdy (pb_rdy));
 
     // ---------------------------------------------------------------- display

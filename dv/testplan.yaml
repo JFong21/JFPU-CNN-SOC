@@ -4050,7 +4050,7 @@ sections:
     status: covered
   - id: SAT-03
     kind: error
-    title: "memory pressure and limits: reductions that find the memories nearly full drop glue clauses and repeat (each tight round drops at least one learnt clause, so originals leaving just nv free literal slots still end at the conflict limit), 10-bit stamps run out and are renumbered, originals that leave no room answer MEMORY; loader edge cases (empty clause, tautology, duplicate literals, unit clauses, contradicting units, literal above nv, nv 0 or too big, clause/literal memory overflow while loading); conflict limit, stop at a decision, a solve after a finished solve"
+    title: "memory pressure and limits: reductions that find the memories nearly full drop glue clauses and repeat (each tight round drops at least one learnt clause, so originals leaving just nv free literal slots still end), memories full again within 64 conflicts answer MEMORY (no churn), 10-bit stamps run out and are renumbered, originals that leave no room answer MEMORY; loader edge cases (empty clause, tautology, duplicate literals, unit clauses, contradicting units, literal above nv, nv 0 or too big, clause/literal memory overflow while loading); conflict limit, stop at a decision, a solve after a finished solve"
     stimulus: "dv/test_core.py: php6/add6/r60 with small maxl and memories, php5 padded to fill the literal memory; hand-made loads; limits and stop_at"
     check: "trace and answer == model (MEMORY 4, LOADERR 6, UNKNOWN 3 where the model says so)"
     no_bins: "event-for-event reference model"
@@ -4066,11 +4066,11 @@ sections:
     status: covered
   - id: SAT-05
     kind: system
-    title: "the whole board top on its pins: a CNF over the UART at 1 Mbaud with the proof streamed in D chunks, Sudokus encoded on the board (G + Y) giving the model's answers, a grid typed on the PS/2 keyboard and solved with Enter, built-in grids by button, Esc stop in slow motion, progress (Q) and stop (X), conflict limits, bad literals, too many variables, a solve with nothing loaded, the empty clause; the VGA frame shows the solved grid and the counters"
+    title: "the whole board top on its pins: a CNF over the UART at 1 Mbaud with the proof streamed in D chunks, Sudokus encoded on the board (G + Y) giving the model's answers, a grid typed on the PS/2 keyboard and solved with Enter, built-in grids by button, Esc stop in slow motion, progress (Q) and stop (X), conflict limits, bad literals, too many variables, a solve with nothing loaded, the empty clause; the VGA frame shows the solved grid and the counters; races: a button solve during a PC upload is ignored, PC commands wait while the board encodes, a reload mid-proof drops the old proof and sends C (the next proofs check), a stop before a reload doesn't stop the next solve"
     stimulus: "dv/test_board.py: scripted UART bytes, PS/2 frames and buttons into nexys_a7_sat_top"
     check: "answers, models and proofs == model on the same CNF; the dumped VGA frame's digits == the solution (givens white, solved green) and its text rows == the answer packet's counters"
     no_bins: "system test"
-    tests: [py/sat/dv/test_board.py::test_cnf_over_uart, py/sat/dv/test_board.py::test_sudoku_on_board, py/sat/dv/test_board.py::test_keyboard_and_buttons, py/sat/dv/test_board.py::test_progress_stop_and_errors]
+    tests: [py/sat/dv/test_board.py::test_cnf_over_uart, py/sat/dv/test_board.py::test_sudoku_on_board, py/sat/dv/test_board.py::test_keyboard_and_buttons, py/sat/dv/test_board.py::test_progress_stop_and_errors, py/sat/dv/test_board.py::test_board_solve_during_upload, py/sat/dv/test_board.py::test_reload_mid_solve_drops_proof]
     status: covered
   - id: SAT-06
     kind: system
