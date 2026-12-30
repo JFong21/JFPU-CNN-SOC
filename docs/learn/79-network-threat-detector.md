@@ -356,6 +356,8 @@ warnings: 15,045 LUTs (582 of them LUT RAM: the mask image), 16,178 flip-flops, 
 RAMB18 and no DSPs. The estimate was close on everything except LUTs (18.8k est against 15.0k).
 Vivado's worst path is the matcher's hit vector, 32 logic levels of which 22 are carry blocks:
 the hand-out of hits after the step, not the flow table the estimate named.
+These Vivado numbers predate the review's parser changes (checksums, 4-way flow table), which
+haven't been through Vivado yet.
 
 Nothing here limits the rule count but the masks: 2,048 positions would double the step's
 flip-flops and LUTs and the B-row RAMs, and still run at one byte per clock.
