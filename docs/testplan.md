@@ -59,6 +59,7 @@ so in the coverage column.
 | `rtrace` | stand-alone real-time ray tracer: a 43-stage ring of threads (one pixel each) through a primary ray generator, two ray-sphere units, a ray-floor divider, shading and lighting units, in fixed point; spheres, checkered mirror floor, sun shadows, up to 3 reflections at 320 x 240 into a double framebuffer, VGA 2x, camera from a PS/2 keyboard; no CPU | rtrace/ (separate top rtrace/board/nexys_a7_rt_top.sv) |
 | `wifi` | stand-alone 802.11a/g OFDM receiver: packet detection, timing, carrier offset, 64-point FFT, channel estimate and equalizer, pilot phase tracking, soft demapper (BPSK..64-QAM), deinterleaver, depuncturer, K=7 soft Viterbi, descrambler and CRC-32 in RTL with no CPU, at 50 MHz; baseband int8 I/Q in and decoded frames out over netstack UDP (the board has no radio). PC side wifi/host/wf_send.py; generated test packets only | wifi/ (separate top wifi/board/nexys_a7_wifi_top.sv) |
 | `mpeg` | stand-alone MPEG-1 video decoder and player: start-code search, header and macroblock parsing, VLC tables, dequantizer, ffmpeg's integer IDCT, half-pel motion compensation (I/P/B), 4 frame buffers in block RAM, decode-to-display reordering, 640x480 VGA at the stream's frame rate, in RTL with no CPU at 50 MHz; the stream in over netstack UDP with flow control. PC side mpeg/host/mp_send.py; generated / freely licensed video only | mpeg/ (separate top mpeg/board/nexys_a7_mpeg_top.sv) |
+| `gpu` | stand-alone programmable SIMT GPU: shader programs (gpu/model/gpc.py's language or assembly) run once per pixel, 16 threads a warp on 16 lanes in lockstep, 8 warps in an 8-clock barrel, hardware divergence stack (immediate post-dominator reconvergence, exits, overflow kill), per-lane register files and constant memory, 320 x 240 RGB444 double framebuffer, VGA 2x, programs and uniforms over the USB-UART at 1 Mbaud; no CPU. PC side gpu/host/gp_load.py | gpu/ (separate top gpu/board/nexys_a7_gp_top.sv) |
 
 ## How to read the tables
 
@@ -78,7 +79,7 @@ so in the coverage column.
 
 ## Summary
 
-391 scenarios: 20 closed, 342 covered, 29 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+399 scenarios: 20 closed, 349 covered, 30 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -116,6 +117,7 @@ so in the coverage column.
 | [RT](#rt) Real-time ray tracer: primary, shadow and mirror rays in RTL (separate top, guide 71) | 7 | 6 | 0 | 1 | 0 |
 | [WIFI](#wifi) 802.11a/g Wi-Fi receiver: the whole OFDM receive chain in RTL (separate top, guide 72) | 9 | 8 | 0 | 1 | 0 |
 | [MPEG](#mpeg) MPEG-1 video player (mpeg/, guide 73) | 8 | 7 | 0 | 1 | 0 |
+| [GPU](#gpu) Programmable SIMT GPU: shaders on 16-lane warps with a hardware divergence stack (separate top, guide 74) | 8 | 7 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -172,6 +174,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | RT-07 | on the board: Vivado timing and resources at 100 MHz, the picture on a VGA monitor, flying with a USB keyboard, frame rate on the display | gap | Vivado 2023.2 at 55281f5 meets 100 MHz (WNS +0.297 ns, WHS +0.013 ns); board not run yet |
 | WIFI-08 | on the board: Vivado timing and resources at 50 MHz, wf_send.py from a PC over a real cable, frames back | gap | Vivado 2023.2 at 9bdbdfd meets 50 MHz (WNS +3.197 ns at an RMII input, internal +4.03, WHS +0.026, no critical warnings), 14,961 LUT, 8,411 FF, 9 BRAM, 54 DSP; board not run yet |
 | MPEG-08 | on the board: Vivado timing and resources at 50 MHz, mp_send.py from a PC over a real cable, a monitor | gap | Vivado done (38249f7: 50 MHz met, WNS +0.635 ns, WHS +0.016, 12,575 LUT, 122.5 BRAM, 34 DSP); board not run |
+| GPU-08 | on the board: Vivado timing and resources at 100 MHz, gp_load.py from a PC over the USB-UART, a monitor | gap | Vivado and board not run yet |
 
 ## CORE
 
@@ -1008,6 +1011,27 @@ and as a whole board with a simulated PC on the RMII pins (test_board.py, tb/mp_
 | MPEG-06 | feature | frame buffers and display: input stalls, a display slower than the decoder (waits for a free buffer), 24/25/30 picture/s cadence on the 60 Hz vsyncs, every VGA pixel == the display model (written from BT.601), never a write into the shown, waiting or reference buffer | stall 70/90%, ticks every 50k/300k clocks; real VGA timing, 3 sizes | pictures == model; vsyncs per picture in {floor, ceil}(60/rate) averaging 60/rate; pins pixel-exact; testbench buffer-role assertions | _bit-exact model_ | `py/mpeg/dv/test_core.py::test_stalls_and_slow_display`<br>`py/mpeg/dv/test_core.py::test_display_rate_and_vga`<br>`py/mpeg/dv/test_model.py::test_display_colours`<br>`py/mpeg/dv/test_model.py::test_display_dither_mean` | covered |
 | MPEG-07 | system | the whole board top with a PC on the RMII pins: flow-controlled play, statistics, 'E'; lost / bad / other-port / duplicated / reordered datagrams; a new stream cutting the last; the end-of-stream timeout; a pause (SW9) 4x longer than the timeout is not an end of stream; a PC flooding the FIFO | make -C mpeg board (host/mp_send.py packing and flow control) | pictures == model on the bytes that arrived (gap marks where missing) and == ffmpeg; counters exact; IP/UDP checksums; stack rx_drop 0 under flow control | _system test_ | `py/mpeg/dv/test_board.py::test_board_play`<br>`py/mpeg/dv/test_board.py::test_board_lost_late_bad`<br>`py/mpeg/dv/test_board.py::test_board_new_stream_and_timeout`<br>`py/mpeg/dv/test_board.py::test_board_long_pause`<br>`py/mpeg/dv/test_board.py::test_board_overflow` | covered |
 | MPEG-08 | system | on the board: Vivado timing and resources at 50 MHz, mp_send.py from a PC over a real cable, a monitor | mpeg/scripts/build.tcl in Vivado; the board, a PC and a VGA monitor | WNS/WHS >= 0; a converted video plays at its frame rate | _lab_ |  | gap: Vivado done (38249f7: 50 MHz met, WNS +0.635 ns, WHS +0.016, 12,575 LUT, 122.5 BRAM, 34 DSP); board not run |
+
+## GPU
+
+**Programmable SIMT GPU: shaders on 16-lane warps with a hardware divergence stack (separate top, guide 74)** (builds: gpu)
+
+gpu/model/gp_model.py is the specification, clock exact: the RTL must draw its pictures and
+match its clock, instruction, lane-instruction and pop counts. gpu/model/gp_ref.py runs every
+thread on its own and ignores reconvergence addresses, so model == ref shows divergence is
+invisible to programs. gpu/dv/test_core.py runs gp_core (dv/tb/gp_tb.sv), test_board.py the
+whole board top on its pins (dv/tb/gp_board_tb.sv). formal/gp_simt proves the stack rules.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| GPU-01 | feature | instruction set and tools: every ALU/immediate/multiply/load/special-register instruction on edge values, assembler and disassembler round trip, undefined opcodes act as nop + error bit, timing rules of the barrel (pass kinds, frame cycles) | edge operands per instruction; every encoding; hand-made timing programs | model == Python semantics; asm(disasm(w)) == w; cycles == formula | _model unit tests_ | `py/gpu/dv/test_model.py::test_alu_model`<br>`py/gpu/dv/test_model.py::test_assembler_disassembler`<br>`py/gpu/dv/test_model.py::test_undefined_opcode`<br>`py/gpu/dv/test_model.py::test_timing_rules` | covered |
+| GPU-02 | feature | divergence in the model: random structured programs (nested if/else, loops with per-thread trips, exit inside divergent code) give the per-thread reference's picture; warps really split; stack depth limit and overflow kill | 150 random programs; forced-split programs 1..9 levels deep | warp model == per-thread model picture; pops > 0; overflow sets err[1] and kills only that warp | _independent per-thread reference_ | `py/gpu/dv/test_model.py::test_random_programs_model_vs_ref`<br>`py/gpu/dv/test_model.py::test_random_programs_diverge`<br>`py/gpu/dv/test_model.py::test_stack_depth_and_overflow` | covered |
+| GPU-03 | feature | shader compiler: int and Q16.16 expressions, builtins (sin/cos table, mulsh, rgb/rgbf, min/max), if/else, while, for, return, uniforms and const arrays, clear errors (types, unknown names, too many registers, nesting too deep); the committed demo hex is current | hand-written shader snippets; the demo | compiled program in the model == Python evaluation of the same expressions; error text; demo.imem/cmem.hex == make mem | _compiler tests_ | `py/gpu/dv/test_model.py::test_compiler_int_expressions`<br>`py/gpu/dv/test_model.py::test_compiler_fixed_point_and_builtins`<br>`py/gpu/dv/test_model.py::test_compiler_control_flow`<br>`py/gpu/dv/test_model.py::test_compiler_errors`<br>`py/gpu/dv/test_model.py::test_demo_model_vs_ref`<br>`py/gpu/dv/test_model.py::test_committed_demo_hex_is_current` | covered |
+| GPU-04 | feature | shader core RTL: every ALU instruction on all 16 lanes and 32 bits, random divergent programs, odd picture sizes and back-to-back frames, stack full and overflow, undefined opcodes, stop mid-frame, constant writes between and during frames | 60 random programs; 16x1 .. 320x48 pictures; deep programs; stop at random clocks | picture, clocks, instructions, lane-instructions, pops, err == model; every block written exactly once a frame | _clock-exact model_ | `py/gpu/dv/test_core.py::test_alu_rtl`<br>`py/gpu/dv/test_core.py::test_random_programs`<br>`py/gpu/dv/test_core.py::test_odd_sizes_and_reuse`<br>`py/gpu/dv/test_core.py::test_stack_full_and_overflow`<br>`py/gpu/dv/test_core.py::test_undefined_opcodes`<br>`py/gpu/dv/test_core.py::test_stop_mid_frame`<br>`py/gpu/dv/test_core.py::test_constant_writes_between_and_during` | covered |
+| GPU-05 | feature | the demo's effects on the core at full width: plasma, Mandelbrot zoom, Julia set, rings, rotozoomer, divergence map, colour bars | each SW2..SW0 setting at chosen frame numbers | picture and counts == model | _clock-exact model_ | `py/gpu/dv/test_core.py::test_demo_effects` | covered |
+| GPU-06 | system | board top on its pins: demo at power-up on VGA, program load over the UART pins with K acks, status words, a live uniform change, halt and go, switches/pause/restart, buttons into programs, 7-segment fps and LED bar, cut and garbage commands, the 50 MHz MMCM build | UART bytes at 1 Mbaud on the RX pin; switch and button pins; 2-3 VGA frames captured per check | VGA picture off the pins == model for the frame's t/sw/btn; status words == model counts; display/LEDs decoded off their pins | _pins-only testbench_ | `py/gpu/dv/test_board.py::test_demo_at_power_up`<br>`py/gpu/dv/test_board.py::test_uart_load_status_uniform_halt_go`<br>`py/gpu/dv/test_board.py::test_switches_buttons_display`<br>`py/gpu/dv/test_board.py::test_buttons_reach_programs`<br>`py/gpu/dv/test_board.py::test_cut_command_and_garbage`<br>`py/gpu/dv/test_board.py::test_50mhz_clock` | covered |
+| GPU-07 | proof | divergence stack (gp_simt): for any program the active threads are live, an empty stack means all live threads active and not diverged, depth bounded; for three structured programs every executed instruction is each active thread's own next one and a thread dies exactly at its exit (k-induction, 4 threads, 6 entries); covers finish after real splits | solver-chosen branch conditions per thread per pass; any program (prove_any) | k-induction pass; 7 planted bugs caught (formal/mutate.py gp_*) | _formal_ | `formal/gp_simt/gp_simt.sby:prove_any`<br>`formal/gp_simt/gp_simt.sby:prove_p1`<br>`formal/gp_simt/gp_simt.sby:prove_p2`<br>`formal/gp_simt/gp_simt.sby:prove_p3`<br>`formal/gp_simt/gp_simt.sby:cover_p1`<br>`formal/gp_simt/gp_simt.sby:cover_p2`<br>`formal/gp_simt/gp_simt.sby:cover_p3` | covered |
+| GPU-08 | system | on the board: Vivado timing and resources at 100 MHz, gp_load.py from a PC over the USB-UART, a monitor | gpu/scripts/build.tcl in Vivado; the board, a PC and a VGA monitor | WNS/WHS >= 0; the demo and a loaded shader on screen | _lab_ |  | gap: Vivado and board not run yet |
 
 ## Test reference forms
 

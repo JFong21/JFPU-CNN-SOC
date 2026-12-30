@@ -276,6 +276,28 @@ MUTANTS = {
         "    always_ff @(posedge clk)\n        if (wr && !mbusy) begin\n            if (a[9:4] == 6'h01)",
         "    always_ff @(posedge clk)\n        if (wr) begin\n            if (a[9:4] == 6'h01)",
         "sbu/sbu.sby:engine"),
+    "gp_pop_keeps_dead": ("../gpu/rtl/gp_simt.sv",
+        "mask_n = top_mask & alive;", "mask_n = top_mask;",
+        "gp_simt/gp_simt.sby:prove_any"),
+    "gp_exit_keeps_mask": ("../gpu/rtl/gp_simt.sv",
+        "alive_n = alive & ~mask; mask_n = '0;", "alive_n = alive & ~mask; mask_n = mask;",
+        "gp_simt/gp_simt.sby:prove_any"),
+    "gp_overflow_late": ("../gpu/rtl/gp_simt.sv",
+        "6'(sp) + 6'(npush) > 6'(D)", "6'(sp) + 6'(npush) > 6'(D) + 6'd1",
+        "gp_simt/gp_simt.sby:prove_any"),
+    "gp_split_all_fall_through": ("../gpu/rtl/gp_simt.sv",
+        "if (nlive)      begin pc_n = npc;    mask_n = n; end",
+        "if (nlive)      begin pc_n = npc;    mask_n = mask; end",
+        "gp_simt/gp_simt.sby:prove_p1"),
+    "gp_wait_wrong_join": ("../gpu/rtl/gp_simt.sv",
+        "e1_rpc = {1'b0, reconv};", "e1_rpc = rpc;",
+        "gp_simt/gp_simt.sby:prove_p1"),
+    "gp_pop_keeps_sp": ("../gpu/rtl/gp_simt.sv",
+        "rpc_n = top_rpc; sp_n = sp - 5'd1;", "rpc_n = top_rpc;",
+        "gp_simt/gp_simt.sby:prove_any"),
+    "gp_no_join_entry": ("../gpu/rtl/gp_simt.sv",
+        "assign needx = {1'b0, reconv} != rpc;", "assign needx = 1'b0;",
+        "gp_simt/gp_simt.sby:prove_p2"),
 }
 
 
@@ -288,7 +310,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",

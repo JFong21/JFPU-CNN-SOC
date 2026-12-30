@@ -206,6 +206,9 @@ builds:
   mpeg:
     what: "stand-alone MPEG-1 video decoder and player: start-code search, header and macroblock parsing, VLC tables, dequantizer, ffmpeg's integer IDCT, half-pel motion compensation (I/P/B), 4 frame buffers in block RAM, decode-to-display reordering, 640x480 VGA at the stream's frame rate, in RTL with no CPU at 50 MHz; the stream in over netstack UDP with flow control. PC side mpeg/host/mp_send.py; generated / freely licensed video only"
     select: "mpeg/ (separate top mpeg/board/nexys_a7_mpeg_top.sv)"
+  gpu:
+    what: "stand-alone programmable SIMT GPU: shader programs (gpu/model/gpc.py's language or assembly) run once per pixel, 16 threads a warp on 16 lanes in lockstep, 8 warps in an 8-clock barrel, hardware divergence stack (immediate post-dominator reconvergence, exits, overflow kill), per-lane register files and constant memory, 320 x 240 RGB444 double framebuffer, VGA 2x, programs and uniforms over the USB-UART at 1 Mbaud; no CPU. PC side gpu/host/gp_load.py"
+    select: "gpu/ (separate top gpu/board/nexys_a7_gp_top.sv)"
 
 sections:
 
@@ -3787,3 +3790,78 @@ sections:
     tests: []
     status: gap
     open: "Vivado done (38249f7: 50 MHz met, WNS +0.635 ns, WHS +0.016, 12,575 LUT, 122.5 BRAM, 34 DSP); board not run"
+- id: GPU
+  title: "Programmable SIMT GPU: shaders on 16-lane warps with a hardware divergence stack (separate top, guide 74)"
+  builds: [gpu]
+  about: |
+    gpu/model/gp_model.py is the specification, clock exact: the RTL must draw its pictures and
+    match its clock, instruction, lane-instruction and pop counts. gpu/model/gp_ref.py runs every
+    thread on its own and ignores reconvergence addresses, so model == ref shows divergence is
+    invisible to programs. gpu/dv/test_core.py runs gp_core (dv/tb/gp_tb.sv), test_board.py the
+    whole board top on its pins (dv/tb/gp_board_tb.sv). formal/gp_simt proves the stack rules.
+  scenarios:
+  - id: GPU-01
+    kind: feature
+    title: "instruction set and tools: every ALU/immediate/multiply/load/special-register instruction on edge values, assembler and disassembler round trip, undefined opcodes act as nop + error bit, timing rules of the barrel (pass kinds, frame cycles)"
+    stimulus: "edge operands per instruction; every encoding; hand-made timing programs"
+    check: "model == Python semantics; asm(disasm(w)) == w; cycles == formula"
+    no_bins: "model unit tests"
+    tests: [py/gpu/dv/test_model.py::test_alu_model, py/gpu/dv/test_model.py::test_assembler_disassembler, py/gpu/dv/test_model.py::test_undefined_opcode, py/gpu/dv/test_model.py::test_timing_rules]
+    status: covered
+  - id: GPU-02
+    kind: feature
+    title: "divergence in the model: random structured programs (nested if/else, loops with per-thread trips, exit inside divergent code) give the per-thread reference's picture; warps really split; stack depth limit and overflow kill"
+    stimulus: "150 random programs; forced-split programs 1..9 levels deep"
+    check: "warp model == per-thread model picture; pops > 0; overflow sets err[1] and kills only that warp"
+    no_bins: "independent per-thread reference"
+    tests: [py/gpu/dv/test_model.py::test_random_programs_model_vs_ref, py/gpu/dv/test_model.py::test_random_programs_diverge, py/gpu/dv/test_model.py::test_stack_depth_and_overflow]
+    status: covered
+  - id: GPU-03
+    kind: feature
+    title: "shader compiler: int and Q16.16 expressions, builtins (sin/cos table, mulsh, rgb/rgbf, min/max), if/else, while, for, return, uniforms and const arrays, clear errors (types, unknown names, too many registers, nesting too deep); the committed demo hex is current"
+    stimulus: "hand-written shader snippets; the demo"
+    check: "compiled program in the model == Python evaluation of the same expressions; error text; demo.imem/cmem.hex == make mem"
+    no_bins: "compiler tests"
+    tests: [py/gpu/dv/test_model.py::test_compiler_int_expressions, py/gpu/dv/test_model.py::test_compiler_fixed_point_and_builtins, py/gpu/dv/test_model.py::test_compiler_control_flow, py/gpu/dv/test_model.py::test_compiler_errors, py/gpu/dv/test_model.py::test_demo_model_vs_ref, py/gpu/dv/test_model.py::test_committed_demo_hex_is_current]
+    status: covered
+  - id: GPU-04
+    kind: feature
+    title: "shader core RTL: every ALU instruction on all 16 lanes and 32 bits, random divergent programs, odd picture sizes and back-to-back frames, stack full and overflow, undefined opcodes, stop mid-frame, constant writes between and during frames"
+    stimulus: "60 random programs; 16x1 .. 320x48 pictures; deep programs; stop at random clocks"
+    check: "picture, clocks, instructions, lane-instructions, pops, err == model; every block written exactly once a frame"
+    no_bins: "clock-exact model"
+    tests: [py/gpu/dv/test_core.py::test_alu_rtl, py/gpu/dv/test_core.py::test_random_programs, py/gpu/dv/test_core.py::test_odd_sizes_and_reuse, py/gpu/dv/test_core.py::test_stack_full_and_overflow, py/gpu/dv/test_core.py::test_undefined_opcodes, py/gpu/dv/test_core.py::test_stop_mid_frame, py/gpu/dv/test_core.py::test_constant_writes_between_and_during]
+    status: covered
+  - id: GPU-05
+    kind: feature
+    title: "the demo's effects on the core at full width: plasma, Mandelbrot zoom, Julia set, rings, rotozoomer, divergence map, colour bars"
+    stimulus: "each SW2..SW0 setting at chosen frame numbers"
+    check: "picture and counts == model"
+    no_bins: "clock-exact model"
+    tests: [py/gpu/dv/test_core.py::test_demo_effects]
+    status: covered
+  - id: GPU-06
+    kind: system
+    title: "board top on its pins: demo at power-up on VGA, program load over the UART pins with K acks, status words, a live uniform change, halt and go, switches/pause/restart, buttons into programs, 7-segment fps and LED bar, cut and garbage commands, the 50 MHz MMCM build"
+    stimulus: "UART bytes at 1 Mbaud on the RX pin; switch and button pins; 2-3 VGA frames captured per check"
+    check: "VGA picture off the pins == model for the frame's t/sw/btn; status words == model counts; display/LEDs decoded off their pins"
+    no_bins: "pins-only testbench"
+    tests: [py/gpu/dv/test_board.py::test_demo_at_power_up, py/gpu/dv/test_board.py::test_uart_load_status_uniform_halt_go, py/gpu/dv/test_board.py::test_switches_buttons_display, py/gpu/dv/test_board.py::test_buttons_reach_programs, py/gpu/dv/test_board.py::test_cut_command_and_garbage, py/gpu/dv/test_board.py::test_50mhz_clock]
+    status: covered
+  - id: GPU-07
+    kind: proof
+    title: "divergence stack (gp_simt): for any program the active threads are live, an empty stack means all live threads active and not diverged, depth bounded; for three structured programs every executed instruction is each active thread's own next one and a thread dies exactly at its exit (k-induction, 4 threads, 6 entries); covers finish after real splits"
+    stimulus: "solver-chosen branch conditions per thread per pass; any program (prove_any)"
+    check: "k-induction pass; 7 planted bugs caught (formal/mutate.py gp_*)"
+    no_bins: "formal"
+    tests: [formal/gp_simt/gp_simt.sby:prove_any, formal/gp_simt/gp_simt.sby:prove_p1, formal/gp_simt/gp_simt.sby:prove_p2, formal/gp_simt/gp_simt.sby:prove_p3, formal/gp_simt/gp_simt.sby:cover_p1, formal/gp_simt/gp_simt.sby:cover_p2, formal/gp_simt/gp_simt.sby:cover_p3]
+    status: covered
+  - id: GPU-08
+    kind: system
+    title: "on the board: Vivado timing and resources at 100 MHz, gp_load.py from a PC over the USB-UART, a monitor"
+    stimulus: "gpu/scripts/build.tcl in Vivado; the board, a PC and a VGA monitor"
+    check: "WNS/WHS >= 0; the demo and a loaded shader on screen"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado and board not run yet"

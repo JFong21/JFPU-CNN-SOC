@@ -340,8 +340,19 @@ module gp_core
     logic [PCW-1:0]  e0_pc, e1_pc;
     logic [NL-1:0]   e0_mask, e1_mask;
     logic [RPCW-1:0] e0_rpc, e1_rpc;
+    // the warp's state, read one clock early (P3): its last update was 8 clocks ago, at its
+    // previous P4, so nothing changes it in between; this takes the 8:1 slot select (and the
+    // sp + 1 of the second push) off the update path
+    logic [PCW-1:0]  pc4;
+    logic [NL-1:0]   mask4, alive4;
+    logic [RPCW-1:0] rpc4;
+    logic [4:0]      sp4, sp4p1;
+    always_ff @(posedge clk) begin
+        pc4 <= pc[p3.w]; mask4 <= mask[p3.w]; alive4 <= alive[p3.w]; rpc4 <= rpc[p3.w];
+        sp4 <= sp[p3.w]; sp4p1 <= sp[p3.w] + 5'd1;
+    end
     gp_simt u_simt (
-        .pc (pc[w4]), .mask (mask[w4]), .alive (alive[w4]), .rpc (rpc[w4]), .sp (sp[w4]),
+        .pc (pc4), .mask (mask4), .alive (alive4), .rpc (rpc4), .sp (sp4),
         .launch (p4.launch), .pop (p4.pop), .branch (d4.br), .ex (d4.ex), .step (p4.exec && !d4.br && !d4.ex),
         .taken (d4.bnz ? ~cond4 : cond4), .target (d4.target), .reconv (d4.reconv),
         .top_pc (top4.pc), .top_mask (top4.mask), .top_rpc (top4.rpc),
@@ -365,8 +376,8 @@ module gp_core
         // pushes: entry sp -> bank sp[0], entry sp + 1 -> the other bank
         begin
             logic [4:0] s0, s1;
-            s0 = sp[w4];
-            s1 = sp[w4] + 5'd1;
+            s0 = sp4;
+            s1 = sp4p1;
             if (upd && we0) begin
                 if (s0[0]) sbank1[{w4, s0[3:1]}] <= {e0_pc, e0_mask, e0_rpc};
                 else       sbank0[{w4, s0[3:1]}] <= {e0_pc, e0_mask, e0_rpc};

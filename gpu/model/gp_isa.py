@@ -1,5 +1,5 @@
 """The GPU's instruction set: sizes, opcodes, encodings. Shared by the assembler, the models and
-the RTL constants (gp_tables.py writes rtl/gp_isa.svh from this file).
+the RTL constants (rtl/gp_pkg.sv repeats them; test_model checks the two agree).
 
 A program runs once for every pixel of a 320 x 240 picture. Threads are grouped in warps of
 16 neighbouring pixels of one row; a warp's 16 threads share one program counter and run in

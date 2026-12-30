@@ -9,6 +9,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 REPO = os.path.dirname(ROOT)
 BUILD = os.path.join(ROOT, "build")
+# Verilator 5.020's --binary main never writes coverage: the coverage build uses this main,
+# which writes it to +cov=<file> at the end
+COV_MAIN = os.path.join(REPO, "beamformer", "dv", "tb", "bf_cov_main.cpp")
 RTL = os.path.join(ROOT, "rtl")
 sys.path.insert(0, os.path.join(ROOT, "model"))
 import gp_isa as isa      # noqa: E402
@@ -30,11 +33,13 @@ def build(top, srcs, defines, tag, extra=()):
     if os.path.exists(exe) and all(os.path.getmtime(exe) > os.path.getmtime(s) for s in srcs):
         return exe
     os.makedirs(obj, exist_ok=True)
-    cmd = ["verilator", "--binary", "--timing", "-j", "0", "-O3", "--assert", "-Wno-fatal", "-Wno-lint",
+    head = ["--binary"]
+    if os.environ.get("GP_VCOV"):
+        head = ["--cc", "--exe", "--build", COV_MAIN, "-CFLAGS", "-DVTOP=V%s -DVTOP_H=V%s.h" % (top, top),
+                "--coverage-line", "--coverage-toggle"]
+    cmd = ["verilator"] + head + ["--timing", "-j", "0", "-O3", "--assert", "-Wno-fatal", "-Wno-lint",
            "-Wno-style", "-Wno-UNOPTFLAT", "-Wno-INITIALDLY", "-I" + RTL, "--top-module", top, "--Mdir", obj,
            "-o", "V" + top] + list(extra)
-    if os.environ.get("GP_VCOV"):
-        cmd += ["--coverage-line", "--coverage-toggle"]
     cmd += ["-D%s=%s" % kv for kv in defines.items()] + srcs
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
     return exe
@@ -53,7 +58,7 @@ def run(exe, lines, tag, args=()):
     cmd = [exe, "+in=" + fin, "+out=" + fout] + list(args)
     if os.environ.get("GP_VCOV"):
         os.makedirs(os.path.join(BUILD, "cov"), exist_ok=True)
-        cmd.append("+verilator+coverage+file+" + os.path.join(BUILD, "cov", tag + ".dat"))
+        cmd.append("+cov=" + os.path.join(BUILD, "cov", tag + ".dat"))
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, cwd=d)
     return d, open(fout).read().split("\n")
 

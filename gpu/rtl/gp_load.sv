@@ -36,6 +36,14 @@ module gp_load #(
     logic [$clog2(TO+1)-1:0] idle;
     logic [5:0]  si;                          // status byte index
 
+    // status byte si (1..4 NSTAT): word (si - 1) / 4, byte (si - 1) % 4, low byte first
+    logic [5:0]  sk;
+    logic [31:0] sword;
+    logic [7:0]  sbyte;
+    assign sk    = si - 6'd1;
+    assign sword = stat[3'(sk[5:2])];
+    assign sbyte = sword[8 * sk[1:0] +: 8];
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             st <= L_CMD; cmd <= '0; hn <= '0; addr <= '0; cnt <= '0; bn <= '0; sh <= '0; idle <= '0;
@@ -90,13 +98,7 @@ module gp_load #(
                 L_STAT: if (!tx_busy && !tx_v) begin
                     tx_v <= 1'b1;
                     if (si == '0) tx_d <= "S";
-                    else begin
-                        logic [5:0]  k;
-                        logic [31:0] wv;
-                        k  = si - 6'd1;
-                        wv = stat[3'(k[5:2])];
-                        tx_d <= wv[8 * k[1:0] +: 8];
-                    end
+                    else tx_d <= sbyte;
                     si <= si + 1'b1;
                     if (si == 6'(4 * NSTAT)) st <= L_CMD;
                 end

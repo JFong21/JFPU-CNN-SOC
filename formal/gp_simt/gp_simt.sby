@@ -1,0 +1,52 @@
+# gp_simt: the GPU's divergence stack (gp_simt_formal.sv; gpu/rtl/gp_simt.sv, guide 74)
+#   prove_any   structural invariants for any program, any branch outcomes (k-induction)
+#   prove_p1..3 + thread order (shadow pcs) on the structured programs (k-induction, seconds)
+#   cover_p1..3 each program finishes after real splits
+[tasks]
+prove_any
+prove_p1
+prove_p2
+prove_p3
+cover_p1
+cover_p2
+cover_p3
+
+[options]
+prove_any: mode prove
+prove_any: depth 6
+prove_p1: mode prove
+prove_p1: depth 4
+prove_p2: mode prove
+prove_p2: depth 4
+prove_p3: mode prove
+prove_p3: depth 4
+cover_p1: mode cover
+cover_p1: depth 30
+cover_p2: mode cover
+cover_p2: depth 30
+cover_p3: mode cover
+cover_p3: depth 30
+
+[engines]
+prove_any: smtbmc yices
+prove_p1: smtbmc yices
+prove_p2: smtbmc yices
+prove_p3: smtbmc yices
+cover_p1: smtbmc yices
+cover_p2: smtbmc yices
+cover_p3: smtbmc yices
+
+[script]
+prove_any: read_slang -j 1 -D PROG=0 gp_pkg.sv gp_simt.sv gp_simt_formal.sv --top gp_simt_formal
+prove_p1: read_slang -j 1 -D PROG=1 gp_pkg.sv gp_simt.sv gp_simt_formal.sv --top gp_simt_formal
+cover_p1: read_slang -j 1 -D PROG=1 gp_pkg.sv gp_simt.sv gp_simt_formal.sv --top gp_simt_formal
+prove_p2: read_slang -j 1 -D PROG=2 gp_pkg.sv gp_simt.sv gp_simt_formal.sv --top gp_simt_formal
+cover_p2: read_slang -j 1 -D PROG=2 gp_pkg.sv gp_simt.sv gp_simt_formal.sv --top gp_simt_formal
+prove_p3: read_slang -j 1 -D PROG=3 gp_pkg.sv gp_simt.sv gp_simt_formal.sv --top gp_simt_formal
+cover_p3: read_slang -j 1 -D PROG=3 gp_pkg.sv gp_simt.sv gp_simt_formal.sv --top gp_simt_formal
+prep -top gp_simt_formal
+
+[files]
+../../gpu/rtl/gp_pkg.sv
+../../gpu/rtl/gp_simt.sv
+gp_simt_formal.sv

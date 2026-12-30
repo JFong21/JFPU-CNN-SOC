@@ -104,7 +104,14 @@ TASKS := \
 	systolic/gemm.sby:pipe_r4c2_k3 \
 	systolic/gemm.sby:cover_pipe_r4c2_k3 \
 	systolic/gemm.sby:ws_r4c2_m3 \
-	systolic/gemm.sby:cover_ws_r4c2_m3
+	systolic/gemm.sby:cover_ws_r4c2_m3 \
+	gp_simt/gp_simt.sby:prove_any \
+	gp_simt/gp_simt.sby:prove_p1 \
+	gp_simt/gp_simt.sby:prove_p2 \
+	gp_simt/gp_simt.sby:prove_p3 \
+	gp_simt/gp_simt.sby:cover_p1 \
+	gp_simt/gp_simt.sby:cover_p2 \
+	gp_simt/gp_simt.sby:cover_p3
 
 DIRS := $(sort $(foreach t,$(TASKS),$(firstword $(subst /, ,$(t)))))
 
@@ -116,4 +123,4 @@ $(DIRS):
 	@python3 run.py $(filter $@/%,$(TASKS))
 
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve odl/odl stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic systolic/gemm_*/ results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve odl/odl stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic gp_simt/gp_simt systolic/gemm_*/ results.txt

@@ -1,6 +1,6 @@
 // A warp's control state for its next pass: program counter, active threads, live threads,
 // reconvergence pc and the divergence stack (no clock: gp_core registers the outputs, the
-// formal harness formal/gp_simt_check.sv drives it directly). Rules: gpu/model/gp_model.py.
+// formal harness formal/gp_simt/gp_simt_formal.sv drives it directly). Rules: gpu/model/gp_model.py.
 //
 //   launch  pc 0, all threads active and live, not diverged, stack empty
 //   pop     take the top entry {pc, mask, rpc}; threads that died since stay off
