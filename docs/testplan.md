@@ -62,6 +62,7 @@ so in the coverage column.
 | `gpu` | stand-alone programmable SIMT GPU: shader programs (gpu/model/gpc.py's language or assembly) run once per pixel, 16 threads a warp on 16 lanes in lockstep, 8 warps in an 8-clock barrel, hardware divergence stack (immediate post-dominator reconvergence, exits, overflow kill), per-lane register files and constant memory, 320 x 240 RGB444 double framebuffer, VGA 2x, programs and uniforms over the USB-UART at 1 Mbaud; no CPU. PC side gpu/host/gp_load.py | gpu/ (separate top gpu/board/nexys_a7_gp_top.sv) |
 | `stab` | stand-alone video stabilizer: 320 x 240 YCbCr 4:2:0 frames from Ethernet (UDP line pairs, stab/host/vs_send.py) or an OV7670 camera, Harris corners on a half-size picture, two-level block matching with sub-pixel parabola, RANSAC + least-squares similarity fit, alpha-beta smoothing of the camera path with margins, bilinear warp with crop zoom on VGA (4 layouts); 3 frame buffers newest-wins; no CPU | stab/ (separate top stab/board/nexys_a7_vs_top.sv) |
 | `sat` | stand-alone Boolean SAT solver: CDCL (two watched literals in clause headers, 1-UIP learning, VMTF, Luby restarts, reduction, model check, DRAT proof) in RTL with no CPU; CNFs over the USB-UART, Sudokus typed on a USB keyboard and encoded on the board, VGA view | sat/board/nexys_a7_sat_top.sv, sat/scripts/build.tcl |
+| `sr` | stand-alone neural-network video upscaler: 160 x 120 YCbCr 4:2:0 frames from Ethernet (UDP line pairs, sr/host/sr_send.py), a 4-layer int8 CNN (1-16-16-16-4, 3x3, pixel shuffle) as four streaming convolution stages (~160 multipliers) adds detail to MATLAB-exact integer bicubic x2, 320 x 240 shown at 640 x 480 VGA with a split screen against bicubic or nearest; 3 frame buffers newest-wins (stab's vs_bufctl); no CPU, 50 MHz | sr/ (separate top sr/board/nexys_a7_sr_top.sv) |
 
 ## How to read the tables
 
@@ -81,7 +82,7 @@ so in the coverage column.
 
 ## Summary
 
-422 scenarios: 20 closed, 369 covered, 33 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+430 scenarios: 20 closed, 376 covered, 34 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -122,6 +123,7 @@ so in the coverage column.
 | [GPU](#gpu) Programmable SIMT GPU: shaders on 16-lane warps with a hardware divergence stack (separate top, guide 74) | 8 | 7 | 0 | 1 | 0 |
 | [STAB](#stab) Hardware video stabilizer: camera motion from corners, RANSAC, path smoothing, warp on VGA (separate top, guide 75) | 17 | 15 | 0 | 2 | 0 |
 | [SAT](#sat) Boolean SAT solver: CDCL with watched literals, learning, VMTF, restarts, reduction and DRAT proofs in RTL (separate top, guide 77) | 6 | 5 | 0 | 1 | 0 |
+| [SR](#sr) Neural-network video upscaler: int8 CNN super-resolution x2 over bicubic, streaming convolution stages, split-screen VGA (separate top, guide 78) | 8 | 7 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -182,6 +184,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | STAB-09 | on the board: Vivado timing and resources at 50 MHz, vs_send.py from a PC over a real cable (and an OV7670), a monitor | gap | Vivado 2023.2 (c46946b): 50 MHz met, WNS +3.021 ns, WHS +0.025 ns, 12,981 LUT, 16,222 FF, 107.5 BRAM tiles (frame buffers 90 RAMB36), 67 DSP; board not run |
 | KVS-08 | on the board: Vivado timing and resources at 50 MHz with the MIG, kv_client.py / memcaslap from a PC over a real cable | gap | Vivado 2023.2 (024f6f1): 50 MHz met, WNS +1.316 ns, WHS +0.024 ns, 12,532 LUT (MIG 3,385), 11,163 FF, 12 RAMB36, 0 DSP; board not run |
 | SAT-06 | on the board: Vivado timing and resources at 100 MHz, sat_host.py CNFs and Sudokus from a PC, a typed Sudoku on the VGA monitor | gap | Vivado 2023.2 (0da6af1, reviewed RTL): 100 MHz met, WNS +0.363 ns, WHS +0.052 ns, 6,426 LUT, 3,619 FF, 75 RAMB36 + 12 RAMB18, 0 DSP; board not run |
+| SR-08 | on the board: Vivado timing and resources at 50 MHz, sr_send.py pictures and video from a PC over a real cable, a monitor showing the split screen | gap | Vivado 2023.2 (f046f46): 50 MHz met, WNS +3.197 ns (RMII input), worst internal +5.929 ns (frame buffer -> display bank), WHS +0.023 ns, 24,199 LUT, 21,287 FF, 106.5 BRAM tiles, 12 DSP; board not run (PC steps /mnt/project-files/sr/pc-steps.md) |
 
 ## CORE
 
@@ -1091,6 +1094,28 @@ the decision queue (abc pdr, outside the formal CI).
 | SAT-04 | feature | formal: the VMTF decision queue keeps one doubly-linked list over 1..nv with stamps growing along it, keeps sstamp == STAMP[search] and every variable newer than search assigned, picks an unassigned variable with every newer one assigned (or 0 when all are), and leaves a bumped variable last, for every run with free clock enable, back-to-back unassigns and renumbering (unbounded, abc pdr) | make -C sat formal (sat/formal/vmtf/vmtf.sby: prove on 3 variables with 3-bit stamps, prove7 on 6, cover of renumbering and a pick) | prove PASS, cover PASS; sat/formal/mutate.py 7/7 mutants caught (one is the stale-sstamp bug this proof found) | _formal_ | `make/sat:formal`<br>`make/sat:formal-mut` | covered |
 | SAT-05 | system | the whole board top on its pins: a CNF over the UART at 1 Mbaud with the proof streamed in D chunks, Sudokus encoded on the board (G + Y) giving the model's answers, a grid typed on the PS/2 keyboard and solved with Enter, built-in grids by button, Esc stop in slow motion, progress (Q) and stop (X), conflict limits, bad literals, too many variables, a solve with nothing loaded, the empty clause; the VGA frame shows the solved grid and the counters; races: a button solve during a PC upload is ignored, PC commands wait while the board encodes, a reload mid-proof drops the old proof and sends C (the next proofs check), a stop before a reload doesn't stop the next solve | dv/test_board.py: scripted UART bytes, PS/2 frames and buttons into nexys_a7_sat_top | answers, models and proofs == model on the same CNF; the dumped VGA frame's digits == the solution (givens white, solved green) and its text rows == the answer packet's counters | _system test_ | `py/sat/dv/test_board.py::test_cnf_over_uart`<br>`py/sat/dv/test_board.py::test_sudoku_on_board`<br>`py/sat/dv/test_board.py::test_keyboard_and_buttons`<br>`py/sat/dv/test_board.py::test_progress_stop_and_errors`<br>`py/sat/dv/test_board.py::test_board_solve_during_upload`<br>`py/sat/dv/test_board.py::test_reload_mid_solve_drops_proof` | covered |
 | SAT-06 | system | on the board: Vivado timing and resources at 100 MHz, sat_host.py CNFs and Sudokus from a PC, a typed Sudoku on the VGA monitor | sat/scripts/build.tcl in Vivado; the board on the PC's USB-UART, a USB keyboard and a VGA monitor | WNS/WHS >= 0; sat_host.py answers check (models, proofs, CaDiCaL) | _lab_ |  | gap: Vivado 2023.2 (0da6af1, reviewed RTL): 100 MHz met, WNS +0.363 ns, WHS +0.052 ns, 6,426 LUT, 3,619 FF, 75 RAMB36 + 12 RAMB18, 0 DSP; board not run |
+
+## SR
+
+**Neural-network video upscaler: int8 CNN super-resolution x2 over bicubic, streaming convolution stages, split-screen VGA (separate top, guide 78)** (builds: sr)
+
+sr/model/sr_model.py is the specification, bit exact: integer bicubic, the int8 network from
+sr/mem/sr_params.npz, the screen. The network was trained and chosen on validation pictures
+held out of the training set (sr/ml/train.py, quantize.py); sr/ml/evaluate.py scores it on
+Set5/Set14/BSD100/Urban100, which chose nothing. sr/dv/test_conv.py runs sr_conv alone,
+test_core.py sr_core (dv/tb/sr_core_tb.sv), test_board.py the whole board top on its pins with
+a PC on the RMII cable (dv/tb/sr_board_tb.sv). formal/sr_conv proves the convolution stage.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| SR-01 | feature | the model on known answers: integer bicubic == MATLAB imresize x2 within 1 level (differences only on rare ties), nearest == pixel repeat, convolution == a plain loop, requant rounding and clamps, the stored network inside the RTL's widths (int8, 16-bit M, 26-bit accumulators on extreme pictures), ROM word layout, zero residual on the outer 2 LR pixels, sr/mem hex files == the parameters, chroma upsampling, the 4 layouts and the divider; no test picture in the training set | make -C sr model | exact equality / stated tolerances | _unit tests of the specification_ | `py/sr/dv/test_model.py` | covered |
+| SR-02 | feature | quality on unseen pictures: the int8 network (the hardware) vs MATLAB bicubic: +2.66 / +2.03 / +1.63 / +2.14 dB PSNR on Set5 / Set14 / BSD100 / Urban100 (bicubic kept on the outer 2 LR pixels, where the network was worse), better on all 219 pictures (smallest gain +0.40 dB), int8 within 0.04 dB of float; 320 x 240 board-size crops +1.34 to +2.21 dB | make -C sr eval (needs sr/ml/fetch.sh datasets); results in sr/ml/results.md | PSNR/SSIM on luma, 2-pixel border, MATLAB-made inputs | _measurement against a reference baseline_ | `make/sr:eval` | covered |
+| SR-03 | feature | one convolution stage (sr_conv) == model: 9 shapes (layers 1, 2, 4 of the engine, K 2 / RQ 2, a 2x2 and a wide frame), random weights, biases and multipliers, 3 frames back to back, random stalls on input and output | make -C sr units | every output pixel, all channels | _bit-exact model_ | `py/sr/dv/test_conv.py` | covered |
+| SR-04 | feature | core RTL (input, buffers, network, display) == model: every residual the engine writes and every VGA pixel for clips, 11 settings (4 layouts, nearest, residual view, divider positions, screen off) with a change mid-run, hard pictures (flat, white, checkerboard, noise, edges); clocks a frame | make -C sr test (test_clip, test_settings, test_hard_pictures) | bit exact per frame and per pixel | _bit-exact model_ | `py/sr/dv/test_core.py::test_clip`<br>`py/sr/dv/test_core.py::test_settings`<br>`py/sr/dv/test_core.py::test_hard_pictures` | covered |
+| SR-05 | error | input faults: frames back to back (dropped when no buffer is free, newest wins), lost and reordered line pairs (stale rows kept, lost count exact), a frame closed by the next one, slow input, overrun | test_core input tests | results == model on what each buffer held; counters exact | _bit-exact model_ | `py/sr/dv/test_core.py::test_input_faults`<br>`py/sr/dv/test_core.py::test_slow_input`<br>`py/sr/dv/test_core.py::test_overrun` | covered |
+| SR-06 | proof | sr_conv (k-induction, 1->5 and 2->2 channels on 3x6 frames so the 4-row ring wraps): outputs in order and exactly W*H a frame, every window value read from a row already written and not yet reused, the requant never overwrites a waiting output, outputs held until taken; 60-clock BMC from reset; covers a whole frame and a held output | make -C formal sr_conv | formal/mutate.py: 6 sr_* mutants caught (input running a row too far ahead was missed on the first 3x2 frame, which never wraps the ring) | _formal_ | `formal/sr_conv/sr_conv.sby:prove_l1`<br>`formal/sr_conv/sr_conv.sby:prove_c2`<br>`formal/sr_conv/sr_conv.sby:bmc`<br>`formal/sr_conv/sr_conv.sby:cover` | covered |
+| SR-07 | system | the whole board top with a PC on the RMII pins: frames upscaled with statistics replies and VGA pins; lost / bad / late / duplicated datagrams; the PC tool restarting (frame numbers from 0, its 'new stream' datagram lost); flooding at line rate; the BTNL/BTNR divider | make -C sr board (host/sr_send.py packing) | results == model on what arrived; VGA pins exact; counters exact | _system test_ | `py/sr/dv/test_board.py` | covered |
+| SR-08 | system | on the board: Vivado timing and resources at 50 MHz, sr_send.py pictures and video from a PC over a real cable, a monitor showing the split screen | sr/scripts/build.tcl in Vivado; the board, a PC and a VGA monitor | WNS/WHS >= 0; the network side visibly sharper | _lab_ |  | gap: Vivado 2023.2 (f046f46): 50 MHz met, WNS +3.197 ns (RMII input), worst internal +5.929 ns (frame buffer -> display bank), WHS +0.023 ns, 24,199 LUT, 21,287 FF, 106.5 BRAM tiles, 12 DSP; board not run (PC steps /mnt/project-files/sr/pc-steps.md) |
 
 ## Test reference forms
 

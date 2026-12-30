@@ -114,6 +114,10 @@ TASKS := \
 	gp_simt/gp_simt.sby:cover_p3 \
 	vs_bufctl/vs_bufctl.sby:prove \
 	vs_bufctl/vs_bufctl.sby:cover \
+	sr_conv/sr_conv.sby:prove_l1 \
+	sr_conv/sr_conv.sby:prove_c2 \
+	sr_conv/sr_conv.sby:bmc \
+	sr_conv/sr_conv.sby:cover \
 	kv_tx/kv_tx.sby:prove \
 	kv_tx/kv_tx.sby:cover \
 	kv_rx/kv_rx.sby:prove2 \
@@ -133,4 +137,4 @@ kvs:
 	@python3 run.py $(filter kv_%,$(TASKS))
 
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve odl/odl stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic gp_simt/gp_simt vs_bufctl/vs_bufctl kv_tx/kv_tx kv_rx/kv_rx systolic/gemm_*/ results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve odl/odl stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic gp_simt/gp_simt vs_bufctl/vs_bufctl sr_conv/sr_conv kv_tx/kv_tx kv_rx/kv_rx systolic/gemm_*/ results.txt

@@ -25,5 +25,6 @@ sbu/sbu_lock_prod/
 sbu/sbu_engine/
 gp_simt/gp_simt/
 vs_bufctl/vs_bufctl/
+sr_conv/sr_conv/
 kv_tx/kv_tx/
 kv_rx/kv_rx/
