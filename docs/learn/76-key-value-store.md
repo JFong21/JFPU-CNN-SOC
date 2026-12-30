@@ -280,36 +280,38 @@ and push other keys out (`conflict_evictions`). Neither matters on a cable to yo
 
 ## 76.12 Vivado
 
-Vivado 2023.2, commit 5854332 (`kvs/scripts/build.tcl`): **50 MHz met**, WNS +1.316 ns (a path
-inside the MIG), WHS +0.032 ns. The whole design takes 12,457 LUTs (910 as memory), 11,147
-flip-flops, 12 block RAMs (RAMB36) and no DSPs, which is 20% of the XC7A100T's LUTs.
+Vivado 2023.2, commit 024f6f1 (the reviewed RTL, `kvs/scripts/build.tcl`): **50 MHz met**, WNS
++1.316 ns (a path inside the MIG), WHS +0.024 ns. The whole design takes 12,532 LUTs (927 as
+memory), 11,163 flip-flops, 12 block RAMs (RAMB36) and no DSPs, which is 20% of the XC7A100T's
+LUTs.
 
 | block | LUT | LUT RAM | FF | RAMB36 |
 |---|---|---|---|---|
-| `kv_cmd` (protocol) | 4,688 | 256 | 1,842 | 2 |
-| `kv_store` (database) | 2,008 | 86 | 2,299 | 0 |
-| `kv_rx` | 259 | 0 | 628 | 4 |
-| `kv_tx` | 171 | 0 | 202 | 4 |
+| `kv_cmd` (protocol) | 4,766 | 274 | 1,857 | 2 |
+| `kv_store` (database) | 1,993 | 86 | 2,300 | 0 |
+| `kv_rx` | 276 | 0 | 628 | 4 |
+| `kv_tx` | 170 | 0 | 202 | 4 |
 | `net_stack` | 1,615 | 0 | 1,710 | 2 |
 | `ddr_bridge` | 286 | 198 | 115 | 0 |
-| MIG (Xilinx DDR2 controller) | 3,389 | 354 | 3,162 | 0 |
+| MIG (Xilinx DDR2 controller) | 3,385 | 354 | 3,162 | 0 |
 
-Every memory went where it was meant to: the 16 KB request and answer buffers 4 RAMB36 each,
+(`net_stack` and `ddr_bridge` rows are from the first build, 5854332, which met timing with
+12,457 LUTs.) Every memory went where it was meant to: the 16 KB request and answer buffers 4 RAMB36 each,
 the build buffer 2 RAMB36, the key buffer and the DDR2 read FIFO LUT RAM, the printer's string
 ROM LUTs. Nothing became thousands of flip-flops, as happened to the gzip compressor's first
 build (guide 65). The open-source estimate (`make -C kvs est`, MIG not counted) said 8.9k LUTs,
-7.2k FFs and 12 block RAMs; Vivado without the MIG is 9.1k LUTs and 8.0k FFs, so this time the
+7.2k FFs and 12 block RAMs; Vivado without the MIG is 9.1k LUTs and 8.0k FFs (5854332), so this time the
 two agree.
 
-The slowest path in the engine has 5.4 ns to spare at 20 ns: the number parser's value
-(`nval`) through a 64-bit compare and carry chain to the enable of the flush time register,
-17 logic levels. (The estimate's worst, 12.5 ns, was a similar compare chain.) Vivado's DRC
+The slowest path in the engine has 6.1 ns to spare at 20 ns: a key-buffer lane select into the
+number parser's 64-bit multiply-by-ten carry chain, 25 logic levels (at 5854332 it was the
+parser's value into a compare, +5.4 ns). (The estimate's worst, 12.5 ns, was a similar chain.) Vivado's DRC
 warns (REQP-1839) that registers with an asynchronous reset drive block RAM address pins.
 That matters only if the reset arrives while a RAM is being written; the store's buffers are
 rewritten before they are read after a reset, so it is harmless here, as for the gzip
-compressor. The 8 critical warnings all come from the MIG's own files (its 199.995 MHz input
-clock rounding, a constraint for a clock the configuration doesn't have, and the black box the
-script fills in after synthesis).
+compressor. The critical warnings all come from the MIG: when it is generated, its 199.995 MHz input clock
+rounding and a constraint for a clock the configuration doesn't have; on every build, the black
+box the script fills in after synthesis.
 
 ## 76.13 Things to try
 

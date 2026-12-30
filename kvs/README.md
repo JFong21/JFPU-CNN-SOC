@@ -22,5 +22,5 @@ tap` for real clients on Linux's network stack (see the Makefile header).
 Simulated (whole board, 50 MHz): a get hit 633 clocks wire to wire (377 after the request's
 last byte), a miss 464, a set 648; a line-rate burst of gets answered at 107,000 a second.
 
-Vivado 2023.2 (commit 5854332): 50 MHz met, WNS +1.316 ns, WHS +0.032 ns; 12,457 LUTs (3,389 of
-them the MIG), 11,147 flip-flops, 12 block RAMs, 0 DSPs. Not yet run on the board.
+Vivado 2023.2 (commit 024f6f1): 50 MHz met, WNS +1.316 ns, WHS +0.024 ns; 12,532 LUTs (3,385 of
+them the MIG), 11,163 flip-flops, 12 block RAMs, 0 DSPs. Not yet run on the board.
