@@ -34,12 +34,16 @@ The algorithm is conflict-driven clause learning (CDCL), as in MiniSat and Kissa
                  the learnt clauses, compact them, rebuild every watch list. maxlearnt += 1/8.
                  When the memories were nearly full, glue (LBD <= 2) clauses are not kept for their
                  LBD, and the reduction repeats until there is room (or no learnt clause is left).
+                 If the memories fill again fewer than UNIT conflicts after the last time they
+                 were full, CHURN (256) times in a row, the answer is MEMORY: the solver would
+                 only churn.
 
 Run this file for a self-test (random 3-SAT against picosat/minisat if present, proofs checked).
 """
 import random
 
 NONE = -1
+CHURN = 256      # quick refills of the memories in a row that answer MEMORY
 SAT, UNSAT, UNK_LIMIT, UNK_MEM, ERR_CHECK, ERR_LOAD = 1, 2, 3, 4, 5, 6
 RESULT_NAMES = {SAT: "SAT", UNSAT: "UNSAT", UNK_LIMIT: "UNKNOWN", UNK_MEM: "MEMORY",
                 ERR_CHECK: "CHECKFAIL", ERR_LOAD: "LOADERR"}
@@ -349,6 +353,7 @@ class Solver:
         st = self.stats
         maxl = maxlearnt
         lu, lv, rs_conf = 1, 1, 0
+        last_full, nquick = None, 0
         while True:
             confl = self.propagate()
             if confl != NONE:
@@ -389,6 +394,18 @@ class Solver:
                     self.nlearnt += 1
                     self.assign(uip, c)
                 if self.nlearnt >= maxl or not self.room():
+                    if not self.room():
+                        # the memories filled again within one restart unit of the last time:
+                        # the solver would only churn (a reduction for every few conflicts)
+                        # (CHURN times in a row: one quick refill alone is normal when the
+                        # originals leave room for only a few learnt clauses)
+                        if last_full is not None and st["conflicts"] - last_full < self.UNIT:
+                            nquick += 1
+                            if nquick >= CHURN:
+                                return self.finish(UNK_MEM)
+                        else:
+                            nquick = 0
+                        last_full = st["conflicts"]
                     self.cancel_until(0)
                     while True:
                         tight = not self.room()

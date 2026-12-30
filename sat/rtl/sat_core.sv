@@ -151,6 +151,8 @@ module sat_core #(
         logic [VW-1:0]  wcnt;
         // reduce
         logic           tight;
+        logic [UNITL:0] fgap;           // conflicts left before a refill counts as churn
+        logic [7:0]     fq;             // quick refills in a row (the 256th answers MEMORY)
         logic [CW-1:0]  keep_from, rc, rnew, d;
         logic [AW:0]    rlw;
         logic [5:0]     rlbd;
@@ -244,7 +246,7 @@ module sat_core #(
     logic [$clog2(PFD):0]    pf_cnt;
     wire pf_ok   = !r.proof || pf_cnt < PFD[$clog2(PFD):0];          // room for one now
     wire pf_room = !r.proof || pf_cnt < PFD[$clog2(PFD):0] - 3;      // room for a pipelined one
-    sat_fifo #(LW + 2, PFD) m_pf (.clk, .rst_n, .push(pf_push && ce && r.proof), .din(pf_tok),
+    sat_fifo #(LW + 2, PFD) m_pf (.clk, .rst_n, .clr(ld_start && busy), .push(pf_push && ce && r.proof), .din(pf_tok),
                                   .pop(pt_rdy), .dout(pt_tok), .cnt(pf_cnt));
     assign pt_v = pf_cnt != '0;
 
@@ -398,7 +400,7 @@ module sat_core #(
         // ---------------------------------------------- solve
         GO: begin
             n.conf = '0; n.dec = '0; n.prop = '0; n.rest = '0; n.red = '0; n.cyc = '0;
-            n.lu = 16'd1; n.lv = 16'd1; n.rs_conf = '0;
+            n.lu = 16'd1; n.lv = 16'd1; n.rs_conf = '0; n.fgap = '0; n.fq = '0;
             n.limit = g_limit; n.maxl = g_maxl; n.proof = g_proof;
             if (!r.loaded) begin n.result = R_LOAD; n.state = FIN; end
             else if (r.status != '0) begin
@@ -485,6 +487,7 @@ module sat_core #(
         // ---------------------------------------------- conflict analysis (1-UIP)
         AINIT: begin
             n.conf = r.conf + 1'b1;
+            if (r.fgap != '0) n.fgap = r.fgap - 1'b1;
             tr_v_c = 1; tr_kind = "K"; tr_a = 32'(r.confl); tr_b = 32'(r.dl);
             if (r.dl == '0) begin
                 n.result = R_UNSAT; n.state = r.proof ? FINP : FIN;
@@ -678,7 +681,16 @@ module sat_core #(
             n.state = POST;
         end
         POST: begin
-            if (20'(r.nlearnt) >= r.maxl || !room) begin
+            // the memories full again fewer than UNIT conflicts after the last time, 256 times
+            // in a row: MEMORY (the solver would only churn, a reduction every few conflicts;
+            // one quick refill alone is normal when the originals leave room for few clauses)
+            if (!room && r.fgap != '0 && r.fq == 8'hFF) begin
+                n.result = R_MEM; n.state = FIN;
+            end else if (20'(r.nlearnt) >= r.maxl || !room) begin
+                if (!room) begin
+                    n.fgap = (UNITL+1)'(1) << UNITL;
+                    n.fq = (r.fgap != '0) ? r.fq + 1'b1 : 8'd0;
+                end
                 n.bt = '0; n.ret = RSTART; n.state = CSTART;
             end else n.state = PNEXT;
         end

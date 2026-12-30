@@ -223,9 +223,23 @@ clause. The first version kept the half rounded up: with one learnt clause left
 it kept that clause, found the memories still full, and reduced again, forever. The solver never
 reached a decision again, so neither the conflict limit nor stop could end it. Random fuzzing of
 the model against CaDiCaL found it (problems whose original clauses leave just `nv` free literal
-slots), and `make -C sat test` now has such a problem. With very little room the solver can still
-thrash (every learnt clause triggers a reduction), but it keeps deciding, so a limit or stop
-answers UNKNOWN.
+slots), and `make -C sat test` now has such a problem.
+
+With very little room the solver can still **churn**: every learnt clause fills the memories,
+every fill means a reduction (a full rebuild of the watch lists) and a restart at level 0, and
+the search crawls. The rule that ends it: if the memories are full again fewer than 64 conflicts
+(one restart unit) after the last time they were full, **256 times in a row**, the answer is
+MEMORY. The model and the RTL keep the same counts (a 7-bit counter set to 64 at a full reduction
+and lowered at each conflict, and an 8-bit count of quick refills in a row), so they still agree
+event for event. The same test problem used to churn until its conflict limit; it now answers
+MEMORY after 256 reductions.
+
+Why 256 in a row and not one: when the original clauses leave room for only a handful of learnt
+clauses, one quick refill is normal, and the search often still finishes. The first version of
+this rule gave up at the first quick refill. Run on 1,464 random problems in small test
+memories, it turned 29 answers the old solver found (some after 22 conflicts) into MEMORY.
+With 256 in a row it loses 7 (the ones checked had churned for 900 to 6,600 conflicts before
+answering) and still ends 16 searches that only churned until their conflict limit.
 
 ## 77.7 Trusting the answer
 
@@ -251,7 +265,8 @@ answer is taken on trust:
    L load CNF                       |                         |     grid, variable map,
    S solve / G grid / Y Sudoku      +-- tokens -- sat_core ---+     counters (double dabble)
    X stop / Q progress              |    (loader, CDCL,       +-- 7-segment: conflicts
-   R answer + model, D proof bytes  |     VMTF, reduction,    +-- LEDs
+   R answer + model, D proof bytes, |     VMTF, reduction,    +-- LEDs
+   C solve abandoned                |
  USB keyboard (PS/2) -- sat_keys    |     model check)
    grid editing -- sat_sudoku ------+  on-board CNF for the grid
 ```
@@ -263,6 +278,15 @@ answer is taken on trust:
   reductions, clock cycles, then the model as a bitmap. With the proof flag set, proof bytes
   stream out in `D` chunks while the solver works (a FIFO absorbs bursts; the solver waits when
   it is full).
+- **Two masters, one solver**: the PC and the board's own keys both start solves, and a few
+  races used to freeze the link until reset. Now the board's solve key is ignored while the PC
+  is in the middle of a command and for 0.33 ms after its last byte (the gap between an `L` and
+  the `S` behind it). PC commands that load the solver or change the grid (`L` `S`
+  `Y` `G`) wait in a 256-byte receive buffer while the board's encoder runs: it takes 142.5k
+  clocks (1.43 ms, 143 bytes at 1 Mbaud). A new load in the middle of a solve abandons that solve:
+  its proof tokens and bytes still on the board are dropped, and a one-byte `C` packet tells
+  the PC to throw away the proof bytes it already has, so the next answer's proof is exactly its
+  own. Before this, the stale bytes came first and the next proof failed its check.
 - **Watching it think**: SW[15:12] slows the search to one clock in 2^(k+5), loading at full
   speed. In the Sudoku view the grid shows the solver's current digits in cyan as it assigns and
   unassigns them; in the CNF view, a 64x64 map shows every variable's value.
@@ -275,7 +299,9 @@ answer is taken on trust:
 statistics and proof as the model on `puzzles.sudoku`'s CNF), typing a grid on the
 keyboard and reading the solved grid and the counters back out of a dumped VGA frame, the
 progress and stop commands, and broken input (a literal out of range, too many variables, a solve
-with nothing loaded).
+with nothing loaded). It also runs the races: a button press during a PC upload, a PC load while
+the board's encoder runs, and reloads in the middle of a proof (the next proofs must check).
+Without the fixes the first of these gets a Sudoku answer in place of the CNF's.
 
 ## 77.9 Speed
 
@@ -309,25 +335,28 @@ clauses); a conflict-free solve of an easy grid takes 0.5 ms of which about 0.47
 
 ## 77.10 Size and timing
 
-`make -C sat est` (the open-source estimate from guide 31) next to Vivado 2023.2 (commit 0da6af1, the reviewed RTL, 100 MHz):
+`make -C sat est` (the open-source estimate from guide 31) next to Vivado 2023.2 (commit 7c70d24, with the link and churn fixes, 100 MHz):
 
 | | estimate (Yosys, guide 31) | Vivado |
 |---|---|---|
-| LUTs | ~7,100 (+30 LUT RAM) | 6,426 (+120 LUT RAM) |
-| flip-flops | ~3,600 | 3,619 |
+| LUTs | ~7,100 (+30 LUT RAM) | 6,590 (+156 LUT RAM) |
+| flip-flops | ~3,600 | 3,666 |
 | block RAM | 56 RAMB36 + 49 RAMB18 (60% of the chip) | 75 RAMB36 + 12 RAMB18 = 81 tiles (60%) |
 | DSP | 1 | 0 |
-| worst path | 9.6 ns est (Sudoku encoder's variable number), solver 8.5-8.9 ns | 100 MHz met: WNS +0.363 ns, WHS +0.052 ns |
+| worst path | 9.6 ns est (Sudoku encoder's variable number), solver 8.5-8.9 ns | 100 MHz met: WNS +0.170 ns, WHS +0.036 ns |
 
 Most of the block RAM is the clause and literal memories at the board's sizes. Every memory
 has one write and one registered read port, so none of them can turn into flip-flops (the
 LUT-RAM blind spot of guide 31 doesn't apply). The solver's own worst paths are the clock enable
 and memory write enables, 8.5-8.9 ns estimated: inside 10 ns, but the estimate is a few
 nanoseconds optimistic once routing is added on big designs (guide 70's chess engine: 9.9 ns
-estimated, missed 100 MHz). Here Vivado closed 100 MHz with 0.363 ns to spare (0.108 ns before the review's fix, whose
-placement happened to be worse). Its worst path is inside the solver: a clause's length register
-through an 8-level carry chain (the literal address) into the literal memory's address pins,
-8.9 ns of which 64% is routing. The
+estimated, missed 100 MHz). Here Vivado closed 100 MHz with 0.170 ns to spare (0.340 ns at
+a962e75, 0.363 ns at 0da6af1, 0.108 ns at 3a0edeb: placement noise of a few tenths, none of these
+changes touched the path). Its worst path is inside the solver: a memory read through four LUTs
+into another memory's address pins (clause-header high bits into a watch-list memory), 9.0 ns of
+which 67% is routing (at 0da6af1 it was a
+clause's length through the literal-address carry chain). The link fixes cost 166 LUTs and 36
+LUT RAM (the 256-byte receive buffer). The
 margin is thin, so a later change may need the build script's `-clk_mhz 75` (an MMCM makes the
 clock; the UART divider, debounce and VGA pixel divider follow).
 

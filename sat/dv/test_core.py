@@ -107,7 +107,9 @@ def test_reduce_memory_and_renumber():
     probs.append(S.Prob(nv, big, name="full"))
     # originals that leave exactly nv free literal slots: room at the start, none after the first
     # learnt clause. Tight reductions must still drop a lone learnt clause (they used to keep it
-    # and repeat forever, deaf to the conflict limit and to stop); now the limit answers UNKNOWN
+    # and repeat forever, deaf to the conflict limit and to stop). Then the memories fill again
+    # at once, every conflict: 256 quick refills in a row answer MEMORY (it used to churn, a
+    # reduction per conflict, until the limit)
     nv, php = Z.pigeonhole(5)
     used = sum(len(c) - 2 for c in php if len(c) > 2)
     pad, target = [], (1 << S.SIZES["small"]["AW"]) - nv
@@ -121,7 +123,9 @@ def test_reduce_memory_and_renumber():
     tr = [e[0] for s, _ in res for e in s.trace]
     assert "N" in tr and "G" in tr
     assert res[3][0].result in (M.UNK_MEM, M.ERR_LOAD)
-    assert res[4][0].result == M.UNK_LIMIT and res[4][1]["stats"]["reduces"] >= 300
+    assert res[4][0].result == M.UNK_MEM and 250 <= res[4][1]["stats"]["reduces"] < 300
+    # php6_small reduces with full memories hundreds of times and still finishes (UNSAT)
+    assert res[0][0].result == M.UNSAT and res[0][1]["stats"]["reduces"] > 100
 
 
 def test_load_edge_cases():
