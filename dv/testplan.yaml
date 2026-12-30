@@ -209,6 +209,9 @@ builds:
   gpu:
     what: "stand-alone programmable SIMT GPU: shader programs (gpu/model/gpc.py's language or assembly) run once per pixel, 16 threads a warp on 16 lanes in lockstep, 8 warps in an 8-clock barrel, hardware divergence stack (immediate post-dominator reconvergence, exits, overflow kill), per-lane register files and constant memory, 320 x 240 RGB444 double framebuffer, VGA 2x, programs and uniforms over the USB-UART at 1 Mbaud; no CPU. PC side gpu/host/gp_load.py"
     select: "gpu/ (separate top gpu/board/nexys_a7_gp_top.sv)"
+  stab:
+    what: "stand-alone video stabilizer: 320 x 240 YCbCr 4:2:0 frames from Ethernet (UDP line pairs, stab/host/vs_send.py) or an OV7670 camera, Harris corners on a half-size picture, two-level block matching with sub-pixel parabola, RANSAC + least-squares similarity fit, alpha-beta smoothing of the camera path with margins, bilinear warp with crop zoom on VGA (4 layouts); 3 frame buffers newest-wins; no CPU"
+    select: "stab/ (separate top stab/board/nexys_a7_vs_top.sv)"
 
 sections:
 
@@ -3865,3 +3868,88 @@ sections:
     tests: []
     status: gap
     open: "Vivado done (0576fad: 100 MHz met, WNS +0.445 ns, WHS +0.030, 13,109 LUT, 93 BRAM tiles, 64 DSP); board not run"
+- id: STAB
+  title: "Hardware video stabilizer: camera motion from corners, RANSAC, path smoothing, warp on VGA (separate top, guide 75)"
+  builds: [stab]
+  about: |
+    stab/model/vs_model.py is the specification, bit exact: the RTL must find the same corners,
+    matches, fit, motion, correction and VGA pixels. The model itself is measured against a
+    floating-point OpenCV pipeline (goodFeaturesToTrack + Lucas-Kanade + estimateAffinePartial2D
+    RANSAC, same smoothing) and the true camera path on synthetic shaky clips
+    (stab/model/clips.py, stab/model/evaluate.py). stab/dv/test_core.py runs vs_core
+    (dv/tb/vs_core_tb.sv), test_cam.py the camera input, test_board.py the whole board top on its
+    pins with a PC on the RMII cable (dv/tb/vs_board_tb.sv). formal/vs_bufctl proves the buffer rules.
+  scenarios:
+  - id: STAB-01
+    kind: feature
+    title: "the model's pieces on known answers: fast corner detector == reference, flat pictures have no corners, parabola sub-pixel offsets, whole-pixel shifts matched exactly, RANSAC + least squares recover a similarity with up to 47% outliers, too-close points refused, generator always draws 2K numbers, smoothing follows a pan and cancels shake inside its margins, identity warp == the frame, shifted warp with black outside, VGA layouts"
+    stimulus: "make -C stab model"
+    check: "exact equality / stated tolerances"
+    no_bins: "unit tests of the specification"
+    tests: [py/stab/dv/test_model.py]
+    status: covered
+  - id: STAB-02
+    kind: feature
+    title: "stabilization quality: on clips with known shake (still, rough, movers with independently moving objects, lowcon: smooth and low contrast) the model's output jitter is at least 3x lower than the raw clip's and within 10% of the OpenCV float pipeline; motion error at the frame corners under 0.5 px (movers: no worse than OpenCV); no frame without a fit"
+    stimulus: "stab/model/clips.py, 120 frames each; make -C stab eval prints the table for all 5 clips"
+    check: "high-pass residual of the view path (sigma 6 frames), px and degrees"
+    no_bins: "reference pipeline + ground truth"
+    tests: [py/stab/dv/test_model.py::test_stabilizes_like_opencv]
+    status: covered
+  - id: STAB-03
+    kind: feature
+    title: "core RTL == model on whole clips: every frame's corners, matches, motion, correction; jitter reduction measured on the RTL's own corrections; clocks a frame"
+    stimulus: "movers and rough clips, 120 frames, 300k-clock gaps"
+    check: "bit exact per frame; RTL jitter < raw/3 px, < raw/2 deg; < 400k clocks a frame"
+    no_bins: "bit-exact model"
+    tests: [py/stab/dv/test_core.py::test_whole_clip]
+    status: covered
+  - id: STAB-04
+    kind: feature
+    title: "display: 4 layouts x smoothing / bypass / no-zoom settings, a layout change mid-run, every VGA pin == model (bilinear warp, JFIF colour, ordered dither)"
+    stimulus: "test_core layouts and settings"
+    check: "every pixel of every captured VGA frame"
+    no_bins: "bit-exact model"
+    tests: [py/stab/dv/test_core.py::test_layouts_and_settings, py/stab/dv/test_core.py::test_layout_change_midway]
+    status: covered
+  - id: STAB-05
+    kind: error
+    title: "input faults: frames back to back (whole frames dropped when no buffer is free), shuffled pairs, byte gaps, missing pairs (stale rows), frames cut short (closed by the next frame), a new stream mid-run; hard pictures: flat, noise, a jump past the search range, a repeat, two halves moving apart"
+    stimulus: "test_core input and hard-frame tests"
+    check: "results == model on what each buffer held; counters (frames, dropped, pairs lost) exact; no motion on flat frames; outliers rejected"
+    no_bins: "bit-exact model"
+    tests: [py/stab/dv/test_core.py::test_input_drops_order_lost, py/stab/dv/test_core.py::test_input_closing, py/stab/dv/test_core.py::test_hard_frames]
+    status: covered
+  - id: STAB-06
+    kind: proof
+    title: "frame buffer roles (vs_bufctl): no two buffers share a role, the written buffer is the one granted, the estimator's buffer exists exactly while it works and it is never started twice, frames reach the estimator and the screen in arrival order, a processed frame waits as DONE, the screen changes only at a swap and only forward (k-induction); covers: refused frame, both newest-wins drops, three frames shown"
+    stimulus: "abstract writer / estimator / display around the real controller"
+    check: "formal/mutate.py: 6 vs_* mutants caught (one is the real two-takes bug the core tests found)"
+    no_bins: "formal"
+    tests: [formal/vs_bufctl/vs_bufctl.sby:prove, formal/vs_bufctl/vs_bufctl.sby:cover]
+    status: covered
+  - id: STAB-07
+    kind: feature
+    title: "camera input (vs_cam behind jpeg_cam): OV7670 RGB565 pins to line pairs bit exact vs vs_model.cam_pixels, random words; a frame cut short, a short line, run off and on (new stream)"
+    stimulus: "make -C stab test (test_cam.py, tb/vs_cam_tb.sv)"
+    check: "every byte of every pair, pair order and flags"
+    no_bins: "bit-exact model"
+    tests: [py/stab/dv/test_cam.py]
+    status: covered
+  - id: STAB-08
+    kind: system
+    title: "the whole board top with a PC on the RMII pins: stabilize a clip with statistics and VGA pins; lost / bad / late / other-port datagrams and a new stream; a restarted sender whose new-stream datagram was lost (frame numbers far behind start frames, not dropped as late); flooding at line rate; BTNU to the camera on its pins (SCCB set-up, frames through the same core)"
+    stimulus: "make -C stab board (host/vs_send.py packing)"
+    check: "results == model on what arrived; VGA pins exact; counters exact; stack rx_drop 0"
+    no_bins: "system test"
+    tests: [py/stab/dv/test_board.py]
+    status: covered
+  - id: STAB-09
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz, vs_send.py from a PC over a real cable (and an OV7670), a monitor"
+    stimulus: "stab/scripts/build.tcl in Vivado; the board, a PC and a VGA monitor"
+    check: "WNS/WHS >= 0; a shaky video plays steadied"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado 2023.2 (c46946b): 50 MHz met, WNS +3.021 ns, WHS +0.025 ns, 12,981 LUT, 16,222 FF, 107.5 BRAM tiles (frame buffers 90 RAMB36), 67 DSP; board not run"
