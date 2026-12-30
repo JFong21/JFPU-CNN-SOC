@@ -9,6 +9,9 @@
 # the Xilinx MIG (ui_clk 81.25 MHz) behind rtl/ddr/ddr_bridge.sv, generated once into the
 # repository's build/ip by scripts/mig/mig_ddr2.tcl and added the way scripts/build.tcl does it:
 # synthesis sees the MIG's stub, its out-of-context checkpoint is dropped into the black box.
+# Vivado 2023.2, 2026-12-30 (commit 5854332): 50 MHz met (WNS +1.316 ns inside the MIG, WHS
+# +0.032 ns), 12,457 LUT (MIG 3,389), 11,147 FF, 12 RAMB36, 0 DSP. Engine's worst path: kv_cmd's
+# number value through a 64-bit compare to the flush time register's enable (+5.4 ns).
 set part      xc7a100tcsg324-1
 set top       nexys_a7_kv_top
 set synth_xdc 0

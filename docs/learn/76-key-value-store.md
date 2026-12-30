@@ -246,10 +246,7 @@ and it answers small requests about as fast as 100 Mbit Ethernet can bring them.
 value is slow because the whole answer is built before it is sent and the value is copied a
 byte a clock.
 
-Size: Vivado results go in 76.12. Memories were written the way earlier projects found Vivado
-needs them (guide 65: one RAM per clocked block, no reset, one reader per LUT-RAM copy): the
-request and answer buffers (16 KB each) and the build buffer should become block RAM, the key
-buffer and the DDR2 read FIFO LUT RAM.
+Size and timing from Vivado are in 76.12.
 
 ## 76.11 On the board
 
@@ -272,7 +269,36 @@ evictions.
 
 ## 76.12 Vivado
 
-Not built yet: the numbers go here after `kvs/scripts/build.tcl` runs.
+Vivado 2023.2, commit 5854332 (`kvs/scripts/build.tcl`): **50 MHz met**, WNS +1.316 ns (a path
+inside the MIG), WHS +0.032 ns. The whole design takes 12,457 LUTs (910 as memory), 11,147
+flip-flops, 12 block RAMs (RAMB36) and no DSPs, which is 20% of the XC7A100T's LUTs.
+
+| block | LUT | LUT RAM | FF | RAMB36 |
+|---|---|---|---|---|
+| `kv_cmd` (protocol) | 4,688 | 256 | 1,842 | 2 |
+| `kv_store` (database) | 2,008 | 86 | 2,299 | 0 |
+| `kv_rx` | 259 | 0 | 628 | 4 |
+| `kv_tx` | 171 | 0 | 202 | 4 |
+| `net_stack` | 1,615 | 0 | 1,710 | 2 |
+| `ddr_bridge` | 286 | 198 | 115 | 0 |
+| MIG (Xilinx DDR2 controller) | 3,389 | 354 | 3,162 | 0 |
+
+Every memory went where it was meant to: the 16 KB request and answer buffers 4 RAMB36 each,
+the build buffer 2 RAMB36, the key buffer and the DDR2 read FIFO LUT RAM, the printer's string
+ROM LUTs. Nothing became thousands of flip-flops, as happened to the gzip compressor's first
+build (guide 65). The open-source estimate (`make -C kvs est`, MIG not counted) said 8.9k LUTs,
+7.2k FFs and 12 block RAMs; Vivado without the MIG is 9.1k LUTs and 8.0k FFs, so this time the
+two agree.
+
+The slowest path in the engine has 5.4 ns to spare at 20 ns: the number parser's value
+(`nval`) through a 64-bit compare and carry chain to the enable of the flush time register,
+17 logic levels. (The estimate's worst, 12.5 ns, was a similar compare chain.) Vivado's DRC
+warns (REQP-1839) that registers with an asynchronous reset drive block RAM address pins.
+That matters only if the reset arrives while a RAM is being written; the store's buffers are
+rewritten before they are read after a reset, so it is harmless here, as for the gzip
+compressor. The 8 critical warnings all come from the MIG's own files (its 199.995 MHz input
+clock rounding, a constraint for a clock the configuration doesn't have, and the black box the
+script fills in after synthesis).
 
 ## 76.13 Things to try
 

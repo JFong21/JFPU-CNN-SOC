@@ -4017,4 +4017,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado not run yet; board not run"
+    open: "Vivado 2023.2 (5854332): 50 MHz met, WNS +1.316 ns, WHS +0.032 ns, 12,457 LUT (MIG 3,389), 11,147 FF, 12 RAMB36, 0 DSP; board not run"
