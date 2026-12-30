@@ -11,7 +11,7 @@
 //            numbers of an answer's datagrams are 0, 1, ... and total is ceil(length / 1400)
 //   p_sum    an answer's datagrams carry exactly its length, and answers go out in commit order,
 //            each once, to the address and port they were committed with
-module tx_formal #(
+module kv_tx_formal #(
     parameter int P = 1400               // bytes a datagram (the cover task uses a small one)
 )(
     input logic        clk,

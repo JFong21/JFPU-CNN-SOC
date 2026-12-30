@@ -109,26 +109,28 @@ module kv_engine #(
 
     assign stats = ctr;
     // the stats counters (32 bits, wrapping, like memcached's own on the wire)
+    logic [NCTR-1:0] inc;
+    always_comb begin
+        for (int i = 0; i < NCTR; i++) begin
+            inc[i] = ev[i];
+            case (5'(i))
+                C_CURR_ITEMS:   inc[i] = 1'b0;
+                C_TOTAL_ITEMS:  inc[i] = ev_total;
+                C_GET_EXPIRED:  inc[i] = ev_expired;
+                C_GET_FLUSHED:  inc[i] = ev_flushed;
+                C_EVICTIONS:    inc[i] = ev_evict;
+                C_RECLAIMED:    inc[i] = ev_reclaim;
+                C_CONFLICT_EVICTIONS: inc[i] = ev_conflict;
+                C_RX_DROPPED:   inc[i] = ev_drop;
+                default: ;
+            endcase
+        end
+    end
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ctr <= '0; n_req <= '0; n_sent <= '0;
         end else begin
-            for (int i = 0; i < NCTR; i++) begin
-                logic inc;
-                inc = ev[i];
-                case (5'(i))
-                    C_CURR_ITEMS:   inc = 1'b0;
-                    C_TOTAL_ITEMS:  inc = ev_total;
-                    C_GET_EXPIRED:  inc = ev_expired;
-                    C_GET_FLUSHED:  inc = ev_flushed;
-                    C_EVICTIONS:    inc = ev_evict;
-                    C_RECLAIMED:    inc = ev_reclaim;
-                    C_CONFLICT_EVICTIONS: inc = ev_conflict;
-                    C_RX_DROPPED:   inc = ev_drop;
-                    default: ;
-                endcase
-                if (inc) ctr[i] <= ctr[i] + 32'd1;
-            end
+            for (int i = 0; i < NCTR; i++) if (inc[i]) ctr[i] <= ctr[i] + 32'd1;
             ctr[C_CURR_ITEMS] <= ctr[C_CURR_ITEMS] + 32'(ev_curr_inc) - 32'(ev_curr_dec);
             if (rq_done) n_req <= n_req + 1'b1;
             if (ev_sent) n_sent <= n_sent + 1'b1;

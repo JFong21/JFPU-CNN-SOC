@@ -14,12 +14,12 @@ cover: depth 40
 smtbmc yices
 
 [script]
-prove: read_slang -j 1 -D FORMAL net_pkg.sv kv_pkg.sv kv_tx.sv tx_formal.sv --top tx_formal
-cover: read_slang -j 1 -D FORMAL -G P=4 net_pkg.sv kv_pkg.sv kv_tx.sv tx_formal.sv --top tx_formal
-prep -top tx_formal
+prove: read_slang -j 1 -D FORMAL net_pkg.sv kv_pkg.sv kv_tx.sv kv_tx_formal.sv --top kv_tx_formal
+cover: read_slang -j 1 -D FORMAL -G P=4 net_pkg.sv kv_pkg.sv kv_tx.sv kv_tx_formal.sv --top kv_tx_formal
+prep -top kv_tx_formal
 
 [files]
-../../../netstack/rtl/net_pkg.sv
-../../rtl/kv_pkg.sv
-../../rtl/kv_tx.sv
-tx_formal.sv
+../../netstack/rtl/net_pkg.sv
+../../kvs/rtl/kv_pkg.sv
+../../kvs/rtl/kv_tx.sv
+kv_tx_formal.sv

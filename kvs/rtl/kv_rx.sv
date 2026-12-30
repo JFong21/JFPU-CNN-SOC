@@ -63,7 +63,7 @@ module kv_rx #(
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            wslot <= 1'b0; cur <= 1'b0; full <= '0; cnt <= '0; keep <= 1'b0; hdr_ok <= 1'b1;
+            wslot <= '0; cur <= '0; full <= '0; cnt <= '0; keep <= 1'b0; hdr_ok <= 1'b1;
             ev_drop <= 1'b0;
             for (int i = 0; i < NSLOT; i++) begin len[i] <= '0; rid[i] <= '0; sip[i] <= '0; sport[i] <= '0; end
         end else begin

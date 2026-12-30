@@ -1,6 +1,0 @@
-# SymbiYosys output folders
-*/rx/
-*/tx/
-*_prove*/
-*_cover/
-*_bmc/

@@ -166,33 +166,35 @@ module kv_cmd #(
         K_INCR, K_DECR, K_DELETE, K_TOUCH, K_FLUSH, K_VERSION, K_VERBOSITY, K_STATS, K_QUIT, K_OTHER
     } cmd_t;
     cmd_t cmd;
-    function automatic logic w_is(input logic [79:0] c, input logic [10:0] l, input string s);
+    // s: the word as a string literal (first letter in the high byte), n: its length
+    function automatic logic w_is(input logic [79:0] c, input logic [10:0] l, input logic [79:0] s,
+                                  input int n);
         logic ok;
-        ok = l == 11'(s.len());
-        for (int i = 0; i < s.len() && i < 10; i++) if (c[8*i +: 8] != s[i]) ok = 1'b0;
+        ok = l == 11'(n);
+        for (int i = 0; i < 10; i++) if (i < n && c[8*i +: 8] != s[8*(n-1-i) +: 8]) ok = 1'b0;
         return ok;
     endfunction
     always_comb begin
         cmd = K_OTHER;
-        if (w_is(t0c, t0l, "get"))            cmd = K_GET;
-        else if (w_is(t0c, t0l, "gets"))      cmd = K_GETS;
-        else if (w_is(t0c, t0l, "gat"))       cmd = K_GAT;
-        else if (w_is(t0c, t0l, "gats"))      cmd = K_GATS;
-        else if (w_is(t0c, t0l, "set"))       cmd = K_SET;
-        else if (w_is(t0c, t0l, "add"))       cmd = K_ADD;
-        else if (w_is(t0c, t0l, "replace"))   cmd = K_REPLACE;
-        else if (w_is(t0c, t0l, "append"))    cmd = K_APPEND;
-        else if (w_is(t0c, t0l, "prepend"))   cmd = K_PREPEND;
-        else if (w_is(t0c, t0l, "cas"))       cmd = K_CAS;
-        else if (w_is(t0c, t0l, "incr"))      cmd = K_INCR;
-        else if (w_is(t0c, t0l, "decr"))      cmd = K_DECR;
-        else if (w_is(t0c, t0l, "delete"))    cmd = K_DELETE;
-        else if (w_is(t0c, t0l, "touch"))     cmd = K_TOUCH;
-        else if (w_is(t0c, t0l, "flush_all")) cmd = K_FLUSH;
-        else if (w_is(t0c, t0l, "version"))   cmd = K_VERSION;
-        else if (w_is(t0c, t0l, "verbosity")) cmd = K_VERBOSITY;
-        else if (w_is(t0c, t0l, "stats"))     cmd = K_STATS;
-        else if (w_is(t0c, t0l, "quit"))      cmd = K_QUIT;
+        if (w_is(t0c, t0l, "get", 3))            cmd = K_GET;
+        else if (w_is(t0c, t0l, "gets", 4))      cmd = K_GETS;
+        else if (w_is(t0c, t0l, "gat", 3))       cmd = K_GAT;
+        else if (w_is(t0c, t0l, "gats", 4))      cmd = K_GATS;
+        else if (w_is(t0c, t0l, "set", 3))       cmd = K_SET;
+        else if (w_is(t0c, t0l, "add", 3))       cmd = K_ADD;
+        else if (w_is(t0c, t0l, "replace", 7))   cmd = K_REPLACE;
+        else if (w_is(t0c, t0l, "append", 6))    cmd = K_APPEND;
+        else if (w_is(t0c, t0l, "prepend", 7))   cmd = K_PREPEND;
+        else if (w_is(t0c, t0l, "cas", 3))       cmd = K_CAS;
+        else if (w_is(t0c, t0l, "incr", 4))      cmd = K_INCR;
+        else if (w_is(t0c, t0l, "decr", 4))      cmd = K_DECR;
+        else if (w_is(t0c, t0l, "delete", 6))    cmd = K_DELETE;
+        else if (w_is(t0c, t0l, "touch", 5))     cmd = K_TOUCH;
+        else if (w_is(t0c, t0l, "flush_all", 9)) cmd = K_FLUSH;
+        else if (w_is(t0c, t0l, "version", 7))   cmd = K_VERSION;
+        else if (w_is(t0c, t0l, "verbosity", 9)) cmd = K_VERBOSITY;
+        else if (w_is(t0c, t0l, "stats", 5))     cmd = K_STATS;
+        else if (w_is(t0c, t0l, "quit", 4))      cmd = K_QUIT;
     end
     cmd_t c_q;                                   // the command being run
     logic last_noreply, last_http, noreply;

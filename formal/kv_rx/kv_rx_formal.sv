@@ -10,7 +10,7 @@
 //   p_order  requests come out in arrival order, each once, with their length - 8, request ID,
 //            source address and port
 //   p_safe   a slot is never written while it holds a request
-module rx_formal #(
+module kv_rx_formal #(
     parameter int NSLOT = 2
 )(
     input logic        clk,

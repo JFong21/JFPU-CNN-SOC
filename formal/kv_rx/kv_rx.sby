@@ -1,0 +1,29 @@
+# kv_rx: every datagram to port 11211 is kept or counted as dropped, requests come out in order,
+# and the stack is never held (k-induction with 2 and 4 request slots; the board uses 8)
+[tasks]
+prove2
+prove4
+cover
+
+[options]
+prove2: mode prove
+prove2: depth 4
+prove4: mode prove
+prove4: depth 4
+cover: mode cover
+cover: depth 30
+
+[engines]
+smtbmc yices
+
+[script]
+prove2: read_slang -j 1 -D FORMAL -G NSLOT=2 net_pkg.sv kv_pkg.sv kv_rx.sv kv_rx_formal.sv --top kv_rx_formal
+prove4: read_slang -j 1 -D FORMAL -G NSLOT=4 net_pkg.sv kv_pkg.sv kv_rx.sv kv_rx_formal.sv --top kv_rx_formal
+cover: read_slang -j 1 -D FORMAL -G NSLOT=2 net_pkg.sv kv_pkg.sv kv_rx.sv kv_rx_formal.sv --top kv_rx_formal
+prep -top kv_rx_formal
+
+[files]
+../../netstack/rtl/net_pkg.sv
+../../kvs/rtl/kv_pkg.sv
+../../kvs/rtl/kv_rx.sv
+kv_rx_formal.sv
