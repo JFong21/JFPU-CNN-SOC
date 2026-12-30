@@ -11,7 +11,7 @@
 #   -effort <dir>   place_design directive (e.g. ExtraTimingOpt, Explore); with it opt_design
 #                   Explore, phys_opt AggressiveExplore, route AggressiveExplore
 #
-# Vivado results (3a0edeb): 100 MHz met, WNS +0.108 ns, WHS +0.046 ns, 6,425 LUT, 3,620 FF,
+# Vivado results (0da6af1): 100 MHz met, WNS +0.363 ns, WHS +0.052 ns, 6,426 LUT, 3,619 FF,
 # 75 RAMB36 + 12 RAMB18 (docs/learn/77-sat-solver.md).
 set part      xc7a100tcsg324-1
 set top       nexys_a7_sat_top
