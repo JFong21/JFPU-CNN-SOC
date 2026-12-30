@@ -1,12 +1,16 @@
 // Request side of the key-value store: takes every UDP datagram the stack hands over (m_*,
 // never waiting: the stack contract), keeps those to port 11211 that carry a memcached UDP frame
 // header for a single-datagram request (byte 4..5 = total datagrams = 1, the only kind memcached
-// itself accepts), and stores them in one of two 2 KB slots for kv_cmd. With both slots full a
-// datagram is dropped and counted (stats rx_dropped), as a busy memcached's socket buffer would.
+// itself accepts), and stores them in one of NSLOT 2 KB slots for kv_cmd, so a client can have a
+// few requests on their way at once (the engine is slower than the wire for small requests: a get
+// takes a few hundred clocks, a minimum-size frame 34). With every slot full a datagram is dropped
+// and counted (stats rx_dropped), as a busy memcached's socket buffer would.
 //
-// The slots are taken and given back in order: kv_cmd works on slot `cur` (rq_full) and pulses
+// The slots are filled and given back in order: kv_cmd works on slot `cur` (rq_full) and pulses
 // rq_done when it is finished with it.
-module kv_rx (
+module kv_rx #(
+    parameter int NSLOT = 8                   // a power of 2
+)(
     input  logic                   clk,
     input  logic                   rst_n,
     input  logic                   m_tvalid,
@@ -26,16 +30,17 @@ module kv_rx (
     output logic                   ev_drop
 );
     import kv_pkg::*;
-    logic [7:0]  ram [4096];
-    logic        wslot, cur;                  // slot being written / being worked on
-    logic [1:0]  full;
+    localparam int SB = $clog2(NSLOT);
+    logic [7:0]  ram [NSLOT * 2048];
+    logic [SB-1:0] wslot, cur;                // slot being written / being worked on
+    logic [NSLOT-1:0] full;
     logic [10:0] cnt;                         // bytes of this datagram so far
     logic        keep;                        // this datagram goes in (decided at its first byte)
     logic        hdr_ok;
-    logic [10:0] len   [2];
-    logic [15:0] rid   [2];
-    logic [31:0] sip   [2];
-    logic [15:0] sport [2];
+    logic [10:0] len   [NSLOT];
+    logic [15:0] rid   [NSLOT];
+    logic [31:0] sip   [NSLOT];
+    logic [15:0] sport [NSLOT];
 
     assign m_tready = 1'b1;
     logic beat, wr;
@@ -60,10 +65,10 @@ module kv_rx (
         if (!rst_n) begin
             wslot <= 1'b0; cur <= 1'b0; full <= '0; cnt <= '0; keep <= 1'b0; hdr_ok <= 1'b1;
             ev_drop <= 1'b0;
-            for (int i = 0; i < 2; i++) begin len[i] <= '0; rid[i] <= '0; sip[i] <= '0; sport[i] <= '0; end
+            for (int i = 0; i < NSLOT; i++) begin len[i] <= '0; rid[i] <= '0; sip[i] <= '0; sport[i] <= '0; end
         end else begin
             ev_drop <= 1'b0;
-            if (rq_done) begin full[cur] <= 1'b0; cur <= !cur; end
+            if (rq_done) begin full[cur] <= 1'b0; cur <= cur + 1'b1; end
             if (beat) begin
                 if (cnt == 0) begin
                     keep <= take_now;
@@ -88,7 +93,7 @@ module kv_rx (
                         len[wslot]  <= cnt - 11'd7;
                         sip[wslot]  <= m_tuser.sip;
                         sport[wslot] <= m_tuser.sport;
-                        wslot <= !wslot;
+                        wslot <= wslot + 1'b1;
                     end
                 end
             end

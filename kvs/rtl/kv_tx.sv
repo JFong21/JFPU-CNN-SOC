@@ -3,9 +3,11 @@
 // pieces of at most 1400 bytes, each behind an 8-byte header {request ID, sequence number,
 // total datagrams, 0}, to the address and port the request came from.
 //
-// Stack contract: s_* stay steady while s_tvalid is up, and a datagram only starts when the
-// stack has no received frames waiting (rx_pend), so a long answer can't make the stack drop
-// incoming frames (an app's datagram goes before received ones).
+// Stack contract: s_* stay steady while s_tvalid is up. A datagram only starts when the stack has
+// no received frames waiting (rx_pend: an app's datagram goes before received ones) and nothing
+// is going out on the wire (tx_wire): the stack would build our frame and then wait in SEND until
+// the wire is free, serving no received frame meanwhile, and at line rate its two receive slots
+// fill in 70 clocks while a 1400-byte answer takes 5,800 on the wire.
 module kv_tx (
     input  logic                   clk,
     input  logic                   rst_n,
@@ -26,6 +28,7 @@ module kv_tx (
     output logic                   s_tlast,
     output net_pkg::udp_tx_meta_t  s_tuser,
     input  logic                   rx_pend,
+    input  logic                   tx_wire,
     output logic                   ev_sent      // one clock per datagram sent
 );
     import kv_pkg::*;
@@ -96,7 +99,7 @@ module kv_tx (
                 wh <= !wh;
             end
             if (!sending) begin
-                if (full[sh] && !rx_pend) begin
+                if (full[sh] && !rx_pend && !tx_wire) begin
                     sending <= 1'b1; b <= '0;
                     plen <= rlen > 14'(MAX_DGRAM) ? 11'(MAX_DGRAM) : 11'(rlen);
                 end

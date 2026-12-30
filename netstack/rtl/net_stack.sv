@@ -67,8 +67,11 @@ module net_stack #(
     output net_pkg::stats_t         stats,
     output logic [15:0]             tcp_rx,      // segments given to the TCP app
     output logic [15:0]             tcp_tx,      // segments sent for it
-    output logic                    rx_pend      // received frames wait in the buffer for the engine:
+    output logic                    rx_pend,     // received frames wait in the buffer for the engine:
                                                  // an app that can choose when to send may let them go first
+    output logic                    tx_wire      // a frame is going out on the wire: a datagram handed
+                                                 // over now would, once built, wait for it, and the
+                                                 // engine serves no received frame while it waits
 );
     import net_pkg::*;
 
@@ -136,6 +139,7 @@ module net_stack #(
         .rdata (tb_rdata)
     );
 
+    assign tx_wire = tx_busy;
     rmii_tx #(.MIN_LEN (MIN_LEN)) u_rmii_tx (
         .clk, .rst_n, .start (tx_start), .len (tx_len), .busy (tx_busy), .sfd (tx_sfd),
         /* verilator lint_off PINCONNECTEMPTY */ .done (), /* verilator lint_on PINCONNECTEMPTY */

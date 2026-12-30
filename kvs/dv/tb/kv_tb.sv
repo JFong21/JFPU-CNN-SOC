@@ -45,9 +45,9 @@ module kv_tb #(
     kv_engine #(.HB (HB), .PW (PW), .NPAGES (NPAGES), .SWEEP (SWEEP)) dut (
         .clk, .rst_n (rst_n && link_rst_n), .now_s,
         .m_tvalid, .m_tready, .m_tdata, .m_tlast, .m_tuser,
-        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .rx_pend (delivering),
+        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .rx_pend (delivering), .tx_wire (1'b0),
         .calib, .c_valid, .c_ready, .c_we, .c_addr, .c_wdata, .c_wbe, .r_valid, .r_data,
-        .ready, .busy, .n_req, .n_sent
+        .ready, .busy, .n_req, .n_sent, .stats ()
     );
 
     logic [26:0]  app_addr;
@@ -129,10 +129,10 @@ module kv_tb #(
         if (trace > 1 && !dut.u_cmd.idle) $display("%0d cmd st %s ra_q %0d", cyc, dut.u_cmd.st.name(), dut.u_cmd.ra_q);
     end
     // a dropped datagram (counted at its first byte)
-    always @(posedge clk) if (dut.u_rx.ev_drop) $fwrite(fo, "DROP %0d\n", n_in - 1);
+    always @(posedge clk) if (rst_n && ready && dut.u_rx.ev_drop) $fwrite(fo, "DROP %0d\n", n_in - 1);
 
     logic idle, busy;
-    assign idle = !busy && dut.u_rx.full == 2'b00;
+    assign idle = !busy && dut.u_rx.full == '0;
 
     // ---- datagrams in --------------------------------------------------------------------------------
     initial begin

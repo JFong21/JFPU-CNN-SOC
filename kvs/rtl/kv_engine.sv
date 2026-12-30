@@ -28,6 +28,7 @@ module kv_engine #(
     output logic                   s_tlast,
     output net_pkg::udp_tx_meta_t  s_tuser,
     input  logic                   rx_pend,
+    input  logic                   tx_wire,
     // ddr_bridge
     input  logic                   calib,
     output logic                   c_valid,
@@ -42,7 +43,8 @@ module kv_engine #(
     output logic                   ready,       // index cleared, serving
     output logic                   busy,        // a request is being worked on or answered
     output logic [15:0]            n_req,       // requests taken (wraps)
-    output logic [15:0]            n_sent       // datagrams sent (wraps)
+    output logic [15:0]            n_sent,      // datagrams sent (wraps)
+    output logic [kv_pkg::NCTR-1:0][31:0] stats // the counters (kv_pkg::ctr_t order)
 );
     import kv_pkg::*;
 
@@ -63,7 +65,7 @@ module kv_engine #(
     kv_tx u_tx (
         .clk, .rst_n, .rs_free, .rs_we, .rs_waddr, .rs_wdata, .rs_commit, .rs_len,
         .rs_id (rq_id), .rs_dip (rq_sip), .rs_dport (rq_sport),
-        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .rx_pend, .ev_sent
+        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .rx_pend, .tx_wire, .ev_sent
     );
 
     // kv_cmd <-> kv_store
@@ -105,6 +107,7 @@ module kv_engine #(
         .c_valid, .c_ready, .c_we, .c_addr, .c_wdata, .c_wbe, .r_valid, .r_data
     );
 
+    assign stats = ctr;
     // the stats counters (32 bits, wrapping, like memcached's own on the wire)
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin

@@ -33,7 +33,7 @@ PC_IP = 0xC0A80701
 SMALL = dict(hb=6, pw=8, npages=8, sweep=16, mem_aw=12)
 
 
-def build(top, srcs, params, tag):
+def build(top, srcs, params, tag, extra=()):
     obj = os.path.join(BUILD, "obj_%s_%s" % (top, tag))
     exe = os.path.join(obj, "V" + top)
     if os.path.exists(exe) and all(os.path.getmtime(exe) > os.path.getmtime(s) for s in srcs):
@@ -42,7 +42,7 @@ def build(top, srcs, params, tag):
     cmd = (["verilator", "--binary", "--timing", "-j", "0", "-O3", "--assert", "-Wno-fatal", "-Wno-lint",
             "-Wno-style", "-Wno-UNOPTFLAT", "-Wno-INITIALDLY", "--x-initial", "unique", "--x-assign", "unique",
             "--top-module", top, "--Mdir", obj, "-o", "V" + top]
-           + ["-G%s=%d" % kv for kv in params.items()] + srcs)
+           + list(extra) + ["-G%s=%d" % kv for kv in params.items()] + srcs)
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
     return exe
 
