@@ -47,6 +47,7 @@ module sat_core #(
     input  logic                 go_proof,     // write the DRAT proof
     input  logic                 stop,         // stop at the next decision (UNKNOWN)
     output logic                 busy,
+    output logic                 searching,    // solving (not loading): the slow mode applies
     output logic                 done,         // one-clock pulse
     output logic [2:0]           result,
     output logic [31:0]          st_conf, st_dec, st_prop, st_rest, st_red,
@@ -70,6 +71,9 @@ module sat_core #(
     output logic                 tr_lv,
     output logic [$clog2(NV+1):0] tr_lit
 );
+    if (NV > (1 << STW) - 2) begin : g_bad_stw
+        $error("sat_core: STW too small for NV (the VMTF queue needs NV <= 2^STW - 2)");
+    end
     localparam int VW = $clog2(NV + 1);
     localparam int LW = VW + 1;
     localparam int NVD = 1 << VW;
@@ -89,11 +93,11 @@ module sat_core #(
         PNEXT, PTRL, PHEAD, PCL, POTH, PSCAN, PNOREP, PMOVE1, PMOVE2,
         AINIT, AHDR, AHDR2, ALITS, AWALK, ADONE, ALBD,
         CSTART, CLIM, CLOOP,
-        BRD, BV, BX, BX2, BW2, BW3, RN1, RN2,
+        BRD, BV, BWAIT,
         LN0, LN1, LN2, LNCP, LNH0, LNH1, LNH2, LNU, LNE, POST,
         RSTART, RCLR, RHDR, RHDR2, RDEL0, RDEL1, RDEL2, RDELL, RDELE, RCOPY,
         RLINK0, RLINK1, RLINK2, REND, REND2,
-        DEC, DEC2, PICK, PICK2,
+        DEC, DEC2, PICK, PWAIT,
         KHDR, KV0, KV1, KV2, KSC, KSC2, KSC3,
         FINP, FINP2, FIN
     } st_e;
@@ -141,10 +145,8 @@ module sat_core #(
         logic [VW:0]    ci;                    // signed walk index (also the clear counter)
         logic           cb_v, cc_v;
         logic [VW-1:0]  cc_var;
-        // VMTF
-        logic [VW-1:0]  first, last, search, bj, bv, bpv, bnx, ps, rn_u;
-        logic           bva;
-        logic [STW-1:0] sstamp, enq, rn_k;
+        // VMTF bumps
+        logic [VW-1:0]  bj;
         // learn
         logic [VW-1:0]  wcnt;
         // reduce
@@ -193,6 +195,9 @@ module sat_core #(
     logic          pr_we, nx_we, sm_we;
     logic [VW-1:0] pr_wa, nx_wa, sm_wa, q_ra, pr_wd, nx_wd, pr_rd, nx_rd;
     logic [STW-1:0] sm_wd, sm_rd;
+    // the decision queue (sat_vmtf) and its VAL read port
+    logic          q_init, q_ua, q_bump, q_pick, q_idle, q_done, q_pol, q_renum;
+    logic [VW-1:0] q_ua_var, q_bump_var, q_var, q_val_ra;
     logic          lb_we;   logic [VW-1:0] lb_wa, lb_ra;    logic [LW+VW-1:0] lb_wd, lb_rd;
     logic          bb_we;   logic [VW-1:0] bb_wa, bb_ra;    logic [VW-1:0] bb_wd, bb_rd;
     logic          ls_we;   logic [VW-1:0] ls_wa, ls_ra;    logic [15:0] ls_wd, ls_rd;
@@ -216,6 +221,13 @@ module sat_core #(
     sat_ram #(LW+VW, NVD)   m_lb   (clk, ce, lb_we, lb_wa, lb_wd, lb_ra, lb_rd);
     sat_ram #(VW, NVD)      m_bb   (clk, ce, bb_we, bb_wa, bb_wd, bb_ra, bb_rd);
     sat_ram #(16, NVD)      m_ls   (clk, ce, ls_we, ls_wa, ls_wd, ls_ra, ls_rd);
+
+    sat_vmtf #(.VW (VW), .STW (STW)) u_vmtf (
+        .clk, .rst_n, .ce, .start (ld_start), .nv (ld_start ? ld_nv : r.nv), .init_we (q_init && ce),
+        .init_i (r.ci[VW-1:0]), .ua_v (q_ua), .ua_var (q_ua_var), .bump_v (q_bump), .bump_var (q_bump_var),
+        .pick_v (q_pick), .idle (q_idle), .done (q_done), .pick_var (q_var), .pick_pol (q_pol),
+        .renum (q_renum), .pr_we, .nx_we, .sm_we, .pr_wa, .nx_wa, .sm_wa, .pr_wd, .nx_wd, .sm_wd, .q_ra,
+        .pr_rd, .nx_rd, .sm_rd, .val_ra (q_val_ra), .val_rd);
 
     // header fields
     wire [AW-1:0] hi_start = hi_rd[HIW-1 -: AW];
@@ -261,8 +273,7 @@ module sat_core #(
         w0_wa = '0; w1_wa = '0; n0_wa = '0; n1_wa = '0; hi_wa = '0; h_ra = '0;
         w0_wd = '0; w1_wd = '0; n0_wd = '0; n1_wd = '0; hi_wd = '0;
         lt_we = 0; lt_wa = '0; lt_wd = '0; lt_ra = '0;
-        pr_we = 0; nx_we = 0; sm_we = 0; pr_wa = '0; nx_wa = '0; sm_wa = '0; q_ra = '0;
-        pr_wd = '0; nx_wd = '0; sm_wd = '0;
+        q_init = 0; q_ua = 0; q_ua_var = '0; q_bump = 0; q_bump_var = '0; q_pick = 0;
         lb_we = 0; lb_wa = '0; lb_wd = '0; lb_ra = '0;
         bb_we = 0; bb_wa = '0; bb_wd = '0; bb_ra = '0;
         ls_we = 0; ls_wa = '0; ls_wd = '0; ls_ra = '0;
@@ -272,10 +283,7 @@ module sat_core #(
         tk_rdy = 0;
         done_c = 0;
 
-        if (r.state != IDLE && r.state != LWAIT && r.state != CLR && r.state != LMARK &&
-            r.state != LUNM0 && r.state != LUNM1 && r.state != LUNMR && r.state != LUNMW &&
-            r.state != LCOMMIT && r.state != LUNIT && r.state != LLINK0 && r.state != LLINK1)
-            n.cyc = r.cyc + 1'b1;
+        if (searching) n.cyc = r.cyc + 1'b1;
 
         unique case (r.state)
         IDLE: if (go_p) n.state = GO;
@@ -288,10 +296,7 @@ module sat_core #(
                 mark_we = 1; mark_wa = r.ci[VW-1:0]; mark_wd = 2'b00;
                 seen_we = 1; seen_wa = r.ci[VW-1:0]; seen_wd = 0;
                 ls_we = 1; ls_wa = r.ci[VW-1:0]; ls_wd = '0;
-                pr_we = 1; pr_wa = r.ci[VW-1:0]; pr_wd = (r.ci == '0) ? '0 : r.ci[VW-1:0] - 1'b1;
-                nx_we = 1; nx_wa = r.ci[VW-1:0];
-                nx_wd = (r.ci[VW-1:0] < r.nv) ? r.ci[VW-1:0] + 1'b1 : '0;
-                sm_we = 1; sm_wa = r.ci[VW-1:0]; sm_wd = STW'(r.ci[VW-1:0]);
+                q_init = 1;
             end
             n.ci = r.ci + 1'b1;
             if (r.ci[LW-1:0] == {r.nv, 1'b1}) n.state = LWAIT;
@@ -575,11 +580,11 @@ module sat_core #(
             n.lim = tl_rd; n.ci = {1'b0, r.tsize} - 1'b1; n.cb_v = 0; n.cc_v = 0; n.state = CLOOP;
         end
         CLOOP: begin
-            if (r.cc_v && sm_rd > r.sstamp) begin n.search = r.cc_var; n.sstamp = sm_rd; end
+            // stage C is sat_vmtf's stamp compare (it reads the stamp in stage B)
             n.cc_v = r.cb_v; n.cc_var = vof(tr_rd);
             if (r.cb_v) begin
                 val_we = 1; val_wa = vof(tr_rd); val_wd = {1'b0, !tr_rd[0]};
-                q_ra = vof(tr_rd);
+                q_ua = 1; q_ua_var = vof(tr_rd);
             end
             if (!r.ci[VW] && r.ci[VW-1:0] >= r.lim) begin
                 tr_ra = r.ci[VW-1:0]; n.cb_v = 1; n.ci = r.ci - 1'b1;
@@ -595,46 +600,12 @@ module sat_core #(
             else begin bb_ra = r.bj; n.state = BV; end
         end
         BV: begin
-            n.bv = bb_rd; q_ra = bb_rd; val_ra = bb_rd; n.state = BX;
+            q_bump = 1; q_bump_var = bb_rd; val_ra = q_val_ra; n.state = BWAIT;
         end
-        BX: begin
-            n.bpv = pr_rd; n.bnx = nx_rd; n.bva = val_rd[1];
-            if (r.bv == r.last) begin n.bj = r.bj + 1'b1; n.state = BRD; end
-            else if (r.enq == SMAX) begin n.rn_u = r.first; n.rn_k = '0; n.state = RN1; end
-            else n.state = BX2;
-        end
-        BX2: begin
-            if (r.bpv == '0) n.first = r.bnx;
-            else begin nx_we = 1; nx_wa = r.bpv; nx_wd = r.bnx; end
-            pr_we = 1; pr_wa = r.bnx; pr_wd = r.bpv;
-            sm_we = 1; sm_wa = r.bv; sm_wd = r.enq + 1'b1;
-            n.enq = r.enq + 1'b1;
-            n.state = BW2;
-        end
-        BW2: begin
-            nx_we = 1; nx_wa = r.last; nx_wd = r.bv;
-            pr_we = 1; pr_wa = r.bv; pr_wd = r.last;
-            n.state = BW3;
-        end
-        BW3: begin
-            nx_we = 1; nx_wa = r.bv; nx_wd = '0;
-            n.last = r.bv;
-            if (!r.bva) begin n.search = r.bv; n.sstamp = r.enq; end
-            n.bj = r.bj + 1'b1;
-            n.state = BRD;
-        end
-        RN1: begin                                 // stamps ran out: renumber the queue 1, 2, ...
-            q_ra = r.rn_u;
-            sm_we = 1; sm_wa = r.rn_u; sm_wd = r.rn_k + 1'b1;
-            if (r.rn_u == r.search) n.sstamp = r.rn_k + 1'b1;
-            n.rn_k = r.rn_k + 1'b1;
-            n.state = RN2;
-        end
-        RN2: begin
-            if (nx_rd == '0) begin
-                n.enq = r.rn_k; n.state = BX2;
-                tr_v_c = 1; tr_kind = "N";
-            end else begin n.rn_u = nx_rd; n.state = RN1; end
+        BWAIT: begin                               // sat_vmtf moves the variable to the end
+            val_ra = q_val_ra;
+            if (q_renum) begin tr_v_c = 1; tr_kind = "N"; end
+            if (q_done) begin n.bj = r.bj + 1'b1; n.state = BRD; end
         end
 
         // ---------------------------------------------- learn the clause, assert the UIP
@@ -812,24 +783,20 @@ module sat_core #(
             n.state = PICK;
         end
         PICK: begin
-            if (r.search == '0) begin n.rc = '0; n.state = KHDR; end
-            else begin
-                val_ra = r.search; q_ra = r.search; n.ps = r.search; n.state = PICK2;
-            end
+            q_pick = 1; val_ra = q_val_ra; n.state = PWAIT;
         end
-        PICK2: begin
-            if (!val_rd[1]) begin
-                n.search = r.ps; n.sstamp = sm_rd;
-                n.dec = r.dec + 1'b1;
-                n.dl = r.dl + 1'b1;
-                tl_we = 1; tl_wa = r.dl + 1'b1; tl_wd = r.tsize;
-                as_en = 1; as_lit = {r.ps, !val_rd[0]}; as_rsn = NONE; as_lev = r.dl + 1'b1;
-                tr_v_c = 1; tr_kind = "D"; tr_a = 32'(r.ps); tr_b = 32'(val_rd[0]);
-                n.state = PNEXT;
-            end else if (pr_rd == '0) begin
-                n.rc = '0; n.state = KHDR;
-            end else begin
-                val_ra = pr_rd; q_ra = pr_rd; n.ps = pr_rd;
+        PWAIT: begin                               // sat_vmtf walks back from search
+            val_ra = q_val_ra;
+            if (q_done) begin
+                if (q_var == '0) begin n.rc = '0; n.state = KHDR; end
+                else begin
+                    n.dec = r.dec + 1'b1;
+                    n.dl = r.dl + 1'b1;
+                    tl_we = 1; tl_wa = r.dl + 1'b1; tl_wd = r.tsize;
+                    as_en = 1; as_lit = {q_var, !q_pol}; as_rsn = NONE; as_lev = r.dl + 1'b1;
+                    tr_v_c = 1; tr_kind = "D"; tr_a = 32'(q_var); tr_b = 32'(q_pol);
+                    n.state = PNEXT;
+                end
             end
         end
 
@@ -881,7 +848,6 @@ module sat_core #(
             n.state = CLR; n.ci = '0; n.nv = ld_nv;
             n.ncl = '0; n.norig = '0; n.nlearnt = '0; n.lfree = '0; n.lorig = '0;
             n.status = ld_bad ? R_LOAD : 3'd0; n.loaded = 1; n.dl = '0; n.tsize = '0; n.qhead = '0;
-            n.first = 1; n.last = ld_nv; n.search = ld_nv; n.enq = STW'(ld_nv); n.sstamp = STW'(ld_nv);
             n.ln = '0; n.taut = 0; n.proof = 0;
         end
     end
@@ -905,6 +871,9 @@ module sat_core #(
     assign done  = done_c && ce;
     assign tr_v  = tr_v_c && ce;
     assign tr_lv = tr_lv_c && ce;
+    assign searching = !(r.state == IDLE || r.state == LWAIT || r.state == CLR || r.state == LMARK ||
+                         r.state == LUNM0 || r.state == LUNM1 || r.state == LUNMR || r.state == LUNMW ||
+                         r.state == LCOMMIT || r.state == LUNIT || r.state == LLINK0 || r.state == LLINK1);
     assign busy   = !(r.state == IDLE || r.state == LWAIT);
     assign result = r.result;
     assign st_conf = r.conf; assign st_dec = r.dec; assign st_prop = r.prop;

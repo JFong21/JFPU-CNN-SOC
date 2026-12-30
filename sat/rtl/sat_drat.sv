@@ -12,10 +12,10 @@ module sat_drat #(parameter int LW = 13) (
     input  logic          b_rdy
 );
     logic          hi;                    // second byte of a literal pending
-    logic [LW-1:0] lit;
+    logic [13:0]   lit;
     wire  [1:0]    kind = t_tok[LW+1:LW];
-    wire  [LW-1:0] tl   = t_tok[LW-1:0];
-    wire           big  = tl >= LW'(128);
+    wire  [13:0]   tl   = 14'(t_tok[LW-1:0]);
+    wire           big  = tl >= 14'd128;
 
     always_comb begin
         b_v = 0; b_d = '0; t_rdy = 0;

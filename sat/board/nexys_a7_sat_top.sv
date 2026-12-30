@@ -9,7 +9,8 @@
 //           grid, F1 clear the grid
 //   buttons BTNC solve, BTNU stop, BTNL load built-in grid SW[2:0], BTND next built-in grid,
 //           BTNR clear the grid
-//   SW[15:12] slow motion: 0 full speed, k > 0 one solver clock in 2^(k+5) (watch it think)
+//   SW[15:12] slow motion: 0 full speed, k > 0 one search clock in 2^(k+5) (watch it think;
+//           loading always runs at full speed)
 //   LEDs    0 solving, 1 SAT, 2 UNSAT, 3 unknown/stopped, 4 other result, 5 proof bytes going out,
 //           6 UART activity
 //   7-seg   conflicts of the current / last solve (decimal)
@@ -111,7 +112,7 @@ module nexys_a7_sat_top #(
     logic [3:0]    gw_d;
 
     // solver signals
-    logic          ce, ld_start, tk_v, tk_end, tk_rdy, go, go_proof, busy, done;
+    logic          ce, searching, ld_start, tk_v, tk_end, tk_rdy, go, go_proof, busy, done;
     logic [VW-1:0] ld_nv, st_nv, vm_var;
     logic [15:0]   tk_lit;
     logic [31:0]   go_limit;
@@ -207,15 +208,22 @@ module nexys_a7_sat_top #(
     assign go_proof = sy_fin ? sy_proof : l_proof;
 
     // slow motion
+    // (the speed decode is registered: ce reaches every flop and memory of the core, so only
+    //  the OR with !searching stays in front of that fanout)
     logic [20:0] slow;
+    logic        tick;
+    wire  [3:0]  spd = sw2[15:12];
     always_ff @(posedge clk or negedge rst_n)
-        if (!rst_n) slow <= '0; else slow <= slow + 1'b1;
-    wire [3:0] spd = sw2[15:12];
-    assign ce = (spd == '0) || (slow & ((21'd1 << (spd + 5)) - 1'b1)) == '0;
+        if (!rst_n) begin slow <= '0; tick <= 1; end
+        else begin
+            slow <= slow + 1'b1;
+            tick <= (spd == '0) || ((slow + 1'b1) & ((21'd1 << (spd + 5)) - 1'b1)) == '0;
+        end
+    assign ce = tick || !searching;
 
     sat_core #(.NV (NV), .CW (CW), .AW (AW)) u_core (
         .clk, .rst_n, .ce, .ld_start, .ld_nv, .ld_bad (!sy_busy && l_ld_bad), .tk_v, .tk_end, .tk_lit,
-        .tk_rdy, .go, .go_limit, .go_maxl, .go_proof, .stop, .busy, .done, .result,
+        .tk_rdy, .go, .go_limit, .go_maxl, .go_proof, .stop, .busy, .searching, .done, .result,
         .st_conf, .st_dec, .st_prop, .st_rest, .st_red, .st_cyc, .st_nv, .mr_var, .mr_val,
         .pt_v, .pt_tok, .pt_rdy, .vm_we, .vm_var, .vm_val,
         .tr_v (), .tr_kind (), .tr_a (), .tr_b (), .tr_c (), .tr_lv (), .tr_lit ());

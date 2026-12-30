@@ -212,6 +212,9 @@ builds:
   stab:
     what: "stand-alone video stabilizer: 320 x 240 YCbCr 4:2:0 frames from Ethernet (UDP line pairs, stab/host/vs_send.py) or an OV7670 camera, Harris corners on a half-size picture, two-level block matching with sub-pixel parabola, RANSAC + least-squares similarity fit, alpha-beta smoothing of the camera path with margins, bilinear warp with crop zoom on VGA (4 layouts); 3 frame buffers newest-wins; no CPU"
     select: "stab/ (separate top stab/board/nexys_a7_vs_top.sv)"
+  sat:
+    what: "stand-alone Boolean SAT solver: CDCL (two watched literals in clause headers, 1-UIP learning, VMTF, Luby restarts, reduction, model check, DRAT proof) in RTL with no CPU; CNFs over the USB-UART, Sudokus typed on a USB keyboard and encoded on the board, VGA view"
+    select: "sat/board/nexys_a7_sat_top.sv, sat/scripts/build.tcl"
 
 sections:
 
@@ -4018,3 +4021,63 @@ sections:
     tests: []
     status: gap
     open: "Vivado 2023.2 (024f6f1): 50 MHz met, WNS +1.316 ns, WHS +0.024 ns, 12,532 LUT (MIG 3,385), 11,163 FF, 12 RAMB36, 0 DSP; board not run"
+- id: SAT
+  title: "Boolean SAT solver: CDCL with watched literals, learning, VMTF, restarts, reduction and DRAT proofs in RTL (separate top, guide 77)"
+  builds: [sat]
+  about: |
+    sat/model/sat_model.py is the specification: the RTL makes the same decisions, conflicts,
+    learnt clauses, restarts and reductions in the same order and writes the same proof bytes.
+    The model is checked against CaDiCaL (pysat) and an independent RUP proof checker.
+    sat/dv/test_core.py runs sat_core (dv/tb/sat_tb.sv) against the model event for event,
+    test_board.py the whole board top on its pins (dv/tb/sat_board_tb.sv). sat/formal/vmtf proves
+    the decision queue (abc pdr, outside the formal CI).
+  scenarios:
+  - id: SAT-01
+    kind: feature
+    title: "the reference model solves CNF by CDCL as specified (two watched literals in clause headers, 1-UIP learning with LBD, VMTF + phase saving, Luby restarts, reduction with compaction and the tight-memory repeat, model self-check, binary DRAT proof); its answers agree with CaDiCaL, its models satisfy every clause and its proofs pass an independent RUP checker"
+    stimulus: "make -C sat model: 60 random 3-SAT problems near the threshold (20..59 variables) with small memories; make -C sat host: a Sudoku and pigeonhole 7-in-6 through the PC tool"
+    check: "SAT/UNSAT == CaDiCaL (pysat); SAT models satisfy every clause; UNSAT proofs pass sat_model.check_drup"
+    no_bins: "differential test against an independent solver and proof checker"
+    tests: [make/sat:model, make/sat:host]
+    status: covered
+  - id: SAT-02
+    kind: feature
+    title: "the solver core (sat_core + sat_vmtf + sat_drat) makes the same decisions, conflicts, learnt clauses (literals, LBD, backjump level), restarts, reductions and stamp renumberings as the model, in the same order, and gives the same answer, statistics, model and proof bytes: random 2/3/4/5-SAT with unit clauses mixed in, Sudokus, pigeonhole, adder and multiplier miters, factoring, queens, colouring"
+    stimulus: "dv/test_core.py: 200 random 3-SAT with the clock enable and the proof sink stalling at random (small memories, frequent reductions), 60 mixed k-SAT, every built-in Sudoku and 12 benchmarks at the board's sizes"
+    check: "trace == model event for event, then answer/statistics/model/proof; SAT models satisfy every clause; CaDiCaL agrees; UNSAT proofs pass check_drup"
+    no_bins: "event-for-event reference model"
+    tests: [py/sat/dv/test_core.py::test_random_3sat_small, py/sat/dv/test_core.py::test_random_ksat_mixed, py/sat/dv/test_core.py::test_sudoku_board_size, py/sat/dv/test_core.py::test_benchmarks_board_size]
+    status: covered
+  - id: SAT-03
+    kind: error
+    title: "memory pressure and limits: reductions that find the memories nearly full drop glue clauses and repeat, 10-bit stamps run out and are renumbered, originals that leave no room answer MEMORY; loader edge cases (empty clause, tautology, duplicate literals, unit clauses, contradicting units, literal above nv, nv 0 or too big, clause/literal memory overflow while loading); conflict limit, stop at a decision, a solve after a finished solve"
+    stimulus: "dv/test_core.py: php6/add6/r60 with small maxl and memories; hand-made loads; limits and stop_at"
+    check: "trace and answer == model (MEMORY 4, LOADERR 6, UNKNOWN 3 where the model says so)"
+    no_bins: "event-for-event reference model"
+    tests: [py/sat/dv/test_core.py::test_reduce_memory_and_renumber, py/sat/dv/test_core.py::test_load_edge_cases, py/sat/dv/test_core.py::test_limits_and_stop]
+    status: covered
+  - id: SAT-04
+    kind: feature
+    title: "formal: the VMTF decision queue keeps one doubly-linked list over 1..nv with stamps growing along it, keeps sstamp == STAMP[search] and every variable newer than search assigned, picks an unassigned variable with every newer one assigned (or 0 when all are), and leaves a bumped variable last, for every run with free clock enable, back-to-back unassigns and renumbering (unbounded, abc pdr)"
+    stimulus: "make -C sat formal (sat/formal/vmtf/vmtf.sby: prove on 3 variables with 3-bit stamps, prove7 on 6, cover of renumbering and a pick)"
+    check: "prove PASS, cover PASS; sat/formal/mutate.py 7/7 mutants caught (one is the stale-sstamp bug this proof found)"
+    no_bins: "formal"
+    tests: [make/sat:formal, make/sat:formal-mut]
+    status: covered
+  - id: SAT-05
+    kind: system
+    title: "the whole board top on its pins: a CNF over the UART at 1 Mbaud with the proof streamed in D chunks, Sudokus encoded on the board (G + Y) giving the model's answers, a grid typed on the PS/2 keyboard and solved with Enter, built-in grids by button, Esc stop in slow motion, progress (Q) and stop (X), conflict limits, bad literals, too many variables, a solve with nothing loaded, the empty clause; the VGA frame shows the solved grid and the counters"
+    stimulus: "dv/test_board.py: scripted UART bytes, PS/2 frames and buttons into nexys_a7_sat_top"
+    check: "answers, models and proofs == model on the same CNF; the dumped VGA frame's digits == the solution (givens white, solved green) and its text rows == the answer packet's counters"
+    no_bins: "system test"
+    tests: [py/sat/dv/test_board.py::test_cnf_over_uart, py/sat/dv/test_board.py::test_sudoku_on_board, py/sat/dv/test_board.py::test_keyboard_and_buttons, py/sat/dv/test_board.py::test_progress_stop_and_errors]
+    status: covered
+  - id: SAT-06
+    kind: system
+    title: "on the board: Vivado timing and resources at 100 MHz, sat_host.py CNFs and Sudokus from a PC, a typed Sudoku on the VGA monitor"
+    stimulus: "sat/scripts/build.tcl in Vivado; the board on the PC's USB-UART, a USB keyboard and a VGA monitor"
+    check: "WNS/WHS >= 0; sat_host.py answers check (models, proofs, CaDiCaL)"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado and board not run yet"

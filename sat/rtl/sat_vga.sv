@@ -65,19 +65,21 @@ module sat_vga #(
     localparam int MX = 40, MY = 80, MS = 5;               // variable map
     logic [5:0] gxo, gyo, mxo, myo;                         // offsets in gcell
     logic [6:0] gxc, gyc, mxc, myc;                         // gcell index
+    logic [6:0] gcell, grow;                                // grid cell gyc*9 + gxc, and gyc*9
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             gxo <= '0; gxc <= '0; gyo <= '0; gyc <= '0; mxo <= '0; mxc <= '0; myo <= '0; myc <= '0;
+            gcell <= '0; grow <= '0;
         end else if (pix_en) begin
-            if (hc == 10'(GX - 1)) begin gxo <= '0; gxc <= '0; end
-            else if (gxo == 6'(CS - 1)) begin gxo <= '0; gxc <= gxc + 1'b1; end
+            if (hc == 10'(GX - 1)) begin gxo <= '0; gxc <= '0; gcell <= grow; end
+            else if (gxo == 6'(CS - 1)) begin gxo <= '0; gxc <= gxc + 1'b1; gcell <= gcell + 1'b1; end
             else gxo <= gxo + 1'b1;
             if (hc == 10'(MX - 1)) begin mxo <= '0; mxc <= '0; end
             else if (mxo == 6'(MS - 1)) begin mxo <= '0; mxc <= mxc + 1'b1; end
             else mxo <= mxo + 1'b1;
             if (hc == 10'd799) begin
-                if (vc == 10'(GY - 1)) begin gyo <= '0; gyc <= '0; end
-                else if (gyo == 6'(CS - 1)) begin gyo <= '0; gyc <= gyc + 1'b1; end
+                if (vc == 10'(GY - 1)) begin gyo <= '0; gyc <= '0; grow <= '0; end
+                else if (gyo == 6'(CS - 1)) begin gyo <= '0; gyc <= gyc + 1'b1; grow <= grow + 7'd9; end
                 else gyo <= gyo + 1'b1;
                 if (vc == 10'(MY - 1)) begin myo <= '0; myc <= '0; end
                 else if (myo == 6'(MS - 1)) begin myo <= '0; myc <= myc + 1'b1; end
@@ -87,7 +89,6 @@ module sat_vga #(
     end
     wire in_grid = hc >= 10'(GX) && hc < 10'(GX + 9 * CS) && vc >= 10'(GY) && vc < 10'(GY + 9 * CS);
     wire in_map  = hc >= 10'(MX) && hc < 10'(MX + 64 * MS) && vc >= 10'(MY) && vc < 10'(MY + 64 * MS);
-    wire [6:0] gcell = 7'(gyc * 9 + gxc);
     wire [11:0] mvar = {myc[5:0], mxc[5:0]} + 12'd1;
 
     // shadow read: Sudoku scanner when in Sudoku view, else the map pixel's variable
@@ -117,12 +118,12 @@ module sat_vga #(
     end
 
     // ------------------------------------------------------------ counters to decimal
-    // double dabble, one number at a time, 40 clocks each, round robin
+    // double dabble, one number at a time, 40 clocks each, round robin (5 numbers)
     logic [39:0] bin;
     logic [51:0] bcd, bcd_w;                // 13 digits
     logic [5:0]  bstep;
-    logic [1:0]  bsel;
-    logic [51:0] dec_conf, dec_dec, dec_prop, dec_cyc;
+    logic [2:0]  bsel;
+    logic [51:0] dec_conf, dec_dec, dec_prop, dec_cyc, dec_nv;
     always_comb begin
         bcd_w = bcd;
         for (int i = 0; i < 13; i++)
@@ -131,13 +132,14 @@ module sat_vga #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             bin <= '0; bcd <= '0; bstep <= '0; bsel <= '0;
-            dec_conf <= '0; dec_dec <= '0; dec_prop <= '0; dec_cyc <= '0;
+            dec_conf <= '0; dec_dec <= '0; dec_prop <= '0; dec_cyc <= '0; dec_nv <= '0;
         end else if (bstep == '0) begin
             unique case (bsel)
-                2'd0: bin <= {8'd0, st_conf};
-                2'd1: bin <= {8'd0, st_dec};
-                2'd2: bin <= {8'd0, st_prop};
-                default: bin <= st_cyc;
+                3'd0: bin <= {8'd0, st_conf};
+                3'd1: bin <= {8'd0, st_dec};
+                3'd2: bin <= {8'd0, st_prop};
+                3'd3: bin <= st_cyc;
+                default: bin <= 40'(st_nv);
             endcase
             bcd <= '0; bstep <= 6'd1;
         end else begin
@@ -146,12 +148,13 @@ module sat_vga #(
             if (bstep == 6'd40) begin
                 bstep <= '0;
                 unique case (bsel)
-                    2'd0: dec_conf <= {bcd_w[50:0], bin[39]};
-                    2'd1: dec_dec  <= {bcd_w[50:0], bin[39]};
-                    2'd2: dec_prop <= {bcd_w[50:0], bin[39]};
-                    default: dec_cyc <= {bcd_w[50:0], bin[39]};
+                    3'd0: dec_conf <= {bcd_w[50:0], bin[39]};
+                    3'd1: dec_dec  <= {bcd_w[50:0], bin[39]};
+                    3'd2: dec_prop <= {bcd_w[50:0], bin[39]};
+                    3'd3: dec_cyc  <= {bcd_w[50:0], bin[39]};
+                    default: dec_nv <= {bcd_w[50:0], bin[39]};
                 endcase
-                bsel <= bsel + 1'b1;
+                bsel <= (bsel == 3'd4) ? 3'd0 : bsel + 1'b1;
             end else bstep <= bstep + 1'b1;
         end
     end
@@ -160,116 +163,153 @@ module sat_vga #(
 
     // ------------------------------------------------------------ text (2x font, 16 px cells)
     localparam int TX = 432;
+    // (functions with one exit: yowasp read_slang trips over early returns in nested calls)
     function automatic logic [5:0] ch(input byte c);
-        if (c >= "0" && c <= "9") return 6'(c - "0" + 1);
-        if (c >= "A" && c <= "Z") return 6'(c - "A" + 11);
-        case (c)
-            "+": return 6'd37; "-": return 6'd38; ".": return 6'd39; ":": return 6'd40;
-            "/": return 6'd41; "#": return 6'd42; "=": return 6'd43; "?": return 6'd44; ">": return 6'd45;
-            default: return 6'd0;
+        logic [5:0] r;
+        r = 6'd0;
+        if (c >= "0" && c <= "9") r = 6'(c - "0" + 1);
+        else if (c >= "A" && c <= "Z") r = 6'(c - "A" + 11);
+        else case (c)
+            "+": r = 6'd37; "-": r = 6'd38; ".": r = 6'd39; ":": r = 6'd40;
+            "/": r = 6'd41; "#": r = 6'd42; "=": r = 6'd43; "?": r = 6'd44; ">": r = 6'd45;
+            default: r = 6'd0;
         endcase
+        return r;
     endfunction
     // character i (0 = leftmost) of a string literal of n characters (packed, right-aligned)
     function automatic logic [5:0] str(input logic [8*14-1:0] s, input int n, input int i);
-        return (i < n) ? ch(s[8 * (n - 1 - i) +: 8]) : 6'd0;
+        logic [5:0] r;
+        r = (i < n) ? ch(s[8 * (n - 1 - i) +: 8]) : 6'd0;
+        return r;
     endfunction
     function automatic logic [5:0] num(input logic [51:0] d, input int nd, input int i);
         // digit i (0 = leftmost) of the right nd digits, leading zeros blank
         logic [3:0] v;
         logic lead;
-        if (i >= nd) return 6'd0;
-        v = d[4 * (nd - 1 - i) +: 4];
+        logic [5:0] r;
+        v = '0;
         lead = 1'b1;
-        for (int k = nd - 1; k > nd - 1 - i; k--) if (d[4 * k +: 4] != 4'd0) lead = 1'b0;
-        if (lead && v == 4'd0 && i != nd - 1) return 6'd0;
-        return 6'(v + 1);
+        r = 6'd0;
+        if (i < nd) begin
+            v = d[4 * (nd - 1 - i) +: 4];
+            for (int k = 12; k >= 0; k--) if (k < nd && k > nd - 1 - i && d[4 * k +: 4] != 4'd0) lead = 1'b0;
+            r = (lead && v == 4'd0 && i != nd - 1) ? 6'd0 : 6'(v + 1);
+        end
+        return r;
     endfunction
 
     wire [9:0] tx = hc - 10'(TX);
     wire [3:0] tcol = tx[7:4];
     wire [4:0] trow = vc[8:4];
-    logic [5:0] tchar;
-    logic [15:0] nv_bcd;
+    // what this text row shows (registered: changes once a line): a string of rn characters
+    // (rk 1), the right rn digits of a decimal number (rk 2), or nothing
+    logic [1:0]       rk, rk_q;
+    logic [8*14-1:0]  rs, rs_q;
+    logic [3:0]       rn, rn_q;
+    logic [51:0]      rd, rd_q;
+    logic             rhead_q;
     always_comb begin
-        int i;
-        i = int'(tcol);
-        nv_bcd = '0;
-        for (int b = 0; b < 4; b++) nv_bcd[4 * b +: 4] = 4'((16'(st_nv) / (b == 0 ? 1 : b == 1 ? 10 : b == 2 ? 100 : 1000)) % 10);
-        tchar = 6'd0;
+        rk = 2'd1; rs = '0; rn = '0; rd = '0;
         unique case (trow)
-            5'd2:  tchar = str("SAT SOLVER", 10, i);
+            5'd2:  begin rs = 112'("SAT SOLVER"); rn = 4'd10; end
             5'd4:  begin
-                if (busy) tchar = str("SOLVING", 7, i);
-                else if (!has_res) tchar = str("READY", 5, i);
+                if (busy) begin rs = 112'("SOLVING"); rn = 4'd7; end
+                else if (!has_res) begin rs = 112'("READY"); rn = 4'd5; end
                 else unique case (result)
-                    3'd1: tchar = str("SAT", 3, i);
-                    3'd2: tchar = str("UNSAT", 5, i);
-                    3'd3: tchar = str("UNKNOWN", 7, i);
-                    3'd4: tchar = str("NO MEMORY", 9, i);
-                    3'd5: tchar = str("CHECK FAILED", 12, i);
-                    3'd6: tchar = str("LOAD ERROR", 10, i);
-                    default: tchar = 6'd0;
+                    3'd1: begin rs = 112'("SAT"); rn = 4'd3; end
+                    3'd2: begin rs = 112'("UNSAT"); rn = 4'd5; end
+                    3'd3: begin rs = 112'("UNKNOWN"); rn = 4'd7; end
+                    3'd4: begin rs = 112'("NO MEMORY"); rn = 4'd9; end
+                    3'd5: begin rs = 112'("CHECK FAILED"); rn = 4'd12; end
+                    3'd6: begin rs = 112'("LOAD ERROR"); rn = 4'd10; end
+                    default: rk = 2'd0;
                 endcase
             end
-            5'd7:  tchar = str("CONFLICTS", 9, i);
-            5'd8:  tchar = num(dec_conf, 10, i);
-            5'd10: tchar = str("DECISIONS", 9, i);
-            5'd11: tchar = num(dec_dec, 10, i);
-            5'd13: tchar = str("IMPLIED", 7, i);
-            5'd14: tchar = num(dec_prop, 10, i);
-            5'd16: tchar = str("CLOCKS", 6, i);
-            5'd17: tchar = num(dec_cyc, 13, i);
-            5'd19: tchar = str("VARIABLES", 9, i);
-            5'd20: tchar = num({36'd0, nv_bcd}, 4, i);
-            5'd27: tchar = str("ENTER SOLVES", 12, i);
-            default: tchar = 6'd0;
+            5'd7:  begin rs = 112'("CONFLICTS"); rn = 4'd9; end
+            5'd8:  begin rk = 2'd2; rd = dec_conf; rn = 4'd10; end
+            5'd10: begin rs = 112'("DECISIONS"); rn = 4'd9; end
+            5'd11: begin rk = 2'd2; rd = dec_dec; rn = 4'd10; end
+            5'd13: begin rs = 112'("IMPLIED"); rn = 4'd7; end
+            5'd14: begin rk = 2'd2; rd = dec_prop; rn = 4'd10; end
+            5'd16: begin rs = 112'("CLOCKS"); rn = 4'd6; end
+            5'd17: begin rk = 2'd2; rd = dec_cyc; rn = 4'd13; end
+            5'd19: begin rs = 112'("VARIABLES"); rn = 4'd9; end
+            5'd20: begin rk = 2'd2; rd = dec_nv; rn = 4'd4; end
+            5'd27: begin rs = 112'("ENTER SOLVES"); rn = 4'd12; end
+            default: rk = 2'd0;
         endcase
-        if (hc < 10'(TX)) tchar = 6'd0;
+    end
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin rk_q <= '0; rs_q <= '0; rn_q <= '0; rd_q <= '0; rhead_q <= 0; end
+        else begin rk_q <= rk; rs_q <= rs; rn_q <= rn; rd_q <= rd; rhead_q <= trow == 5'd4; end
+    end
+    logic [5:0] tchar;
+    always_comb begin
+        tchar = 6'd0;
+        if (hc >= 10'(TX)) begin
+            if (rk_q == 2'd1) tchar = str(rs_q, int'(rn_q), int'(tcol));
+            else if (rk_q == 2'd2) tchar = num(rd_q, int'(rn_q), int'(tcol));
+        end
     end
 
-    // ------------------------------------------------------------ pixel (one pixel late)
+    // ------------------------------------------------------------ pixel (three pixel clocks)
+    // stage 0 registers this pixel's lookups (text character, cell contents, geometry), stage 1
+    // makes its colour (font rows), stage 2 drives the pins
     assign gv_i = gcell;
     logic [11:0] rgb;
-    logic        hs_q, vs_q, de_q;
-    logic        map_q, grid_q;
-    logic [1:0]  map_v;
+    logic        hs_0, vs_0, de_0, hs_q, vs_q, de_q;
+    logic        map_0, map_q, grid_0;
+    logic [1:0]  map_v0, map_v;
+    logic [5:0]  t_ch;
+    logic [2:0]  t_x, t_y;
+    logic        t_head;
+    logic [3:0]  g_d;
+    logic        g_given, g_thick, g_line, g_cur, g_in;
+    logic [5:0]  g_xo, g_yo;
     logic [11:0] grid_rgb, text_rgb;
 
     always_comb begin
         logic [7:0] frow;
         logic [5:0] dx, dy;
-        logic [3:0] d;
-        logic       given, on, thick;
-        // Sudoku gcell contents
-        given = gv_d != '0;
-        d     = given ? gv_d : show_sol ? dig[4 * gcell +: 4] : 4'd0;
-        dx    = gxo - 6'd4; dy = gyo - 6'd4;
-        frow  = ch_font(6'(d + 1), dy[4:2]);
-        on    = d != '0 && gxo >= 6'd4 && gxo < 6'd36 && gyo >= 6'd4 && gyo < 6'd36 && frow[3'd7 - dx[4:2]];
-        thick = ((gxc % 3) == 0 && gxo < 6'd2) || ((gxc % 3) == 2 && gxo >= 6'd38) ||
-                ((gyc % 3) == 0 && gyo < 6'd2) || ((gyc % 3) == 2 && gyo >= 6'd38);
-        if (thick) grid_rgb = 12'hFFF;
-        else if (gxo == '0 || gyo == '0) grid_rgb = 12'h555;
-        else if (on) grid_rgb = given ? 12'hFFF : (busy || !has_res || result != 3'd1) ? 12'h0DD : 12'h2E2;
-        else if (gcell == cursor) grid_rgb = 12'h228;
+        logic       on;
+        dx    = g_xo - 6'd4; dy = g_yo - 6'd4;
+        frow  = ch_font(6'(g_d + 1), dy[4:2]);
+        on    = g_d != '0 && g_in && frow[3'd7 - dx[4:2]];
+        if (g_thick) grid_rgb = 12'hFFF;
+        else if (g_line) grid_rgb = 12'h555;
+        else if (on) grid_rgb = g_given ? 12'hFFF : (busy || !has_res || result != 3'd1) ? 12'h0DD : 12'h2E2;
+        else if (g_cur) grid_rgb = 12'h228;
         else grid_rgb = 12'h000;
-        // text
-        frow = ch_font(tchar, vc[3:1]);
-        text_rgb = (tchar != '0 && frow[3'd7 - tx[3:1]]) ?
-                   ((trow == 5'd4) ? (has_res && result == 3'd1 ? 12'h2E2 :
-                                      has_res && result == 3'd2 ? 12'hE44 : 12'hEE2) : 12'hCCC) : 12'h000;
+        frow = ch_font(t_ch, t_y);
+        text_rgb = (t_ch != '0 && frow[3'd7 - t_x]) ?
+                   (t_head ? (has_res && result == 3'd1 ? 12'h2E2 :
+                              has_res && result == 3'd2 ? 12'hE44 : 12'hEE2) : 12'hCCC) : 12'h000;
     end
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            rgb <= '0; map_v <= '0; hs_q <= 1; vs_q <= 1; de_q <= 0; map_q <= 0; grid_q <= 0;
+            rgb <= '0; map_v <= '0; map_v0 <= '0; hs_0 <= 1; vs_0 <= 1; de_0 <= 0; hs_q <= 1; vs_q <= 1;
+            de_q <= 0; map_0 <= 0; map_q <= 0; grid_0 <= 0;
+            t_ch <= '0; t_x <= '0; t_y <= '0; t_head <= 0;
+            g_d <= '0; g_given <= 0; g_thick <= 0; g_line <= 0; g_cur <= 0; g_in <= 0; g_xo <= '0; g_yo <= '0;
             vga_hs <= 1; vga_vs <= 1; vga_r <= '0; vga_g <= '0; vga_b <= '0;
         end else if (pix_en) begin
-            // stage 1: this pixel's colour (the map's shadow read was issued last pixel)
-            de_q <= de; hs_q <= !(hc >= 10'd656 && hc < 10'd752); vs_q <= !(vc >= 10'd490 && vc < 10'd492);
-            map_q <= in_map && !sudoku_view; grid_q <= in_grid && sudoku_view;
-            map_v <= sh_rd;              // read of this pixel's variable (address steady since last pixel)
-            rgb <= (in_grid && sudoku_view) ? grid_rgb : text_rgb;
+            // stage 0
+            de_0 <= de; hs_0 <= !(hc >= 10'd656 && hc < 10'd752); vs_0 <= !(vc >= 10'd490 && vc < 10'd492);
+            map_0 <= in_map && !sudoku_view; grid_0 <= in_grid && sudoku_view;
+            map_v0 <= sh_rd;             // read of this pixel's variable (address steady since last pixel)
+            t_ch <= tchar; t_x <= tx[3:1]; t_y <= vc[3:1]; t_head <= rhead_q;
+            g_given <= gv_d != '0;
+            g_d     <= (gv_d != '0) ? gv_d : show_sol ? dig[4 * gcell +: 4] : 4'd0;
+            g_thick <= ((gxc % 3) == 0 && gxo < 6'd2) || ((gxc % 3) == 2 && gxo >= 6'd38) ||
+                       ((gyc % 3) == 0 && gyo < 6'd2) || ((gyc % 3) == 2 && gyo >= 6'd38);
+            g_line  <= gxo == '0 || gyo == '0;
+            g_cur   <= gcell == cursor;
+            g_in    <= gxo >= 6'd4 && gxo < 6'd36 && gyo >= 6'd4 && gyo < 6'd36;
+            g_xo <= gxo; g_yo <= gyo;
+            // stage 1
+            de_q <= de_0; hs_q <= hs_0; vs_q <= vs_0; map_q <= map_0; map_v <= map_v0;
+            rgb <= grid_0 ? grid_rgb : text_rgb;
             // stage 2: out
             vga_hs <= hs_q; vga_vs <= vs_q;
             if (!de_q) {vga_r, vga_g, vga_b} <= '0;

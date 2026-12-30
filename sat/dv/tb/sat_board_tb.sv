@@ -54,20 +54,19 @@ module sat_board_tb;
     endtask
 
     task automatic frame(input string path);
-        int f;
-        logic [9:0] h1, v1, h2, v2;
+        int f, k;
         f = $fopen(path, "w");
         $fwrite(f, "P3\n640 480\n15\n");
-        // wait for the start of a frame, then sample pixels two pixel-clocks late (VGA pipeline)
+        // wait for the pixel clock that starts pixel (0,0) into the VGA pipeline (3 pixel clocks
+        // long: lookups, colour, pins): the pins show it two pixel clocks later
         do @(posedge clk); while (!(dut.pix_en && dut.u_vga.hc == 0 && dut.u_vga.vc == 0));
-        h1 = '1; v1 = '1; h2 = '1; v2 = '1;
-        forever begin
+        k = -2;
+        while (k < 800 * 480 - 1) begin
             @(posedge clk);
             if (dut.pix_en) begin
                 #1;
-                if (h2 < 640 && v2 < 480) $fwrite(f, "%0d %0d %0d\n", VGA_R, VGA_G, VGA_B);
-                if (h2 == 639 && v2 == 479) break;
-                h2 = h1; v2 = v1; h1 = dut.u_vga.hc; v1 = dut.u_vga.vc;
+                k++;
+                if (k >= 0 && k % 800 < 640) $fwrite(f, "%0d %0d %0d\n", VGA_R, VGA_G, VGA_B);
             end
         end
         $fclose(f);

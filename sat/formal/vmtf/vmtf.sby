@@ -1,0 +1,31 @@
+# The SAT solver's VMTF decision queue (sat/rtl/sat_vmtf.sv): one ordered doubly-linked list and
+# the search invariant (every variable newer than search is assigned) hold in every run, so a
+# pick gives the newest unassigned variable. Unbounded (abc pdr) on 3 variables with 3-bit stamps
+# (renumbering every few bumps) and on 6 variables (nv <= 2^STW - 2); cover (renumber, pick) on 7 variables.
+[tasks]
+prove
+prove7
+cover
+
+[options]
+prove: mode prove
+prove7: mode prove
+cover: mode cover
+cover: depth 40
+
+[engines]
+prove: abc pdr
+prove7: abc pdr
+cover: smtbmc yices
+
+[script]
+prove: read_slang -j 1 -D FORMAL sat_vmtf.sv vmtf_formal.sv --top sat_vmtf_formal -G VW=2 -G STW=3
+prove7: read_slang -j 1 -D FORMAL sat_vmtf.sv vmtf_formal.sv --top sat_vmtf_formal -G VW=3 -G STW=3
+cover: read_slang -j 1 -D FORMAL sat_vmtf.sv vmtf_formal.sv --top sat_vmtf_formal -G VW=3 -G STW=3
+prep -top sat_vmtf_formal
+memory_map
+opt -fast
+
+[files]
+../../rtl/sat_vmtf.sv
+vmtf_formal.sv

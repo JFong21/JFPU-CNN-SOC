@@ -93,3 +93,104 @@ def test_cnf_over_uart():
         assert (s.result == M.SAT) == M.ref_solve(p.nv, p.cls)
         if s.result == M.UNSAT and p.proof:
             assert M.check_drup(p.nv, p.cls, a["proof"]), p.name
+
+
+def grid_digits(g):
+    return [0 if ch in ".0" else int(ch) for ch in g if ch in ".0123456789"]
+
+
+def test_sudoku_on_board():
+    """'G' grid + 'Y': the board's own encoder (sat_sudoku) gives the solver the same CNF as
+    model/puzzles.py: same answer, statistics and proof as the model on that CNF"""
+    names = ["hard", "inkala", "17clue", "contradiction"]
+    script = []
+    for nm in names:
+        script += [U(P.grid_cmd(Z.SUDOKUS[nm])), U(P.sudoku_cmd(0, proof=(nm == "contradiction"))), "A"]
+    data, _ = run("sudoku", script)
+    answers = P.parse_stream(data)
+    assert len(answers) == len(names)
+    for nm, a in zip(names, answers):
+        p = S.Prob(*Z.sudoku(Z.SUDOKUS[nm]), proof=(nm == "contradiction"), name=nm)
+        check_answer(p, a)
+        if a["result"] == M.SAT:
+            assert Z.sudoku_ok(Z.SUDOKUS[nm], Z.sudoku_decode(a["model"]))
+
+
+KEY = {d: c for d, c in zip(range(10), ["45", "16", "1e", "26", "25", "2e", "36", "3d", "3e", "46"])}
+
+
+def keys(codes):
+    out = []
+    for c in codes:
+        ext = c.startswith("e0")
+        b = c[2:] if ext else c
+        out += (["K e0"] if ext else []) + ["K " + b] + (["K e0"] if ext else []) + ["K f0", "K " + b]
+    return out
+
+
+def test_keyboard_and_buttons(tmp_path):
+    """F1 clears the grid; a puzzle typed on the keyboard (digits, arrows) and Enter: solved
+    (answer packet == model of the typed grid); the VGA frame shows the solved grid. BTNL loads
+    built-in grid SW[2:0] (golden), BTNC solves it; Esc stops a slowed-down solve (UNKNOWN)."""
+    # type the first two rows of 'escargot' and a cell further down with arrows
+    g = [0] * 81
+    seq = ["05"]                                   # F1: clear
+    row0 = grid_digits(Z.SUDOKUS["escargot"])[:18]
+    for i, d in enumerate(row0):
+        g[i] = d
+        seq.append(KEY[d] if d else "29")          # Space clears
+        seq.append("e074")                         # right arrow
+    # cursor is now at cell 18; move down 2 rows (cell 36) and type 7
+    seq += ["e072", "e072", KEY[7], "5a"]          # down, down, 7, Enter
+    g[36] = 7
+    frame = str(tmp_path / "kb.ppm")
+    script = keys(seq) + ["A", "F " + frame,
+                          "S 0004", "B l", "B c", "A",                       # golden by button
+                          "S 1004", "B c", "W 3000000", "K 76", "A"]         # slowed, Esc
+    data, _ = run("keys", script)
+    answers = P.parse_stream(data)
+    assert len(answers) == 3
+    p = S.Prob(*Z.sudoku(g), proof=False, name="typed")
+    check_answer(p, answers[0])
+    p = S.Prob(*Z.sudoku(Z.SUDOKUS["golden"]), proof=False, name="golden")
+    check_answer(p, answers[1])
+    assert answers[2]["result"] == M.UNK_LIMIT
+    # the frame: every cell's digit drawn where expected (white givens, green solved)
+    from vga_read import read_ppm, sudoku_digits
+    img = read_ppm(frame)
+    sol = Z.sudoku_decode(answers[0]["model"])
+    digs, colours = sudoku_digits(img)
+    assert digs == sol
+    assert all(colours[i] == ("given" if g[i] else "solved") for i in range(81))
+    # the text panel: result and counters of that solve, in decimal
+    from vga_read import text_line
+    a = answers[0]
+    assert text_line(img, 4) == "SAT"
+    assert text_line(img, 8) == str(a["conflicts"]) and text_line(img, 11) == str(a["decisions"])
+    assert text_line(img, 14) == str(a["props"]) and text_line(img, 17) == str(a["cycles"])
+    assert text_line(img, 20) == "729"
+
+
+def test_progress_stop_and_errors():
+    """'Q' answers a progress packet while solving; 'X' stops (UNKNOWN); a conflict limit gives
+    UNKNOWN once that many conflicts are reached (as the model); a bad literal, too many variables and a solve
+    without a load give 6 (load error); the empty clause gives UNSAT."""
+    php = S.Prob(*Z.pigeonhole(6), proof=False, name="php6")
+    script = [U(P.load_cmd(php.nv, php.cls)), U(P.solve_cmd()), "W 200000", U(P.QUERY), "W 100000",
+              U(P.STOP), "A",
+              U(P.load_cmd(php.nv, php.cls)), U(P.solve_cmd(limit=100)), "A",
+              U(P.load_cmd(3, [[1, 2], [4]])), U(P.solve_cmd()), "A",
+              U(P.load_cmd(5000, [[1]])), U(P.solve_cmd()), "A",
+              U(P.solve_cmd()), "A",
+              U(P.load_cmd(3, [[1], []])), U(P.solve_cmd(proof=True)), "A"]
+    data, _ = run("errors", script)
+    prog = []
+    answers = P.parse_stream(data, prog)
+    assert len(answers) == 6 and len(prog) == 1
+    assert prog[0]["result"] == 0 and 0 < prog[0]["conflicts"] <= answers[0]["conflicts"]
+    assert answers[0]["result"] == M.UNK_LIMIT
+    s = S.model_of(S.Prob(php.nv, php.cls, limit=100), "board")
+    # the limit is checked at decisions, and conflicts can come in a row: >= 100, == the model
+    assert answers[1]["result"] == M.UNK_LIMIT and answers[1]["conflicts"] == s.stats["conflicts"] >= 100
+    assert [a["result"] for a in answers[2:5]] == [M.ERR_LOAD] * 3
+    assert answers[5]["result"] == M.UNSAT and answers[5]["proof"] == bytes([0x61, 0])

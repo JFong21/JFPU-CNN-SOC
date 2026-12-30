@@ -61,6 +61,7 @@ so in the coverage column.
 | `mpeg` | stand-alone MPEG-1 video decoder and player: start-code search, header and macroblock parsing, VLC tables, dequantizer, ffmpeg's integer IDCT, half-pel motion compensation (I/P/B), 4 frame buffers in block RAM, decode-to-display reordering, 640x480 VGA at the stream's frame rate, in RTL with no CPU at 50 MHz; the stream in over netstack UDP with flow control. PC side mpeg/host/mp_send.py; generated / freely licensed video only | mpeg/ (separate top mpeg/board/nexys_a7_mpeg_top.sv) |
 | `gpu` | stand-alone programmable SIMT GPU: shader programs (gpu/model/gpc.py's language or assembly) run once per pixel, 16 threads a warp on 16 lanes in lockstep, 8 warps in an 8-clock barrel, hardware divergence stack (immediate post-dominator reconvergence, exits, overflow kill), per-lane register files and constant memory, 320 x 240 RGB444 double framebuffer, VGA 2x, programs and uniforms over the USB-UART at 1 Mbaud; no CPU. PC side gpu/host/gp_load.py | gpu/ (separate top gpu/board/nexys_a7_gp_top.sv) |
 | `stab` | stand-alone video stabilizer: 320 x 240 YCbCr 4:2:0 frames from Ethernet (UDP line pairs, stab/host/vs_send.py) or an OV7670 camera, Harris corners on a half-size picture, two-level block matching with sub-pixel parabola, RANSAC + least-squares similarity fit, alpha-beta smoothing of the camera path with margins, bilinear warp with crop zoom on VGA (4 layouts); 3 frame buffers newest-wins; no CPU | stab/ (separate top stab/board/nexys_a7_vs_top.sv) |
+| `sat` | stand-alone Boolean SAT solver: CDCL (two watched literals in clause headers, 1-UIP learning, VMTF, Luby restarts, reduction, model check, DRAT proof) in RTL with no CPU; CNFs over the USB-UART, Sudokus typed on a USB keyboard and encoded on the board, VGA view | sat/board/nexys_a7_sat_top.sv, sat/scripts/build.tcl |
 
 ## How to read the tables
 
@@ -80,7 +81,7 @@ so in the coverage column.
 
 ## Summary
 
-416 scenarios: 20 closed, 364 covered, 32 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+422 scenarios: 20 closed, 369 covered, 33 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -120,6 +121,7 @@ so in the coverage column.
 | [MPEG](#mpeg) MPEG-1 video player (mpeg/, guide 73) | 8 | 7 | 0 | 1 | 0 |
 | [GPU](#gpu) Programmable SIMT GPU: shaders on 16-lane warps with a hardware divergence stack (separate top, guide 74) | 8 | 7 | 0 | 1 | 0 |
 | [STAB](#stab) Hardware video stabilizer: camera motion from corners, RANSAC, path smoothing, warp on VGA (separate top, guide 75) | 17 | 15 | 0 | 2 | 0 |
+| [SAT](#sat) Boolean SAT solver: CDCL with watched literals, learning, VMTF, restarts, reduction and DRAT proofs in RTL (separate top, guide 77) | 6 | 5 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -179,6 +181,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | GPU-08 | on the board: Vivado timing and resources at 100 MHz, gp_load.py from a PC over the USB-UART, a monitor | gap | Vivado done (0576fad: 100 MHz met, WNS +0.445 ns, WHS +0.030, 13,109 LUT, 93 BRAM tiles, 64 DSP); board not run |
 | STAB-09 | on the board: Vivado timing and resources at 50 MHz, vs_send.py from a PC over a real cable (and an OV7670), a monitor | gap | Vivado 2023.2 (c46946b): 50 MHz met, WNS +3.021 ns, WHS +0.025 ns, 12,981 LUT, 16,222 FF, 107.5 BRAM tiles (frame buffers 90 RAMB36), 67 DSP; board not run |
 | KVS-08 | on the board: Vivado timing and resources at 50 MHz with the MIG, kv_client.py / memcaslap from a PC over a real cable | gap | Vivado 2023.2 (024f6f1): 50 MHz met, WNS +1.316 ns, WHS +0.024 ns, 12,532 LUT (MIG 3,385), 11,163 FF, 12 RAMB36, 0 DSP; board not run |
+| SAT-06 | on the board: Vivado timing and resources at 100 MHz, sat_host.py CNFs and Sudokus from a PC, a typed Sudoku on the VGA monitor | gap | Vivado and board not run yet |
 
 ## CORE
 
@@ -1068,6 +1071,26 @@ pins with a PC on the RMII cable (dv/tb/vs_board_tb.sv). formal/vs_bufctl proves
 | KVS-06 | system | real clients on Linux's network stack against the board simulation through a TAP device: kv_client.py (answers = a real memcached's), libmemcached memccp --udp (files read back), memcaslap -U (no errors, no disorder), a client restart | sudo make -C kvs tap (needs root, /dev/net/tun, apt memcached libmemcached-tools) | byte-equal answers vs memcached; memccp files intact; memcaslap reports no failures | _system test with unmodified clients_ | `py/kvs/dv/test_tap.py` | covered |
 | KVS-07 | feature | formal: kv_tx cuts each committed answer into the right pieces (sizes, sequence/total headers, destination, byte order), offers one only when the stack is neither sending nor holding received frames, and keeps it steady until taken; kv_rx keeps or counts every datagram to port 11211, hands requests over in arrival order with the right length and never holds the stack (k-induction, 2 and 4 slots) | make -C kvs formal (formal/Makefile kvs) | tx prove + cover, rx prove2/prove4 + cover PASS; formal/mutate.py kv_* 10/10 caught | _formal_ | `formal/kv_tx/kv_tx.sby:prove`<br>`formal/kv_tx/kv_tx.sby:cover`<br>`formal/kv_rx/kv_rx.sby:prove2`<br>`formal/kv_rx/kv_rx.sby:prove4`<br>`formal/kv_rx/kv_rx.sby:cover`<br>`make/kvs:formal` | covered |
 | KVS-08 | system | on the board: Vivado timing and resources at 50 MHz with the MIG, kv_client.py / memcaslap from a PC over a real cable | kvs/scripts/build.tcl in Vivado; the board and a PC at 192.168.7.1 | WNS/WHS >= 0; set/get/stats from the PC | _lab_ |  | gap: Vivado 2023.2 (024f6f1): 50 MHz met, WNS +1.316 ns, WHS +0.024 ns, 12,532 LUT (MIG 3,385), 11,163 FF, 12 RAMB36, 0 DSP; board not run |
+
+## SAT
+
+**Boolean SAT solver: CDCL with watched literals, learning, VMTF, restarts, reduction and DRAT proofs in RTL (separate top, guide 77)** (builds: sat)
+
+sat/model/sat_model.py is the specification: the RTL makes the same decisions, conflicts,
+learnt clauses, restarts and reductions in the same order and writes the same proof bytes.
+The model is checked against CaDiCaL (pysat) and an independent RUP proof checker.
+sat/dv/test_core.py runs sat_core (dv/tb/sat_tb.sv) against the model event for event,
+test_board.py the whole board top on its pins (dv/tb/sat_board_tb.sv). sat/formal/vmtf proves
+the decision queue (abc pdr, outside the formal CI).
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| SAT-01 | feature | the reference model solves CNF by CDCL as specified (two watched literals in clause headers, 1-UIP learning with LBD, VMTF + phase saving, Luby restarts, reduction with compaction and the tight-memory repeat, model self-check, binary DRAT proof); its answers agree with CaDiCaL, its models satisfy every clause and its proofs pass an independent RUP checker | make -C sat model: 60 random 3-SAT problems near the threshold (20..59 variables) with small memories; make -C sat host: a Sudoku and pigeonhole 7-in-6 through the PC tool | SAT/UNSAT == CaDiCaL (pysat); SAT models satisfy every clause; UNSAT proofs pass sat_model.check_drup | _differential test against an independent solver and proof checker_ | `make/sat:model`<br>`make/sat:host` | covered |
+| SAT-02 | feature | the solver core (sat_core + sat_vmtf + sat_drat) makes the same decisions, conflicts, learnt clauses (literals, LBD, backjump level), restarts, reductions and stamp renumberings as the model, in the same order, and gives the same answer, statistics, model and proof bytes: random 2/3/4/5-SAT with unit clauses mixed in, Sudokus, pigeonhole, adder and multiplier miters, factoring, queens, colouring | dv/test_core.py: 200 random 3-SAT with the clock enable and the proof sink stalling at random (small memories, frequent reductions), 60 mixed k-SAT, every built-in Sudoku and 12 benchmarks at the board's sizes | trace == model event for event, then answer/statistics/model/proof; SAT models satisfy every clause; CaDiCaL agrees; UNSAT proofs pass check_drup | _event-for-event reference model_ | `py/sat/dv/test_core.py::test_random_3sat_small`<br>`py/sat/dv/test_core.py::test_random_ksat_mixed`<br>`py/sat/dv/test_core.py::test_sudoku_board_size`<br>`py/sat/dv/test_core.py::test_benchmarks_board_size` | covered |
+| SAT-03 | error | memory pressure and limits: reductions that find the memories nearly full drop glue clauses and repeat, 10-bit stamps run out and are renumbered, originals that leave no room answer MEMORY; loader edge cases (empty clause, tautology, duplicate literals, unit clauses, contradicting units, literal above nv, nv 0 or too big, clause/literal memory overflow while loading); conflict limit, stop at a decision, a solve after a finished solve | dv/test_core.py: php6/add6/r60 with small maxl and memories; hand-made loads; limits and stop_at | trace and answer == model (MEMORY 4, LOADERR 6, UNKNOWN 3 where the model says so) | _event-for-event reference model_ | `py/sat/dv/test_core.py::test_reduce_memory_and_renumber`<br>`py/sat/dv/test_core.py::test_load_edge_cases`<br>`py/sat/dv/test_core.py::test_limits_and_stop` | covered |
+| SAT-04 | feature | formal: the VMTF decision queue keeps one doubly-linked list over 1..nv with stamps growing along it, keeps sstamp == STAMP[search] and every variable newer than search assigned, picks an unassigned variable with every newer one assigned (or 0 when all are), and leaves a bumped variable last, for every run with free clock enable, back-to-back unassigns and renumbering (unbounded, abc pdr) | make -C sat formal (sat/formal/vmtf/vmtf.sby: prove on 3 variables with 3-bit stamps, prove7 on 6, cover of renumbering and a pick) | prove PASS, cover PASS; sat/formal/mutate.py 7/7 mutants caught (one is the stale-sstamp bug this proof found) | _formal_ | `make/sat:formal`<br>`make/sat:formal-mut` | covered |
+| SAT-05 | system | the whole board top on its pins: a CNF over the UART at 1 Mbaud with the proof streamed in D chunks, Sudokus encoded on the board (G + Y) giving the model's answers, a grid typed on the PS/2 keyboard and solved with Enter, built-in grids by button, Esc stop in slow motion, progress (Q) and stop (X), conflict limits, bad literals, too many variables, a solve with nothing loaded, the empty clause; the VGA frame shows the solved grid and the counters | dv/test_board.py: scripted UART bytes, PS/2 frames and buttons into nexys_a7_sat_top | answers, models and proofs == model on the same CNF; the dumped VGA frame's digits == the solution (givens white, solved green) and its text rows == the answer packet's counters | _system test_ | `py/sat/dv/test_board.py::test_cnf_over_uart`<br>`py/sat/dv/test_board.py::test_sudoku_on_board`<br>`py/sat/dv/test_board.py::test_keyboard_and_buttons`<br>`py/sat/dv/test_board.py::test_progress_stop_and_errors` | covered |
+| SAT-06 | system | on the board: Vivado timing and resources at 100 MHz, sat_host.py CNFs and Sudokus from a PC, a typed Sudoku on the VGA monitor | sat/scripts/build.tcl in Vivado; the board on the PC's USB-UART, a USB keyboard and a VGA monitor | WNS/WHS >= 0; sat_host.py answers check (models, proofs, CaDiCaL) | _lab_ |  | gap: Vivado and board not run yet |
 
 ## Test reference forms
 

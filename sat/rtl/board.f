@@ -1,6 +1,7 @@
 sat_ram.sv
 sat_fifo.sv
 sat_drat.sv
+sat_vmtf.sv
 sat_core.sv
 sat_link.sv
 sat_sudoku.sv

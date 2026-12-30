@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(ROOT, "model"))
 import sat_model as M      # noqa: E402
 
 BUILD = os.path.join(HERE, "build")
-RTL = [os.path.join(ROOT, "rtl", f) for f in ("sat_ram.sv", "sat_fifo.sv", "sat_drat.sv", "sat_core.sv")]
+RTL = [os.path.join(ROOT, "rtl", f) for f in ("sat_ram.sv", "sat_fifo.sv", "sat_drat.sv", "sat_vmtf.sv", "sat_core.sv")]
 
 # testbench sizes -> model config
 SIZES = {

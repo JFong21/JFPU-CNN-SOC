@@ -17,7 +17,7 @@ module sat_tb #(
     always #5 clk = ~clk;
 
     logic ld_bad = 0;
-    logic ce, ld_start, tk_v, tk_end, tk_rdy, go, stop, busy, done;
+    logic ce, searching, ld_start, tk_v, tk_end, tk_rdy, go, stop, busy, done;
     logic [VW-1:0] ld_nv, mr_var, vm_var, st_nv;
     logic [15:0] tk_lit;
     logic [31:0] go_limit; logic [19:0] go_maxl; logic go_proof;
