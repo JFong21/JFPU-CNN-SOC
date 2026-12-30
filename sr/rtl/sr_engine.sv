@@ -6,7 +6,8 @@
 //   layers   1 -> 16 (K 1: 9 steps a pixel), 16 -> 16, 16 -> 16, 16 -> 4 (K 4: 36 steps); the
 //            36-step layers set the pace: ~36 clocks an LR pixel, ~0.70 M clocks a frame
 //   writer   the last layer's 4 outputs (channel 2 dy + dx) as two 18-bit words {dx 1, dx 0}:
-//            HR row 2y (+0) and 2y + 1 at word (2y + dy) * 160 + x
+//            HR row 2y (+0) and 2y + 1 at word (2y + dy) * 160 + x; 0 for the outer EDGE LR
+//            pixels a side, where the network is worse than bicubic (zero padding, untrained)
 // me_start starts a frame (the buffer controller has made a buffer PROC); me_done when the last
 // words are written.
 module sr_engine import sr_pkg::*; #(
@@ -73,6 +74,8 @@ module sr_engine import sr_pkg::*; #(
     logic        last_px;
     assign r4 = wph && running;         // the pixel leaves with its second word
     assign last_px = ox == 8'(W - 1) && oy == 7'(H - 1);
+    logic        edge_px;               // within EDGE LR pixels of the frame's side
+    assign edge_px = ox < 8'(EDGE) || ox >= 8'(W - EDGE) || oy < 7'(EDGE) || oy >= 7'(H - EDGE);
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ox <= '0; oy <= '0; wph <= 1'b0; er_en <= 1'b0; er_addr <= '0; er_data <= '0;
@@ -86,7 +89,8 @@ module sr_engine import sr_pkg::*; #(
                 if (v4) begin
                     er_en   <= 1'b1;
                     er_addr <= 16'(({8'd0, oy, wph}) * 16'(W) + 16'(ox));
-                    er_data <= wph ? d4[35:18] : d4[17:0];
+                    // the outer EDGE LR pixels keep plain bicubic (sr_model.residual())
+                    er_data <= edge_px ? 18'd0 : wph ? d4[35:18] : d4[17:0];
                     wph     <= !wph;
                     if (wph) begin
                         if (ox == 8'(W - 1)) begin ox <= '0; oy <= oy + 1'b1; end

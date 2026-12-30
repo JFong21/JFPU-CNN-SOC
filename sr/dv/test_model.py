@@ -132,6 +132,15 @@ def test_chroma_up():
     assert np.all(np.diff(up[0]) >= 0)
 
 
+def test_edges_are_bicubic():
+    """the outer EDGE LR pixels (2 EDGE HR pixels) a side have a 0 residual; inside they don't"""
+    e = 2 * M.EDGE
+    for lr in pictures():
+        r = M.residual(lr, PARAMS)
+        assert not r[:e].any() and not r[-e:].any() and not r[:, :e].any() and not r[:, -e:].any()
+    assert M.residual(pictures()[0], PARAMS)[e:-e, e:-e].any()
+
+
 def test_screen_layouts():
     lr = pictures()[1]
     ch = np.full((M.CH, M.CW, 2), 128)

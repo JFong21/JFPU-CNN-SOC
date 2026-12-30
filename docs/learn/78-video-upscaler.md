@@ -146,7 +146,8 @@ of the output row.
 
 **Window.** For each output pixel the loader shifts one new column (3 values, read from the ring)
 into a 3 x 3 window. Outside the frame it shifts in zeros (zero padding), so the edges need no
-special case later.
+special case later. (The network is weak within 2 LR pixels of the sides, so the engine's
+writer replaces its residual there with 0; see 78.10.)
 
 **Compute.** A copy of the window goes to the multiply-accumulate part. It takes S steps a pixel;
 each step multiplies K window values (one position, K channels) by their weights, for all COUT
@@ -234,21 +235,28 @@ the integers in `sr/mem/` through the bit-exact model the RTL matches.
 | PSNR dB / SSIM (luma) | Set5 | Set14 | BSD100 | Urban100 |
 |---|---|---|---|---|
 | bicubic (MATLAB; the hardware's integer bicubic scores the same) | 33.64 / 0.9293 | 30.21 / 0.8682 | 29.55 / 0.8426 | 26.65 / 0.8406 |
-| float network, 16 channels | 36.14 / 0.9528 | 32.19 / 0.9046 | 31.14 / 0.8859 | 28.80 / 0.8954 |
-| float network, 24 channels (not built) | 36.04 / 0.9535 | 32.20 / 0.9058 | 31.15 / 0.8872 | 28.93 / 0.8984 |
-| **int8 network = the hardware** | **36.10 / 0.9521** | **32.16 / 0.9041** | **31.12 / 0.8854** | **28.79 / 0.8948** |
-| gain over bicubic | **+2.46 dB** | **+1.95 dB** | **+1.58 dB** | **+2.14 dB** |
+| float network, 16 channels (no edge rule) | 36.14 / 0.9528 | 32.19 / 0.9046 | 31.14 / 0.8859 | 28.80 / 0.8954 |
+| float network, 24 channels (not built, no edge rule) | 36.04 / 0.9535 | 32.20 / 0.9058 | 31.15 / 0.8872 | 28.93 / 0.8984 |
+| **int8 network = the hardware** (bicubic on the outer 2 LR pixels) | **36.30 / 0.9521** | **32.24 / 0.9041** | **31.18 / 0.8854** | **28.79 / 0.8948** |
+| gain over bicubic | **+2.66 dB** | **+2.03 dB** | **+1.63 dB** | **+2.14 dB** |
 | pictures better than bicubic | 5 / 5 | 14 / 14 | 100 / 100 | 100 / 100 |
-| smallest gain | +0.62 dB | +0.54 dB | +0.39 dB | +0.64 dB |
-| 320 x 240 crops (board size): bicubic → int8 | 38.84 → 39.29 (1) | 29.56 → 31.66 (12) | 28.93 → 30.54 (100) | 25.98 → 28.14 (99) |
+| smallest gain | +0.75 dB | +0.55 dB | +0.40 dB | +0.63 dB |
+| 320 x 240 crops (board size): bicubic → int8 | 38.84 → 40.18 (1) | 29.56 → 31.77 (12) | 28.93 → 30.62 (100) | 25.98 → 28.13 (99) |
 
-The network beats bicubic on every one of the 219 test pictures, by +1.6 to +2.5 dB on average.
-Turning it into integers costs 0.01-0.04 dB. 24 channels (1.6x the multipliers) would add
+The network beats bicubic on every one of the 219 test pictures, by +1.6 to +2.7 dB on average.
+Turning it into integers costs 0.01-0.04 dB (compared without the edge rule). 24 channels (1.6x the multipliers) would add
 0.00-0.13 dB, so it isn't worth it here. For scale, the x2 numbers usually quoted for SRCNN
 (the first CNN upscaler, ~57,000 weights) are 36.66 / 32.45 / 31.36 / 29.50: this network, with
 about a tenth of the weights, is 0.2-0.7 dB behind it. The smallest gains
 are on fine, aliased texture (the tablecloth in Set14's barbara, +0.19 dB on its centre crop):
 once a pattern has folded into a different one in the small picture, no upscaler can unfold it.
+
+**Frame edges.** Near the frame's sides the network sees mostly zero padding, and training never
+scored those pixels (`train.py` leaves 8 HR pixels of each patch's edge out of the loss). The
+review found it worse than bicubic there: on Set5 the outermost HR ring was 6 dB worse, and
+rings 0-3 were worse on all four sets, then better from ring 4 in. So the engine writes a zero
+residual for the outer `EDGE` = 2 LR pixels on every side (4 HR pixels): the picture is plain
+bicubic there. That raised the scorecard by 0.0-0.2 dB and removed a visible frame on the screen.
 
 ## 78.11 Try it
 

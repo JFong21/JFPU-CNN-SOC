@@ -10,6 +10,10 @@ A frame comes in as 160 x 120 YCbCr 4:2:0 (luma 160 x 120, chroma 80 x 60 (Cb, C
             HR pixels that the LR pixel becomes (channel 2 dy + dx), in pixel units.
   bicubic   x2, MATLAB's imresize kernel (a = -0.5) as exact integers: taps (-3, 29, 111, -9)/128
             and (-9, 111, 29, -3)/128, mirrored edges; vertical then horizontal, one rounding.
+  edges     the residual of the outer EDGE = 2 LR pixels on every side (4 HR pixels) is 0: there
+            the network sees mostly zero padding and was never trained (train.py leaves patch
+            edges out of the loss), and it was worse than bicubic (up to 6 dB on Set5's outer
+            ring), so the picture is plain bicubic there.
   output    network = clamp(bicubic + residual, 0, 255): the network only learns what bicubic
             misses. The display makes bicubic on the fly from the LR frame (it shows it beside
             the network's picture), so the engine stores only the residual.
@@ -30,6 +34,7 @@ C = 16
 CHANS = [1, C, C, C, 4]
 K = [1, 4, 4, 4]                # products per output channel per clock in each layer (RTL)
 ACC_BITS = 26
+EDGE = 2                        # LR pixels a side where the residual is 0 (bicubic only)
 M_BITS = 16
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -110,6 +115,11 @@ def residual(lr, params, trace=None):
     r = np.zeros((2 * h, 2 * w), np.int64)
     for c in range(4):
         r[c >> 1::2, c & 1::2] = x[c]
+    e = 2 * EDGE
+    r[:e] = 0
+    r[-e:] = 0
+    r[:, :e] = 0
+    r[:, -e:] = 0
     return r
 
 

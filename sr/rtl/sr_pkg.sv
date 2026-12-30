@@ -11,6 +11,7 @@ package sr_pkg;
     localparam int RWORDS = HW * HH / 2;      // 38400 residual words (2 x 9 bits)
     localparam int FB_LAT = 3;                // frame buffer read latency (sr_fbuf)
     localparam int C = 16;                    // the network's width
+    localparam int EDGE = 2;                  // LR pixels a side with a 0 residual (bicubic only)
     // the requant shifts (sr_model.load_params()['sh'], written by sr/ml/quantize.py)
 `include "sr_shifts.svh"
 endpackage

@@ -217,3 +217,26 @@ def test_board_divider():
     # BTN_LOG2 = 4 in the testbench: a step every 16 clocks, 200 clocks held: 12 or 13 steps
     assert st["divider"] in (160 + 4 * 12, 160 + 4 * 13), st["divider"]
     assert all(h["layout"] == 2 and h["div"] == st["divider"] for h, _ in vg)
+
+
+def test_board_restart_duplicate():
+    """the PC tool restarts (frame numbers from 0 again) and its 'new stream' datagram is lost:
+    frames far behind the last number start frames; a datagram that arrives twice changes
+    nothing; one from two frames back is late"""
+    nums = [1000, 1001, 0, 1]
+    frames = {n: V.picture(60 + k) for k, n in enumerate(nums)}
+    b = Board("board_restart")
+    for k, n in enumerate(nums):
+        for p, d in enumerate(H.datagrams(*frames[n], n, new_stream=(k == 0))):
+            b.send(d)
+            if k == 1 and p == 30:
+                b.send(d)                                        # duplicated
+            if k == 3 and p == 20:
+                b.send(H.datagrams(*frames[nums[2]], (n - 2) & 0xFFFF)[7])   # 2 behind: late
+        b.wait_processed(k + 1)
+    st = b.query()
+    b.finish()
+    res, _ = check(b, frames)
+    assert [r[0] for r in res] == nums, [r[0] for r in res]
+    assert st["frames"] == 4 and st["processed"] == 4 and st["late_datagrams"] == 1
+    assert st["pairs_lost"] == 0 and st["datagrams"] == 4 * 60 + 1
