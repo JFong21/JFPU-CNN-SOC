@@ -280,7 +280,8 @@ answer is taken on trust:
   it is full).
 - **Two masters, one solver**: the PC and the board's own keys both start solves, and a few
   races used to freeze the link until reset. Now the board's solve key is ignored while the PC
-  is in the middle of a command. PC commands that load the solver or change the grid (`L` `S`
+  is in the middle of a command and for 0.33 ms after its last byte (the gap between an `L` and
+  the `S` behind it). PC commands that load the solver or change the grid (`L` `S`
   `Y` `G`) wait in a 256-byte receive buffer while the board's encoder runs: it takes 142.5k
   clocks (1.43 ms, 143 bytes at 1 Mbaud). A new load in the middle of a solve abandons that solve:
   its proof tokens and bytes still on the board are dropped, and a one-byte `C` packet tells

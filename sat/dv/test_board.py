@@ -201,18 +201,22 @@ def test_board_solve_during_upload():
     take the solver from under the upload and freeze the link until reset. Then the PC's 'L'
     and 'S' sent while the board's encoder is loading the solver wait in the receive buffer
     (they used to start the solver on a half-loaded Sudoku, another freeze); the 'L' ends the
-    board's solve ('C', no answer for it) and the PC's CNF gets its answer."""
+    board's solve ('C', no answer for it) and the PC's CNF gets its answer. A press in the gap
+    between an 'L' and its 'S' is ignored too (act stays up 2^15 clocks after the last byte)."""
     p1 = S.Prob(40, M.random_ksat(40, 170, seed=11), proof=False, name="r40")
     p2 = S.Prob(*Z.pigeonhole(4), name="php4")
     script = ["Z 20000 c", U(P.load_cmd(p1.nv, p1.cls)), U(P.solve_cmd(p1.limit, p1.maxl, p1.proof)), "A",
-              "B c", U(P.load_cmd(p2.nv, p2.cls)), U(P.solve_cmd(p2.limit, p2.maxl, p2.proof)), "A"]
+              "B c", U(P.load_cmd(p2.nv, p2.cls)), U(P.solve_cmd(p2.limit, p2.maxl, p2.proof)), "A",
+              # a press in the gap between an 'L' and its 'S' (before the S's first byte is in)
+              U(P.load_cmd(p1.nv, p1.cls)), "Z 300 c", U(P.solve_cmd(p1.limit, p1.maxl, p1.proof)), "A"]
     data, _ = run("upload_race", script)
     cancels = []
     answers = P.parse_stream(data, cancels=cancels)
-    assert len(answers) == 2 and cancels == [1]
+    assert len(answers) == 3 and cancels == [1]
     check_answer(p1, answers[0])
     check_answer(p2, answers[1])
     assert M.check_drup(p2.nv, p2.cls, answers[1]["proof"])
+    check_answer(p1, answers[2])
 
 
 def test_reload_mid_solve_drops_proof():

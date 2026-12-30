@@ -102,7 +102,14 @@ module sat_link #(
     end
 
     assign tk_v = tok_pend;
-    assign act  = cs != C_CMD || rf_v;
+    // act stays up for 2^15 clocks (0.33 ms at 100 MHz, ~30 byte times) after the PC's last
+    // byte: a key press between an 'L' and the 'S' right behind it must not take the solver
+    logic [14:0] quiet;
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) quiet <= '0;
+        else if (cs != C_CMD || rf_v) quiet <= '1;
+        else if (quiet != '0) quiet <= quiet - 1'b1;
+    assign act  = cs != C_CMD || rf_v || quiet != '0;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
