@@ -50,8 +50,12 @@ def main():
                 print(json.dumps({"kind": k, "proto": proto, "rule": rid, "src": ip(sip), "dst": ip(dip),
                                   "sport": sport, "dport": dport, "offset": off, "frame": fno}), flush=True)
             elif k == M.K_GAP:
-                print("frame %-6d GAP  %s:%d -> %s:%d  stream offset %d (data missing, stream state reset)" % (
-                    fno, ip(sip), sport, ip(dip), dport, off), flush=True)
+                why = "restarted by a SYN" if off == 0 else "stream offset %d, data missing" % off
+                print("frame %-6d GAP  %s:%d -> %s:%d  %s: stream state reset" % (
+                    fno, ip(sip), sport, ip(dip), dport, why), flush=True)
+            elif k == M.K_FRAG:
+                print("frame %-6d FRAG %s %s:%d -> %s:%d  IP fragments, not inspected" % (
+                    fno, {6: "tcp", 17: "udp"}.get(proto, proto), ip(sip), sport, ip(dip), dport), flush=True)
             else:
                 print("frame %-6d %-5d %s %s:%d -> %s:%d  at offset %d  %s" % (
                     fno, rid, {6: "tcp", 17: "udp"}.get(proto, proto), ip(sip), sport, ip(dip), dport, off,

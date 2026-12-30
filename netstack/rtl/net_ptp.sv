@@ -88,7 +88,10 @@ module net_ptp #(
         .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq, .tx_ts_v, .tx_ts,
         .tm_tvalid, .tm_tready, .tm_tdata, .tm_tlast, .tm_tuser,
         .ts_tvalid, .ts_tready, .ts_tdata, .ts_tlast, .ts_tuser,
-        .stats, .tcp_rx, .tcp_tx, .rx_pend ()
+        .stats, .tcp_rx, .tcp_tx, .rx_pend (),
+        /* verilator lint_off PINCONNECTEMPTY */
+        .rx_sof (), .rx_bv (), .rx_bd (), .rx_bn (), .rx_eof (), .rx_fcs_ok (), .rx_len ()   // (the ids/ sniffer's tap)
+        /* verilator lint_on PINCONNECTEMPTY */
     );
 
     // ---- the web server -------------------------------------------------------------------

@@ -12,7 +12,7 @@ package ids_pkg;
                    S_BAD_FCS = 15;
     // regions of the rule image, address [19:16]
     localparam logic [3:0] REG_B = 4'd0, REG_MASK = 4'd1, REG_POS = 4'd2, REG_RULE = 4'd3;
-    localparam logic [7:0] K_RULE = 8'd0, K_GAP = 8'd1;
+    localparam logic [7:0] K_RULE = 8'd0, K_GAP = 8'd1, K_FRAG = 8'd2;
 
     // one alert, 24 bytes on the wire in this order (MSB first)
     typedef struct packed {
@@ -23,7 +23,8 @@ package ids_pkg;
         logic [31:0] dip;
         logic [15:0] sport;
         logic [15:0] dport;
-        logic [31:0] off;    // stream offset of the byte the rule matched on (gap: of the next byte)
+        logic [31:0] off;    // stream offset of the byte the rule matched on (gap: of the next
+                             // byte, 0 for a restarted stream; frag: 0)
         logic [31:0] fno;    // frame number: sniffed frames since reset
     } alert_t;
 
@@ -46,6 +47,8 @@ package ids_pkg;
         logic [31:0] nxt;    // sequence number of the next byte expected
         logic [31:0] base;   // sequence number of stream offset 0
         logic        anch;   // the stream started at a SYN we saw: ^ rules can match
+        logic        closed; // a FIN or RST was seen: the state stays, the way goes first
+        logic [31:0] last;   // frame number of the last segment (least recently used goes first)
     } flow_t;
 
     function automatic logic [31:0] flow_hash32(input logic [31:0] sip, input logic [31:0] dip,

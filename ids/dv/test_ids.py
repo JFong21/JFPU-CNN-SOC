@@ -391,3 +391,151 @@ def test_ring_overflow():
         m.frame_no = fno
         m.frame(fr[fno])
     assert r.got_alerts == m.alerts
+
+
+def test_evasion():
+    """packets an attacker can add to hide a pattern split over segments: a RST (any sequence
+    number) or FIN between the halves, a forged SYN, a copy of the segment with a bad TCP
+    checksum or a bad IPv4 header checksum sent first, the pattern in a first fragment; and the
+    honest cases next to them: a repeated SYN, port reuse after FIN, UDP without checksum"""
+    from scapy.all import Ether, IP, TCP, UDP, raw
+    rules = demo_rules()
+    r = Run("evasion")
+    r.load(R.Image(rules))
+    eth = Ether(src="02:00:00:00:01:01", dst="02:00:00:00:02:02")
+
+    def seg(n, s, fl, data=b"", chk=None, ipchk=None, sport=None):
+        t = TCP(sport=sport or 41000 + n, dport=80, seq=s & 0xFFFFFFFF, flags=fl)
+        if chk is not None:
+            t.chksum = chk
+        ip = IP(src="10.0.0.%d" % (n + 1), dst="10.9.0.1")
+        if ipchk is not None:
+            ip.chksum = ipchk
+        return raw(eth / ip / t / data)
+    isn = 0xFFFFFF00                                      # (the stream wraps 2^32 on the way)
+    a, b = b"GET /ad", b"min77 HTTP/1.1\r\n"
+    cases = [
+        lambda n: [seg(n, isn + 1, "R")],                                   # RST in order
+        lambda n: [seg(n, isn + 99999, "R")],                               # RST out of window
+        lambda n: [seg(n, isn + 8, "FA")],                                  # FIN
+        lambda n: [seg(n, isn + 1, "PA", b"zzzzzzzzzzzzzz" * 3, chk=0x1234)],  # bad TCP checksum
+        lambda n: [seg(n, isn + 8, "PA", b"q" * 40, ipchk=0x1)],            # bad IP checksum
+        lambda n: [seg(n, isn, "S")],                                       # a repeat of its SYN
+        lambda n: [seg(n, isn + 5000, "S")],                                # forged SYN: restart alert
+    ]
+    for n, extra in enumerate(cases):
+        fr = [seg(n, isn, "S"), seg(n, isn + 1, "PA", a)]
+        if n == 3:                                        # the bad copy goes first
+            fr = [seg(n, isn, "S")] + extra(n) + [seg(n, isn + 1, "PA", a)]
+        else:
+            fr += extra(n)
+        fr.append(seg(n, isn + 1 + len(a), "PA", b))
+        r.frames(fr)
+    # port reuse after both FINs: a new connection, no restart alert, ^ works again
+    for k in range(2):
+        s0 = 5000 + 77777 * k
+        r.frames([seg(9, s0, "S", sport=2121), seg(9, s0 + 1, "PA", a + b, sport=2121),
+                  seg(9, s0 + 1 + len(a + b), "FA", sport=2121)])
+    # UDP: checksum 0 (none) is inspected, a bad one isn't
+    for cs in (0, 0x1234, None):
+        u = UDP(sport=5000, dport=53)
+        if cs is not None:
+            u.chksum = cs
+        r.frame(raw(eth / IP(src="10.0.1.1", dst="10.9.0.3") / u / b"\x07example\x04test\x00"))
+    # fragments: a first one (ports known), a tiny first one (no ports), a later one
+    r.frame(raw(eth / IP(src="10.0.2.1", dst="10.9.0.4", flags="MF", frag=0) / UDP(sport=7, dport=53) / (b"x" * 40)))
+    r.frame(raw(eth / IP(src="10.0.2.1", dst="10.9.0.4", flags="MF", frag=0, proto=6) / b"ab"))
+    r.frame(raw(eth / IP(src="10.0.2.1", dst="10.9.0.4", frag=3, proto=17) / (b"y" * 40)))
+    r.run()
+    got = [(x[0], x[2], x[3] & 0xFF, x[5], x[7]) for x in r.got_alerts]
+    rule = sorted(x[3] & 0xFF for x in r.got_alerts if x[0] == M.K_RULE and x[2] == 1001)
+    assert rule == [1, 2, 3, 4, 5, 6, 10, 10], got  # every split pattern but the restarted one; reuse twice
+    assert [x for x in got if x[0] == M.K_GAP] == [(M.K_GAP, 0, 7, 41006, 0)], got
+    assert sum(1 for x in got if x[1] == 1004) == 2, got
+    assert [x[3] for x in got if x[0] == M.K_FRAG] == [7, 0], got
+    assert r.stats[M.S_MALFORMED] == 3, r.stats
+
+
+def test_set_ways():
+    """6 connections in one 4-way set (a 4-entry table): the 4 most recently used keep their
+    streams, closed ones are replaced first and not counted as evictions"""
+    from scapy.all import Ether, IP, TCP, raw
+    rules = demo_rules()
+    r = Run("ways", fb=2)
+    r.load(R.Image(rules))
+    eth = Ether(src="02:00:00:00:01:01", dst="02:00:00:00:02:02")
+
+    def seg(n, s, fl, data=b""):
+        return raw(eth / IP(src="10.0.3.%d" % (n + 1), dst="10.9.0.1") / TCP(sport=42000 + n, dport=80, seq=s, flags=fl) / data)
+    a, b = b"GET /ad", b"min9 x"
+    r.frames([seg(n, 100, "S") for n in range(4)])
+    r.frames([seg(n, 101, "PA", a) for n in range(4)])
+    r.frames([seg(0, 101 + len(a), "FA")])                # flow 0 closes
+    r.frames([seg(4, 100, "S"), seg(4, 101, "PA", a)])   # takes flow 0's way: no eviction
+    r.frames([seg(5, 100, "S")])                         # evicts flow 1 (least recently used)
+    r.frames([seg(n, 101 + len(a), "PA", b) for n in (2, 3, 4, 1)])   # 1: a miss, evicts 5
+    r.run()
+    found = sorted(x[3] & 0xFF for x in r.got_alerts if x[0] == M.K_RULE)
+    assert found == [3, 4, 5], found
+    assert r.stats[M.S_EVICT] == 2, r.stats               # flow 1 by flow 5, flow 5 by flow 1
+
+
+def test_many_flows():
+    """60 connections (120 directions) through a 64-entry table of 16 sets with retransmits,
+    holes and reordering: ways fill, LRU victims, closed ways reused, restarts"""
+    rng = random.Random(61)
+    img = fits(text_rules(rng, 40))
+    r = Run("many_flows", fb=6)
+    r.load(img)
+    g = T.Gen(img.rules, 61)
+    r.frames(g.mix(n_flows=60, n_udp=10, faults=0.1, noise=0.03))
+    r.run()
+    print("flows %d evict %d gaps %d alerts %d" % (r.stats[M.S_FLOWS], r.stats[M.S_EVICT], r.stats[M.S_GAPS],
+                                                   len(r.got_alerts)))
+    assert r.stats[M.S_EVICT] > 20, r.stats
+
+
+def fix_sums(f):
+    """recompute the IPv4 header checksum and the TCP/UDP checksum where the headers allow"""
+    f = bytearray(f)
+    o = 18 if f[12:14] == b"\x81\x00" else 14
+    if len(f) < o + 20 or f[o - 2:o] != b"\x08\x00":
+        return bytes(f)
+    ihl, tot, proto = f[o] & 15, f[o + 2] << 8 | f[o + 3], f[o + 9]
+    l4, end = o + 4 * ihl, o + tot
+    if ihl < 5 or l4 > len(f):
+        return bytes(f)
+    f[o + 10:o + 12] = b"\0\0"
+    f[o + 10:o + 12] = (0xFFFF ^ M.csum16(f[o:l4])).to_bytes(2, "big")
+    k = {6: 16, 17: 6}.get(proto)
+    if k is None or end > len(f) or end < l4 + k + 2 or (f[o + 6] & 0x3F) or f[o + 7]:
+        return bytes(f)
+    f[l4 + k:l4 + k + 2] = b"\0\0"
+    sip, dip = struct.unpack(">II", f[o + 12:o + 20])
+    ps = (sip >> 16) + (sip & 0xFFFF) + (dip >> 16) + (dip & 0xFFFF) + proto + (end - l4)
+    f[l4 + k:l4 + k + 2] = ((0xFFFF ^ M.csum16(f[l4:end], ps)) or (0xFFFF if proto == 17 else 0)).to_bytes(2, "big")
+    return bytes(f)
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_fuzz_headers(seed):
+    """frames with 1-3 header bytes changed at random (half of them with their checksums made
+    right again, so the damage reaches the parser's later checks): the same counters and alerts"""
+    rng = random.Random(70 + seed)
+    img = fits(text_rules(rng, 30))
+    r = Run("fuzz_%d" % seed, fb=6)
+    r.load(img)
+    g = T.Gen(img.rules, 70 + seed, vlan=0.2)
+    for f in g.mix(n_flows=12, n_udp=20, faults=0.1, noise=0.1):
+        if rng.random() < 0.5:
+            f = bytearray(f)
+            for _ in range(rng.randint(1, 3)):
+                f[rng.randrange(12, min(len(f), 80))] = rng.randrange(256)
+            f = bytes(f)
+            if rng.random() < 0.5:
+                f = fix_sums(f)
+        r.frame(f)
+    r.run()
+    print("seed %d: malformed %d skipped %d frag %d inspected %d alerts %d" % (
+        seed, r.stats[M.S_MALFORMED], r.stats[M.S_SKIPPED], r.stats[M.S_FRAG], r.stats[M.S_INSPECTED],
+        len(r.got_alerts)))

@@ -6,10 +6,19 @@ What the board does, in the order the model does it:
     is "sniffed" (the board is a passive sensor on a mirror port; PC tools send recorded or
     synthetic traffic with tcpreplay or scapy);
   * Ethernet (one optional 802.1Q tag) -> IPv4 (options allowed, fragments skipped) -> TCP or UDP;
+  * a bad IPv4 header checksum, or a bad TCP or UDP checksum (UDP checksum 0: none), makes the
+    packet "malformed" and ignored, as the receiving host would ignore it (otherwise a packet
+    the host drops could still move the sensor's stream state: an insertion);
+  * a fragment is counted and not inspected; the first fragment (offset 0) of a TCP or UDP
+    packet also raises a "frag" alert, since its contents go unchecked;
   * UDP: the payload is matched on its own; TCP: the payload continues its stream's match state,
-    kept per direction in a 2^FB-entry flow table (direct mapped, 4-tuple tag): patterns split
-    across segments still match. In-order data only: a retransmitted byte is skipped (the first
-    copy wins), a hole resets the stream's state and raises a "gap" alert;
+    kept per direction in a 2^FB-entry flow table (2^NWB ways per set, 4-tuple tag, the least
+    recently used way replaced): patterns split across segments still match. In-order data
+    only: a retransmitted byte is skipped (the first copy wins), a hole resets the stream's
+    state and raises a "gap" alert. FIN or RST only marks the entry closed (its state stays, so
+    a forged RST can't make the sensor drop a stream the host keeps); a SYN restarts the stream
+    unless it repeats the stream's own SYN, and restarting an open stream raises a gap alert at
+    offset 0 (a forged SYN can't silently move the sensor's sequence numbers);
   * the matcher (ids_rules.py's shift-and) runs over the payload bytes; a rule that matches is
     reported once per packet, at the first byte it matches on, if its proto/port filter passes;
   * alerts (24 bytes each) go in a FIFO and out in UDP datagrams to the collector. A commit
@@ -29,8 +38,9 @@ row = position p accepts byte c), 1: masks I, IA, R, A, M (NPOS/8 bytes each), 2
 per position: its rule slot), 3: rules (8 bytes per slot: id u16, proto u8, 0, port u16, 0 u16).
 Each region is double banked: 'W' fills the shadow bank, 'C' swaps them.
 Alert datagram: u16 0x4944 ('ID'), u16 count, u32 sequence, u32 alerts lost so far, then
-count x 24-byte records: u8 kind (0 rule, 1 gap), u8 proto, u16 rule id, u32 sip, u32 dip,
-u16 sport, u16 dport, u32 stream offset of the byte, u32 frame number (sniffed frames since reset).
+count x 24-byte records: u8 kind (0 rule, 1 gap, 2 frag), u8 proto, u16 rule id, u32 sip, u32 dip,
+u16 sport, u16 dport, u32 stream offset of the byte (gap: of the next byte, 0 for a restart;
+frag: 0), u32 frame number (sniffed frames since reset).
 """
 import struct
 
@@ -42,11 +52,21 @@ NSTAT = 16
  S_GAPS, S_TRIMMED, S_FLOWS, S_EVICT, S_DGRAMS, S_GEN, S_BAD_FCS) = range(NSTAT)
 STAT_NAMES = ("frames", "ring_drop", "inspected", "bytes", "alerts", "lost", "skipped", "frag",
               "malformed", "gaps", "trimmed", "flows", "evict", "dgrams", "gen", "bad_fcs")
-K_RULE, K_GAP = 0, 1
+K_RULE, K_GAP, K_FRAG = 0, 1, 2
 REC = struct.Struct(">BBHIIHHII")
 HDR = struct.Struct(">HHII")
 MAX_REC = 32
 M32 = 0xFFFFFFFF
+
+
+def csum16(data, init=0):
+    """the Internet checksum's ones' complement sum of big-endian 16-bit words, folded"""
+    if len(data) & 1:
+        data = bytes(data) + b"\0"
+    s = init + sum(struct.unpack(">%dH" % (len(data) // 2), data))
+    while s >> 16:
+        s = (s & 0xFFFF) + (s >> 16)
+    return s
 
 
 def flow_hash(sip, dip, sport, dport, fb):
@@ -92,8 +112,9 @@ class Matcher:
 
 
 class IDS:
-    def __init__(self, npos=R.NPOS, fb=8, my_mac=b"\x02\x4a\x46\x50\x00\x0a"):
-        self.npos, self.fb, self.my_mac = npos, fb, my_mac
+    def __init__(self, npos=R.NPOS, fb=8, nwb=2, my_mac=b"\x02\x4a\x46\x50\x00\x0a"):
+        assert fb >= nwb
+        self.npos, self.fb, self.nwb, self.my_mac = npos, fb, nwb, my_mac
         self.banks = [dict(), dict()]           # region -> bytearray
         for bk in self.banks:
             for reg, size in self.sizes().items():
@@ -101,7 +122,7 @@ class IDS:
         self.active = 0
         self.m = Matcher(npos)
         self.m.load({k: bytes(v) for k, v in self.banks[0].items()})
-        self.flows = [None] * (1 << fb)
+        self.flows = [[None] * (1 << nwb) for _ in range(1 << (fb - nwb))]
         self.st = [0] * NSTAT
         self.collector = None                   # (ip, port)
         self.alerts = []                        # every alert record queued, in order
@@ -139,7 +160,7 @@ class IDS:
             self.collector = (sip, sport) if ip == 0 else (ip, port)
             self.active ^= 1
             self.m.load({k: bytes(v) for k, v in self.banks[self.active].items()})
-            self.flows = [None] * (1 << self.fb)
+            self.flows = [[None] * (1 << self.nwb) for _ in range(1 << (self.fb - self.nwb))]
             self.st[S_GEN] += 1
             return b"c" + struct.pack(">I", self.st[S_GEN] & M32)
         if cmd == ord("S"):
@@ -184,7 +205,7 @@ class IDS:
         proto = f[o + 9]
         sip, dip = struct.unpack(">II", f[o + 12:o + 20])
         l4 = o + 4 * ihl
-        if ver != 4 or ihl < 5 or tot < 4 * ihl or o + tot > n:
+        if ver != 4 or ihl < 5 or tot < 4 * ihl or o + tot > n or csum16(f[o:l4]) != 0xFFFF:
             self.st[S_MALFORMED] += 1
             return
         if proto not in (6, 17):
@@ -192,13 +213,20 @@ class IDS:
             return
         if frag:
             self.st[S_FRAG] += 1
+            if not frag & 0x1FFF:                     # the first fragment: say so
+                ports = struct.unpack(">HH", f[l4:l4 + 4]) if tot >= 4 * ihl + 4 else (0, 0)
+                self.alert(K_FRAG, proto, 0, (sip, dip) + ports, 0)
             return
         end = o + tot
+        pseudo = (sip >> 16) + (sip & 0xFFFF) + (dip >> 16) + (dip & 0xFFFF) + proto + (tot - 4 * ihl)
         if proto == 17:
             if tot < 4 * ihl + 8:
                 self.st[S_MALFORMED] += 1
                 return
-            sport, dport = struct.unpack(">HH", f[l4:l4 + 4])
+            sport, dport, ucs = struct.unpack(">HH2xH", f[l4:l4 + 8])
+            if ucs and csum16(f[l4:end], pseudo) != 0xFFFF:
+                self.st[S_MALFORMED] += 1
+                return
             self.st[S_INSPECTED] += 1
             self.scan((sip, dip, sport, dport), 17, f[l4 + 8:end], 0, 0, True)
             return
@@ -208,7 +236,7 @@ class IDS:
         sport, dport, seq = struct.unpack(">HHI", f[l4:l4 + 8])
         doff, flags = f[l4 + 12] >> 4, f[l4 + 13]
         pay = l4 + 4 * doff
-        if doff < 5 or pay > end:
+        if doff < 5 or pay > end or csum16(f[l4:end], pseudo) != 0xFFFF:
             self.st[S_MALFORMED] += 1
             return
         self.st[S_INSPECTED] += 1
@@ -216,17 +244,28 @@ class IDS:
 
     def tcp(self, tup, seq, flags, data):
         syn, fin, rst = flags & 2, flags & 1, flags & 4
-        h = flow_hash(*tup, self.fb)
-        e = self.flows[h]
-        hit = e is not None and e["key"] == tup
-        if syn or not hit:
-            if e is not None and not hit:
-                self.st[S_EVICT] += 1
-            self.st[S_FLOWS] += 1
-            s1 = (seq + (1 if syn else 0)) & M32
-            e = {"key": tup, "nxt": s1, "base": s1, "anch": bool(syn), "D": 0}
-            self.flows[h] = e
         s0 = (seq + (1 if syn else 0)) & M32
+        ways = self.flows[flow_hash(*tup, self.fb - self.nwb)]
+        w = next((k for k, e in enumerate(ways) if e is not None and e["key"] == tup), None)
+        if w is not None:
+            e = ways[w]
+            init = bool(syn) and (e["closed"] or e["base"] != s0)   # (else a repeat of its SYN)
+            if init and not e["closed"]:                             # an open stream restarted
+                self.st[S_GAPS] += 1
+                self.alert(K_GAP, 6, 0, tup, 0)
+        else:
+            init = True
+            # the victim: a free way, else the least recently used (closed ones first)
+            def age(k):
+                v = ways[k]
+                return (1, 0, 0) if v is None else (0, v["closed"], (self.fn - v["last"]) & M32)
+            w = max(range(len(ways)), key=lambda k: (age(k), -k))
+            if ways[w] is not None and not ways[w]["closed"]:
+                self.st[S_EVICT] += 1
+        if init:
+            self.st[S_FLOWS] += 1
+            e = {"key": tup, "nxt": s0, "base": s0, "anch": bool(syn), "D": 0, "closed": False}
+            ways[w] = e
         n = len(data)
         if n:
             delta = (s0 - e["nxt"]) & M32
@@ -243,7 +282,8 @@ class IDS:
                 e["D"] = self.scan(tup, 6, data[skip:], (s0 + skip - e["base"]) & M32, e["D"], e["anch"])
                 e["nxt"] = (s0 + n) & M32
         if fin or rst:
-            self.flows[h] = None
+            e["closed"] = True
+        e["last"] = self.fn
 
     def scan(self, tup, proto, data, off, D, anch):
         m = self.m

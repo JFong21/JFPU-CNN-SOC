@@ -9,6 +9,7 @@
 module ids_engine #(
     parameter int NPOS = 1024,           // shift-and positions (all rules' characters together)
     parameter int FB   = 8,              // flow table: 2^FB TCP directions
+    parameter int NWB  = 2,              // in sets of 2^NWB ways
     parameter int RL   = 14,             // capture ring: 2^RL bytes
     parameter int AF   = 9               // alert FIFO: 2^AF records
 )(
@@ -62,7 +63,7 @@ module ids_engine #(
     logic [7:0]    b_d;
     logic [31:0]   b_off;
     alert_t        g_d, a_d;
-    ids_parse #(.NPOS (NPOS), .FB (FB), .RL (RL)) u_parse (
+    ids_parse #(.NPOS (NPOS), .FB (FB), .NWB (NWB), .RL (RL)) u_parse (
         .clk, .rst_n, .d_v, .d_start, .d_len, .d_fno, .d_pop, .r_en, .r_addr, .r_data,
         .commit_req (commit_req && ctl_empty), .commit_go, .commit_busy, .commit_done,
         .pkt_start, .pkt, .d_clear, .ld_v, .ld_w, .ld_d, .st_w, .st_d,

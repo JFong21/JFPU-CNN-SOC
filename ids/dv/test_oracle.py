@@ -91,6 +91,11 @@ class Oracle:
         fno = self.fno
         e = Ether(f)
         if IP not in e or e[IP].frag or e[IP].flags.MF:
+            if IP in e and e[IP].proto in (6, 17) and e[IP].frag == 0:      # a first fragment
+                ip = e[IP]
+                raw_l4 = bytes(ip.payload)
+                ports = struct.unpack(">HH", raw_l4[:4]) if ip.len >= 4 * ip.ihl + 4 else (0, 0)
+                self.alerts.append((2, ip.proto, 0, ip2int(ip.src), ip2int(ip.dst)) + ports + (0, fno))
             self.fno += 1
             return
         ip = e[IP]
@@ -112,12 +117,15 @@ class Oracle:
     def tcp(self, tup, seq, flags, data):
         M32 = 0xFFFFFFFF
         syn, fin, rst = flags & 2, flags & 1, flags & 4
-        fl = self.flows.get(tup)
-        if syn or fl is None:
-            s1 = (seq + (1 if syn else 0)) & M32
-            fl = {"base": s1, "next": s1, "st": self.stream(bool(syn))}
-            self.flows[tup] = fl
         start = (seq + (1 if syn else 0)) & M32
+        fl = self.flows.get(tup)
+        # FIN/RST only close a stream; a SYN restarts it unless it repeats the stream's own SYN,
+        # and restarting an open one is reported (a gap at offset 0)
+        if fl is None or (syn and (fl["closed"] or fl["base"] != start)):
+            if fl is not None and not fl["closed"]:
+                self.alerts.append((1, 6, 0) + tup + (0, self.fno))
+            fl = {"base": start, "next": start, "st": self.stream(bool(syn)), "closed": False}
+            self.flows[tup] = fl
         if data:
             ahead = (start - fl["next"]) & M32
             if 0 < ahead < 1 << 31:
@@ -132,10 +140,15 @@ class Oracle:
                 self.emit(self.scan(fl["st"], new), tup, 6, off)
                 fl["next"] = (start + len(data)) & M32
         if fin or rst:
-            del self.flows[tup]
+            fl["closed"] = True
 
 
-def no_collisions(frames, fb):
+def ip2int(a):
+    return struct.unpack(">I", bytes(map(int, a.split("."))))[0]
+
+
+def no_collisions(frames, fb, nwb=2):
+    """no set of the flow table gets more than its 2^nwb ways of TCP directions"""
     from scapy.all import Ether, IP, TCP
     seen = {}
     for f in frames:
@@ -143,8 +156,9 @@ def no_collisions(frames, fb):
         if TCP in e and IP in e:
             ip = e[IP]
             tup = tuple(struct.unpack(">I", bytes(map(int, a.split("."))))[0] for a in (ip.src, ip.dst)) + (e[TCP].sport, e[TCP].dport)
-            h = M.flow_hash(*tup, fb)
-            if seen.setdefault(h, tup) != tup:
+            ways = seen.setdefault(M.flow_hash(*tup, fb - nwb), set())
+            ways.add(tup)
+            if len(ways) > 1 << nwb:
                 return False
     return True
 

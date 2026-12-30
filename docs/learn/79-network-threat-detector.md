@@ -181,8 +181,9 @@ RMII pins -> netstack (rmii_rx, unchanged MAC) ---- tap: every received byte
   (checksum) is good does it add a descriptor to a queue. A frame with a bad FCS is simply
   forgotten. If the ring is too full for a maximum-size frame when one starts, that frame is
   dropped and counted (`ring_drop`).
-- **ids_parse** reads the headers by byte index, decides whether the payload is to be matched,
-  looks up the TCP flow, and then streams the payload bytes to the matcher.
+- **ids_parse** reads the headers by byte index, checks the IPv4 header checksum and (reading
+  the segment a second time) the TCP or UDP checksum, decides whether the payload is to be
+  matched, looks up the TCP flow, and then streams the payload bytes to the matcher.
 - **ids_match** holds the rule image and runs the step. A hit stops the byte stream for a clock
   per hit while the reporter looks up which rule the matching position belongs to, checks the
   rule's protocol and port, and makes sure each rule is reported once per packet.
@@ -200,33 +201,64 @@ receiver puts the stream back together. A sensor sees the same segments, but it 
 retransmits (the same bytes again), reordering, and holes where a segment was lost or went
 another way.
 
-The board keeps a **flow table**: 256 entries, indexed by a hash of the 4-tuple (source and
-destination address and port), each holding the full 4-tuple as a tag, the sequence number of
+The board keeps a **flow table**: 256 entries in 64 sets of 4 ways, the set picked by a hash
+of the 4-tuple (source and destination address and port), each entry holding the full 4-tuple as a tag, the sequence number of
 the next byte expected, the sequence number of stream offset 0, and the 1,024-bit match state
 `D` of that stream (in block RAM: 16 words of 64 bits). Each direction of a connection is its
 own stream. When a segment arrives:
 
 - **SYN** starts a stream; its sequence number + 1 is offset 0, and `^` rules may match at
   the start. A data segment for a stream the table doesn't know is picked up mid-stream (the
-  sensor may have started late), but `^` can't match there.
+  sensor may have started late), but `^` can't match there. A SYN that repeats the stream's
+  own SYN (same sequence number) changes nothing. A SYN with another sequence number restarts
+  the stream; if the stream was still open, that is reported as a gap alert at offset 0.
 - The bytes the stream already had (a **retransmit**, or the overlapping part of a segment)
   are skipped: the first copy wins. They are counted as `trimmed`.
 - A segment that starts after the next byte expected leaves a **hole**. The sensor can't know
   what was in it, so the match state is reset and a "gap" alert says where it happened.
-- **FIN** or **RST** forgets the entry. Another flow hashing to the same entry replaces it
-  (`evict`).
+- **FIN** or **RST** only marks the entry closed: its state stays until a new SYN or another
+  flow needs the way. A new flow takes a free way, else the least recently used one, closed
+  ways first; taking an open one is counted as `evict`.
+- A packet whose IPv4 header checksum or TCP/UDP checksum is wrong (UDP checksum 0 means
+  "none") is counted as `malformed` and ignored, as the receiving host ignores it.
 
 Then the payload is matched starting from the stored `D`, and `D` is stored back. A pattern
 cut in two by segment boundaries therefore matches exactly as if the stream were one piece,
 which `demo_split` in the tests checks byte by byte.
 
-This is a simplified version of what Suricata does. A full sensor would buffer out-of-order
-segments and reassemble them; it would also know that different operating systems resolve
-overlapping data differently (first copy or last copy wins), which attackers have used to
-show the sensor one stream and the receiver another. Ours uses "first wins", reports holes
-instead of hiding them, and skips IP fragments (counting them). The flow table's hash has no
-secret key, so someone who knows the design can make flows collide and evict each other; the
-counters show it (`evict`), and it's a good reason to keep the board on a private cable.
+Those last three rules are about **evasion**. An attacker who controls one end of a
+connection can send extra packets that the sensor sees but the receiver throws away, so the
+sensor's idea of the stream differs from the receiver's (Ptacek and Newsham, *Insertion,
+Evasion, and Denial of Service*, 1998). The first version of this design missed a pattern
+split in two with one such packet between the halves: a RST with a wrong sequence number (the
+receiver ignores it, the sensor forgot the stream), a forged SYN (the sensor moved its
+sequence numbers and then trimmed the real data as "already seen"), or a copy of the first
+half with garbage data and a bad checksum (the receiver drops it, the sensor scanned it and
+trimmed the real half). `test_evasion` sends each of these; now the pattern is found, or for
+the forged SYN a gap alert says the sensor lost its place.
+
+This is still a simplified version of what Suricata does, and these limits remain:
+
+- **Out of order**: a segment that arrives before the one in front of it makes a hole (gap
+  alert, state reset), and the late segment is then trimmed as already seen: its bytes are
+  never matched. A full sensor would buffer and reorder.
+- **Overlaps** with different data: the first copy wins. Receivers differ on this (by OS, and
+  by whether the first copy was still in the out-of-order queue).
+- **Packets the host drops for other reasons**: a TTL too small to reach the host, a data
+  segment without the ACK flag, an ACK or sequence number outside the window, an old PAWS
+  timestamp. The sensor accepts them, so they can still be used to insert data.
+- **IP fragments** are not reassembled: each is counted (`frag`), and the first fragment of a
+  TCP or UDP packet raises a "frag" alert (kind 2, its ports if it carries them), so a
+  fragmented attack is at least visible.
+- **IPv6**, double VLAN tags and other EtherTypes are not inspected (`skipped`).
+- **Many flows**: more than 4 open streams in one set push the least recently used one out,
+  and a pushed-out stream restarts mid-stream (a pattern across that point is missed;
+  `evict` counts it). With the traffic generator, 20 connections at once never evicted
+  (direct mapping, the first version, evicted 16 times), 60 evicted twice (79), and beyond
+  ~120 connections (240 directions in 256 entries) evictions are common either way.
+- The set hash has no secret key, so someone who knows the design can make flows collide;
+  the control port (UDP 9300) has no authentication, so anyone who can reach it can load
+  rules. Both are good reasons to keep the board on a private cable.
 
 ## 79.6 Loading rules while it runs
 
@@ -262,8 +294,11 @@ order. The model itself is checked first, against two matchers it shares no code
   engine, at every match end.
 - `make test`: the engine (`ids_engine`, without the stack) in Verilator against the model:
   the split-pattern demo, random traffic with retransmits, reordering, losses, overlaps,
-  VLAN tags, fragments, ARP and IPv6 noise, malformed headers; a 4-entry flow table full of
-  collisions; a commit in the middle of traffic; bad control datagrams; a slow stack
+  VLAN tags, fragments, ARP and IPv6 noise, malformed headers; the evasion packets above
+  (RST, FIN, forged and repeated SYN, bad TCP and IP checksums, fragments, UDP without a
+  checksum); a 4-entry table with its LRU and closed-way order; 60 connections in a 64-entry
+  table; frames with random header bytes changed (half with their checksums fixed again); a
+  4-entry flow table full of collisions; a commit in the middle of traffic; bad control datagrams; a slow stack
   (backpressure); an alert flood that overflows the FIFO; a 256-position build; a ring so
   small it overflows.
 - `make oracle`: the RTL against **Hyperscan** fed with streams put back together by an
@@ -307,7 +342,7 @@ and the counter snapshot could change while the stack was holding a datagram hal
 |---|---|
 | rules | 256 slots, 1,024 positions in total (a 20-character rule takes about 20) |
 | throughput | 1 payload byte per clock at 50 MHz = 400 Mb/s; the wire brings 100 Mb/s |
-| flows | 256 streams with full 1,024-bit state each |
+| flows | 256 streams (64 sets x 4 ways, LRU) with full 1,024-bit state each |
 | alerts | 24 bytes each, up to 32 per datagram |
 | capture | 16 KB ring: about ten full-size frames of slack |
 

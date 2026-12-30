@@ -32,7 +32,10 @@ module net_echo #(
         .tm_tvalid (), .tm_tdata (), .tm_tlast (), .tm_tuser (), .ts_tready (), .tcp_rx (), .tcp_tx (), .rx_pend (),
         /* verilator lint_on PINCONNECTEMPTY */
         .tm_tready (1'b1), .ts_tvalid (1'b0), .ts_tdata (8'd0), .ts_tlast (1'b0), .ts_tuser ('0),
-        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq (1'b0), .stats
+        .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser, .s_tsreq (1'b0), .stats,
+        /* verilator lint_off PINCONNECTEMPTY */
+        .rx_sof (), .rx_bv (), .rx_bd (), .rx_bn (), .rx_eof (), .rx_fcs_ok (), .rx_len ()   // (the ids/ sniffer's tap)
+        /* verilator lint_on PINCONNECTEMPTY */
     );
     udp_echo #(.PORT (ECHO_PORT)) u_echo (
         .clk, .rst_n,
