@@ -60,6 +60,7 @@ so in the coverage column.
 | `wifi` | stand-alone 802.11a/g OFDM receiver: packet detection, timing, carrier offset, 64-point FFT, channel estimate and equalizer, pilot phase tracking, soft demapper (BPSK..64-QAM), deinterleaver, depuncturer, K=7 soft Viterbi, descrambler and CRC-32 in RTL with no CPU, at 50 MHz; baseband int8 I/Q in and decoded frames out over netstack UDP (the board has no radio). PC side wifi/host/wf_send.py; generated test packets only | wifi/ (separate top wifi/board/nexys_a7_wifi_top.sv) |
 | `mpeg` | stand-alone MPEG-1 video decoder and player: start-code search, header and macroblock parsing, VLC tables, dequantizer, ffmpeg's integer IDCT, half-pel motion compensation (I/P/B), 4 frame buffers in block RAM, decode-to-display reordering, 640x480 VGA at the stream's frame rate, in RTL with no CPU at 50 MHz; the stream in over netstack UDP with flow control. PC side mpeg/host/mp_send.py; generated / freely licensed video only | mpeg/ (separate top mpeg/board/nexys_a7_mpeg_top.sv) |
 | `gpu` | stand-alone programmable SIMT GPU: shader programs (gpu/model/gpc.py's language or assembly) run once per pixel, 16 threads a warp on 16 lanes in lockstep, 8 warps in an 8-clock barrel, hardware divergence stack (immediate post-dominator reconvergence, exits, overflow kill), per-lane register files and constant memory, 320 x 240 RGB444 double framebuffer, VGA 2x, programs and uniforms over the USB-UART at 1 Mbaud; no CPU. PC side gpu/host/gp_load.py | gpu/ (separate top gpu/board/nexys_a7_gp_top.sv) |
+| `stab` | stand-alone video stabilizer: 320 x 240 YCbCr 4:2:0 frames from Ethernet (UDP line pairs, stab/host/vs_send.py) or an OV7670 camera, Harris corners on a half-size picture, two-level block matching with sub-pixel parabola, RANSAC + least-squares similarity fit, alpha-beta smoothing of the camera path with margins, bilinear warp with crop zoom on VGA (4 layouts); 3 frame buffers newest-wins; no CPU | stab/ (separate top stab/board/nexys_a7_vs_top.sv) |
 
 ## How to read the tables
 
@@ -79,7 +80,7 @@ so in the coverage column.
 
 ## Summary
 
-399 scenarios: 20 closed, 349 covered, 30 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+408 scenarios: 20 closed, 357 covered, 31 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -118,6 +119,7 @@ so in the coverage column.
 | [WIFI](#wifi) 802.11a/g Wi-Fi receiver: the whole OFDM receive chain in RTL (separate top, guide 72) | 9 | 8 | 0 | 1 | 0 |
 | [MPEG](#mpeg) MPEG-1 video player (mpeg/, guide 73) | 8 | 7 | 0 | 1 | 0 |
 | [GPU](#gpu) Programmable SIMT GPU: shaders on 16-lane warps with a hardware divergence stack (separate top, guide 74) | 8 | 7 | 0 | 1 | 0 |
+| [STAB](#stab) Hardware video stabilizer: camera motion from corners, RANSAC, path smoothing, warp on VGA (separate top, guide 75) | 9 | 8 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -175,6 +177,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | WIFI-08 | on the board: Vivado timing and resources at 50 MHz, wf_send.py from a PC over a real cable, frames back | gap | Vivado 2023.2 at 9bdbdfd meets 50 MHz (WNS +3.197 ns at an RMII input, internal +4.03, WHS +0.026, no critical warnings), 14,961 LUT, 8,411 FF, 9 BRAM, 54 DSP; board not run yet |
 | MPEG-08 | on the board: Vivado timing and resources at 50 MHz, mp_send.py from a PC over a real cable, a monitor | gap | Vivado done (38249f7: 50 MHz met, WNS +0.635 ns, WHS +0.016, 12,575 LUT, 122.5 BRAM, 34 DSP); board not run |
 | GPU-08 | on the board: Vivado timing and resources at 100 MHz, gp_load.py from a PC over the USB-UART, a monitor | gap | Vivado done (0576fad: 100 MHz met, WNS +0.445 ns, WHS +0.030, 13,109 LUT, 93 BRAM tiles, 64 DSP); board not run |
+| STAB-09 | on the board: Vivado timing and resources at 50 MHz, vs_send.py from a PC over a real cable (and an OV7670), a monitor | gap | Vivado not run yet; board not run |
 
 ## CORE
 
@@ -1032,6 +1035,30 @@ whole board top on its pins (dv/tb/gp_board_tb.sv). formal/gp_simt proves the st
 | GPU-06 | system | board top on its pins: demo at power-up on VGA, program load over the UART pins with K acks, status words, a live uniform change, halt and go, switches/pause/restart, buttons into programs, 7-segment fps and LED bar, error bits held until 'G', cut and garbage commands, the 50 MHz MMCM build | UART bytes at 1 Mbaud on the RX pin; switch and button pins; 2-3 VGA frames captured per check | VGA picture off the pins == model for the frame's t/sw/btn; status words == model counts; display/LEDs decoded off their pins | _pins-only testbench_ | `py/gpu/dv/test_board.py::test_demo_at_power_up`<br>`py/gpu/dv/test_board.py::test_uart_load_status_uniform_halt_go`<br>`py/gpu/dv/test_board.py::test_switches_buttons_display`<br>`py/gpu/dv/test_board.py::test_buttons_reach_programs`<br>`py/gpu/dv/test_board.py::test_error_bits_held_until_go`<br>`py/gpu/dv/test_board.py::test_cut_command_and_garbage`<br>`py/gpu/dv/test_board.py::test_50mhz_clock` | covered |
 | GPU-07 | proof | divergence stack (gp_simt): for any program the active threads are live, an empty stack means all live threads active and not diverged, depth bounded; for three structured programs every executed instruction is each active thread's own next one and a thread dies exactly at its exit (k-induction, 4 threads, 6 entries); covers finish after real splits | solver-chosen branch conditions per thread per pass; any program (prove_any) | k-induction pass; 7 planted bugs caught (formal/mutate.py gp_*) | _formal_ | `formal/gp_simt/gp_simt.sby:prove_any`<br>`formal/gp_simt/gp_simt.sby:prove_p1`<br>`formal/gp_simt/gp_simt.sby:prove_p2`<br>`formal/gp_simt/gp_simt.sby:prove_p3`<br>`formal/gp_simt/gp_simt.sby:cover_p1`<br>`formal/gp_simt/gp_simt.sby:cover_p2`<br>`formal/gp_simt/gp_simt.sby:cover_p3` | covered |
 | GPU-08 | system | on the board: Vivado timing and resources at 100 MHz, gp_load.py from a PC over the USB-UART, a monitor | gpu/scripts/build.tcl in Vivado; the board, a PC and a VGA monitor | WNS/WHS >= 0; the demo and a loaded shader on screen | _lab_ |  | gap: Vivado done (0576fad: 100 MHz met, WNS +0.445 ns, WHS +0.030, 13,109 LUT, 93 BRAM tiles, 64 DSP); board not run |
+
+## STAB
+
+**Hardware video stabilizer: camera motion from corners, RANSAC, path smoothing, warp on VGA (separate top, guide 75)** (builds: stab)
+
+stab/model/vs_model.py is the specification, bit exact: the RTL must find the same corners,
+matches, fit, motion, correction and VGA pixels. The model itself is measured against a
+floating-point OpenCV pipeline (goodFeaturesToTrack + Lucas-Kanade + estimateAffinePartial2D
+RANSAC, same smoothing) and the true camera path on synthetic shaky clips
+(stab/model/clips.py, stab/model/evaluate.py). stab/dv/test_core.py runs vs_core
+(dv/tb/vs_core_tb.sv), test_cam.py the camera input, test_board.py the whole board top on its
+pins with a PC on the RMII cable (dv/tb/vs_board_tb.sv). formal/vs_bufctl proves the buffer rules.
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| STAB-01 | feature | the model's pieces on known answers: fast corner detector == reference, flat pictures have no corners, parabola sub-pixel offsets, whole-pixel shifts matched exactly, RANSAC + least squares recover a similarity with up to 47% outliers, too-close points refused, generator always draws 2K numbers, smoothing follows a pan and cancels shake inside its margins, identity warp == the frame, shifted warp with black outside, VGA layouts | make -C stab model | exact equality / stated tolerances | _unit tests of the specification_ | `py/stab/dv/test_model.py` | covered |
+| STAB-02 | feature | stabilization quality: on clips with known shake (still, rough, movers with independently moving objects) the model's output jitter is at least 3x lower than the raw clip's and within 10% of the OpenCV float pipeline; motion error at the frame corners under 0.5 px (movers: no worse than OpenCV); no frame without a fit | stab/model/clips.py, 60 frames each; make -C stab eval prints the table for all 5 clips | high-pass residual of the view path (sigma 6 frames), px and degrees | _reference pipeline + ground truth_ | `py/stab/dv/test_model.py::test_stabilizes_like_opencv` | covered |
+| STAB-03 | feature | core RTL == model on whole clips: every frame's corners, matches, motion, correction; jitter reduction measured on the RTL's own corrections; clocks a frame | movers and rough clips, 60 frames, 300k-clock gaps | bit exact per frame; RTL jitter < raw/3 px, < raw/2 deg; < 400k clocks a frame | _bit-exact model_ | `py/stab/dv/test_core.py::test_whole_clip` | covered |
+| STAB-04 | feature | display: 4 layouts x smoothing / bypass / no-zoom settings, a layout change mid-run, every VGA pin == model (bilinear warp, JFIF colour, ordered dither) | test_core layouts and settings | every pixel of every captured VGA frame | _bit-exact model_ | `py/stab/dv/test_core.py::test_layouts_and_settings`<br>`py/stab/dv/test_core.py::test_layout_change_midway` | covered |
+| STAB-05 | error | input faults: frames back to back (whole frames dropped when no buffer is free), shuffled pairs, byte gaps, missing pairs (stale rows), frames cut short (closed by the next frame), a new stream mid-run; hard pictures: flat, noise, a jump past the search range, a repeat, two halves moving apart | test_core input and hard-frame tests | results == model on what each buffer held; counters (frames, dropped, pairs lost) exact; no motion on flat frames; outliers rejected | _bit-exact model_ | `py/stab/dv/test_core.py::test_input_drops_order_lost`<br>`py/stab/dv/test_core.py::test_input_closing`<br>`py/stab/dv/test_core.py::test_hard_frames` | covered |
+| STAB-06 | proof | frame buffer roles (vs_bufctl): no two buffers share a role, the written buffer is the one granted, the estimator's buffer exists exactly while it works and it is never started twice, frames reach the estimator and the screen in arrival order, a processed frame waits as DONE, the screen changes only at a swap and only forward (k-induction); covers: refused frame, both newest-wins drops, three frames shown | abstract writer / estimator / display around the real controller | formal/mutate.py: 6 vs_* mutants caught (one is the real two-takes bug the core tests found) | _formal_ | `formal/vs_bufctl/vs_bufctl.sby:prove`<br>`formal/vs_bufctl/vs_bufctl.sby:cover` | covered |
+| STAB-07 | feature | camera input (vs_cam behind jpeg_cam): OV7670 RGB565 pins to line pairs bit exact vs vs_model.cam_pixels, random words; a frame cut short, a short line, run off and on (new stream) | make -C stab test (test_cam.py, tb/vs_cam_tb.sv) | every byte of every pair, pair order and flags | _bit-exact model_ | `py/stab/dv/test_cam.py` | covered |
+| STAB-08 | system | the whole board top with a PC on the RMII pins: stabilize a clip with statistics and VGA pins; lost / bad / late / other-port datagrams and a new stream; flooding at line rate; BTNU to the camera on its pins (SCCB set-up, frames through the same core) | make -C stab board (host/vs_send.py packing) | results == model on what arrived; VGA pins exact; counters exact; stack rx_drop 0 | _system test_ | `py/stab/dv/test_board.py` | covered |
+| STAB-09 | system | on the board: Vivado timing and resources at 50 MHz, vs_send.py from a PC over a real cable (and an OV7670), a monitor | stab/scripts/build.tcl in Vivado; the board, a PC and a VGA monitor | WNS/WHS >= 0; a shaky video plays steadied | _lab_ |  | gap: Vivado not run yet; board not run |
 
 ## Test reference forms
 
