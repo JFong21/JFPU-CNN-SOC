@@ -330,6 +330,14 @@ for this reason), plus the display RAM, the delay lines and the masks; the open-
 RAMB36 + 8 RAMB18 and 36 DSP48s (mostly the collision's multiplies) in about 3.5k LUTs:
 a small design in logic, a big one in memory.
 
+Vivado tells a sharper story than the estimate. The first build missed 100 MHz by 2 ns on
+two paths the estimate didn't flag. The painter's disc test squared dx and dy in a cascade
+of two DSP48s and compared the sum in the same clock. With no registers inside the DSPs,
+that path is slow. And the single `held` flop fanned out to every clock enable in the
+solver, which cost almost 10 ns in wiring alone. Pipelining the test and copying the enable
+fixed both. The reviewed RTL meets 100 MHz with 0.08 ns to spare, on 3.6k LUTs, 84 RAMB36 and
+20 DSPs. The worst path is now the preset program counter's enable in `wt_ctl`.
+
 ## 80.11 Things to try
 
 1. Raise the speed with W until the vortex street appears behind the cylinder, then lower

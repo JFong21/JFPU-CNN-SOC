@@ -42,4 +42,12 @@ Clock 100 MHz (no MMCM; `-clk_mhz 75` or `50` builds one).
 Open-source estimate (`make est`, Yosys 0.60, no nextpnr; docs/learn/31): ~3.5k LUT + 690
 SRL, 3.2k FF, 36 DSP48, 74 RAMB36 + 8 RAMB18 (the lattice alone is 72 RAMB36), worst path
 8.9 ns est (wt_ctl painter bitmap/rectangle select, 13 levels), next 7.4 ns (collision DSP
--> register). Vivado: not run yet.
+-> register).
+
+Vivado 2023.2 (aba6b29, the reviewed RTL): 100 MHz met, WNS +0.081 ns (wt_ctl preset pc enable,
+15 levels, 60% routing: the place to work for more margin), WHS +0.024 ns; 3,606 LUT, 4,278 FF,
+84 RAMB36 + 5 RAMB18 (lattice 72, display 8), 20 DSP48. The first build (ea4a599) missed by
+2.0 ns: the painter's disc test was a two-DSP cascade and a compare in one clock (the estimate
+missed it), and one `held` flop drove the clock enable of ~13k flops and the lattice BRAMs
+(~9.8 ns of routing); d2bfec0 pipelines the test and keeps six copies of the enable. Board not
+run yet.
