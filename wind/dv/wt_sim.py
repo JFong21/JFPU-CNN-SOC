@@ -83,3 +83,15 @@ def read_lattice(path, w, h):
 
 def read_display(path, w, h):
     return np.array([int(l, 16) for l in open(path)], dtype=np.int64).reshape(h, w)
+
+
+def board_exe(clk_hz=100_000_000):
+    srcs = flist("board.f") + [os.path.join(ROOT, "board", "nexys_a7_wt_top.sv"), os.path.join(HERE, "tb", "wt_board_tb.sv")]
+    return build("wt_board_tb", srcs, {"CLK_HZ": clk_hz, "CE": clk_hz // 25_000_000}, "wt_board_%d" % (clk_hz // 1_000_000))
+
+
+def read_ppm(path):
+    data = open(path, "rb").read()
+    hdr = data.split(b"\n", 3)
+    w, h = map(int, hdr[1].split())
+    return np.frombuffer(hdr[3], dtype=np.uint8).reshape(h, w, 3)

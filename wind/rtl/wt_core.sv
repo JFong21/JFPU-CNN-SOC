@@ -160,6 +160,7 @@ module wt_core #(
         yt = (yc == '0);
         ybt = (yc == YW'(H - 1));
         rein = bank[parc].reinit;
+        bounce[0] = 1'b0;
         // source of each direction (clamped at the left and right edges), and whether it bounces
         src[1] = x0 ? dd(m1, 1) : dd(m2, 1);           bounce[1] = x0 ? m1[144] : m2[144];
         src[2] = dd(s1, 2);                            bounce[2] = ybt | s1[144];
@@ -223,7 +224,7 @@ module wt_core #(
         edg     <= (xb == '0) || (xb == XW'(W - 1)) || (yb == '0) || (yb == YW'(H - 1));
         solid_f <= sb[40];
         sidx_f  <= sb[39:32];
-        wsh_f   <= 4'd9 - 4'(bank[parb].gain);
+        wsh_f   <= 4'd8 - 4'(bank[parb].gain);
         addr_f  <= {yb, xb};
         live_f  <= liveb;
     end

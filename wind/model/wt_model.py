@@ -53,7 +53,7 @@ WTS = [4 / 9] + [1 / 9] * 4 + [1 / 36] * 4
 U_TAB = [i * 0.005 for i in range(41)]                       # 0.000 .. 0.200
 TAU_TAB = [0.505, 0.51, 0.515, 0.52, 0.53, 0.54, 0.55, 0.56, 0.58, 0.60, 0.65, 0.70, 0.80, 1.00, 1.50, 2.00]
 U_DEF, TAU_DEF = 20, 5                                       # u = 0.100, tau = 0.54
-GAIN_DEF = 4
+GAIN_DEF = 3
 
 
 def u_j(idx):
@@ -91,7 +91,7 @@ def vsh_of(gain):
 
 def wsh_of(gain):
     """vorticity picture: index = curl >> wsh"""
-    return 9 - gain
+    return 8 - gain
 
 
 def sat(v, bits):
