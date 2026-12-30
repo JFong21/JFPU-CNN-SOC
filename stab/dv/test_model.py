@@ -165,7 +165,7 @@ def test_new_stream_keeps_generator():
 
 
 # ---- the measurement: stabilization on clips with known shake, against OpenCV ----------------------------
-@pytest.mark.parametrize("name", ["still", "rough", "movers"])
+@pytest.mark.parametrize("name", ["still", "rough", "movers", "lowcon"])
 def test_stabilizes_like_opencv(name):
     rows = E.evaluate(name, verbose=True)
     raw, hw, cv, tm = rows["raw"], rows["hw model"], rows["opencv"], rows["true motion"]

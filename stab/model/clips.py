@@ -53,6 +53,8 @@ def world(name):
         img = cv2.resize(data.coffee(), (1050, 700), interpolation=cv2.INTER_CUBIC)
     elif name == "hubble":
         img = data.hubble_deep_field()
+    elif name == "retina":
+        img = data.retina()[200:1200, 200:1200]       # smooth, low contrast: few strong corners
     else:
         raise ValueError(name)
     return img.astype(np.float32)
@@ -76,6 +78,8 @@ SPECS = {
     "movers":  dict(world="coffee", n=120, pan=(0.8, 0.3), turn=0.0,  sh=4.0, rot=0.5, zs=0.0,   movers=3, noise=1.5),
     "rough":   dict(world="astro",  n=120, pan=(0.0, 0.5), turn=0.03, sh=7.0, rot=1.0, zs=0.006, movers=0, noise=2.0),
     "dark":    dict(world="hubble", n=90,  pan=(1.0, 0.0), turn=0.0,  sh=3.0, rot=0.3, zs=0.0,   movers=0, noise=3.0),
+    # added in review, not used to tune anything: a smooth, low-contrast picture (weak corners)
+    "lowcon":  dict(world="retina", n=90,  pan=(0.0, 0.0), turn=0.0,  sh=4.0, rot=0.5, zs=0.0,   movers=0, noise=3.0),
 }
 
 

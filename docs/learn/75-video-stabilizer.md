@@ -68,7 +68,9 @@ R is large only if the gradients are strong in two directions. `vs_harris.sv` co
 every pixel of the half-size picture (160 x 120) as it streams by: a 3-row window for Sobel,
 then a 5-row box sum, kept in **line buffers** (block RAM holding the last few rows), so each
 pixel is read once. The picture is cut into an 8 x 6 grid of 20 x 20 cells, and the best R in
-each cell (above a threshold) wins. The grid spreads the points over the whole picture, which
+each cell (above a threshold, R > 512) wins. The threshold is low on purpose: at 2^14 a
+smooth, low-contrast scene (the "lowcon" clip) gave no corners at all, so nothing was corrected;
+weak corners that match badly are thrown out later by the SAD limit and RANSAC. The grid spreads the points over the whole picture, which
 matters for measuring roll and zoom: points all in one corner can't tell a turn from a shift.
 
 Why half size? Corners there are steadier, there is 4x less to scan, and the coarse match
@@ -125,7 +127,7 @@ Hardware details (`vs_fit.sv`):
   then two divisions for a and b and two for the shift.
 
 On the "movers" clip (objects moving across the scene) this is where the hardware beats the
-OpenCV float pipeline: 0.97 px motion error against 1.69.
+OpenCV float pipeline: 0.46 px motion error against 1.69.
 
 ## 75.5 Smoothing: shake vs intent
 
@@ -234,8 +236,9 @@ Three pipelines are measured on the same clips (`make -C stab eval`):
 
 | clip | raw | hardware model | OpenCV float | true motion |
 |---|---|---|---|---|
-| rough | 7.09 px / 0.82° | 1.37 / 0.153 | 1.35 / 0.152 | 1.36 / 0.151 |
-| movers | 4.06 / 0.41 | 1.12 / 0.193 | 1.20 / 0.215 | 0.79 / 0.076 |
+| rough | 7.09 px / 0.82° | 1.36 / 0.158 | 1.35 / 0.152 | 1.36 / 0.151 |
+| movers | 4.06 / 0.41 | 0.86 / 0.114 | 1.20 / 0.215 | 0.79 / 0.076 |
+| lowcon | 4.06 / 0.42 | 0.78 / 0.077 | 0.76 / 0.075 | 0.77 / 0.072 |
 
 The "true motion" column feeds the real camera motion to the same filter: it is the best this
 filter can do. The hardware is within a few percent of it on every clip without moving objects.

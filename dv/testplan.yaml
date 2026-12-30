@@ -3890,7 +3890,7 @@ sections:
     status: covered
   - id: STAB-02
     kind: feature
-    title: "stabilization quality: on clips with known shake (still, rough, movers with independently moving objects) the model's output jitter is at least 3x lower than the raw clip's and within 10% of the OpenCV float pipeline; motion error at the frame corners under 0.5 px (movers: no worse than OpenCV); no frame without a fit"
+    title: "stabilization quality: on clips with known shake (still, rough, movers with independently moving objects, lowcon: smooth and low contrast) the model's output jitter is at least 3x lower than the raw clip's and within 10% of the OpenCV float pipeline; motion error at the frame corners under 0.5 px (movers: no worse than OpenCV); no frame without a fit"
     stimulus: "stab/model/clips.py, 120 frames each; make -C stab eval prints the table for all 5 clips"
     check: "high-pass residual of the view path (sigma 6 frames), px and degrees"
     no_bins: "reference pipeline + ground truth"
@@ -3938,7 +3938,7 @@ sections:
     status: covered
   - id: STAB-08
     kind: system
-    title: "the whole board top with a PC on the RMII pins: stabilize a clip with statistics and VGA pins; lost / bad / late / other-port datagrams and a new stream; flooding at line rate; BTNU to the camera on its pins (SCCB set-up, frames through the same core)"
+    title: "the whole board top with a PC on the RMII pins: stabilize a clip with statistics and VGA pins; lost / bad / late / other-port datagrams and a new stream; a restarted sender whose new-stream datagram was lost (frame numbers far behind start frames, not dropped as late); flooding at line rate; BTNU to the camera on its pins (SCCB set-up, frames through the same core)"
     stimulus: "make -C stab board (host/vs_send.py packing)"
     check: "results == model on what arrived; VGA pins exact; counters exact; stack rx_drop 0"
     no_bins: "system test"

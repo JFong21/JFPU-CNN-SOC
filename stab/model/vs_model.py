@@ -37,7 +37,8 @@ HMIN_X, HMAX_X = 4, 155                    # where a corner may be (its template
 HMIN_Y, HMAX_Y = 4, 115
 R1 = 12                                    # MATCH search, half-size pixels each way
 R2 = 2                                     # refine, full-size pixels each way
-RTHR = 1 << 14                             # a corner's Harris response must pass this
+RTHR = 1 << 9                              # a corner's Harris response must pass this (2^14 found
+                                           # no corners at all in the low-contrast 'lowcon' clip)
 SAD2MAX = 16 * 16 * 32                     # a match whose best 16x16 SAD passes this is dropped
 K = 64                                     # RANSAC hypotheses
 DMIN = (24 * 16) ** 2                      # a pair's points at least 24 pixels apart (Q8)

@@ -50,16 +50,25 @@ estimateAffinePartial2D RANSAC) with the same smoothing; "true motion" uses the 
 
 | clip | raw jitter px / deg | **hardware** | OpenCV float | true motion |
 |---|---|---|---|---|
-| still  | 4.05 / 0.411 | **0.80 / 0.088** | 0.76 / 0.077 | 0.76 / 0.076 |
-| pan    | 4.21 / 0.426 | **1.23 / 0.085** | 1.22 / 0.081 | 1.21 / 0.076 |
-| movers | 4.06 / 0.411 | **1.12 / 0.193** | 1.20 / 0.215 | 0.79 / 0.076 |
-| rough  | 7.09 / 0.822 | **1.37 / 0.153** | 1.35 / 0.152 | 1.36 / 0.151 |
+| still  | 4.05 / 0.411 | **0.80 / 0.087** | 0.76 / 0.077 | 0.76 / 0.076 |
+| pan    | 4.21 / 0.426 | **1.23 / 0.076** | 1.22 / 0.081 | 1.21 / 0.076 |
+| movers | 4.06 / 0.411 | **0.86 / 0.114** | 1.20 / 0.215 | 0.79 / 0.076 |
+| rough  | 7.09 / 0.822 | **1.36 / 0.158** | 1.35 / 0.152 | 1.36 / 0.151 |
 | dark   | 3.05 / 0.250 | **0.62 / 0.050** | 0.63 / 0.045 | 0.63 / 0.043 |
+| lowcon | 4.06 / 0.417 | **0.78 / 0.077** | 0.76 / 0.075 | 0.77 / 0.072 |
 
 The hardware removes 75-80% of the shake, as much as the float pipeline. Its motion estimates
-are less precise (0.15-0.27 px at the frame corners vs 0.03-0.06 for Lucas-Kanade), but the
-smoothing filter, not the estimate, sets what is left. On "movers" it beats OpenCV (0.97 vs
+are less precise (0.15-0.25 px at the frame corners vs 0.03-0.06 for Lucas-Kanade), but the
+smoothing filter, not the estimate, sets what is left. On "movers" it beats OpenCV (0.46 vs
 1.69 px): RANSAC with a 2 px threshold on spread-out corners rejects the moving objects better.
+
+"lowcon" (a smooth, low-contrast picture) was added in review: with the first corner threshold
+(Harris R > 2^14) the hardware found no corners there at all and corrected nothing. R > 2^9 fixed
+it and did not hurt any other clip; 16 more clips made in review (other pictures, repetitive
+texture, fast pan, bigger shake, zoom, turn, 6 movers, heavy noise, other seeds) all land within
+a few percent of the true-motion column, and a flat grey wall with heavy noise gives no motion.
+A pan faster than the filter's margin (6 px a frame) leaves ~2.8 px with any motion source:
+the filter's limit, not the estimate's.
 
 ## Build and test
 
@@ -101,7 +110,7 @@ Video, UDP port 28300, one datagram per line pair (966 bytes):
 | 0-1 | 'V' 'S' |
 | 2 | flags: bit 0 = a new stream starts (first pair of a frame) |
 | 3 | pair p, 0..119 |
-| 4-5 | frame number, big-endian (a new number starts a new frame; an older one is late and dropped) |
+| 4-5 | frame number, big-endian (a new number starts a new frame; one 1..64 older is late and dropped; one further back means the sender restarted and starts a frame) |
 | 6-965 | luma row 2p (320), luma row 2p+1 (320), chroma row p as 160 (Cb, Cr) pairs |
 
 Lost datagrams leave the buffer's old rows; a frame closes after pair 119 or when the next

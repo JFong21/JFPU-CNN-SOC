@@ -11,7 +11,7 @@ package vs_pkg;
     localparam int CELL = 20, GX = 8, GY = 6, NF = 48;
     localparam int HMIN_X = 4, HMAX_X = 155, HMIN_Y = 4, HMAX_Y = 115;
     localparam int R1 = 12, R2 = 2;
-    localparam logic signed [39:0] RTHR = 40'sd16384;
+    localparam logic signed [39:0] RTHR = 40'sd512;   // 2^14 found no corners in low-contrast scenes
     localparam int SAD2MAX = 16 * 16 * 32;
     localparam int K = 64;
     localparam int DMIN = (24 * 16) * (24 * 16);
