@@ -42,7 +42,7 @@ module gp_core
     input  logic        cw,
     input  logic [9:0]  cwa,
     input  logic [31:0] cwd,
-    // statistics of the last frame (valid from done)
+    // statistics of the last whole frame (updated with done)
     output logic [31:0] st_cycles,
     output logic [31:0] st_instrs,
     output logic [31:0] st_laneops,
@@ -127,12 +127,14 @@ module gp_core
     endfunction
 
     logic [4:0] done_sr;
+    logic [31:0] c_instrs, c_laneops, c_pops;      // running counts, copied to st_* at the end
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             run <= 1'b0; cnt <= '0; nxt <= '0; nbx <= '0; nby <= '0; t_q <= '0; sw_q <= '0; btn_q <= '0;
             p1 <= '0;
             for (int i = 0; i < NW; i++) act[i] <= 1'b0;
             st_instrs <= '0; st_laneops <= '0; st_pops <= '0; st_cycles <= '0;
+            c_instrs <= '0; c_laneops <= '0; c_pops <= '0;
         end else begin
             p1 <= '0;
             if (stop) begin
@@ -141,7 +143,7 @@ module gp_core
             end else if (go && !busy) begin
                 run <= 1'b1; cnt <= '0; nxt <= '0; nbx <= '0; nby <= '0;
                 t_q <= t; sw_q <= sw; btn_q <= btn;
-                st_instrs <= '0; st_laneops <= '0; st_pops <= '0;
+                c_instrs <= '0; c_laneops <= '0; c_pops <= '0;
             end else if (run) begin
                 cnt <= cnt + 1'b1;
                 p1.v <= k_launch | k_finish | k_pop | k_exec;
@@ -156,15 +158,16 @@ module gp_core
                     else nbx <= nbx + 1'b1;
                 end
                 if (k_exec) begin
-                    st_instrs  <= st_instrs + 1'b1;
-                    st_laneops <= st_laneops + 32'(popc(mask[w0]));
+                    c_instrs  <= c_instrs + 1'b1;
+                    c_laneops <= c_laneops + 32'(popc(mask[w0]));
                 end
-                if (k_pop) st_pops <= st_pops + 1'b1;
+                if (k_pop) c_pops <= c_pops + 1'b1;
                 if (p4.v && p4.finish && !p4.launch) act[p4.w] <= 1'b0;
                 // the frame is over once every block was launched and every slot is free
                 if (!more && act_none) begin
                     run <= 1'b0;
                     st_cycles <= cnt;
+                    st_instrs <= c_instrs; st_laneops <= c_laneops; st_pops <= c_pops;
                 end
             end
         end

@@ -61,20 +61,30 @@ module gp_board_tb;
             repeat (BAUD) @(posedge clk);
         end
     endtask
+    // a receiver always listening: bytes from the board queue up until an R reads them
+    logic [7:0] rxq [$];
+    initial begin
+        logic [7:0] b;
+        forever begin
+            @(negedge tx);
+            repeat (BAUD + BAUD / 2) @(posedge clk);
+            for (int i = 0; i < 8; i++) begin
+                b[i] = tx;
+                repeat (BAUD) @(posedge clk);
+            end
+            if (!tx) $fatal(1, "UART stop bit missing");
+            rxq.push_back(b);
+        end
+    end
     task automatic recv_byte(output logic [7:0] b);
         int to;
         to = 0;
-        while (tx) begin
+        while (rxq.size() == 0) begin
             @(posedge clk);
             to = to + 1;
             if (to > 50_000_000) $fatal(1, "no UART byte from the board");
         end
-        repeat (BAUD + BAUD / 2) @(posedge clk);
-        for (int i = 0; i < 8; i++) begin
-            b[i] = tx;
-            repeat (BAUD) @(posedge clk);
-        end
-        if (!tx) $fatal(1, "UART stop bit missing");
+        b = rxq.pop_front();
     endtask
 
     // ---- VGA capture: from the end of a vsync pulse, 33 lines of back porch then 480 lines;
