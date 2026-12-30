@@ -224,6 +224,9 @@ builds:
   wind:
     what: "stand-alone wind tunnel: a D2Q9 lattice Boltzmann fluid solver (incompressible BGK, 16-bit fixed point, exact mass and momentum conservation) on a 256 x 64 grid in place in one block RAM, one cell per clock (~6,100 steps/s at 100 MHz), bounce-back obstacles drawn with a PS/2 keyboard (brush, presets, painter), velocity inlet, pressure outlet, no-slip walls; speed and vorticity shown live on VGA; no CPU"
     select: "wind/ (separate top wind/board/nexys_a7_wt_top.sv)"
+  stereo:
+    what: "stand-alone stereo depth camera: left/right 320 x 240 pairs over UDP, 9x7 census + 4-path semi-global matching (64 disparities, quarter-pixel parabola, left-right check, 3x3 median) streaming from a 16-row ring, three disparity buffers newest-wins, Turbo-coloured depth on VGA; no CPU"
+    select: "stereo/ (separate top stereo/board/nexys_a7_sd_top.sv)"
 
 sections:
 
@@ -4338,3 +4341,75 @@ sections:
     tests: []
     status: gap
     open: "Vivado 100 MHz met (aba6b29, WNS +0.081 ns, WHS +0.024 ns, 3,606 LUT, 84 RAMB36 + 5 RAMB18, 20 DSP); board not run"
+
+# ==================================================================================================
+- id: DEPTH
+  title: "stereo depth camera (stereo/)"
+  builds: [stereo]
+  about: "census + semi-global matching in RTL, checked bit exact against stereo/model/sd_model.py, which is scored against ground truth and OpenCV"
+  scenarios:
+  - id: DEPTH-01
+    kind: feature
+    title: "reference model: census bits, Hamming costs with the left-edge penalty, path recursion against a plain loop, quarter-pixel fit with comparisons only, median network == sort, left-right check, every intermediate inside its RTL width, Turbo map"
+    stimulus: "make -C stereo model: random and synthetic pairs"
+    check: "each function == an independent slow version; widths (L 8-bit, sum 10-bit) never overflow"
+    no_bins: "independent implementation"
+    tests: [py/stereo/dv/test_model.py]
+    status: covered
+  - id: DEPTH-02
+    kind: feature
+    title: "accuracy: Middlebury (tsukuba, venus, teddy, cones) and KITTI 2015 pairs 40-199 against ground truth, compared with OpenCV StereoBM, StereoSGBM and SGBM 8-path, all tuned on separate sets"
+    stimulus: "make -C stereo eval (data from stereo/data/fetch.sh, not committed)"
+    check: "model/results.md: Middlebury non-occluded bad-1 9.72% vs SGBM 16.30 / HH 15.82 / BM 28.62; KITTI D1-all 15.34% vs 27.50 / 27.57 / 41.94 (raw); filled 13.48% vs 18.58"
+    no_bins: "public benchmarks with ground truth"
+    tests: [make/stereo:eval]
+    status: covered
+  - id: DEPTH-03
+    kind: feature
+    title: "engine and post filter: every disparity, valid flag and grey pixel of whole frames for layered, flat, low-texture and far scenes; all four P1/P2 presets, median and left-right check off; a Middlebury pair"
+    stimulus: "make -C stereo test: UDP-shaped rows into sd_core at several byte paces"
+    check: "disparity buffer == sd_model.frame bit for bit; ~190k clocks a frame"
+    no_bins: "bit-exact model"
+    tests: [py/stereo/dv/test_core.py::test_scenes, py/stereo/dv/test_core.py::test_settings, py/stereo/dv/test_core.py::test_middlebury]
+    status: covered
+  - id: DEPTH-04
+    kind: feature
+    title: "VGA: four views (depth, depth over grey, grey, left-right valid), 1x/2x scale, timing"
+    stimulus: "test_vga: pixels grabbed off the VGA outputs"
+    check: "picture == sd_model.screen of the buffers"
+    no_bins: "bit-exact model"
+    tests: [py/stereo/dv/test_core.py::test_vga]
+    status: covered
+  - id: DEPTH-05
+    kind: feature
+    title: "faults: lost rows (ring model says which frames finish), rows arriving too fast (engine overrun), sender stops (stale), next frame starts early; newest finished frame wins the screen"
+    stimulus: "test_lost_rows, test_give_up, test_newest_wins"
+    check: "given-up frames counted and never shown; finished frames bit exact; buffer the screen shows is the newest done"
+    no_bins: "directed faults"
+    tests: [py/stereo/dv/test_core.py::test_lost_rows, py/stereo/dv/test_core.py::test_give_up, py/stereo/dv/test_core.py::test_newest_wins]
+    status: covered
+  - id: DEPTH-06
+    kind: system
+    title: "the whole board top on its pins: Ethernet RMII frames from sd_send.py's datagram builder, bad and late datagrams, lost rows, line-rate input, sender stop and restart, 7-segment counters, BTNC cycles, VGA"
+    stimulus: "make -C stereo board"
+    check: "screen == model frame; status counters (control port) match what was sent"
+    no_bins: "system test"
+    tests: [py/stereo/dv/test_board.py::test_board_depth, py/stereo/dv/test_board.py::test_board_lost_bad_late, py/stereo/dv/test_board.py::test_board_line_rate, py/stereo/dv/test_board.py::test_board_stale_restart]
+    status: covered
+  - id: DEPTH-07
+    kind: feature
+    title: "formal: three-buffer control never writes the shown buffer, keeps the newest done frame, shows only finished frames, a swap needs a done frame; cover of every role change"
+    stimulus: "make -C formal sd_bufctl"
+    check: "prove + cover PASS; formal/mutate.py: 5 sd_* mutants caught"
+    no_bins: "formal"
+    tests: [formal/sd_bufctl/sd_bufctl.sby:prove, formal/sd_bufctl/sd_bufctl.sby:cover]
+    status: covered
+  - id: DEPTH-08
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz, two cameras or still pairs from the PC, depth on a VGA monitor"
+    stimulus: "stereo/scripts/build.tcl in Vivado; the board"
+    check: "WNS/WHS >= 0; near objects warm, far cold"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado not yet run; board not run"

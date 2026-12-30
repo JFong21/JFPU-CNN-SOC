@@ -268,7 +268,7 @@ def table():
     out("|---|" + "---|" * len(MB_TEST))
     for name, fn in [rows[0], rows[5], rows[6], rows[7]]:
         r = mb_score(fn, MB_TEST)
-        out("| %s | " % name.split(",")[0] + " | ".join("%.2f / %.2f" % (a[0], a[3]) for a in r) + " |")
+        out("| %s | " % name.replace(", tuned", "").split(" = ")[0] + " | ".join("%.2f / %.2f" % (a[0], a[3]) for a in r) + " |")
     out()
     out("## Middlebury at the board's size (320 x 240 centre crops)")
     out()

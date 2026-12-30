@@ -22,7 +22,7 @@ Per picture, preset 0 (non-occ raw / filled):
 |---|---|---|---|---|
 | this engine | 14.11 / 7.59 | 6.94 / 3.38 | 11.31 / 8.49 | 6.54 / 4.76 |
 | OpenCV StereoSGBM (5 paths) | 19.09 / 5.50 | 14.32 / 3.56 | 18.05 / 12.98 | 13.75 / 7.21 |
-| OpenCV StereoSGBM MODE_HH (8 paths | 17.65 / 3.60 | 14.25 / 2.73 | 17.99 / 12.87 | 13.39 / 6.96 |
+| OpenCV StereoSGBM MODE_HH (8 paths, 2 passes) | 17.65 / 3.60 | 14.25 / 2.73 | 17.99 / 12.87 | 13.39 / 6.96 |
 | OpenCV StereoBM (block matching) | 33.30 / 10.90 | 30.72 / 7.91 | 30.10 / 17.27 | 20.38 / 10.15 |
 
 ## Middlebury at the board's size (320 x 240 centre crops)
