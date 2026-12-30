@@ -46,20 +46,20 @@ module mp_bits (
         else if (mode == M_HAVE) used = take;      // (the parser may start the clock it takes the code)
         else if (srch_byte) used = 5'd8;
     end
-    logic [5:0]  nb_left;
-    logic [31:0] win_left;
-    assign nb_left  = nb - 6'(used);
-    assign win_left = win << used;
+    // a byte comes in whenever the window has room for it (decided from the registered nb, so the
+    // parser's `take` only drives the final shift, not the refill: that was the long path)
     logic load;
-    assign load  = f_valid && !f_data[8] && nb_left <= 6'd24;
+    assign load  = f_valid && !f_data[8] && nb <= 6'd24;
     assign f_pop = load || srch_mark;
+    logic [31:0] win_in;
+    assign win_in = load ? (win | ({f_data[7:0], 24'd0} >> nb)) : win;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             win <= '0; nb <= '0; mode <= M_NORM; zst <= '0; sc_code <= '0; n_bytes <= '0;
         end else begin
-            win <= load ? (win_left | ({f_data[7:0], 24'd0} >> nb_left)) : win_left;
-            nb  <= load ? nb_left + 6'd8 : nb_left;
+            win <= win_in << used;
+            nb  <= nb + (load ? 6'd8 : 6'd0) - 6'(used);
             if (load) n_bytes <= n_bytes + 1'b1;
             case (mode)
                 M_NORM: if (find) begin mode <= M_SRCH; zst <= '0; end

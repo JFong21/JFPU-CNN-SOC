@@ -18,7 +18,7 @@ import mp_model as M      # noqa: E402
 RTL = os.path.join(ROOT, "rtl")
 TB = os.path.join(HERE, "tb")
 VCOV = bool(os.environ.get("MP_VCOV"))
-COV_MAIN = os.path.join(REPO, "dv", "scripts", "vcov_main.cpp")
+COV_MAIN = os.path.join(REPO, "beamformer", "dv", "tb", "bf_cov_main.cpp")
 FB_BYTES = 320 * 240 * 3 // 2
 NET = [os.path.join(REPO, "netstack", "rtl", f + ".sv") for f in
        ("net_pkg", "rmii_rx", "rmii_tx", "net_rx", "net_engine", "net_ram", "net_stack")]

@@ -17,7 +17,9 @@ any other full-pel vector.
 
 What the hardware does about damaged data (the parts a standard leaves open):
   * the input is bytes plus "gap" marks (a lost or dropped datagram). Reading any bit past a gap
-    while parsing a header or slice is an error; the start-code search steps over gaps.
+    while parsing a header or slice is an error; the start-code search steps over gaps. One
+    exception: after a macroblock, nothing but zero bits before a gap ends the slice cleanly
+    (a stream cut just after its last slice, then the player's end-of-stream mark: EOS below).
   * an error (gap, impossible code, coefficient index past 63, macroblock outside the picture,
     quantizer 0, skip in an I picture, B skip after intra, slice out of order) abandons the
     slice: the decoder looks for the next start code.

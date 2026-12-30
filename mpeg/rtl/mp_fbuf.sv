@@ -48,12 +48,8 @@ module mp_fbuf import mp_pkg::*; (
         logic [7:0] ra [NBANK];
         logic [7:0] rb [NBANK];
         for (genvar h = 0; h < NBANK; h++) begin : g_bank
-            (* ram_style = "block" *) logic [7:0] mem [4096];
-            always_ff @(posedge clk) begin
-                if (a_we && a_addr[16:12] == 5'(h)) mem[a_addr[11:0]] <= a_wd;
-                ra[h] <= mem[a_addr[11:0]];
-            end
-            always_ff @(posedge clk) rb[h] <= mem[b_addr[11:0]];
+            mp_bram u_ram (.clk, .a_we (a_we && a_addr[16:12] == 5'(h)), .a_addr (a_addr[11:0]), .a_wd,
+                           .a_rd (ra[h]), .b_addr (b_addr[11:0]), .b_rd (rb[h]));
         end
         always_ff @(posedge clk) begin
             qa[g] <= (a_bank1 < 5'(NBANK)) ? ra[a_bank1] : 8'd0;
@@ -65,4 +61,24 @@ module mp_fbuf import mp_pkg::*; (
         fb_data <= qa[bref3];
         d_data  <= qb[dsel3];
     end
+endmodule
+
+// One 4096 x 8 block RAM (a RAMB36): port A writes and reads (the old byte when it writes), port
+// B reads. Its own module, in the vendor's template, so synthesis maps it to one RAMB36: written
+// inline in mp_fbuf, Yosys took the reads for write-through and spent two RAMB36s a bank.
+module mp_bram (
+    input  logic        clk,
+    input  logic        a_we,
+    input  logic [11:0] a_addr,
+    input  logic [7:0]  a_wd,
+    output logic [7:0]  a_rd,
+    input  logic [11:0] b_addr,
+    output logic [7:0]  b_rd
+);
+    (* ram_style = "block" *) logic [7:0] mem [4096];
+    always_ff @(posedge clk) begin
+        if (a_we) mem[a_addr] <= a_wd;
+        a_rd <= mem[a_addr];
+    end
+    always_ff @(posedge clk) b_rd <= mem[b_addr];
 endmodule

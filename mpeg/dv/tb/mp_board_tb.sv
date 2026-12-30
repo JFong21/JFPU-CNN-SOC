@@ -108,7 +108,7 @@ module mp_board_tb;
             fyuv = $fopen({pre, ".yuv"}, "wb");
         end
     end
-    always @(posedge eclk) if (flog != 0 && dut.rst_n) begin
+    always @(posedge eclk) if (flog != 0 && dut.rst_n && cyc > 16) begin   // (flops start random until the reset)
         if (dut.u_core.dbg_w_en) shadow[dut.u_core.dbg_w_buf][dut.u_core.dbg_w_addr] <= dut.u_core.dbg_w_data;
         if (dut.u_core.ev_push) $fwrite(flog, "P %0d\n", dut.u_core.ev_push_no);
         if (dut.u_core.ev_show) $fwrite(flog, "S %0d\n", dut.u_core.ev_show_no);
