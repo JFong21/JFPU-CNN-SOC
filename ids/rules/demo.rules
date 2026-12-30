@@ -1,0 +1,14 @@
+# Demo rule set for the hardware network threat detector (ids/). Harmless, made-up test
+# patterns: they match the synthetic traffic from ids/host/ids_traffic.py, not real attacks.
+#
+# <id> <proto> <port> /<regex>/<flags> [message]
+1001 tcp 80    /GET \/admin[0-9]+/i              test: admin page probe
+1002 tcp any   /x-test-beacon\d{2,4}/            test: synthetic beacon marker
+1003 any any   /EICAR-STANDARD-ANTIVIRUS-TEST/   test: the EICAR test string's middle part
+1004 udp 53    /\x07example\x04test\x00/         test: DNS query for example.test
+1005 tcp any   /user=[a-z]{1,8}&pass=/i          test: password in a URL form
+1006 tcp 21    /^USER anonymous/i                test: anonymous FTP login (start of stream)
+1007 tcp any   /(cmd|exec)\.(exe|sh)\?arg=/      test: script with an argument
+1008 any any   /canary-[0-9a-f]{8}-token/        test: canary token
+1009 tcp 80    /User-Agent: TestScanner\/[0-9.]+/ test: test scanner user agent
+1010 udp any   /PING-[A-Z]{4}-[0-9]+-PONG/       test: chatty UDP test protocol
