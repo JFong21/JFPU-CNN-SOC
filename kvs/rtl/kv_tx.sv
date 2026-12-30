@@ -8,7 +8,9 @@
 // is going out on the wire (tx_wire): the stack would build our frame and then wait in SEND until
 // the wire is free, serving no received frame meanwhile, and at line rate its two receive slots
 // fill in 70 clocks while a 1400-byte answer takes 5,800 on the wire.
-module kv_tx (
+module kv_tx #(
+    parameter int PIECE = kv_pkg::MAX_DGRAM      // payload bytes a datagram (smaller in a formal cover)
+)(
     input  logic                   clk,
     input  logic                   rst_n,
     // from kv_cmd
@@ -45,7 +47,7 @@ module kv_tx (
     function automatic logic [2:0] npieces(input logic [13:0] l);
         logic [2:0] n;
         n = 3'd0;
-        for (int i = 0; i < 6; i++) if (l > 14'(i * MAX_DGRAM)) n = n + 3'd1;
+        for (int i = 0; i < 7; i++) if (l > 14'(i * PIECE)) n = n + 3'd1;
         return n;
     endfunction
 
@@ -101,7 +103,7 @@ module kv_tx (
             if (!sending) begin
                 if (full[sh] && !rx_pend && !tx_wire) begin
                     sending <= 1'b1; b <= '0;
-                    plen <= rlen > 14'(MAX_DGRAM) ? 11'(MAX_DGRAM) : 11'(rlen);
+                    plen <= rlen > 14'(PIECE) ? 11'(PIECE) : 11'(rlen);
                 end
             end else if (beat) begin
                 b <= b + 1'b1;
@@ -111,7 +113,7 @@ module kv_tx (
                     if (seq + 3'd1 == ntot[sh]) begin
                         full[sh] <= 1'b0; sh <= !sh; seq <= '0; off <= '0;
                     end else begin
-                        seq <= seq + 1'b1; off <= off + 14'(MAX_DGRAM);
+                        seq <= seq + 1'b1; off <= off + 14'(PIECE);
                     end
                 end
             end
