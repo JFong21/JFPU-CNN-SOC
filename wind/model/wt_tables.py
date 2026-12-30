@@ -91,6 +91,13 @@ def presets():
     return {k: [(OP_CLEAR, 0, 0, 0, 0, 0)] + v + [(OP_END, 0, 0, 0, 0, 0)] for k, v in P.items()}
 
 
+# wind speed and tau each preset loads (table indices, wt_model.U_TAB / TAU_TAB). BGK at the
+# default u 0.1 / tau 0.54 blows up behind the plate's and the blocks' sharp corners and in the
+# slit's jet (the float model too); these keep every preset stable, with a wind step to spare
+# (test_model.py::test_presets_stable).
+PRESET_SET = {0: (20, 5), 1: (20, 5), 2: (20, 5), 3: (16, 7), 4: (20, 5), 5: (20, 5), 6: (16, 7), 7: (6, 7)}
+
+
 def program():
     """all presets in one ROM: (words, start index of each preset)"""
     words, start = [], []
@@ -156,6 +163,9 @@ def write_svh(path):
     L.append("localparam int N_PROG = %d;" % len(words))
     L.append("localparam logic [35:0] PROG [N_PROG] = '{%s};" % ", ".join("36'h%09x" % op_word(o) for o in words))
     L.append("localparam logic [7:0] PRESET_AT [N_PRESET] = '{%s};" % ", ".join("8'd%d" % s for s in start))
+    L.append("// wind speed and tau index each preset loads (stable for its shape)")
+    L.append("localparam logic [5:0] PRESET_U [N_PRESET] = '{%s};" % ", ".join("6'd%d" % PRESET_SET[k][0] for k in range(len(start))))
+    L.append("localparam logic [3:0] PRESET_TAU [N_PRESET] = '{%s};" % ", ".join("4'd%d" % PRESET_SET[k][1] for k in range(len(start))))
     L.append("localparam int BMP_W = %d, BMP_H = %d;" % (BMP_W, BMP_H))
     L.append("// airfoil (NACA 2412, 8 degrees): row by row, bit x = column x")
     rows = [sum(1 << x for x in range(BMP_W) if bmp[y, x]) for y in range(BMP_H)]

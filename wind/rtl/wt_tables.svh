@@ -50,6 +50,9 @@ localparam logic [11:0] PAL_VORT [256] = '{
 localparam int N_PROG = 28;
 localparam logic [35:0] PROG [N_PROG] = '{36'h200000000, 36'h000000000, 36'h200000000, 36'h730200600, 36'h000000000, 36'h200000000, 36'h9281a0000, 36'h000000000, 36'h200000000, 36'h530163129, 36'h000000000, 36'h200000000, 36'h50024273f, 36'h000000000, 36'h200000000, 36'h730150500, 36'h7302b0500, 36'h000000000, 36'h200000000, 36'h528183327, 36'h5601e6725, 36'h596129d1d, 36'h596289d33, 36'h000000000, 36'h200000000, 36'h540004319, 36'h54026433f, 36'h000000000};
 localparam logic [7:0] PRESET_AT [N_PRESET] = '{8'd0, 8'd2, 8'd5, 8'd8, 8'd11, 8'd14, 8'd18, 8'd24};
+// wind speed and tau index each preset loads (stable for its shape)
+localparam logic [5:0] PRESET_U [N_PRESET] = '{6'd20, 6'd20, 6'd20, 6'd16, 6'd20, 6'd20, 6'd16, 6'd6};
+localparam logic [3:0] PRESET_TAU [N_PRESET] = '{4'd5, 4'd5, 4'd5, 4'd7, 4'd5, 4'd5, 4'd7, 4'd7};
 localparam int BMP_W = 64, BMP_H = 16;
 // airfoil (NACA 2412, 8 degrees): row by row, bit x = column x
 localparam logic [63:0] BMP [BMP_H] = '{64'h0000000000000000, 64'h000000000001fe00, 64'h0000000001fffff0, 64'h000000007ffffffc, 64'h00000007fffffffc, 64'h0000007ffffffff8, 64'h000007ffffffffe0, 64'h00007ffffffffc00, 64'h0003ffffffff0000, 64'h001fffffff000000, 64'h00fffff800000000, 64'h07fe000000000000, 64'h0000000000000000, 64'h0000000000000000, 64'h0000000000000000, 64'h0000000000000000};

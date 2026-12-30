@@ -31,7 +31,8 @@ obstacles bounce back, velocity inlet (plug or parabolic), density-1 outlet.
 Controls: arrows move the cursor, Space draws, Delete / Backspace / X erases, [ ] brush
 size, W/S wind speed, A/D tau (viscosity), - = picture gain, P pause, N one step (paused),
 R restart the flow, F parabolic/plug inflow, 0..7 presets (empty, cylinder, airfoil, plate,
-backward step, two cylinders, blocks, slit), C or Home cursor to the middle. BTNU/BTND wind,
+backward step, two cylinders, blocks, slit; each also loads a wind and tau it is stable at:
+at the default u 0.1 / tau 0.54 the plate, blocks and slit turn to noise), C or Home cursor to the middle. BTNU/BTND wind,
 BTNC restart, BTNL/BTNR presets. SW0 parabolic inflow, SW1 pause. 7-segment: inflow speed
 (cells/step) and tau. LEDs: brush radius, paused, parabolic, painter, running, gain, step
 heartbeat.

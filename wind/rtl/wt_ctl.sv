@@ -5,7 +5,8 @@
 //
 // Painter ops (wt_tables.svh PROG, or a brush stamp at the cursor): clear, rectangle, disc
 // (dx^2 + dy^2 <= r^2 + r), airfoil bitmap; one cell per clock, clipped to the grid. A preset is
-// a list of ops ending with op 0; loading one also restarts the flow.
+// a list of ops ending with op 0; loading one also restarts the flow (after the drawing) and sets
+// the wind and tau the shape is stable at (PRESET_U, PRESET_TAU).
 module wt_ctl #(
     parameter int W      = 256,
     parameter int H      = 64,
@@ -54,6 +55,8 @@ module wt_ctl #(
     logic       want_prog, want_brush;    // painter requests
     logic [2:0] want_k;
     logic       step_go;
+    logic       reinit_q;                 // restart requested (until the solver takes it)
+    logic       rq_new;                   // a restart was pressed in the last clock
     typedef enum logic [2:0] { P_IDLE, P_WAIT, P_FETCH, P_RUN, P_END } ps_t;
     ps_t ps;
     logic        want_prog_run;           // the job being run is a preset (else a brush stamp)
@@ -72,7 +75,7 @@ module wt_ctl #(
             pk <= 1'b0; park <= 1'b0; preset <= 3'd1;
             cx <= 8'(W / 2); cy <= 8'(H / 2); tmr <= '0;
             want_prog <= 1'b1; want_k <= 3'd1; want_brush <= 1'b0;
-            reinit_req <= 1'b1;
+            reinit_q <= 1'b1; rq_new <= 1'b0;
         end else begin
             // cursor
             if (kp[3:0] != 4'd0 || arrows == 4'd0 || tmr == $bits(tmr)'(MOVE_T)) tmr <= '0;
@@ -98,12 +101,24 @@ module wt_ctl #(
             if (kp[17]) park <= !park;
             // restart, presets (the painter takes a preset request when it is idle)
             if (ps == P_IDLE && want_prog) want_prog <= 1'b0;
-            if (reinit_ack) reinit_req <= 1'b0;
-            if (kp[16] | bp[4]) reinit_req <= 1'b1;
+            // a preset also sets the wind and tau its shape is stable at (PRESET_U/PRESET_TAU:
+            // at the default u 0.1 / tau 0.54 the plate, the blocks and the slit blow up)
+            // (an acknowledge answers the request as it was before the last clock: a restart
+            // pressed in that clock still stands)
+            rq_new <= (kp[16] | bp[4] | bp[0] | bp[1] | (kp[25:18] != 8'd0));
+            if (reinit_ack && !rq_new) reinit_q <= 1'b0;
+            if (kp[16] | bp[4]) reinit_q <= 1'b1;
             for (int k = 0; k < 8; k++)
-                if (kp[18 + k]) begin want_prog <= 1'b1; want_k <= 3'(k); preset <= 3'(k); reinit_req <= 1'b1; end
-            if (bp[0]) begin want_prog <= 1'b1; want_k <= preset + 3'd1; preset <= preset + 3'd1; reinit_req <= 1'b1; end
-            if (bp[1]) begin want_prog <= 1'b1; want_k <= preset - 3'd1; preset <= preset - 3'd1; reinit_req <= 1'b1; end
+                if (kp[18 + k]) begin
+                    want_prog <= 1'b1; want_k <= 3'(k); preset <= 3'(k); reinit_q <= 1'b1;
+                    uidx <= 6'(PRESET_U[k]); tidx <= 4'(PRESET_TAU[k]);
+                end
+            if (bp[0] | bp[1]) begin
+                logic [2:0] nk;
+                nk = bp[0] ? preset + 3'd1 : preset - 3'd1;
+                want_prog <= 1'b1; want_k <= nk; preset <= nk; reinit_q <= 1'b1;
+                uidx <= 6'(PRESET_U[nk]); tidx <= 4'(PRESET_TAU[nk]);
+            end
         end
     end
 
@@ -193,6 +208,10 @@ module wt_ctl #(
         end
     end
     assign busy = (ps != P_IDLE);
+    // A restart waits while a preset is pending or being drawn, so that it is taken by the first
+    // step after the drawing (else a press landing on a step's first read restarted the step
+    // before, with the old obstacles, and the new ones came in without a restart).
+    assign reinit_req = reinit_q && !want_prog && ps == P_IDLE;
 
     // ---------------- hold: paused, or the painter at work; N runs one step while paused
     always_ff @(posedge clk or negedge rst_n)

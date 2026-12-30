@@ -117,6 +117,7 @@ def test_keyboard_drawing():
     L += tap("n", "n", "n") + ["W 200000", "H", "F %s/f4.ppm" % d] + tap("p")  # 3 single steps
     L += tap("home", "-", "r") + ["W 300000"] + snap(d, "f5")
     L += tap("0") + ["W 100000"] + snap(d, "f6")
+    L += tap("w", "w", "3") + ["W 100000"] + snap(d, "f7")                    # plate: loads its own wind/tau
     _, out = s.run(exe, L, "board_keys")
     info = check_frames(d, out)
     # what the keys did
@@ -129,9 +130,11 @@ def test_keyboard_drawing():
     assert info[4]["steps"] == info[3]["steps"] + 3                    # exactly three single steps
     assert info[5]["cx"] == W // 2 and info[5]["gain"] == m.GAIN_DEF + 1
     assert not info[6]["mask"].any()
+    assert (info[7]["mask"] == tb.preset_mask(3)).all()
+    assert (info[7]["uidx"], info[7]["tidx"]) == tb.PRESET_SET[3] != (info[6]["uidx"] + 2, info[6]["tidx"])
     T, _ = replay(out)
     rein = sorted(k for k, p in T.items() if p.reinit)
-    assert rein[0] == 0 and len(rein) == 4                             # reset, preset 2, R, preset 0
+    assert rein[0] == 0 and len(rein) == 5                             # reset, preset 2, R, preset 0, preset 3
 
 
 def digits(bcd4):
@@ -155,6 +158,7 @@ def test_switches_buttons_display():
         assert int(row[9], 16) == 0x88
     assert info[0]["parab"] == 1 and info[0]["uidx"] == m.U_DEF + 1
     assert (info[1]["mask"] == tb.preset_mask(2)).all()
+    assert info[1]["uidx"] == tb.PRESET_SET[2][0]                     # the preset reloads its wind (was +1)
     assert (info[2]["mask"] == tb.preset_mask(0)).all()
     led = int([r for r in out if r[0] == "L"][0][1], 16)
     assert led & 7 == 3 and (led >> 3) & 1 == 1 and (led >> 4) & 1 == 1 and (led >> 6) & 1 == 0

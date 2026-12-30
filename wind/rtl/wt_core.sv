@@ -19,7 +19,7 @@
 // Settings are taken when a step's first cell is read, into one of two banks (by the step's
 // parity); every stage uses the bank of the cell it holds, so a step uses one set of settings
 // throughout. hold stops the solver after the next step's last read (held); a mask edit made
-// while held applies to whole steps. W and H are powers of 2, W >= 8, H >= 4.
+// while held applies to whole steps. W and H are powers of 2, W >= 8, 4 <= H <= 128.
 module wt_core #(
     parameter int W = 256,
     parameter int H = 64
@@ -51,7 +51,7 @@ module wt_core #(
     localparam int OFF_WR = W + 24;       // wt_collide's output (C0 = centre + 1, latency 20)
     localparam int OFF_E0 = OFF_WR + 10;  // picture stencil's newest cell (1 + 9-stage root)
     localparam int OFF_B  = OFF_E0 + W;   // picture stencil's centre
-    initial assert (W >= 8 && H >= 4 && (1 << XW) == W && (1 << YW) == H) else $fatal(1, "wt_core: grid");
+    initial assert (W >= 8 && H >= 4 && H <= 128 && (1 << XW) == W && (1 << YW) == H) else $fatal(1, "wt_core: grid");  // H <= 128: the inflow parabola in Q.15
 
     // ---------------- hold, step count, settings banks
     logic ce;

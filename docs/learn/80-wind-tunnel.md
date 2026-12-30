@@ -104,9 +104,25 @@ in the wind and why tall chimneys have spiral strakes.
 
 The board's default is the cylinder preset (13 cells across), inflow u = 0.1 cells per step
 and tau = 0.54 (nu = 0.0133): Re = 0.1 x 13 / 0.0133 ~ 98. W/S change the speed, A/D change
-tau. Lower tau or higher speed raise Re; push too far (tau near 0.5 with a fast inflow) and
-the simple collision goes unstable, the picture fills with noise, and R restarts the flow.
-That instability is real LBM behaviour (BGK's stability limit), not a hardware bug.
+tau. Lower tau or higher speed raise Re; push too far and the simple collision goes
+unstable: the picture fills with noise. That instability is real LBM behaviour (BGK's
+stability limit), not a hardware bug: the double-precision model blows up at the same
+settings. It comes sooner than the Re table suggests, because what matters is the fastest
+air anywhere, not the inflow: the flow squeezes past an obstacle, and sharp corners make
+strong small eddies. Measured with the model, 4,000 to 10,000 steps from a restart:
+
+| shape | stays a flow | turns to noise |
+|---|---|---|
+| cylinder | u 0.1 at tau >= 0.515, u 0.15 at tau >= 0.55 | u 0.2 at any tau up to 0.58; tau 0.505 even at u 0.05 |
+| plate, city blocks | u 0.08 at tau 0.54 .. 0.56 | u 0.1 at tau 0.54 (within ~6,000 steps) |
+| slit (12 cells open in 64) | u 0.03 | u 0.1 (the jet through it is ~5x faster) |
+
+So each preset loads its own wind and tau along with its shape (`PRESET_SET` in
+`model/wt_tables.py`: u 0.08 / tau 0.56 for the plate and the blocks, u 0.03 / tau 0.56 for
+the slit, the default for the rest), chosen to stay stable with one wind step to spare
+(`test_presets_stable`). Drawing narrow gaps with the brush can do the same thing. Noise is
+not stuck: lower the wind (S) or raise tau (D) and the flow comes back by itself, in the model within about a
+thousand steps; R restarts it at once.
 
 Units: everything is in cells and steps. u = 0.1 means a tenth of a cell per step; speeds
 must stay well below the lattice "speed of sound" (1/sqrt(3) ~ 0.58) for the fluid to act
@@ -288,7 +304,7 @@ copy of the mask (so drawing shows even while paused) and the brush in inverted 
 
 Controls: arrows move the cursor, Space draws, Delete / Backspace / X erases, [ ] change the
 brush, W/S the wind, A/D tau, - = the picture gain, P pause, N one step while paused, R
-restart, F the inflow profile, 0..7 presets, C or Home the cursor to the middle. Buttons:
+restart, F the inflow profile, 0..7 presets (each also sets its wind and tau), C or Home the cursor to the middle. Buttons:
 BTNU/BTND wind, BTNC restart, BTNL/BTNR presets. SW0 parabolic inflow, SW1 pause. The
 7-segment display shows the inflow speed and tau.
 
@@ -296,11 +312,11 @@ BTNU/BTND wind, BTNC restart, BTNL/BTNR presets. SW0 parabolic inflow, SW1 pause
 
 | what | how |
 |---|---|
-| the physics | `make model`: conservation, equilibrium, number ranges, integer vs float, Poiseuille, the board's vortex street; `make model-slow` adds the Schafer-Turek benchmark |
+| the physics | `make model`: conservation, equilibrium, number ranges, integer vs float, Poiseuille, the board's vortex street, every preset stable at its own settings (6,000 steps); `make model-slow` adds the Schafer-Turek benchmark and the presets for 10,000 steps, also one wind step faster |
 | building blocks | `make units`: delay lines of every length the core uses (and the shortest), random clock enables; the square root on all 65,536 inputs |
 | the solver | `make test`: lattice and display words == model after every checked step, on random 16-bit states (saturation everywhere) and random obstacles on 5 grid shapes, solid cells on every edge and corner, settings, edits and restarts between steps, 600 steps on the board's grid; no idle clock while running |
 | the board | `make board`: keys on the PS/2 pins, VGA grabbed off the pins: display RAM == model replay of the logged settings and edits; picture == `wt_screen.render`; switches, buttons, 7-segment, LEDs; 75 and 50 MHz builds |
-| the controls | `make formal`: stage counters locked (k-induction); the painter writes only while the solver is held, single steps run exactly one step; 6 mutants caught |
+| the controls | `make formal`: stage counters locked (k-induction); the painter writes only while the solver is held, single steps run exactly one step; a preset's restart is never taken before its obstacles are drawn, and a restart key is never lost to an acknowledge of the previous one; 8 mutants caught |
 
 The solver was bit exact on its first run: the model was written first, to the bit, and the
 RTL followed it stage by stage. The bugs were in the physics (the outlet, the momentum leak)

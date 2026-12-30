@@ -169,3 +169,38 @@ def test_tables():
     assert tb.airfoil_bitmap().sum() > 200
     words, start = tb.program()
     assert len(start) == 8 and len(words) < 256
+
+
+def preset_run(k, uidx, tidx, n):
+    """preset k from a restart at the given settings: (largest speed seen, saturated populations)"""
+    mask = tb.preset_mask(k)
+    p = m.Params(uidx=uidx, tidx=tidx)
+    D = m.zero_state(tb.BW, tb.BH)
+    D, _ = m.run(D, mask, p.copy(reinit=True), 1)
+    worst, nsat = 0.0, 0
+    for j in range(n):
+        D, _ = m.step(D, mask, p, want_display=False)
+        if j % 100 == 99:
+            ux, uy = m.velocity_int(D, mask)
+            worst = max(worst, float(np.hypot(ux, uy)[~mask].max()))
+            nsat += int((np.abs(D) >= (1 << (m.DBITS - 1)) - 1).sum())
+    return worst, nsat
+
+
+def test_presets_stable():
+    """every preset at the wind and tau it loads stays a flow, not noise: no saturated population
+    and no speed past 0.35 in 6,000 steps from a restart. (At the default u 0.1 / tau 0.54 the
+    plate, the blocks and the slit fail this: BGK's limit, the float model
+    too.) make model-slow runs 10,000 steps, and one wind step faster too."""
+    for k in range(8):
+        ui, ti = tb.PRESET_SET[k]
+        worst, nsat = preset_run(k, ui, ti, 6000)
+        assert nsat == 0 and worst < 0.35, (k, worst, nsat)
+
+
+def test_presets_stable_long():
+    for k in range(8):
+        ui, ti = tb.PRESET_SET[k]
+        for du in (0, 1):
+            worst, nsat = preset_run(k, ui + du, ti, 10000)
+            assert nsat == 0 and worst < 0.35, (k, du, worst, nsat)

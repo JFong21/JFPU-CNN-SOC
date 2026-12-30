@@ -16,6 +16,9 @@
 //          b  hold is high whenever the painter is working or has a job waiting
 //          c  while paused, hold is low only for a single-step pulse, which lasts one clock and
 //             only comes when the solver is held (so exactly one step runs)
+//          d  the solver is never offered a restart while a preset is waiting or being drawn
+//             (so a preset's restart comes with its obstacles, not a step before them)
+//          e  an acknowledge doesn't cancel a restart pressed in the clock it answers
 module wind_formal (
     input logic        clk,
     input logic        ce_in,
@@ -104,6 +107,12 @@ module wind_formal (
     logic held_q;
     always_ff @(posedge clk) held_q <= held;
     always_comb if (rst_n && dut.step_go) assert (held_q);
+    logic ack_new_q;
+    always_ff @(posedge clk) ack_new_q <= rst_n && reinit_ack && dut.rq_new;
+    always_comb if (rst_n) begin
+        if (reinit_req) assert (!dut.want_prog && dut.ps == 3'd0);                   // d
+        if (ack_new_q) assert (dut.reinit_q);                                         // e
+    end
 `ifdef COVER
     always_comb if (rst_n) begin
         cover (mw_en && !dut.want_prog_run && mw_d);                                 // a brush stamp

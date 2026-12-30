@@ -4,8 +4,9 @@
 #
 #   make model        the reference model's own checks: exact conservation, equilibrium, number
 #                     ranges, integer vs floating point, Poiseuille channel flow, the board's
-#                     cylinder shedding, tables (~45 s; add the Schafer-Turek benchmark with
-#                     make model-slow, ~2 min more)
+#                     cylinder shedding, every preset stable at its own wind/tau, tables (~2.5 min;
+#                     make model-slow adds the Schafer-Turek benchmark and 10,000-step preset runs,
+#                     ~8 min more)
 #   make units        the delay lines (random clock enable) and the square root (all inputs) (~5 s)
 #   make test         the solver vs the model bit for bit: random states and masks on 5 grids,
 #                     edges and corners, settings changes, mask edits and restarts between steps,
@@ -25,7 +26,7 @@ P ?= 1
 
 .PHONY: model model-slow units test board formal picture cov cov-report lint est tables
 model:
-	cd dv && $(PY) -m pytest -q test_model.py --deselect test_model.py::test_cylinder_shedding_schafer_turek
+	cd dv && $(PY) -m pytest -q test_model.py --deselect test_model.py::test_cylinder_shedding_schafer_turek --deselect test_model.py::test_presets_stable_long
 
 model-slow:
 	cd dv && $(PY) -m pytest -q test_model.py
