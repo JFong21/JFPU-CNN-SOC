@@ -6,7 +6,8 @@
 # Outputs in mpeg/build/: nexys_a7_mpeg.bit, utilization.rpt, timing.rpt, drc.rpt,
 # timing_summary.txt (one line: WNS / WHS). Everything is clocked at 50 MHz (20 ns), as in
 # netstack/scripts/build.tcl (whose stack this uses, with the same RMII constraints).
-# Vivado results: not built yet (mpeg/README.md has the open-source estimate).
+# Vivado results (38249f7): 50 MHz met, WNS +0.635 ns, WHS +0.016 ns, 12,575 LUT, 19,401 FF,
+# 122.5 BRAM, 34 DSP.
 set part      xc7a100tcsg324-1
 set top       nexys_a7_mpeg_top
 set synth_xdc 1

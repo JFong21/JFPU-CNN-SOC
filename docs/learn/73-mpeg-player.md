@@ -259,6 +259,10 @@ On the board: build with `mpeg/scripts/build.tcl`, then `python3 mpeg/host/mp_se
 your_video.mp4`. SW8 plays a picture every vsync (fast), SW9 pauses, the 7-segment display shows
 pictures decoded and shown (SW12:11 picks errors/concealed, lost/dropped, bytes).
 
+Vivado 2023.2 at 38249f7: 50 MHz met, WNS +0.635 ns, WHS +0.016 ns, 0 failing endpoints, 12,575 LUTs (56 as memory), 19,401 flip-flops, 122.5 of 135 block RAMs, 34 DSP48. The tightest path is
+the bit window feeding the code decode and the motion-vector prediction in one clock. Not yet run
+on a real board.
+
 Things to try next:
 
 - **Bigger pictures.** 352x240 (the Video CD size) needs 4 x 126,720 bytes: no longer fits in

@@ -92,7 +92,11 @@ Open-source estimate (`make -C mpeg est`: Yosys + read_slang, nextpnr-xilinx; no
 (most are the display's two line buffers and the reconstruction tiles), worst path about 14.2 ns
 estimated against 20 ns, nextpnr 40.9 MHz (nextpnr reads 30 to 45% slower than Vivado on these
 designs). The worst path is the bit window: the parser decodes a code from the window and the
-window shifts by its length in the same clock. Vivado has not been run yet.
+window shifts by its length in the same clock.
+
+Vivado 2023.2 at 38249f7: 50 MHz met, WNS +0.635 ns, WHS +0.016 ns, 0 failing endpoints, 12,575 LUTs (56 as memory), 19,401 flip-flops, 122.5 of 135 block RAMs, 34 DSP48. Vivado's worst path is the same
+loop: bit window -> code decode -> motion vector prediction in one clock (22 logic levels). The
+board itself has not been run yet.
 
 Gotcha found by the estimate: with the frame-buffer banks written inline, Yosys/read_slang built
 each 4 KB bank from 2 block RAMs (238 in all, more than the chip has). The banks are now a
