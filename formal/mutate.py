@@ -336,6 +336,24 @@ MUTANTS = {
     "vs_news_of_writer": ("../stab/rtl/vs_bufctl.sv",
         "if (take) me_news <= nnews[tbuf];", "if (take) me_news <= wr_news;",
         "vs_bufctl/vs_bufctl.sby:prove"),
+    "sd_done_keeps_old": ("../stereo/rtl/sd_bufctl.sv",
+        "if (nst[i] == B_DONE) begin nst[i] = B_FREE; ddone = 1'b1; end",
+        "if (nst[i] == B_DONE) begin ddone = 1'b1; end",
+        "sd_bufctl/sd_bufctl.sby:prove"),
+    "sd_swap_keeps_shown": ("../stereo/rtl/sd_bufctl.sv",
+        "if (nst[i] == B_SHOWN)     nst[i] = B_FREE;", "if (1'b0)     nst[i] = B_FREE;",
+        "sd_bufctl/sd_bufctl.sby:prove"),
+    "sd_open_takes_busy": ("../stereo/rtl/sd_bufctl.sv",
+        "for (int i = NBUF - 1; i >= 0; i--) if (nst[i] == B_FREE) begin grant",
+        "for (int i = NBUF - 1; i >= 0; i--) if (nst[i] != B_WR) begin grant",
+        "sd_bufctl/sd_bufctl.sby:prove"),
+    "sd_abort_keeps_wr": ("../stereo/rtl/sd_bufctl.sv",
+        "if (nst[i] == B_WR) nst[i] = B_FREE;\n        if (wr_open)",
+        "if (nst[i] == B_WR) nst[i] = B_WR;\n        if (wr_open)",
+        "sd_bufctl/sd_bufctl.sby:prove"),
+    "sd_swap_without_done": ("../stereo/rtl/sd_bufctl.sv",
+        "            if (sw_hit)\n", "            if (1'b1)\n",
+        "sd_bufctl/sd_bufctl.sby:prove"),
     "kv_tx_ignores_wire": ("../kvs/rtl/kv_tx.sv",
         "if (full[sh] && !rx_pend && !tx_wire)", "if (full[sh] && !rx_pend)",
         "kv_tx/kv_tx.sby:prove"),
@@ -404,7 +422,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",

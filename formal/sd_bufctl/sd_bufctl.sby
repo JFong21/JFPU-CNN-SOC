@@ -1,0 +1,27 @@
+# sd_bufctl: the stereo depth camera's disparity buffer roles (sd_bufctl_formal.sv;
+# stereo/rtl/sd_bufctl.sv, guide 81)
+#   prove  role uniqueness, a free buffer at every open, writes to the open frame's buffer, frames
+#          in order, the screen never the written buffer (k-induction)
+#   cover  an aborted frame, a newest-wins drop, three frames shown in a row
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 20
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 sd_pkg.sv sd_bufctl.sv sd_bufctl_formal.sv --top sd_bufctl_formal
+cover: read_slang -j 1 -D COVER sd_pkg.sv sd_bufctl.sv sd_bufctl_formal.sv --top sd_bufctl_formal
+prep -top sd_bufctl_formal
+
+[files]
+../../stereo/rtl/sd_pkg.sv
+../../stereo/rtl/sd_bufctl.sv
+sd_bufctl_formal.sv
