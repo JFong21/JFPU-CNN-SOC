@@ -13,12 +13,14 @@ QNUMS = [b"-1", b"-0", b"4294967296", b"18446744073709551616", b"2147483648", b"
 
 
 class Gen:
-    def __init__(self, seed, quirky=True, max_vlen=200, keys=None, exptimes=(b"0", b"0", b"1000", b"-1")):
+    def __init__(self, seed, quirky=True, max_vlen=200, keys=None, exptimes=(b"0", b"0", b"1000", b"-1"),
+                 flush=1.0):
         self.r = random.Random(seed)
         self.quirky = quirky
         self.max_vlen = max_vlen
         self.keys = keys or KEYS
         self.exptimes = exptimes
+        self.flush = flush            # the share of flush_all picks kept (the rest become sets)
 
     def key(self):
         r = self.r
@@ -55,6 +57,8 @@ class Gen:
         op = r.choice(["get", "get", "gets", "set", "set", "set", "add", "replace", "append",
                        "prepend", "cas", "incr", "decr", "delete", "touch", "gat", "gats",
                        "flush", "misc"])
+        if op == "flush" and r.random() >= self.flush:
+            op = "set"
         if op in ("get", "gets"):
             return b"%s %s\r\n" % (op.encode(), b" ".join(self.key() for _ in range(r.choice([1, 1, 2, 3, 5]))))
         if op in ("gat", "gats"):
