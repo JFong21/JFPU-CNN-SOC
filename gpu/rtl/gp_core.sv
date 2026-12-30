@@ -347,15 +347,18 @@ module gp_core
     logic [NL-1:0]   mask4, alive4;
     logic [RPCW-1:0] rpc4;
     logic [4:0]      sp4, sp4p1;
+    gp_simt_pre_t pre3, pre4;
+    gp_simt_pre u_pre (.pc (pc[p3.w]), .rpc (rpc[p3.w]), .sp (sp[p3.w]), .target (d3.target),
+                       .reconv (d3.reconv), .pre (pre3));
     always_ff @(posedge clk) begin
         pc4 <= pc[p3.w]; mask4 <= mask[p3.w]; alive4 <= alive[p3.w]; rpc4 <= rpc[p3.w];
-        sp4 <= sp[p3.w]; sp4p1 <= sp[p3.w] + 5'd1;
+        sp4 <= sp[p3.w]; sp4p1 <= sp[p3.w] + 5'd1; pre4 <= pre3;
     end
     gp_simt u_simt (
         .pc (pc4), .mask (mask4), .alive (alive4), .rpc (rpc4), .sp (sp4),
         .launch (p4.launch), .pop (p4.pop), .branch (d4.br), .ex (d4.ex), .step (p4.exec && !d4.br && !d4.ex),
         .taken (d4.bnz ? ~cond4 : cond4), .target (d4.target), .reconv (d4.reconv),
-        .top_pc (top4.pc), .top_mask (top4.mask), .top_rpc (top4.rpc),
+        .top_pc (top4.pc), .top_mask (top4.mask), .top_rpc (top4.rpc), .pre (pre4),
         .pc_n, .mask_n, .alive_n, .rpc_n, .sp_n, .we0, .we1,
         .e0_pc, .e1_pc, .e0_mask, .e1_mask, .e0_rpc, .e1_rpc, .ovf);
     sent_t top3, top4;
@@ -364,30 +367,47 @@ module gp_core
     logic upd;
     assign upd = p4.v && (p4.launch || p4.pop || p4.exec);
     always_ff @(posedge clk) begin
-        if (upd) begin
-            pc[w4] <= pc_n; mask[w4] <= mask_n; alive[w4] <= alive_n; rpc[w4] <= rpc_n; sp[w4] <= sp_n;
-        end
         if (p4.v && p4.launch) begin
             blk[w4] <= p4.nb; bx[w4] <= p4.nbx; by[w4] <= p4.nby;
             for (int i = 0; i < NL; i++) stage[w4][i] <= '0;
         end
         if (p4.v && p4.exec && d4.pix)
             for (int i = 0; i < NL; i++) if (p4.m[i]) stage[w4][i] <= color4[i];
-        // pushes: entry sp -> bank sp[0], entry sp + 1 -> the other bank
-        begin
-            logic [4:0] s0, s1;
-            s0 = sp4;
-            s1 = sp4p1;
-            if (upd && we0) begin
-                if (s0[0]) sbank1[{w4, s0[3:1]}] <= {e0_pc, e0_mask, e0_rpc};
-                else       sbank0[{w4, s0[3:1]}] <= {e0_pc, e0_mask, e0_rpc};
-            end
-            if (upd && we1) begin
-                if (s1[0]) sbank1[{w4, s1[3:1]}] <= {e1_pc, e1_mask, e1_rpc};
-                else       sbank0[{w4, s1[3:1]}] <= {e1_pc, e1_mask, e1_rpc};
-            end
+    end
+
+    // P5: the new warp state and the pushes are written one clock after gp_simt (so its logic
+    // ends at a plain register, not at the 8-slot write select). The warp next reads its
+    // state at its next P0, three clocks later, and its stack at P1.
+    // the two pushes of a split always go to different banks (entries sp and sp + 1), so each
+    // bank has one write port: bank b takes whichever of the two entries has its parity
+    logic            upd5, bw0, bw1;
+    logic [2:0]      w5s;
+    logic [PCW-1:0]  pc5;
+    logic [NL-1:0]   mask5, alive5;
+    logic [RPCW-1:0] rpc5;
+    logic [4:0]      sp5;
+    logic [5:0]      brow0, brow1;
+    sent_t           bd0, bd1;
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) upd5 <= 1'b0;
+        else        upd5 <= upd && !stop;
+    always_ff @(posedge clk) begin
+        w5s <= w4; pc5 <= pc_n; mask5 <= mask_n; alive5 <= alive_n; rpc5 <= rpc_n; sp5 <= sp_n;
+        // entry sp4 is e0 (if we0), entry sp4 + 1 is e1 (if we1)
+        bw0   <= upd && !stop && (sp4[0] ? we1 : we0);
+        bw1   <= upd && !stop && (sp4[0] ? we0 : we1);
+        brow0 <= {w4, sp4[0] ? sp4p1[3:1] : sp4[3:1]};
+        brow1 <= {w4, sp4[0] ? sp4[3:1] : sp4p1[3:1]};
+        bd0   <= sp4[0] ? {e1_pc, e1_mask, e1_rpc} : {e0_pc, e0_mask, e0_rpc};
+        bd1   <= sp4[0] ? {e0_pc, e0_mask, e0_rpc} : {e1_pc, e1_mask, e1_rpc};
+    end
+    always_ff @(posedge clk) begin
+        if (upd5) begin
+            pc[w5s] <= pc5; mask[w5s] <= mask5; alive[w5s] <= alive5; rpc[w5s] <= rpc5; sp[w5s] <= sp5;
         end
     end
+    always_ff @(posedge clk) if (bw0) sbank0[brow0] <= bd0;
+    always_ff @(posedge clk) if (bw1) sbank1[brow1] <= bd1;
 
     // finished block -> framebuffer
     always_ff @(posedge clk or negedge rst_n) begin

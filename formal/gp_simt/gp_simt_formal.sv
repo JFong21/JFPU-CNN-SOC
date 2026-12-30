@@ -168,6 +168,9 @@ module gp_simt_formal (
     logic [RPCW-1:0] rpc_n, e0_rpc, e1_rpc;
     logic [4:0]      sp_n;
     logic            we0, we1, ovf;
+    gp_simt_pre_t pre;
+    gp_simt_pre #(.D (D)) dut_pre (.pc, .rpc, .sp, .target (in_rom ? tgt[pc[3:0]] : '0),
+                                  .reconv (in_rom ? join_[pc[3:0]] : '0), .pre);
     gp_simt #(.N (N), .D (D)) dut (
         .pc, .mask, .alive, .rpc, .sp,
         .launch (fin), .pop (do_pop), .branch (do_exec && (k == K_BR || k == K_JMP)), .ex (do_exec && k == K_EXIT),
@@ -175,7 +178,7 @@ module gp_simt_formal (
         .taken (k == K_JMP ? '1 : cond),
         .target (in_rom ? tgt[pc[3:0]] : '0), .reconv (in_rom ? join_[pc[3:0]] : '0),
         .top_pc (st_pc[spm[$clog2(D)-1:0]]), .top_mask (st_mask[spm[$clog2(D)-1:0]]),
-        .top_rpc (st_rpc[spm[$clog2(D)-1:0]]),
+        .top_rpc (st_rpc[spm[$clog2(D)-1:0]]), .pre,
         .pc_n, .mask_n, .alive_n, .rpc_n, .sp_n, .we0, .we1,
         .e0_pc, .e1_pc, .e0_mask, .e1_mask, .e0_rpc, .e1_rpc, .ovf);
 

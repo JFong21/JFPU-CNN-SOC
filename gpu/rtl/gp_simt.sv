@@ -12,6 +12,8 @@
 //           the taken path waits on the stack. Too many entries: the warp is killed (ovf).
 //   step    any other instruction: pc + 1
 // Pushes write entry sp (e0) and sp + 1 (e1).
+// gp_simt_pre does the part that doesn't depend on the branch outcome (pc + 1, which paths are
+// live, how many pushes, does it fit); gp_core computes it a clock early and registers it.
 module gp_simt
     import gp_pkg::*;
 #(
@@ -34,6 +36,7 @@ module gp_simt
     input  logic [PCW-1:0]  top_pc,           // the stack's top entry
     input  logic [N-1:0]    top_mask,
     input  logic [RPCW-1:0] top_rpc,
+    input  gp_simt_pre_t    pre,              // gp_simt_pre of the same pc, rpc, sp, target, reconv
     output logic [PCW-1:0]  pc_n,
     output logic [N-1:0]    mask_n,
     output logic [N-1:0]    alive_n,
@@ -49,15 +52,13 @@ module gp_simt
     logic [PCW-1:0] npc;
     logic [N-1:0]   t, n;
     logic           needx, nlive, tlive, two;
-    logic [1:0]     npush;
-    assign npc   = pc + 1'b1;
+    assign npc   = pre.npc;
+    assign needx = pre.needx;
+    assign nlive = pre.nlive;
+    assign tlive = pre.tlive;
+    assign two   = nlive && tlive;
     assign t     = taken & mask;
     assign n     = mask & ~t;
-    assign needx = {1'b0, reconv} != rpc;
-    assign nlive = npc != reconv;
-    assign tlive = target != reconv;
-    assign two   = nlive && tlive;
-    assign npush = 2'(needx) + 2'(two);
 
     always_comb begin
         pc_n = pc; mask_n = mask; alive_n = alive; rpc_n = rpc; sp_n = sp;
@@ -73,12 +74,12 @@ module gp_simt
         end else if (branch) begin
             if (n == '0)      pc_n = target;
             else if (t == '0) pc_n = npc;
-            else if (6'(sp) + 6'(npush) > 6'(D)) begin
+            else if (!pre.fits) begin
                 ovf = 1'b1; alive_n = '0; mask_n = '0; sp_n = '0; rpc_n = RPC_NONE;
             end else begin
                 we0   = needx || two;
                 we1   = needx && two;
-                sp_n  = sp + 5'(npush);
+                sp_n  = pre.sp_push;
                 rpc_n = {1'b0, reconv};
                 if (nlive)      begin pc_n = npc;    mask_n = n; end
                 else if (tlive) begin pc_n = target; mask_n = t; end
@@ -87,5 +88,29 @@ module gp_simt
         end else if (step) begin
             pc_n = npc;
         end
+    end
+endmodule
+
+module gp_simt_pre
+    import gp_pkg::*;
+#(
+    parameter int D = DEPTH
+)(
+    input  logic [PCW-1:0]  pc,
+    input  logic [RPCW-1:0] rpc,
+    input  logic [4:0]      sp,
+    input  logic [PCW-1:0]  target,
+    input  logic [PCW-1:0]  reconv,
+    output gp_simt_pre_t    pre
+);
+    logic [1:0] npush;
+    always_comb begin
+        pre.npc   = pc + 1'b1;
+        pre.needx = {1'b0, reconv} != rpc;       // the join entry: unless the threads already meet there
+        pre.nlive = pre.npc != reconv;            // fall-through path not already at the join
+        pre.tlive = target != reconv;             // taken path not already at the join
+        npush     = 2'(pre.needx) + 2'(pre.nlive && pre.tlive);
+        pre.fits  = 6'(sp) + 6'(npush) <= 6'(D);
+        pre.sp_push = sp + 5'(npush);
     end
 endmodule

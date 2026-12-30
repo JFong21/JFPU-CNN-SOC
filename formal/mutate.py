@@ -283,7 +283,7 @@ MUTANTS = {
         "alive_n = alive & ~mask; mask_n = '0;", "alive_n = alive & ~mask; mask_n = mask;",
         "gp_simt/gp_simt.sby:prove_any"),
     "gp_overflow_late": ("../gpu/rtl/gp_simt.sv",
-        "6'(sp) + 6'(npush) > 6'(D)", "6'(sp) + 6'(npush) > 6'(D) + 6'd1",
+        "pre.fits  = 6'(sp) + 6'(npush) <= 6'(D);", "pre.fits  = 6'(sp) + 6'(npush) <= 6'(D) + 6'd1;",
         "gp_simt/gp_simt.sby:prove_any"),
     "gp_split_all_fall_through": ("../gpu/rtl/gp_simt.sv",
         "if (nlive)      begin pc_n = npc;    mask_n = n; end",
@@ -296,7 +296,7 @@ MUTANTS = {
         "rpc_n = top_rpc; sp_n = sp - 5'd1;", "rpc_n = top_rpc;",
         "gp_simt/gp_simt.sby:prove_any"),
     "gp_no_join_entry": ("../gpu/rtl/gp_simt.sv",
-        "assign needx = {1'b0, reconv} != rpc;", "assign needx = 1'b0;",
+        "pre.needx = {1'b0, reconv} != rpc;", "pre.needx = 1'b0;",
         "gp_simt/gp_simt.sby:prove_p2"),
 }
 

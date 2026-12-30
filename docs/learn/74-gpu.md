@@ -282,7 +282,30 @@ Planned for 100 MHz: every block RAM read has its own pipeline stage, the multip
 DSP48 with three registers, and the barrel means no path ever has to forward a result.
 `gpu/scripts/build.tcl -clk_mhz 75` (or 50) builds with an MMCM if 100 MHz doesn't close.
 
-<!-- est: filled in from make -C gpu est -->
+The open-source estimate (`make -C gpu est`, guide 31) says it fits easily: about 15.7k LUTs
+plus 1.6k shift-register LUTs, 4.9k flip-flops, 65 DSP48s (four per lane for the 32 x 32 ->
+64-bit multiply), 73 RAMB36 + 32 RAMB18 (the two pictures need 1.84 Mbit, about 51 RAMB36; the register files
+and constant memories take the rest).
+
+The first estimate put the worst path at 10.3 ns, too slow for 100 MHz: at P4 the warp's state
+was picked out of 8 slots, run through the branch rules (pc + 1 compared with the join, the
+number of pushes added to the stack pointer and compared with the depth), and written back
+through the 8-slot write select, all in one clock. Two changes took it to 8.45 ns without
+changing a single clock of behaviour:
+
+- everything about a branch that doesn't depend on its outcome (pc + 1, which paths are
+  already at the join, how many entries it pushes, whether they fit) only needs the warp's pc,
+  rpc and stack pointer and the instruction, all known a clock earlier. `gp_simt_pre` computes
+  it at P3 and the core registers it; `gp_simt` at P4 only combines it with the threads'
+  conditions. The formal harness wires the two together, so the proof covers the split.
+- the new state and the pushes are written at P5 instead of P4. That is safe because of the
+  barrel: the warp reads its state again only at its next P0, three clocks later. Each stack
+  bank also got exactly one write port (the two pushes of a split always land in different
+  banks), which keeps it in LUT RAM; written as two possible writes per bank, it turned into
+  5,000 flip-flops.
+
+The worst path is now the decoded instruction's delay line (8.45 ns est). nextpnr-xilinx says
+about 75 MHz, but it has read 30-45% slow against Vivado on this repository; Vivado will tell.
 
 ## 74.9 Things to try
 

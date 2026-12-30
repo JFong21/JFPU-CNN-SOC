@@ -32,4 +32,10 @@ package gp_pkg;
         logic [NL-1:0]   mask;
         logic [RPCW-1:0] rpc;
     } sent_t;
+    // branch facts that don't depend on its outcome (gp_simt_pre -> gp_simt)
+    typedef struct packed {
+        logic [PCW-1:0] npc;
+        logic           needx, nlive, tlive, fits;
+        logic [4:0]     sp_push;
+    } gp_simt_pre_t;
 endpackage
