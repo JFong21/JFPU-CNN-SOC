@@ -356,13 +356,15 @@ blocks (the 64-bit subtractions). The worst path is estimated at 15.6 ns against
 subtraction and a few gates per bit, is 13.6 ns. After the review's parser changes the
 estimate is about 19.5k LUTs and 37 RAMB36 + 1 RAMB18; the parser's worst path dropped to
 12.4 ns (the hit way's flags and the SYN check are registered one clock before they're used),
-so the matcher's step (13.6 ns) is the estimated worst path. Vivado 2023.2 (commit 554b727) met 50 MHz with WNS +2.832 ns and WHS +0.034 ns, no critical
-warnings: 15,045 LUTs (582 of them LUT RAM: the mask image), 16,178 flip-flops, 37 RAMB36 + 1
-RAMB18 and no DSPs. The estimate was close on everything except LUTs (18.8k est against 15.0k).
-Vivado's worst path is the matcher's hit vector, 32 logic levels of which 22 are carry blocks:
-the hand-out of hits after the step, not the flow table the estimate named.
-These Vivado numbers predate the review's parser changes (checksums, 4-way flow table), which
-haven't been through Vivado yet.
+so the matcher's step (13.6 ns) is the estimated worst path.
+
+Vivado 2023.2 on the reviewed RTL (commit 8170571) met 50 MHz with WNS +3.197 ns and WHS +0.034
+ns, no critical warnings: 15,402 LUTs (582 of them LUT RAM: the mask image), 16,355
+flip-flops, 37 RAMB36 + 2 RAMB18 and no DSPs. The worst slack is the RMII input pin, set by
+the I/O constraint; the worst internal path (+3.645 ns) loads the alert collector address in
+ids_ctl. Before the review (554b727) it was 15,045 LUTs and the matcher's hit vector, a
+32-level carry chain, at +2.832 ns; the parser's changes cost 327 LUTs and half a block RAM.
+The estimate was close on everything except LUTs (19.5k est against 15.4k).
 
 Nothing here limits the rule count but the masks: 2,048 positions would double the step's
 flip-flops and LUTs and the B-row RAMs, and still run at one byte per clock.

@@ -4255,4 +4255,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado 2023.2 (554b727): 50 MHz met, WNS +2.832 ns (ids_match hit vector carry chain), WHS +0.034 ns, 15,045 LUT, 16,178 FF, 37 RAMB36 + 1 RAMB18, 0 DSP; board not run (PC steps /mnt/project-files/ids/pc-steps.md)"
+    open: "Vivado 2023.2 (8170571, reviewed RTL): 50 MHz met, WNS +3.197 ns (RMII input; worst internal +3.645 ns ids_ctl collector address), WHS +0.034 ns, 15,402 LUT, 16,355 FF, 37 RAMB36 + 2 RAMB18, 0 DSP; board not run (PC steps /mnt/project-files/ids/pc-steps.md)"
