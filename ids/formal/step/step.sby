@@ -1,0 +1,27 @@
+# ids_step: one byte's update == E + its epsilon closure, for every state, byte row and rule mask
+# that keeps the layout rule (combinational: a SAT check over all inputs)
+[tasks]
+seg64     prove
+multi16   prove
+multi32   prove
+broken    cover
+
+[options]
+prove: mode prove
+prove: depth 1
+cover: mode cover
+cover: depth 1
+
+[engines]
+smtbmc yices
+
+[script]
+seg64:   read_slang -j 1 -D FORMAL ids_step.sv step_formal.sv --top step_formal -G NPOS=64 -G SEG=64
+multi16: read_slang -j 1 -D FORMAL ids_step.sv step_formal.sv --top step_formal -G NPOS=64 -G SEG=16
+multi32: read_slang -j 1 -D FORMAL ids_step.sv step_formal.sv --top step_formal -G NPOS=128 -G SEG=32
+broken:  read_slang -j 1 -D FORMAL ids_step.sv step_formal.sv --top step_formal -G NPOS=32 -G SEG=8 -G LAYOUT=0
+prep -top step_formal
+
+[files]
+../../rtl/ids_step.sv
+step_formal.sv

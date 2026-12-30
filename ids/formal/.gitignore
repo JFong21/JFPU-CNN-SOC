@@ -1,0 +1,7 @@
+# sby work directories: <name>_<task>/, and <name>/ which holds sby status
+*/step/
+*/step_*/
+*/cap/
+*/cap_*/
+*/ctl/
+*/ctl_*/

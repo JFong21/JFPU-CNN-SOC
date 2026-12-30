@@ -218,6 +218,9 @@ builds:
   sr:
     what: "stand-alone neural-network video upscaler: 160 x 120 YCbCr 4:2:0 frames from Ethernet (UDP line pairs, sr/host/sr_send.py), a 4-layer int8 CNN (1-16-16-16-4, 3x3, pixel shuffle) as four streaming convolution stages (~160 multipliers) adds detail to MATLAB-exact integer bicubic x2, 320 x 240 shown at 640 x 480 VGA with a split screen against bicubic or nearest; 3 frame buffers newest-wins (stab's vs_bufctl); no CPU, 50 MHz"
     select: "sr/ (separate top sr/board/nexys_a7_sr_top.sv)"
+  ids:
+    what: "stand-alone passive network intrusion detection sensor: every sniffed frame (netstack's receiver tapped) -> capture ring -> Ethernet/VLAN/IPv4/TCP/UDP parsing -> 256-entry TCP flow table with per-stream match state (retransmits trimmed, holes reported) -> 256 regex rules as one 1,024-position bit-parallel shift-and NFA (Navarro-Raffinot subtraction for optionals), 1 byte per clock -> alerts over UDP; rules loaded over UDP (double banked, generations); no CPU, 50 MHz. PC side ids/host/ids_load.py, ids_alerts.py, ids_traffic.py; harmless synthetic test patterns only"
+    select: "ids/ (separate top ids/board/nexys_a7_ids_top.sv)"
 
 sections:
 
@@ -4160,3 +4163,96 @@ sections:
     tests: []
     status: gap
     open: "Vivado 2023.2 (f046f46): 50 MHz met, WNS +3.197 ns (RMII input), worst internal +5.929 ns (frame buffer -> display bank), WHS +0.023 ns, 24,199 LUT, 21,287 FF, 106.5 BRAM tiles, 12 DSP; board not run (PC steps /mnt/project-files/sr/pc-steps.md)"
+- id: IDS
+  title: "Network threat detector: regex rules on every TCP/UDP payload at line rate, TCP streams across segments, rules loaded over UDP (separate top, guide 79)"
+  builds: [ids]
+  about: |
+    ids/model/ids_model.py is the specification: from the frames on the wire it gives every alert
+    (in order), control reply and counter. Its rule compiler ids/model/ids_rules.py is checked
+    against Python re and Hyperscan. ids/dv/test_ids.py runs ids_engine (dv/tb/ids_tb.sv) against
+    the model; test_oracle.py against Hyperscan (independent reassembler) and Suricata 7;
+    test_board.py the whole board top on its pins (dv/tb/ids_board_tb.sv); test_tap.py the PC tools
+    on Linux's stack through a TAP device. ids/formal proves the matcher step, the capture ring and
+    the alert framing.
+  scenarios:
+  - id: IDS-01
+    kind: feature
+    title: "rule compiler and model: the regex subset (literals, '.', escapes, classes, ? * + {m} {m,} {m,n}, groups with | expanded, top-level |, ^ per alternative, i flag) compiled to shift-and masks with the 64-bit layout rule; matches at every end offset equal Python re (brute force) and Hyperscan (DOTALL)"
+    stimulus: "make -C ids model: 1,000 random regexes vs re, 150 random rule sets vs Hyperscan, the demo split probe"
+    check: "identical match end sets"
+    no_bins: "differential test against two independent matchers"
+    tests: [py/ids/model/selftest.py, make/ids:model]
+    status: covered
+  - id: IDS-02
+    kind: feature
+    title: "engine == model on mixed traffic: TCP streams with retransmits, reordering, losses, overlaps, FIN/RST, patterns split across segments, UDP, VLAN tags, IPv4 options, fragments, ARP/IPv6/ICMP noise, malformed headers; rule proto/port filters, once per packet, first matching byte"
+    stimulus: "ids_traffic.py Gen.mix with faults; demo rules and random rule sets"
+    check: "every alert (in order, with its collector), control reply and counter = ids_model"
+    no_bins: "bit-exact model"
+    tests: [py/ids/dv/test_ids.py::test_demo_split, py/ids/dv/test_ids.py::test_random_traffic]
+    status: covered
+  - id: IDS-03
+    kind: feature
+    title: "flow table: 4-way sets, free way then least recently used (closed ways first), evictions counted; SYN pickup vs mid-stream pickup (^ only after SYN), gap alerts and state reset, trimming of retransmitted bytes; 60 connections in a 64-entry table"
+    stimulus: "FB=2 with many flows; FB=2 hand-made LRU order; FB=6 with 60 connections; random traffic faults"
+    check: "alerts and evict/gaps/trimmed/flows counters = model"
+    no_bins: "bit-exact model"
+    tests: [py/ids/dv/test_ids.py::test_flow_collisions, py/ids/dv/test_ids.py::test_set_ways, py/ids/dv/test_ids.py::test_many_flows]
+    status: covered
+  - id: IDS-04
+    kind: feature
+    title: "rule loading: writes to the shadow bank, commit with generation (next, repeat answered only, other refused), commit waits for frame boundary and empty alert FIFO, flows cleared, collector changed; bad control datagrams"
+    stimulus: "commit in the middle of traffic; hand-made bad commands"
+    check: "replies, alerts and counters = model"
+    no_bins: "bit-exact model"
+    tests: [py/ids/dv/test_ids.py::test_commit_midstream, py/ids/dv/test_ids.py::test_control_edges]
+    status: covered
+  - id: IDS-05
+    kind: error
+    title: "pressure: slow stack (backpressure), alert FIFO overflow (lost counted, header lost field), capture ring overflow (ring_drop), bad FCS, frames to the board's own MAC left to the stack, a 256-position build"
+    stimulus: "stall 90; AF=4 flood; RL=11 with no gaps; bad and own frames; NPOS=256"
+    check: "kept alerts and counters = model; losses exactly where the model's lossy run puts them"
+    no_bins: "bit-exact model"
+    tests: [py/ids/dv/test_ids.py::test_backpressure, py/ids/dv/test_ids.py::test_alert_flood, py/ids/dv/test_ids.py::test_ring_overflow, py/ids/dv/test_ids.py::test_bad_and_own_frames, py/ids/dv/test_ids.py::test_npos_256_small_ring]
+    status: covered
+  - id: IDS-06
+    kind: feature
+    title: "independent judges: the RTL's alerts equal Hyperscan's matches on the reassembled streams and Suricata 7's alerts (rule, flow direction) on the same pcap"
+    stimulus: "make -C ids oracle: 4 random seeds for Hyperscan, the demo rules + traffic for Suricata"
+    check: "identical alert sets"
+    no_bins: "differential test against production matchers"
+    tests: [py/ids/dv/test_oracle.py::test_hyperscan_packets, py/ids/dv/test_oracle.py::test_suricata, make/ids:oracle]
+    status: covered
+  - id: IDS-07
+    kind: system
+    title: "the whole board top on its RMII pins: rules loaded over UDP, traffic, alert datagrams; 400 back-to-back frames at line rate (full and minimum size) with no drop and every byte scanned; real PC tools and tcpreplay through a TAP device"
+    stimulus: "make -C ids board; sudo make -C ids tap"
+    check: "alerts and counters = model; ring_drop 0"
+    no_bins: "system test"
+    tests: [py/ids/dv/test_board.py::test_board_demo, py/ids/dv/test_board.py::test_board_line_rate, py/ids/dv/test_tap.py]
+    status: covered
+  - id: IDS-08
+    kind: feature
+    title: "formal: one segmented shift-and step == the reference NFA for any state, byte and masks obeying the layout rule (64/16, 128/32, 64/64), and a counterexample without the rule; capture ring never overwrites a frame the parser owns and its descriptors tile the used bytes (k-induction); alert/reply datagrams framed right, steady while the stack waits, alerts in order (k-induction)"
+    stimulus: "make -C ids formal"
+    check: "8 sby tasks PASS; hand mutants of the step fail"
+    no_bins: "formal"
+    tests: [make/ids:formal]
+    status: covered
+  - id: IDS-10
+    kind: error
+    title: "evasion and malformed packets: a pattern split by a RST (in or out of window), a FIN, a forged SYN (restart = gap alert at offset 0), a repeated SYN, a bad-TCP-checksum or bad-IP-checksum copy sent first; port reuse after FIN; UDP checksum 0 vs bad; first fragments (frag alert, ports when present) vs later ones; random header bytes changed, half with checksums fixed"
+    stimulus: "hand-made scapy packets; 2 fuzz seeds"
+    check: "split patterns found (restart: gap alert instead); alerts, replies and counters = model"
+    no_bins: "bit-exact model"
+    tests: [py/ids/dv/test_ids.py::test_evasion, py/ids/dv/test_ids.py::test_fuzz_headers]
+    status: covered
+  - id: IDS-09
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz; rules loaded and tcpreplay traffic from a PC over a real cable, alerts collected"
+    stimulus: "ids/scripts/build.tcl in Vivado; the board and a PC at 192.168.7.1"
+    check: "WNS/WHS >= 0; alerts equal the model's for the demo pcap"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado 2023.2 (8170571, reviewed RTL): 50 MHz met, WNS +3.197 ns (RMII input; worst internal +3.645 ns ids_ctl collector address), WHS +0.034 ns, 15,402 LUT, 16,355 FF, 37 RAMB36 + 2 RAMB18, 0 DSP; board not run (PC steps /mnt/project-files/ids/pc-steps.md)"
