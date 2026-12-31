@@ -1,0 +1,29 @@
+# ct_in: the CT scanner's pair buffer control (ct_in_formal.sv; ct/rtl/ct_in.sv, guide 85)
+#   prove  no write into a full bank, go only with room, a half bank never full, a full bank's
+#          record steady until freed (k-induction)
+#   cover  both banks full while a view waits; a pair's second view filling while the other bank is
+#          full; a lone view about to be closed by a first view (views of 4 bytes, VB = 4)
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 40
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 -I . ct_pkg.sv ct_ram.sv ct_in.sv ct_in_formal.sv --top ct_in_formal
+cover: read_slang -j 1 -I . -D COVER ct_pkg.sv ct_ram.sv ct_in.sv ct_in_formal.sv --top ct_in_formal
+prep -top ct_in_formal
+
+[files]
+../../ct/rtl/ct_pkg.sv
+../../ct/rtl/ct_ram.sv
+../../ct/rtl/ct_in.sv
+../../ct/rtl/ct_tables.svh
+ct_in_formal.sv

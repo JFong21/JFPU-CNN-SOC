@@ -464,6 +464,21 @@ MUTANTS = {
         "end else if (clear) begin\n            for (int k = 0; k < N; k++) top_v[k] <= 1'b0;",
         "end else if (clear) begin\n            for (int k = 1; k < N; k++) top_v[k] <= 1'b0;",
         "rd_rank/rd_rank.sby:prove"),
+    "ct_div_compare_strict": ("../ct/rtl/ct_div.sv",
+        "wire         ge = r2 >= {1'b0, dd};", "wire         ge = r2 > {1'b0, dd};",
+        "ct_div/ct_div.sby:prove"),
+    "ct_div_sat_off_by_one": ("../ct/rtl/ct_div.sv",
+        "(qf > 24'd8388607)", "(qf > 24'd8388608)",
+        "ct_div/ct_div.sby:prove"),
+    "ct_in_take_any_free": ("../ct/rtl/ct_in.sv",
+        "S_WAIT: if (!full[wb] || (free_v && free_b == wb))", "S_WAIT: if (!full[wb] || free_v)",
+        "ct_in/ct_in.sby:prove"),
+    "ct_in_close_early": ("../ct/rtl/ct_in.sv",
+        "if (drain == 3'd4) begin", "if (drain == 3'd1) begin",
+        "ct_in/ct_in.sby:prove"),
+    "ct_in_free_both": ("../ct/rtl/ct_in.sv",
+        "if (free_v) full[free_b] <= 1'b0;", "if (free_v) full <= '0;",
+        "ct_in/ct_in.sby:prove"),
 }
 
 
@@ -476,7 +491,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",

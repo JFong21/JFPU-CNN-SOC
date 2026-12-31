@@ -69,6 +69,7 @@ so in the coverage column.
 | `ldpc` | stand-alone LDPC decoder: 802.11n n = 1944 codewords (rates 1/2, 2/3, 3/4, 5/6) as 4-bit soft values over UDP, layered offset min-sum with 81 check-node lanes and one rotator, two banks and two output slots, PRBS test-pattern error counting, damaged and repaired 320 x 240 pictures side by side on VGA with live counters; no CPU, 50 MHz | ldpc/ (separate top ldpc/board/nexys_a7_ld_top.sv) |
 | `dna` | stand-alone DNA search engine: a reference of up to 2^20 bases loaded over UDP, reads of up to 128 bases searched over the whole reference on both strands by a 128-PE Smith-Waterman systolic array with affine gaps (100 MHz, one base a clock), second-best score, window pass + traceback to CIGAR-like runs, coverage map and alignment text on VGA; no CPU, engine 100 MHz, stack 50 MHz | dna/ (separate top dna/board/nexys_a7_dn_top.sv) |
 | `radar` | stand-alone FMCW radar signal processor: 512 ADC samples x 128 chirps a frame over UDP, Hann windows, a 512-point streaming range FFT per chirp into a corner-turn memory, a 128-point Doppler FFT per range bin, power and a piecewise-linear log map, a two-pass log CFAR (CA or GO, notch, rmin), the 128 first targets back over UDP and the map with marks and the top 12 on VGA; no CPU, 50 MHz | radar/ (separate top radar/board/nexys_a7_rd_top.sv) |
+| `ct` | stand-alone CT scanner reconstruction: a simulated parallel-beam scanner's views (256 photon counts each) over UDP, log2 against the detectors' air scan, the band-limited ramp filter (4 windows) on two views at once in one 512-point complex FFT and its inverse, 16-lane filtered backprojection into a 256 x 256 image, the sinogram and the image building up on VGA with a window and dither, image rows back over UDP; no CPU, 50 MHz | ct/ (separate top ct/board/nexys_a7_ct_top.sv) |
 
 ## How to read the tables
 
@@ -88,7 +89,7 @@ so in the coverage column.
 
 ## Summary
 
-479 scenarios: 20 closed, 419 covered, 40 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+486 scenarios: 20 closed, 425 covered, 41 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -136,6 +137,7 @@ so in the coverage column.
 | [LDPC](#ldpc) LDPC error-correcting decoder (ldpc/) | 8 | 7 | 0 | 1 | 0 |
 | [DNA](#dna) DNA search engine (dna/) | 7 | 6 | 0 | 1 | 0 |
 | [RAD](#rad) FMCW radar signal processor (radar/) | 8 | 7 | 0 | 1 | 0 |
+| [CT](#ct) CT scanner image reconstruction (ct/) | 7 | 6 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -203,6 +205,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | LDPC-08 | on the board: Vivado timing and resources at 50 MHz, pictures from the PC on a VGA monitor, the error-rate curve measured by the board | gap | Vivado 50 MHz met (b9370d8, WNS +2.597 ns, decoder +2.863 ns, WHS +0.045 ns, 22,873 LUT, 12,768 FF, 74 BRAM, 1 DSP); board not run |
 | DNA-07 | on the board: Vivado timing and resources (engine 100 MHz, stack 50 MHz, clock crossings constrained), reads mapped from the PC, the screen on a VGA monitor | gap | Vivado 100 MHz met (ec3d605, WNS +0.021 ns PE->PE, WHS +0.016 ns, bus skew met, 42,829 LUT, 22,269 FF, 83.5 BRAM, 0 DSP); board not run |
 | RAD-08 | on the board: Vivado timing and resources at 50 MHz, frames from rd_host.py, the screen on a VGA monitor | gap | Vivado 50 MHz met (04c1ac4, WNS +1.835 ns rd_text f -> tw_code, 15 levels; WHS +0.030 ns; 8,912 LUT, 8,339 FF, 65 BRAM, 68 DSP); board not run |
+| CT-07 | on the board: Vivado timing and resources at 50 MHz, scans from ct_host.py, the screen on a VGA monitor | gap | not built yet |
 
 ## CORE
 
@@ -1249,6 +1252,22 @@ range FFT, corner turn, Doppler FFT, log map and two-pass log CFAR in RTL with n
 | RAD-06 | feature | formal: FFT stages vs a textbook butterfly (the last stage and the -j stage with any gaps, stage 0 with its RAM delay line and twiddle operands), the RAM delay line by k-induction with any gaps, the top-12 list by k-induction (sorted, valid prefix, a watched entry kept until pushed out, ties to the earlier) | make -C formal rd_fft rd_rank | all tasks PASS; formal/mutate.py: 6 rd_* mutants caught | _formal_ | `formal/rd_fft/rd_fft.sby:dl`<br>`formal/rd_fft/rd_fft.sby:s0`<br>`formal/rd_fft/rd_fft.sby:s0_halve`<br>`formal/rd_fft/rd_fft.sby:s2`<br>`formal/rd_fft/rd_fft.sby:s3`<br>`formal/rd_fft/rd_fft.sby:cover`<br>`formal/rd_rank/rd_rank.sby:prove`<br>`formal/rd_rank/rd_rank.sby:cover` | covered |
 | RAD-07 | feature | host program: the moving street demo against the model (targets found vs truth) | make -C radar demo | the moving targets found frame after frame | _demo_ | `make/radar:demo` | covered |
 | RAD-08 | system | on the board: Vivado timing and resources at 50 MHz, frames from rd_host.py, the screen on a VGA monitor | radar/scripts/build.tcl in Vivado; the board with rd_host.py | WNS/WHS >= 0; replies == rd_host.py --model | _lab_ |  | gap: Vivado 50 MHz met (04c1ac4, WNS +1.835 ns rd_text f -> tw_code, 15 levels; WHS +0.030 ns; 8,912 LUT, 8,339 FF, 65 BRAM, 68 DSP); board not run |
+
+## CT
+
+**CT scanner image reconstruction (ct/)** (builds: ct)
+
+log, ramp filter on FFTs and 16-lane filtered backprojection in RTL with no CPU, checked bit exact against ct/model/ct_model.py, whose images are checked against a float FBP, scikit-image's iradon and the independent phantoms of ct/model/ct_scene.py
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| CT-01 | feature | reference model: log2 within its table bound, the filter tables (4 windows) == the band-limited ramp's DFT, the two-views-in-one-FFT path == a direct convolution of each view, interpolation and geometry, reconstructions vs float FBP and the phantom, vs scikit-image's iradon, the display window and dither, datagrams and screen text, generated tables current | make -C ct model; make -C ct gen-check | each piece == an independent statement (numpy convolution, float FBP, scikit-image, ct_scene's exact line integrals) | _independent implementation_ | `py/ct/dv/test_model.py` | covered |
+| CT-02 | feature | image quality: board vs float vs scikit-image on four phantoms, noise against dose, the four filter windows (rod contrast against noise), number of views, the air calibration, metal | python3 ct/model/evaluate.py (~25 s) | ct/model/results.md: board vs float FBP 0.71-0.78 HU rms (2.06 with steel), vs scikit-image 1.4-4.1 HU; noise x sqrt(dose) ~44 HU; Ram-Lak 1.5 mm rods 32% at 63 HU noise, Hann 5% at 24 HU; 30 views 150 HU, 240+ ~37.6; no air scan 75 HU of rings vs 0.9; steel 321 HU of streaks | _Monte Carlo against float references_ | `make/ct:eval` | covered |
+| CT-03 | feature | core: a whole head scan with its VGA frame and a clocks-a-pair bound; every pairing rule (air, lone views closed by a first, last flags, lost views); settings, filters, presets and clamps with the VGA pins; accumulator saturation (800 views of steel) and random views at random angles; scans back to back | make -C ct test | every accumulator, the display and sinogram memories, the counters, the done replies and captured VGA frames == the model; 4,096 clocks a pair | _bit-exact model_ | `py/ct/dv/test_core.py::test_core_head`<br>`py/ct/dv/test_core.py::test_core_rules`<br>`py/ct/dv/test_core.py::test_core_cfg`<br>`py/ct/dv/test_core.py::test_core_extremes`<br>`py/ct/dv/test_core.py::test_core_scans_back_to_back` | covered |
+| CT-04 | system | the whole board top on its pins: ARP, an air scan and a scan, image rows read back, a configuration, queries, malformed datagrams; scans sent back to back with views held in the stack | make -C ct board: ct_host.py's datagram builders into RMII | every reply and image row == the model's; counters match | _system test_ | `py/ct/dv/test_board.py::test_board_scan`<br>`py/ct/dv/test_board.py::test_board_back_to_back` | covered |
+| CT-05 | feature | formal: the display gain divider == a textbook long division for every input (k-induction, done timing, saturation); the pair buffer control for any header order, data pace and freeing (no write into a full bank, go only with room, a half bank never full, a full bank's record steady, full falls only when freed) | make -C formal ct_div ct_in | all tasks PASS; formal/mutate.py: 5 ct_* mutants caught | _formal_ | `formal/ct_div/ct_div.sby:prove`<br>`formal/ct_div/ct_div.sby:cover`<br>`formal/ct_in/ct_in.sby:prove`<br>`formal/ct_in/ct_in.sby:cover` | covered |
+| CT-06 | feature | host program: a head scan through the model to a PNG | make -C ct demo | 360 views backprojected, one done reply, the image written | _demo_ | `make/ct:demo` | covered |
+| CT-07 | system | on the board: Vivado timing and resources at 50 MHz, scans from ct_host.py, the screen on a VGA monitor | ct/scripts/build.tcl in Vivado; the board with ct_host.py | WNS/WHS >= 0; image rows == ct_host.py --model | _lab_ |  | gap: not built yet |
 
 ## Test reference forms
 
