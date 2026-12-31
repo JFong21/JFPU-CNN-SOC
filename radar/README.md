@@ -66,6 +66,12 @@ pytest`; formal needs `formal/setup.sh`.
   needs ~11 ms a frame, so the board shows ~75 frames a second at best, about 0.3 of real time
   for this radar (a frame lasts 3.9 ms).
 
+## Vivado
+
+2023.2, commit 162cfdc: 50 MHz met, WNS +1.642 ns (the text writer's field counter to its
+character code, 17 levels), WHS +0.023 ns; 8,907 LUTs (14%), 8,339 flip-flops, 65 block RAMs
+(48%), 68 DSPs. Not yet run on a board.
+
 ## Datagrams
 
 To UDP port 28800, one per chirp, 1032 bytes: `'R' 'D' flags chirp(0..127) frame(16, big
