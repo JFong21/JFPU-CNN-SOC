@@ -290,6 +290,9 @@ From `radar/model/results.md`:
     make -C radar eval                               # false alarms and detection (~2 min)
     make -C radar demo                               # the moving street through the model
 
+Vivado 2023.2 meets 50 MHz with 1.6 ns to spare (the worst path is the text writer, not the
+DSP): 8,907 LUTs, 65 block RAMs (48%, mostly the corner turn and the log map), 68 DSPs.
+
 On the board: build with `radar/scripts/build.tcl`, plug in Ethernet and VGA, give the PC
 192.168.7.1, then `python3 radar/host/rd_host.py demo`. Switches 7-0 change the board's
 address, switch 8 the 7-segment display (frames and targets, or lost chirps and dropped

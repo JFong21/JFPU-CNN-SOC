@@ -1,6 +1,7 @@
 # Non-project Vivado build of the radar processor bitstream for the Nexys A7-100T.
 #
 #   cd radar
+#   mkdir build          (vivado opens the log before this script makes the folder)
 #   vivado -mode batch -nojournal -log build/vivado.log -source scripts/build.tcl
 #
 # Outputs in radar/build/: nexys_a7_rd.bit, utilization.rpt, timing.rpt, drc.rpt,
