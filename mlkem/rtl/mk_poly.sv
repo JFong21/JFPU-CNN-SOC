@@ -277,8 +277,8 @@ module mk_poly import mk_pkg::*; #(
     wire mac = rop == OP_MAC || rop == OP_MACA;
     wire wsub = rop == OP_SUB;
     always_ff @(posedge clk) begin
-        v1 <= issue; w1 <= wi[6:0]; sw1 <= src_w;
-        v2 <= v1; w2 <= w1; sw2 <= sw1;
+        w1 <= wi[6:0]; sw1 <= src_w;
+        w2 <= w1; sw2 <= sw1;
         qa <= dout_a[rsa]; qb <= dout_a[rsb]; qd <= dout_a[rsd];
         // e1
         begin
@@ -293,22 +293,29 @@ module mk_poly import mk_pkg::*; #(
         pg <= 24'(r11) * 24'(g_d[4]);     // e5
         c1_5 <= c1r; c1_6 <= c1_5; c1_7 <= c1_6; c1_8 <= c1_7;
         // the operands of the final add, from e0
-        dv[1] <= v2; dw[1] <= w2;
+        dw[1] <= w2;
         case (rop)
             OP_ADD, OP_SUB: begin dx[1] <= qa; dy[1] <= qb; end
             OP_CBD:         begin dx[1] <= sw2; dy[1] <= rmd[0] ? qd : 24'd0; end
             OP_UNPACK:      begin dx[1] <= sw2; dy[1] <= (rmd == U_MSG) ? qd : 24'd0; end
             default:        begin dx[1] <= 24'd0; dy[1] <= rmd[0] ? 24'd0 : qd; end     // MAC, MACA
         endcase
-        for (int i = 2; i <= DL; i++) begin dv[i] <= dv[i-1]; dw[i] <= dw[i-1]; dx[i] <= dx[i-1]; dy[i] <= dy[i-1]; end
+        for (int i = 2; i <= DL; i++) begin dw[i] <= dw[i-1]; dx[i] <= dx[i-1]; dy[i] <= dy[i-1]; end
         // e9
         begin
             automatic logic [23:0] x = mac ? {c1_8, c0r} : dx[DL];
-            v9 <= dv[DL] && !is_pack; w9 <= dw[DL];
+            w9 <= dw[DL];
             res9 <= wsub ? {subq(x[23:12], dy[DL][23:12]), subq(x[11:0], dy[DL][11:0])}
                          : {addq(x[23:12], dy[DL][23:12]), addq(x[11:0], dy[DL][11:0])};
         end
+    end
+    always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin v1 <= 1'b0; v2 <= 1'b0; dv <= '0; v9 <= 1'b0; end
+        else begin
+            v1 <= issue; v2 <= v1;
+            dv <= {dv[DL-1:1], v2};
+            v9 <= dv[DL] && !is_pack;
+        end
     end
     // (c1r comes out of u_r1 at e4; c1_8 is it at e8, beside c0r)
 
@@ -320,16 +327,16 @@ module mk_poly import mk_pkg::*; #(
     always_ff @(posedge clk) begin
         // Compress_d(x) = floor((2^(d+1) x + q) / 2q) mod 2^d; the division is a multiply by
         // ceil(2^37 / 6658) and a shift (exact below 2^24: test_model.py)
-        pc1 <= v2 && is_pack;
         pp0 <= 49'((24'(qa[11:0]) << (rd + 4'd1)) + 24'd3329) * 49'd20642679;
         pp1 <= 49'((24'(qa[23:12]) << (rd + 4'd1)) + 24'd3329) * 49'd20642679;
         raw1 <= qa;
-        pc2 <= pc1;
         raw2 <= raw1;
         cv0 <= 12'((pp0 >> 37) & ((49'd1 << rd) - 1));
         cv1 <= 12'((pp1 >> 37) & ((49'd1 << rd) - 1));
-        if (!rst_n) begin pc1 <= 1'b0; pc2 <= 1'b0; end
     end
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) begin pc1 <= 1'b0; pc2 <= 1'b0; end
+        else begin pc1 <= v2 && is_pack; pc2 <= pc1; end
     // queue: 16 words of two values
     logic [23:0] fq [16];
     logic [3:0]  fq_w, fq_r;
@@ -421,11 +428,11 @@ module mk_poly import mk_pkg::*; #(
     mk_red u_bt1 (.clk, .x (25'(bpx1)), .r (bt1));
     logic [11:0] bz1;
     always_ff @(posedge clk) begin
-        nv1 <= nr; nsc1 <= nsc; nw1_1 <= nw1; nw2_1 <= nw2; nz1 <= nsc ? 12'd3303 : mk_zeta(nzi);
-        nv2 <= nv1; nsc2 <= nsc1; nw1_2 <= nw1_1; nw2_2 <= nw2_1; nz2 <= nz1;
+        nsc1 <= nsc; nw1_1 <= nw1; nw2_1 <= nw2; nz1 <= nsc ? 12'd3303 : mk_zeta(nzi);
+        nsc2 <= nsc1; nw1_2 <= nw1_1; nw2_2 <= nw2_1; nz2 <= nz1;
         na <= dout_a[rsa]; nb <= dout_b[rsa];
         // e1
-        bv[1] <= nv2; bsc[1] <= nsc2; bw1[1] <= nw1_2; bw2[1] <= nw2_2; bz1 <= nz2;
+        bsc[1] <= nsc2; bw1[1] <= nw1_2; bw2[1] <= nw2_2; bz1 <= nz2;
         ba[1] <= na;
         bs[1] <= {addq(na[23:12], nb[23:12]), addq(na[11:0], nb[11:0])};
         if (nsc2)      bx <= na;
@@ -434,7 +441,7 @@ module mk_poly import mk_pkg::*; #(
         // e2: the products (reduced e2 -> e5)
         bpx0 <= 24'(bz1) * 24'(bx[11:0]);
         bpx1 <= 24'(bz1) * 24'(bx[23:12]);
-        for (int i = 2; i <= 7; i++) begin bv[i] <= bv[i-1]; bsc[i] <= bsc[i-1]; bw1[i] <= bw1[i-1]; bw2[i] <= bw2[i-1]; end
+        for (int i = 2; i <= 7; i++) begin bsc[i] <= bsc[i-1]; bw1[i] <= bw1[i-1]; bw2[i] <= bw2[i-1]; end
         for (int i = 2; i <= 6; i++) begin ba[i] <= ba[i-1]; bs[i] <= bs[i-1]; end
         // e6: (bt0/bt1 from the reducers fed at e2 -> out after e5)
         if (bsc[5] || !nfwd) begin
@@ -444,8 +451,10 @@ module mk_poly import mk_pkg::*; #(
             rb6 <= {subq(ba[5][23:12], bt1), subq(ba[5][11:0], bt0)};
         end
         ra7 <= ra6; rb7 <= rb6;
-        if (!rst_n) begin nv1 <= 1'b0; nv2 <= 1'b0; bv <= '0; end
     end
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) begin nv1 <= 1'b0; nv2 <= 1'b0; bv <= '0; end
+        else begin nv1 <= nr; nv2 <= nv1; bv <= {bv[6:1], nv2}; end
     wire nwrb = bv[7];
     wire nwra = bv[7] && !bsc[7];
     always_ff @(posedge clk or negedge rst_n) begin
