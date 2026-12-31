@@ -217,23 +217,23 @@ bank to the other before it is acknowledged.
 
 ## 87.10 What it reaches on the chip
 
-Vivado 2023.2, xc7a100t, 32 pipelines, at 9ca0d2c:
+Vivado 2023.2, xc7a100t, 32 pipelines, at ab017b5 (the reviewed head):
 
 | | |
 |---|---|
-| timing | 100 MHz met: WNS +0.412 ns, WHS +0.021 ns (the 50 MHz network side +4.648 ns) |
+| timing | 100 MHz met: WNS +0.485 ns, WHS +0.021 ns (the 50 MHz network side +4.518 ns) |
 | LUT | 30,949 of 63,400 (49 %) |
 | FF | 35,883 (28 %) |
 | block RAM | 102 of 135 tiles (76 %) |
 | DSP | 233 of 240 (97 %) |
-| build | 11 minutes, 0 critical warnings, DRC 0 errors |
+| build | 12 minutes, 0 critical warnings, DRC 0 errors |
 
 The worst path is now plain wire: one register driving the address pins of the framebuffer's block
 RAMs across the chip (0 logic levels, 95 % route). The first build met timing by only 0.084 ns:
 its worst path was the view update doing zoom, pan step, pan add and clamp in one clock, and the
 second was the 100 MHz counters feeding the network stack's checksum through the reply multiplexer
 with only half a 50 MHz period to get there. Splitting the view update over two clocks and taking
-the counters in on the 50 MHz side first gave the 0.412 ns. DSPs are the real ceiling: 233 of 240
+the counters in on the 50 MHz side first gave 0.4 to 0.5 ns. DSPs are the real ceiling: 233 of 240
 are used, so 32 pipelines is the most this chip holds.
 
 The board itself hasn't been run yet. The PC steps are in the README.
