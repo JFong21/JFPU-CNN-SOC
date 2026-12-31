@@ -11,7 +11,7 @@ module mk_text (
     input  logic        clk,
     input  logic        rst_n,
     input  logic [31:0] vals [46],
-    output logic        tw_we,
+    output logic        tw_we = 1'b0,   // (power-up value: the first clock comes before reset acts)
     output logic [11:0] tw_addr,
     output logic [8:0]  tw_data
 );

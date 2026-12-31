@@ -33,7 +33,8 @@ STATUS = ["OK", "EK REJECTED", "DK REJECTED", "TEST MODE OFF", "BAD REQUEST", "N
 SEED_D, SEED_Z, SEED_M = 0xF00, 0xF20, 0xF40
 STATS = (["req", "bad", "drop", "jobs", "errs", "ekbad", "dkbad", "pass", "fail", "trng_bits", "trng",
           "key", "sw", "lcyc"] + ["cnt_%d_%d" % (s, k) for s in range(3) for k in range(3)] +
-         ["last_%d_%d" % (s, k) for s in range(3) for k in range(3)])
+         ["last_%d_%d" % (s, k) for s in range(3) for k in range(3)] +
+         ["rate_%d_%d" % (s, k) for s in range(3) for k in range(3)])
 WCHUNK = 1024
 RCHUNK = 1024
 

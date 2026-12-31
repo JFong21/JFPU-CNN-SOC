@@ -44,8 +44,11 @@ class SimLink:
 
 
 class Sim:
-    def __init__(self, name, sw=0x0000, args=()):
-        exe = build("mk_board_tb", V.BOARD, tag="board")
+    def __init__(self, name, sw=0x0000, args=(), sec=None):
+        if sec is None:
+            exe = build("mk_board_tb", V.BOARD, tag="board")
+        else:
+            exe = build("mk_board_tb", V.BOARD, {"SEC": sec}, tag="board_sec%d" % sec)
         d = os.path.join(BUILD, name)
         os.makedirs(d, exist_ok=True)
         self.dir = d
@@ -74,7 +77,7 @@ class Sim:
         return open(os.path.join(self.dir, "sim.log")).read()
 
 
-def vals_from_stats(st, test_mode, bench=0, rates=None, ip=10):
+def vals_from_stats(st, test_mode, bench=0, ip=10):
     """the screen's values (mk_screen.VALS) from a stats reply"""
     w10, w11 = st["trng"], st["key"]
     ok, fail, why = (w10 >> 31) & 1, (w10 >> 30) & 1, (w10 >> 28) & 3
@@ -91,7 +94,7 @@ def vals_from_stats(st, test_mode, bench=0, rates=None, ip=10):
         for k in range(3):
             v["us_%d_%d" % (s_, k)] = st["last_%d_%d" % (s_, k)]
             v["cnt_%d_%d" % (s_, k)] = st["cnt_%d_%d" % (s_, k)]
-            v["rate_%d_%d" % (s_, k)] = rates[s_][k] if rates else 0
+            v["rate_%d_%d" % (s_, k)] = st["rate_%d_%d" % (s_, k)]
     return [v[n] for n in SC.VALS]
 
 
@@ -153,5 +156,119 @@ def test_board_acvp_subset():
     assert st["jobs"] == 3 + 3 + 4 + 2 and st["errs"] == 2 and st["ekbad"] == 1 and st["dkbad"] == 1, st
     assert st["bad"] == 0 and st["drop"] == 0, st
     assert st["cnt_0_0"] == 1 and st["cnt_1_0"] == 1 and st["cnt_2_0"] == 1 and st["cnt_1_2"] == 2, st
+    check_frame(os.path.join(s.dir, "frame.txt"), st, test_mode=1)
+    print(log[-600:])
+
+
+def _err(fn, *a):
+    try:
+        fn(*a)
+    except H.BoardError as e:
+        return e.status
+    return None
+
+
+def test_board_production_openssl():
+    """production mode (SW15 off): seeds from the TRNG; the board talks to OpenSSL (Python
+    cryptography) both ways for 768 and 1024, and to itself for 512; test-mode seeds refused; a
+    decaps before any key refused; decaps takes the same clocks for a valid and a modified
+    ciphertext"""
+    from cryptography.hazmat.primitives.asymmetric import mlkem
+    pub = {768: mlkem.MLKEM768PublicKey, 1024: mlkem.MLKEM1024PublicKey}
+    priv = {768: mlkem.MLKEM768PrivateKey, 1024: mlkem.MLKEM1024PrivateKey}
+    s = Sim("board_prod", sw=0x0000, args=["+frame=frame.txt"])
+    b = s.b
+    assert _err(b.decaps, 768, bytes(1088)) == 5                       # no key yet
+    assert _err(b.keygen, 768, bytes(32), bytes(32)) == 3               # test mode off
+    assert _err(b.encaps, 768, bytes(1184), bytes(32)) == 3
+    eks = set()
+    for ps in (768, 1024):
+        # board keygen -> OpenSSL encaps -> board decaps
+        ek, _ = b.keygen(ps)
+        assert ek not in eks
+        eks.add(ek)
+        K, c = pub[ps].from_public_bytes(ek).encapsulate()
+        Kb, cyc_ok = b.decaps(ps, c)
+        assert Kb == K, ps
+        # a modified ciphertext: implicit rejection (a different K), the same clocks
+        c2 = bytearray(c)
+        c2[5] ^= 0x40
+        Kr, cyc_bad = b.decaps(ps, bytes(c2))
+        assert Kr != K and cyc_bad == cyc_ok, (ps, cyc_ok, cyc_bad)
+        # OpenSSL keygen -> board encaps -> OpenSSL decaps
+        k = priv[ps].generate()
+        ekp = k.public_key().public_bytes_raw()
+        Kb, cb, _ = b.encaps(ps, ekp)
+        assert k.decapsulate(cb) == Kb, ps
+        Kb2, cb2, _ = b.encaps(ps, ekp)
+        assert cb2 != cb and Kb2 != Kb                                  # fresh m from the TRNG
+    ek, _ = b.keygen(512)
+    K, c, _ = b.encaps(512, ek)
+    assert b.decaps(512, c)[0] == K
+    assert _err(b.decaps, 768, bytes(1088)) == 5                        # the key held is 512
+    assert b._ask(b"GK\x07\x00\x99\x01", lambda r: r[:3] == b"MKG")[3] == 4     # set 7: bad request
+    st = b.stats()
+    log = s.finish()
+    assert st["jobs"] == 18 and st["errs"] == 5 and st["drop"] == 0 and st["bad"] == 0, st
+    assert (st["trng"] >> 31) & 1, st
+    check_frame(os.path.join(s.dir, "frame.txt"), st, test_mode=0)
+    print(log[-600:])
+
+
+def _poll(b, cond, what, limit=120):
+    t = time.monotonic()
+    while True:
+        st = b.stats()
+        if cond(st):
+            return st
+        assert time.monotonic() - t < limit, (what, st)
+        time.sleep(0.2)
+
+
+def test_board_bench():
+    """the bench ('B' 1, sets in turn with SW13:12 = 3): keygen -> encaps -> decaps passes, jobs from
+    the PC refused while it runs (memory reads still answered), 'B' 0 stops it; the rates on the
+    screen (a short 'second' build, SEC_CYCLES = 2^18) are drawn"""
+    s = Sim("board_bench", sw=0x3000, args=["+frame=frame.txt"], sec=1 << 18)
+    b = s.b
+    st = b.bench(1)
+    assert (st["sw"] >> 31) & 1, st                                 # bench flag
+    st = _poll(b, lambda st: st["pass"] >= 6, "bench passes")
+    assert st["fail"] == 0, st
+    # rates: the jobs of the last whole 'second' (2^18 clocks; a loop of one set ~40-80k clocks)
+    rs = [[st["rate_%d_%d" % (a, c)] for c in range(3)] for a in range(3)]
+    assert sum(map(sum, rs)) > 0 and all(1 <= sum(r) <= 3 * 8 for r in zip(*rs)), rs
+    assert _err(b.keygen, 512) == 7
+    b.read(16)                                                      # a memory read is answered
+    b.bench(0)
+    time.sleep(0.5)
+    st = b.stats()
+    st2 = b.stats()
+    assert st["pass"] == st2["pass"] and st["fail"] == 0 and not (st["sw"] >> 31) & 1, st
+    for ps in range(3):
+        for k in range(3):
+            assert st["cnt_%d_%d" % (ps, k)] >= 2 and st["last_%d_%d" % (ps, k)] > 0, st
+    log = s.finish()
+    # the frame (drawn after the PC is done, the rates may have moved on by then)
+    check_frame(os.path.join(s.dir, "frame.txt"), st, test_mode=0,
+                mask=("bits", "ones", "req") + tuple("rate_%d_%d" % (a, c) for a in range(3) for c in range(3)))
+    print(log[-600:])
+
+
+def test_board_trng_stuck():
+    """the TRNG stuck at 0 (sim +trng_stuck): the repetition test trips, keygen and encaps with
+    TRNG seeds refuse (status 6), 'T' refuses, seeds from the PC (test mode) still work, and the
+    screen says FAIL"""
+    s = Sim("board_trng", sw=0x8000, args=["+frame=frame.txt", "+trng_stuck=3000"])
+    b = s.b
+    st = _poll(b, lambda st: (st["trng"] >> 30) & 1, "trng fail")
+    assert not (st["trng"] >> 31) & 1 and (st["trng"] >> 28) & 3 in (1, 3), hex(st["trng"])
+    assert _err(b.keygen, 768) == 6
+    assert _err(b.encaps, 768, bytes(1184)) == 6
+    assert _err(b.trng) == 6
+    t = acvp.load()["keyGen"][31]
+    assert b.keygen(t["ps"], t["d"], t["z"])[0] == t["ek"]
+    st = b.stats()
+    log = s.finish()
     check_frame(os.path.join(s.dir, "frame.txt"), st, test_mode=1)
     print(log[-600:])

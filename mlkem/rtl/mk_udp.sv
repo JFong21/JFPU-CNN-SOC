@@ -9,11 +9,12 @@
 //                                  len(16) clocks(32), when it is done
 //   'R' off(16) n(16)              read OUT (what the last job gave: ek, c || K, K), n <= 1024,
 //                                  clipped to the output -> 'M' 'K' 'R' 0 off(16) n(16) bytes
-//   'Q'                            -> 'M' 'K' 'S' 0 and 32 counters (32-bit, mk_model.STATS)
+//   'Q'                            -> 'M' 'K' 'S' 0 and 41 counters (32-bit, mk_host.STATS)
 //   'B' on                         the bench on (1) or off (0) -> the counters
 //   'T'                            test mode only: the TRNG's raw buffer -> 'M' 'K' 'T' status
 //                                  raw bits made(32) and 256 bytes (status 3 and nothing else
-//                                  outside test mode)
+//                                  outside test mode; status 6 with the bytes after a health
+//                                  test failed)
 // Numbers are big-endian. A datagram too short for its request, or with an unknown first byte, is
 // counted (bad) and not answered.
 //
@@ -57,10 +58,11 @@ module mk_udp import mk_pkg::*; #(
     input  logic [31:0]           j_cyc,
     input  logic [11:0]           out_len,
     input  logic                  test_mode,
+    input  logic                  trng_fail,
     input  logic [31:0]           trng_bits,
     output logic                  bench_on,
     output logic                  bench_off,
-    input  logic [31:0]           stv [32],
+    input  logic [31:0]           stv [64],
     output logic [31:0]           n_req,
     output logic [31:0]           n_bad,
     output logic [31:0]           n_drop
@@ -197,14 +199,14 @@ module mk_udp import mk_pkg::*; #(
             T_W: begin hl = 11'd8;  tl = 11'd8; end
             T_G: begin hl = 11'd16; tl = 11'd16; end
             T_R: begin hl = 11'd8;  tl = 11'd8 + 11'(r_n); end
-            T_S: begin hl = 11'd132; tl = 11'd132; end
+            T_S: begin hl = 11'd168; tl = 11'd168; end
             default: begin hl = 11'd8; tl = test_mode ? 11'd264 : 11'd8; end
         endcase
     end
     always_comb begin
         automatic logic [7:0] k = (rk == T_W) ? "W" : (rk == T_G) ? "G" : (rk == T_R) ? "R" : (rk == T_S) ? "S" : "T";
-        automatic logic [6:0] o = 7'(tb) - 7'd4;
-        automatic logic [31:0] v = stv[o[6:2]];
+        automatic logic [7:0] o = 8'(tb) - 8'd4;
+        automatic logic [31:0] v = stv[o[7:2]];
         s_tdata = 8'd0;
         if (in_data) s_tdata = dq[dq_r];
         else if (tb == 11'd0) s_tdata = "M";
@@ -235,7 +237,7 @@ module mk_udp import mk_pkg::*; #(
             endcase
             T_S: s_tdata = (tb == 11'd3) ? 8'd0 : v[8 * (3 - int'(o[1:0])) +: 8];
             default: case (tb[2:0])          // T_T
-                3'd3: s_tdata = test_mode ? 8'd0 : 8'(ST_TESTMODE);
+                3'd3: s_tdata = !test_mode ? 8'(ST_TESTMODE) : trng_fail ? 8'(ST_TRNG) : 8'd0;
                 3'd4: s_tdata = test_mode ? t_bits[31:24] : 8'd0;
                 3'd5: s_tdata = test_mode ? t_bits[23:16] : 8'd0;
                 3'd6: s_tdata = test_mode ? t_bits[15:8] : 8'd0;

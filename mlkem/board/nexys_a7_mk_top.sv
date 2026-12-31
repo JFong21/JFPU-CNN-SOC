@@ -85,7 +85,7 @@ module nexys_a7_mk_top #(
     // reset: the MMCM losing lock clears it at once (locked comes straight from a flip-flop
     // inside the MMCM, so it can't glitch); the button is sampled on the clock, which keeps a
     // gate (that could glitch) off the asynchronous clear. Released 4 clocks after both are up.
-    logic [3:0] rst_sr;
+    logic [3:0] rst_sr = 4'd0;      // the FPGA powers up with it clear (sim too)
     logic       rst_n;
     always_ff @(posedge eth_clk or negedge locked) begin
         if (!locked)          rst_sr <= '0;
@@ -177,7 +177,7 @@ module nexys_a7_mk_top #(
     logic [15:0] rate [3][3];
     logic [31:0] j_cyc, cnt [3][3], last [3][3];
     logic [31:0] n_jobs, n_err, n_ekbad, n_dkbad, n_pass, n_fail, trng_bits, last_cyc, n_req, n_bad, n_drop;
-    logic [31:0] stv [32];
+    logic [31:0] stv [64];
     always_comb begin
         stv[0] = n_req; stv[1] = n_bad; stv[2] = n_drop; stv[3] = n_jobs; stv[4] = n_err; stv[5] = n_ekbad;
         stv[6] = n_dkbad; stv[7] = n_pass; stv[8] = n_fail; stv[9] = trng_bits;
@@ -188,13 +188,15 @@ module nexys_a7_mk_top #(
         for (int s = 0; s < 3; s++) for (int k = 0; k < 3; k++) begin
             stv[14 + 3 * s + k] = cnt[s][k];
             stv[23 + 3 * s + k] = last[s][k];
+            stv[32 + 3 * s + k] = 32'(rate[s][k]);
         end
+        for (int i = 41; i < 64; i++) stv[i] = 32'd0;
     end
     mk_udp u_udp (
         .clk (eth_clk), .rst_n, .m_tvalid, .m_tready, .m_tdata, .m_tlast, .m_tuser,
         .s_tvalid, .s_tready, .s_tdata, .s_tlast, .s_tuser,
         .na_req, .na_gnt, .n_we, .n_addr, .n_wdata, .n_rdata, .t_addr, .t_data,
-        .j_go, .j_ps, .j_job, .j_det, .j_done, .j_status, .j_len, .j_cyc, .out_len, .test_mode, .trng_bits,
+        .j_go, .j_ps, .j_job, .j_det, .j_done, .j_status, .j_len, .j_cyc, .out_len, .test_mode, .trng_fail, .trng_bits,
         .bench_on, .bench_off, .stv, .n_req, .n_bad, .n_drop
     );
     mk_core #(.SEC_CYCLES (SEC_CYCLES), .TRNG_DIV (TRNG_DIV)) u_core (
