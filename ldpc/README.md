@@ -93,3 +93,4 @@ Vivado 2023.2 (22eafdf): 50 MHz met, WNS +3.197 ns (RMII input), worst internal 
 (ld_dec state -> 2,767 clock enables of the per-lane registers, 96% routing: duplicate or
 register that enable first if the clock goes up), WHS +0.030 ns; 20,139 LUT, 12,232 FF, 74 of
 135 BRAM, 1 DSP; ~9 min build. Board not run yet (LDPC-08).
+Those numbers are from before the review's wider messages (5-bit, Q 8, APP 9): rebuild.
