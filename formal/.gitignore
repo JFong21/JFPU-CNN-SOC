@@ -38,3 +38,5 @@ rd_fft/rd_fft_s0_halve/
 rd_fft/rd_fft_s2/
 rd_fft/rd_fft_s3/
 rd_rank/rd_rank/
+ct_div/ct_div/
+ct_in/ct_in/
