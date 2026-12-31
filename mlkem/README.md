@@ -148,8 +148,8 @@ vectors (SW15 on).
 ## Vivado
 
 `cd mlkem && mkdir build && vivado -mode batch -nojournal -log build/vivado.log -source
-scripts/build.tcl`. Vivado 2023.2 (05b5b16): 50 MHz met, WNS +1.179 ns (mk_text's field fetch
-to its double-dabble register, 24 levels), engine +2.955 ns, WHS +0.016 ns; 17,722 LUT, 9,604 FF,
+scripts/build.tcl`. Vivado 2023.2 (3118224): 50 MHz met, WNS +1.380 ns (mk_text's field fetch
+to its double-dabble register), WHS +0.034 ns; 17,802 LUT, 9,606 FF,
 26.5 BRAM, 21 DSP; 0 critical warnings after implementation (synthesis reports the 8 ring
 oscillators as timing loops, as intended; DRC shows them as LUTLP-2 "allowed"). Open-source estimate (`make est`, Yosys, before Vivado): about 22.5k LUT, 9.7k
 FF, 32 DSP, 25 RAMB36 + 5 RAMB18; worst path ~14 ns estimated against the 20 ns clock.

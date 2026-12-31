@@ -4755,4 +4755,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado 50 MHz met (05b5b16, WNS +1.179 ns mk_text f -> bin, 24 levels; engine +2.955; WHS +0.016 ns; 17,722 LUT, 9,604 FF, 26.5 BRAM, 21 DSP; ring oscillators LUTLP-2 allowed); board not run"
+    open: "Vivado 50 MHz met (3118224, WNS +1.380 ns mk_text f -> bin; WHS +0.034 ns; 17,802 LUT, 9,606 FF, 26.5 BRAM, 21 DSP; ring oscillators LUTLP-2 allowed); board not run"
