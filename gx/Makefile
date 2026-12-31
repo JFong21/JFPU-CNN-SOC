@@ -41,7 +41,7 @@ formal:
 
 demo:
 	mkdir -p build
-	$(PY) host/gx_host.py model collision --n 2048 --steps 1200 --out build/collision.gif
+	$(PY) host/gx_host.py model collision --n 2048 --steps 2400 --out build/collision.gif
 
 lint:
 	verilator --lint-only -Wall -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY -Wno-DECLFILENAME -Wno-UNOPTFLAT \

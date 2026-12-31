@@ -28,6 +28,9 @@ Accuracy: a single force agrees with double precision to 0.02 % (median) and 0.0
 to the largest force). A 256-star cluster's energy stays within 1 % over 300 steps, and its stars stay
 within 1 % of the cluster's size of a double-precision run.
 
+Vivado 2023.2 (xc7a100t, 32 pipelines): 100 MHz met with WNS +0.412 ns; 30,949 LUT, 35,883 FF,
+102 of 135 block RAM tiles, 233 of 240 DSPs. The board itself hasn't been run yet.
+
 ## Numbers and units
 
 * Positions: 32-bit signed, 18.14 fixed point. The pipelines use the top 18 bits, so the world is

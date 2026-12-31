@@ -105,8 +105,8 @@ module gx_udp import gx_pkg::*; (
         end else begin
             // an 'S' finished
             done_q <= done_t;
-            if (done_q != done_t) done_p <= 1'b1;
             if (tx_done_s) done_p <= 1'b0;
+            if (done_q != done_t) done_p <= 1'b1;   // (after: a done as the last one's reply ends)
             if (tx_done_r) begin rgo <= 1'b0; rq <= 1'b0; end
             // the dump's star requests come from TX
             if (dump_req) begin

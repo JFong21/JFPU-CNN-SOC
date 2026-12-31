@@ -39,7 +39,7 @@ package gx_pkg;
         logic [2:0]  k;                    // time step exponent (dt = 2^-k)
         logic [7:0]  spf;                  // steps per video frame at most (0: no limit)
     } cfg_t;
-    localparam cfg_t CFG_DEF = '{eps2: 32'd262144, ks: 6'd10, ds: 6'd4, k: 3'd0, spf: 8'd0};
+    localparam cfg_t CFG_DEF = '{eps2: 32'd262144, ks: 6'd8, ds: 6'd2, k: 3'd0, spf: 8'd0};
 
     typedef struct packed {
         logic [7:0]  yaw;

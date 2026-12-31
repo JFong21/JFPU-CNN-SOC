@@ -133,7 +133,7 @@ class Client:
         return st
 
 
-def model_movie(name, n, steps, out, every=4, seed=1, cfg=None, view=None):
+def model_movie(name, n, steps, out, every=8, seed=1, cfg=None, view=None):
     """the bit-exact model's frames as an animated GIF (and the last frame as PNG)"""
     from PIL import Image
     c = dict(M.CFG_DEF, **(cfg or {}))

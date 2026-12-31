@@ -230,6 +230,8 @@ def test_board_run_pause_keys_picture():
     b.keys([0xE0, 0x74, 0x15])
     st1 = c.query()
     assert st1["flags"] >> 16 & 0x3FF == (1 << 1) | (1 << 8)
+    while c.query()["frames"] < st1["frames"] + 2:      # held for two video frames at least
+        time.sleep(0.05)
     b.keys([0xE0, 0xF0, 0x74, 0xF0, 0x15, 0x2C, 0xF0, 0x2C])
     st2 = c.query()
     v2 = M.view_of(st2)

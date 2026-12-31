@@ -51,7 +51,7 @@ TRAILS = [15, 4, 2, 1]     # the level lost per frame by trail setting
 ZMAX = 63
 BASE_COL = [(150, 190, 255), (255, 200, 110), (255, 110, 150), (255, 255, 255)]
 
-CFG_DEF = dict(eps2=1 << 18, ks=10, ds=4, k=0, spf=0)
+CFG_DEF = dict(eps2=1 << 18, ks=8, ds=2, k=0, spf=0)   # (a disc keeps its energy to 1e-4 over 800 steps)
 VIEW_DEF = dict(yaw=0, pitch=40, zoom=8, trails=0, pu=0, pv=0)
 
 

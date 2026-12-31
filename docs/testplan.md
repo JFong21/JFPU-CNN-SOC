@@ -71,6 +71,7 @@ so in the coverage column.
 | `radar` | stand-alone FMCW radar signal processor: 512 ADC samples x 128 chirps a frame over UDP, Hann windows, a 512-point streaming range FFT per chirp into a corner-turn memory, a 128-point Doppler FFT per range bin, power and a piecewise-linear log map, a two-pass log CFAR (CA or GO, notch, rmin), the 128 first targets back over UDP and the map with marks and the top 12 on VGA; no CPU, 50 MHz | radar/ (separate top radar/board/nexys_a7_rd_top.sv) |
 | `ct` | stand-alone CT scanner reconstruction: a simulated parallel-beam scanner's views (256 photon counts each) over UDP, log2 against the detectors' air scan, the band-limited ramp filter (4 windows) on two views at once in one 512-point complex FFT and its inverse, 16-lane filtered backprojection into a 256 x 256 image, the sinogram and the image building up on VGA with a window and dither, image rows back over UDP; no CPU, 50 MHz | ct/ (separate top ct/board/nexys_a7_ct_top.sv) |
 | `mlkem` | stand-alone ML-KEM (FIPS 203) key exchange: keygen, encaps, decaps for ML-KEM-512/768/1024 over UDP from a PC, the decapsulation key kept on the board, a microcoded engine (Keccak a round a clock, NTT/polynomial unit, 16 KB byte memory), ring-oscillator TRNG with SP 800-90B health tests, a bench loop, the status and speed screen on VGA; no CPU, 50 MHz | mlkem/ (separate top mlkem/board/nexys_a7_mk_top.sv) |
+| `gx` | stand-alone gravitational N-body simulator: up to 8,192 stars loaded over UDP, 32 force pipelines summing all pairs (softened gravity, r^-3/2 from a table) at 100 MHz, leapfrog steps, a live VGA picture drawn from the pass stream with trails, the view turned and zoomed from a USB keyboard (PS/2); no CPU | gx/ (separate top gx/board/nexys_a7_gx_top.sv) |
 
 ## How to read the tables
 
@@ -90,7 +91,7 @@ so in the coverage column.
 
 ## Summary
 
-492 scenarios: 20 closed, 430 covered, 42 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+497 scenarios: 20 closed, 434 covered, 43 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -140,6 +141,7 @@ so in the coverage column.
 | [RAD](#rad) FMCW radar signal processor (radar/) | 8 | 7 | 0 | 1 | 0 |
 | [CT](#ct) CT scanner image reconstruction (ct/) | 7 | 6 | 0 | 1 | 0 |
 | [MLKEM](#mlkem) ML-KEM (FIPS 203) key exchange (mlkem/) | 6 | 5 | 0 | 1 | 0 |
+| [GX](#gx) Galaxy simulator: gravitational N-body in RTL (gx/) | 5 | 4 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -209,6 +211,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | RAD-08 | on the board: Vivado timing and resources at 50 MHz, frames from rd_host.py, the screen on a VGA monitor | gap | Vivado 50 MHz met (04c1ac4, WNS +1.835 ns rd_text f -> tw_code, 15 levels; WHS +0.030 ns; 8,912 LUT, 8,339 FF, 65 BRAM, 68 DSP); board not run |
 | CT-07 | on the board: Vivado timing and resources at 50 MHz, scans from ct_host.py, the screen on a VGA monitor | gap | Vivado 50 MHz met (abed52d, WNS +3.197 ns RMII in, internal +5.854 ns ct_bp clock enable; WHS +0.007 ns; 15,399 LUT, 13,811 FF, 101.5 BRAM, 136 DSP); board not run |
 | MLKEM-06 | on the board: Vivado timing and resources at 50 MHz (with real ring oscillators), the demo and ACVP from mk_host.py, the screen on a VGA monitor, the TRNG's raw bits looked at | gap | Vivado 50 MHz met (3118224, WNS +1.380 ns mk_text f -> bin; WHS +0.034 ns; 17,802 LUT, 9,606 FF, 26.5 BRAM, 21 DSP; ring oscillators LUTLP-2 allowed); board not run |
+| GX-05 | on the board: Vivado timing and resources at 100 MHz with 32 pipelines, gx_host.py check (board == model star for star) and bench, the picture on a VGA monitor, the keyboard | gap | Vivado 100 MHz met (9ca0d2c: WNS +0.412 ns framebuffer address fanout, WHS +0.021 ns; 30,949 LUT, 35,883 FF, 102 BRAM, 233 DSP); board not run |
 
 ## CORE
 
@@ -1286,6 +1289,20 @@ post-quantum key encapsulation in RTL with no CPU, checked against NIST's ACVP v
 | MLKEM-04 | proof | formal: the network side for any datagrams, back-pressure, grant timing and job results: the stack never kept waiting while a reply is due, byte memory only with the grant and network writes only inside the input buffer, one job at a time, AXI-Stream replies (k-induction) | make -C formal mk_udp | all tasks PASS; formal/mutate.py: 6 mk_udp_* mutants caught (one is the stale-grant bug this proof found, one the W-past-the-buffer bug the review found) | _formal_ | `formal/mk_udp/mk_udp.sby:prove`<br>`formal/mk_udp/mk_udp.sby:cover` | covered |
 | MLKEM-05 | feature | host program: all 240 ACVP vectors through the protocol, and the OpenSSL demo, against the model | make -C mlkem acvp; make -C mlkem demo | 240 match; the board's and OpenSSL's K equal | _demo_ | `make/mlkem:acvp`<br>`make/mlkem:demo` | covered |
 | MLKEM-06 | system | on the board: Vivado timing and resources at 50 MHz (with real ring oscillators), the demo and ACVP from mk_host.py, the screen on a VGA monitor, the TRNG's raw bits looked at | mlkem/scripts/build.tcl in Vivado; the board with mk_host.py | WNS/WHS >= 0; demo MATCH; 240 ACVP vectors | _lab_ |  | gap: Vivado 50 MHz met (3118224, WNS +1.380 ns mk_text f -> bin; WHS +0.034 ns; 17,802 LUT, 9,606 FF, 26.5 BRAM, 21 DSP; ring oscillators LUTLP-2 allowed); board not run |
+
+## GX
+
+**Galaxy simulator: gravitational N-body in RTL (gx/)** (builds: gx)
+
+all-pairs N-body with no CPU: the PC loads stars over Ethernet, 32 force pipelines and a leapfrog update step them bit exact with gx/model/gx_model.py, checked against double precision and physics; VGA picture and keyboard view
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| GX-01 | feature | model: the r^-3/2 table's error over each whole cell, forces vs double precision (median 0.02 %, worst 0.05 %), close pairs below eps 256 never stronger than the law, widths at the world's corners, a two-body orbit closing, a 256-star cluster's energy (< 1 %) and agreement with a double-precision run, momentum as a rounding random walk, a disc that stays a disc, the projection vs floating point, the picture's last-star rule and decay, keys once a frame, the quoted step rates; generated tables current | make -C gx model; make -C gx gen-check | double-precision reference (gx_scene.accel_float, gx_scene.Ref), energy and momentum, float rotation | _independent references (double precision, physics)_ | `py/gx/dv/test_model.py` | covered |
+| GX-02 | feature | the engine vs the model bit for bit: star counts on both sides of the pass sizes (1, P-1, P, P+1, 2P, 47, 48, 49, 133) with step clocks == gx_model.step_time, saturation at the world's edge and extreme settings, a disc galaxy at 8 and 32 pipelines, loads and count changes between steps (found stale positions in the non-current bank), the render stream | make -C gx test | gx_model.Sim records and clock counts | _bit-exact model_ | `py/gx/dv/test_core.py` | covered |
+| GX-03 | system | the whole board top with a PC on its RMII pins: a disc galaxy loaded and read back over UDP, steps == the model, a settings change, bad datagrams counted, run and pause, keys on the PS/2 pins (turn, trails, run, time step, steps a frame), a VGA frame off the pins == the model's picture | make -C gx board (GX_P=32 for the board's 32 pipelines) | gx_model records, counters and screen | _system test_ | `py/gx/dv/test_board.py::test_board_steps`<br>`py/gx/dv/test_board.py::test_board_run_pause_keys_picture` | covered |
+| GX-04 | proof | formal: the network side for any datagrams, back-pressure and core timing: a command only after the last is taken and its fields held while pending, the stack kept waiting only on the core, loads and read-backs only inside the range named (an L loads exactly its stars), AXI-Stream replies of the right length (k-induction) | make -C formal gx_udp | all tasks PASS; formal/mutate.py: 5 gx_udp_* mutants caught | _formal_ | `formal/gx_udp/gx_udp.sby:prove`<br>`formal/gx_udp/gx_udp.sby:cover` | covered |
+| GX-05 | system | on the board: Vivado timing and resources at 100 MHz with 32 pipelines, gx_host.py check (board == model star for star) and bench, the picture on a VGA monitor, the keyboard | gx/scripts/build.tcl in Vivado; the board with gx_host.py | WNS/WHS >= 0; check prints 0 differ; bench step clocks == step_time | _lab_ |  | gap: Vivado 100 MHz met (9ca0d2c: WNS +0.412 ns framebuffer address fanout, WHS +0.021 ns; 30,949 LUT, 35,883 FF, 102 BRAM, 233 DSP); board not run |
 
 ## Test reference forms
 
