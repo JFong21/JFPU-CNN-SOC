@@ -121,7 +121,9 @@ module gx_udp import gx_pkg::*; (
                         hb[0] <= m_tdata; op <= m_tdata;
                         cip <= m_tuser.sip; cport <= m_tuser.sport;
                         rq <= 1'b1; n_dgram <= n_dgram + 1'b1;
-                        if (m_tlast) rs <= R_EXEC; else rs <= R_HDR;
+                        if (!m_tlast) rs <= R_HDR;
+                        else if (m_tdata == "L") begin rs <= R_FIRST; rq <= 1'b0; n_bad <= n_bad + 1'b1; end
+                        else rs <= R_EXEC;
                     end
                 end
                 R_HDR: if (take) begin
@@ -137,7 +139,10 @@ module gx_udp import gx_pkg::*; (
                             li <= (IW+1)'({hb[2], hb[3]}); lleft <= 6'(hb[4]); ri <= '0;
                             rs <= R_REC;
                         end
-                    end else if (m_tlast) rs <= R_EXEC;
+                    end else if (m_tlast) begin
+                        if (op == "L") begin n_bad <= n_bad + 1'b1; rq <= 1'b0; rs <= R_FIRST; end  // too short
+                        else rs <= R_EXEC;
+                    end
                 end
                 R_REC: if (take) begin
                     rb[ri] <= m_tdata;
@@ -216,9 +221,11 @@ module gx_udp import gx_pkg::*; (
         dqb[20] = dq.vz[31:24]; dqb[21] = dq.vz[23:16]; dqb[22] = dq.vz[15:8]; dqb[23] = dq.vz[7:0];
         dqb[24] = dq.m[15:8]; dqb[25] = dq.m[7:0]; dqb[26] = {6'd0, dq.c}; dqb[27] = 8'd0;
     end
+    logic [31:0] stv_q [16];               // the core's counters, taken in at 50 MHz first (timing:
+    always_ff @(posedge clk) stv_q <= stv; // the 100 -> 50 MHz paths then have no logic)
     logic [31:0] sv [16];
     always_comb begin
-        for (int k = 0; k < 16; k++) sv[k] = stv[k];
+        for (int k = 0; k < 16; k++) sv[k] = stv_q[k];
         sv[7] = n_dgram; sv[8] = n_bad; sv[9] = n_rep;
     end
     wire fire = s_tvalid && s_tready;
