@@ -67,6 +67,8 @@ so in the coverage column.
 | `wind` | stand-alone wind tunnel: a D2Q9 lattice Boltzmann fluid solver (incompressible BGK, 16-bit fixed point, exact mass and momentum conservation) on a 256 x 64 grid in place in one block RAM, one cell per clock (~6,100 steps/s at 100 MHz), bounce-back obstacles drawn with a PS/2 keyboard (brush, presets, painter), velocity inlet, pressure outlet, no-slip walls; speed and vorticity shown live on VGA; no CPU | wind/ (separate top wind/board/nexys_a7_wt_top.sv) |
 | `stereo` | stand-alone stereo depth camera: left/right 320 x 240 pairs over UDP, 9x7 census + 4-path semi-global matching (64 disparities, quarter-pixel parabola, left-right check, 3x3 median) streaming from a 16-row ring, three disparity buffers newest-wins, Turbo-coloured depth on VGA; no CPU | stereo/ (separate top stereo/board/nexys_a7_sd_top.sv) |
 | `ldpc` | stand-alone LDPC decoder: 802.11n n = 1944 codewords (rates 1/2, 2/3, 3/4, 5/6) as 4-bit soft values over UDP, layered offset min-sum with 81 check-node lanes and one rotator, two banks and two output slots, PRBS test-pattern error counting, damaged and repaired 320 x 240 pictures side by side on VGA with live counters; no CPU, 50 MHz | ldpc/ (separate top ldpc/board/nexys_a7_ld_top.sv) |
+| `dna` | stand-alone DNA search engine: a reference of up to 2^20 bases loaded over UDP, reads of up to 128 bases searched over the whole reference on both strands by a 128-PE Smith-Waterman systolic array with affine gaps (100 MHz, one base a clock), second-best score, window pass + traceback to CIGAR-like runs, coverage map and alignment text on VGA; no CPU, engine 100 MHz, stack 50 MHz | dna/ (separate top dna/board/nexys_a7_dn_top.sv) |
+| `radar` | stand-alone FMCW radar signal processor: 512 ADC samples x 128 chirps a frame over UDP, Hann windows, a 512-point streaming range FFT per chirp into a corner-turn memory, a 128-point Doppler FFT per range bin, power and a piecewise-linear log map, a two-pass log CFAR (CA or GO, notch, rmin), the 128 first targets back over UDP and the map with marks and the top 12 on VGA; no CPU, 50 MHz | radar/ (separate top radar/board/nexys_a7_rd_top.sv) |
 
 ## How to read the tables
 
@@ -86,7 +88,7 @@ so in the coverage column.
 
 ## Summary
 
-464 scenarios: 20 closed, 406 covered, 38 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+479 scenarios: 20 closed, 419 covered, 40 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -132,6 +134,8 @@ so in the coverage column.
 | [WT](#wt) Hardware wind tunnel: lattice Boltzmann fluid solver with keyboard-drawn obstacles on VGA (separate top, guide 80) | 8 | 7 | 0 | 1 | 0 |
 | [DEPTH](#depth) stereo depth camera (stereo/) | 8 | 7 | 0 | 1 | 0 |
 | [LDPC](#ldpc) LDPC error-correcting decoder (ldpc/) | 8 | 7 | 0 | 1 | 0 |
+| [DNA](#dna) DNA search engine (dna/) | 7 | 6 | 0 | 1 | 0 |
+| [RAD](#rad) FMCW radar signal processor (radar/) | 8 | 7 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -197,6 +201,8 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | WT-08 | on the board: Vivado timing and resources at 100 MHz, the flow on a VGA monitor, drawing with a USB keyboard | gap | Vivado 100 MHz met (aba6b29, WNS +0.081 ns, WHS +0.024 ns, 3,606 LUT, 84 RAMB36 + 5 RAMB18, 20 DSP); board not run |
 | DEPTH-08 | on the board: Vivado timing and resources at 50 MHz, two cameras or still pairs from the PC, depth on a VGA monitor | gap | Vivado 50 MHz met (eff32c8, WNS +0.101 ns, WHS +0.033 ns, 30,121 LUT, 13,312 FF, 127.5 BRAM, 0 DSP); board not run |
 | LDPC-08 | on the board: Vivado timing and resources at 50 MHz, pictures from the PC on a VGA monitor, the error-rate curve measured by the board | gap | Vivado 50 MHz met (b9370d8, WNS +2.597 ns, decoder +2.863 ns, WHS +0.045 ns, 22,873 LUT, 12,768 FF, 74 BRAM, 1 DSP); board not run |
+| DNA-07 | on the board: Vivado timing and resources (engine 100 MHz, stack 50 MHz, clock crossings constrained), reads mapped from the PC, the screen on a VGA monitor | gap | Vivado 100 MHz met (ec3d605, WNS +0.021 ns PE->PE, WHS +0.016 ns, bus skew met, 42,829 LUT, 22,269 FF, 83.5 BRAM, 0 DSP); board not run |
+| RAD-08 | on the board: Vivado timing and resources at 50 MHz, frames from rd_host.py, the screen on a VGA monitor | gap | Vivado not run yet; board not run |
 
 ## CORE
 
@@ -1210,6 +1216,39 @@ layered min-sum decoder in RTL, checked bit exact against ldpc/model/ld_model.py
 | LDPC-06 | feature | formal: bank and slot turns (a load only into a free bank, the decoder's bank never loaded, its unload slot free, the output slot never the unload one, codewords decoded and output in order, none twice or skipped); cover of both banks and both slots full | make -C formal ld_ctl | prove + cover PASS; formal/mutate.py: 4 ld_* control mutants caught | _formal_ | `formal/ld_ctl/ld_ctl.sby:prove`<br>`formal/ld_ctl/ld_ctl.sby:cover` | covered |
 | LDPC-07 | feature | formal: the 81-lane rotator rotates by r mod 81 for every r < 81 and every input, lane bits together | make -C formal ld_rot | prove PASS; formal/mutate.py: wrong wrap mutant caught | _formal_ | `formal/ld_rot/ld_rot.sby:prove` | covered |
 | LDPC-08 | system | on the board: Vivado timing and resources at 50 MHz, pictures from the PC on a VGA monitor, the error-rate curve measured by the board | ldpc/scripts/build.tcl in Vivado; the board with ld_send.py | WNS/WHS >= 0; repaired picture clean above the waterfall; board counters match ld_send.py's model | _lab_ |  | gap: Vivado 50 MHz met (b9370d8, WNS +2.597 ns, decoder +2.863 ns, WHS +0.045 ns, 22,873 LUT, 12,768 FF, 74 BRAM, 1 DSP); board not run |
+
+## DNA
+
+**DNA search engine (dna/)** (builds: dna)
+
+Smith-Waterman (Gotoh affine gaps) systolic array in RTL, checked bit exact against dna/model/dn_model.py, whose scores are checked against parasail and Biopython
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| DNA-01 | feature | reference model: floored unsigned recurrences == textbook signed DP, C scan/window == Python, scores == parasail and Biopython, every alignment re-scores to its score and end, long reads on a long reference land where they came from, window clipping flagged, datagrams and the board's bad-datagram rules, screen tables current | make -C dna model; make -C dna gen-check | each piece == an independent statement (textbook DP, parasail sw_trace/striped, Biopython PairwiseAligner, re-scoring) | _independent implementation_ | `py/dna/dv/test_model.py` | covered |
+| DNA-02 | feature | agreement, mapping accuracy and speed: 3,000 random problems with random scoring vs parasail and Biopython; simulated reads (24-128 bases, substitutions, indels, both strands) on a random 2^20-base reference and one with repeats; clocks per read vs parasail SIMD on one CPU core | python3 dna/model/evaluate.py (~15 min) | dna/model/results.md: scores 3000/3000 == parasail, all == Biopython, unclipped alignments re-score, clipped flagged; reads placed right except short error-heavy reads whose best hit is elsewhere; 21 ms/read both strands = 12.8 GCUPS at 128 bases vs 4-9 GCUPS on one core | _Monte Carlo against trusted software_ | `make/dna:eval` | covered |
+| DNA-03 | feature | core: random reads (lengths 1..128, random scoring, regions, strands, N) with statistics between, edge cases (one base, zero match score, empty region, region at the very end, perfect 128-base read, no reference, window clip, new length, write while queries wait, Ethernet-paced input), bad datagrams of every kind, a full 2^20-base reference; VGA frames | make -C dna test | every answer (results, acks, statistics), the engine clocks against the schedule, and the captured VGA frame == the model's; bad datagrams counted, unanswered, nothing else changes | _bit-exact model_ | `py/dna/dv/test_core.py::test_core_random`<br>`py/dna/dv/test_core.py::test_core_edges`<br>`py/dna/dv/test_core.py::test_core_bad`<br>`py/dna/dv/test_core.py::test_core_full_size` | covered |
+| DNA-04 | system | the whole board top on its pins (both MMCM clocks, the async FIFOs): ARP, reference load, reads on both strands, a misaligned write and other bad datagrams, a burst of queries | make -C dna board: dn_host.py's datagram builders into RMII | every answer == the model's, in order; bad datagrams counted; counters match | _system test_ | `py/dna/dv/test_board.py::test_board_map`<br>`py/dna/dv/test_board.py::test_board_bad_and_burst` | covered |
+| DNA-05 | feature | formal: a chain of 2, 3 and 4 PEs == the textbook signed Gotoh recurrences on arbitrary reads, scoring and reference streams (bubbles, restarts, switched-off rows): H exact, E/F floored, direction bits wherever a traceback can look; cover of a started chain | make -C formal dn_pe | prove, prove_r2, prove_r4 and cover PASS; formal/mutate.py: 6 dn_* mutants caught | _formal_ | `formal/dn_pe/dn_pe.sby:prove`<br>`formal/dn_pe/dn_pe.sby:prove_r2`<br>`formal/dn_pe/dn_pe.sby:prove_r4`<br>`formal/dn_pe/dn_pe.sby:cover` | covered |
+| DNA-06 | feature | host program: FASTA load with retries, read mapping with a window of outstanding queries, SAM output, parasail check of every score, the demo with simulated reads, against the model | make -C dna demo | reads placed right; scores == parasail | _demo_ | `make/dna:demo` | covered |
+| DNA-07 | system | on the board: Vivado timing and resources (engine 100 MHz, stack 50 MHz, clock crossings constrained), reads mapped from the PC, the screen on a VGA monitor | dna/scripts/build.tcl in Vivado; the board with dn_host.py | WNS/WHS >= 0; answers == dn_host.py --model | _lab_ |  | gap: Vivado 100 MHz met (ec3d605, WNS +0.021 ns PE->PE, WHS +0.016 ns, bus skew met, 42,829 LUT, 22,269 FF, 83.5 BRAM, 0 DSP); board not run |
+
+## RAD
+
+**FMCW radar signal processor (radar/)** (builds: radar)
+
+range FFT, corner turn, Doppler FFT, log map and two-pass log CFAR in RTL with no CPU, checked bit exact against radar/model/rd_model.py, whose map is checked against the independent float reference radar/model/rd_scene.py
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| RAD-01 | feature | reference model: FFT == numpy within twiddle rounding (8, 128, 512 points), halving rounds half to even, log2 within its piecewise-linear bound, the whole map == the float reference within 0.5 dB on strong cells, CFAR finds isolated targets and honours rmin/notch/GO, top-12 order and marks, generated tables current, datagrams, screen text | make -C radar model; make -C radar gen-check | each piece == an independent statement (numpy FFT, log2, rd_scene's float physics and processing) | _independent implementation_ | `py/radar/dv/test_model.py` | covered |
+| RAD-02 | feature | detection performance: false-alarm rate vs threshold on 600 noise frames; detection probability vs SNR (8-26 dB, 300 trials each) for the board and float log, float linear and ideal detectors at the same false-alarm rate; the street scene with clutter | python3 radar/model/evaluate.py (~2 min) | radar/model/results.md: Pfa 1.3e-5 a cell at the default threshold; Pd 0.9 at 23.2 dB board vs 23.3 float log, 22.3 float linear, 19.8 ideal; the five moving street targets found | _Monte Carlo against float detectors_ | `make/radar:eval` | covered |
+| RAD-03 | feature | streaming FFT alone: 512 points 18 bits with the range scaling and 128 points 25 bits, random data small to full scale (saturating), whole blocks back to back with and without gaps, every stage halving | make -C radar units | every output == rd_model.fft_sdf | _bit-exact model_ | `py/radar/dv/test_fft.py` | covered |
+| RAD-04 | feature | core: the street scene at full speed; five frames at mixed paces with notch, GO, rmin and thresholds changing between them and chirps missing; a low threshold on noise (hundreds of targets, 128 listed, the rest cut, top 12 ranked); a clipping ADC; the VGA pins | make -C radar test | every target reply, the counters, the whole log map with its marks and a captured VGA frame == the model; simulation assertions on the frame interlocks | _bit-exact model_ | `py/radar/dv/test_core.py::test_street`<br>`py/radar/dv/test_core.py::test_frames_and_settings`<br>`py/radar/dv/test_core.py::test_many_targets_and_clipping` | covered |
+| RAD-05 | system | the whole board top on its pins: ARP, street frames waited for as rd_host does, a configuration and queries between frames, bad datagrams, frames sent back to back (chirps dropped and counted) | make -C radar board: rd_host.py's datagram builders into RMII | every reply == the model's; counters match; lost chirps counted | _system test_ | `py/radar/dv/test_board.py::test_board_street`<br>`py/radar/dv/test_board.py::test_board_overrun` | covered |
+| RAD-06 | feature | formal: FFT stages vs a textbook butterfly (the last stage and the -j stage with any gaps, stage 0 with its RAM delay line and twiddle operands), the RAM delay line by k-induction with any gaps, the top-12 list by k-induction (sorted, valid prefix, a watched entry kept until pushed out, ties to the earlier) | make -C formal rd_fft rd_rank | all tasks PASS; formal/mutate.py: 6 rd_* mutants caught | _formal_ | `formal/rd_fft/rd_fft.sby:dl`<br>`formal/rd_fft/rd_fft.sby:s0`<br>`formal/rd_fft/rd_fft.sby:s0_halve`<br>`formal/rd_fft/rd_fft.sby:s2`<br>`formal/rd_fft/rd_fft.sby:s3`<br>`formal/rd_fft/rd_fft.sby:cover`<br>`formal/rd_rank/rd_rank.sby:prove`<br>`formal/rd_rank/rd_rank.sby:cover` | covered |
+| RAD-07 | feature | host program: the moving street demo against the model (targets found vs truth) | make -C radar demo | the moving targets found frame after frame | _demo_ | `make/radar:demo` | covered |
+| RAD-08 | system | on the board: Vivado timing and resources at 50 MHz, frames from rd_host.py, the screen on a VGA monitor | radar/scripts/build.tcl in Vivado; the board with rd_host.py | WNS/WHS >= 0; replies == rd_host.py --model | _lab_ |  | gap: Vivado not run yet; board not run |
 
 ## Test reference forms
 

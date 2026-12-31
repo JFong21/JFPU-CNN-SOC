@@ -233,6 +233,9 @@ builds:
   dna:
     what: "stand-alone DNA search engine: a reference of up to 2^20 bases loaded over UDP, reads of up to 128 bases searched over the whole reference on both strands by a 128-PE Smith-Waterman systolic array with affine gaps (100 MHz, one base a clock), second-best score, window pass + traceback to CIGAR-like runs, coverage map and alignment text on VGA; no CPU, engine 100 MHz, stack 50 MHz"
     select: "dna/ (separate top dna/board/nexys_a7_dn_top.sv)"
+  radar:
+    what: "stand-alone FMCW radar signal processor: 512 ADC samples x 128 chirps a frame over UDP, Hann windows, a 512-point streaming range FFT per chirp into a corner-turn memory, a 128-point Doppler FFT per range bin, power and a piecewise-linear log map, a two-pass log CFAR (CA or GO, notch, rmin), the 128 first targets back over UDP and the map with marks and the top 12 on VGA; no CPU, 50 MHz"
+    select: "radar/ (separate top radar/board/nexys_a7_rd_top.sv)"
 
 sections:
 
@@ -4555,3 +4558,75 @@ sections:
     tests: []
     status: gap
     open: "Vivado 100 MHz met (ec3d605, WNS +0.021 ns PE->PE, WHS +0.016 ns, bus skew met, 42,829 LUT, 22,269 FF, 83.5 BRAM, 0 DSP); board not run"
+
+# ==================================================================================================
+- id: RAD
+  title: "FMCW radar signal processor (radar/)"
+  builds: [radar]
+  about: "range FFT, corner turn, Doppler FFT, log map and two-pass log CFAR in RTL with no CPU, checked bit exact against radar/model/rd_model.py, whose map is checked against the independent float reference radar/model/rd_scene.py"
+  scenarios:
+  - id: RAD-01
+    kind: feature
+    title: "reference model: FFT == numpy within twiddle rounding (8, 128, 512 points), halving rounds half to even, log2 within its piecewise-linear bound, the whole map == the float reference within 0.5 dB on strong cells, CFAR finds isolated targets and honours rmin/notch/GO, top-12 order and marks, generated tables current, datagrams, screen text"
+    stimulus: "make -C radar model; make -C radar gen-check"
+    check: "each piece == an independent statement (numpy FFT, log2, rd_scene's float physics and processing)"
+    no_bins: "independent implementation"
+    tests: [py/radar/dv/test_model.py]
+    status: covered
+  - id: RAD-02
+    kind: feature
+    title: "detection performance: false-alarm rate vs threshold on 600 noise frames; detection probability vs SNR (8-26 dB, 300 trials each) for the board and float log, float linear and ideal detectors at the same false-alarm rate; the street scene with clutter"
+    stimulus: "python3 radar/model/evaluate.py (~2 min)"
+    check: "radar/model/results.md: Pfa 1.3e-5 a cell at the default threshold; Pd 0.9 at 23.2 dB board vs 23.3 float log, 22.3 float linear, 19.8 ideal; the five moving street targets found"
+    no_bins: "Monte Carlo against float detectors"
+    tests: [make/radar:eval]
+    status: covered
+  - id: RAD-03
+    kind: feature
+    title: "streaming FFT alone: 512 points 18 bits with the range scaling and 128 points 25 bits, random data small to full scale (saturating), whole blocks back to back with and without gaps, every stage halving"
+    stimulus: "make -C radar units"
+    check: "every output == rd_model.fft_sdf"
+    no_bins: "bit-exact model"
+    tests: [py/radar/dv/test_fft.py]
+    status: covered
+  - id: RAD-04
+    kind: feature
+    title: "core: the street scene at full speed; five frames at mixed paces with notch, GO, rmin and thresholds changing between them and chirps missing; a low threshold on noise (hundreds of targets, 128 listed, the rest cut, top 12 ranked); a clipping ADC; the VGA pins"
+    stimulus: "make -C radar test"
+    check: "every target reply, the counters, the whole log map with its marks and a captured VGA frame == the model; simulation assertions on the frame interlocks"
+    no_bins: "bit-exact model"
+    tests: [py/radar/dv/test_core.py::test_street, py/radar/dv/test_core.py::test_frames_and_settings, py/radar/dv/test_core.py::test_many_targets_and_clipping]
+    status: covered
+  - id: RAD-05
+    kind: system
+    title: "the whole board top on its pins: ARP, street frames waited for as rd_host does, a configuration and queries between frames, bad datagrams, frames sent back to back (chirps dropped and counted)"
+    stimulus: "make -C radar board: rd_host.py's datagram builders into RMII"
+    check: "every reply == the model's; counters match; lost chirps counted"
+    no_bins: "system test"
+    tests: [py/radar/dv/test_board.py::test_board_street, py/radar/dv/test_board.py::test_board_overrun]
+    status: covered
+  - id: RAD-06
+    kind: feature
+    title: "formal: FFT stages vs a textbook butterfly (the last stage and the -j stage with any gaps, stage 0 with its RAM delay line and twiddle operands), the RAM delay line by k-induction with any gaps, the top-12 list by k-induction (sorted, valid prefix, a watched entry kept until pushed out, ties to the earlier)"
+    stimulus: "make -C formal rd_fft rd_rank"
+    check: "all tasks PASS; formal/mutate.py: 6 rd_* mutants caught"
+    no_bins: "formal"
+    tests: [formal/rd_fft/rd_fft.sby:dl, formal/rd_fft/rd_fft.sby:s0, formal/rd_fft/rd_fft.sby:s0_halve, formal/rd_fft/rd_fft.sby:s2, formal/rd_fft/rd_fft.sby:s3, formal/rd_fft/rd_fft.sby:cover, formal/rd_rank/rd_rank.sby:prove, formal/rd_rank/rd_rank.sby:cover]
+    status: covered
+  - id: RAD-07
+    kind: feature
+    title: "host program: the moving street demo against the model (targets found vs truth)"
+    stimulus: "make -C radar demo"
+    check: "the moving targets found frame after frame"
+    no_bins: "demo"
+    tests: [make/radar:demo]
+    status: covered
+  - id: RAD-08
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz, frames from rd_host.py, the screen on a VGA monitor"
+    stimulus: "radar/scripts/build.tcl in Vivado; the board with rd_host.py"
+    check: "WNS/WHS >= 0; replies == rd_host.py --model"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado not run yet; board not run"
