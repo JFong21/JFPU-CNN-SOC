@@ -205,7 +205,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | LDPC-08 | on the board: Vivado timing and resources at 50 MHz, pictures from the PC on a VGA monitor, the error-rate curve measured by the board | gap | Vivado 50 MHz met (b9370d8, WNS +2.597 ns, decoder +2.863 ns, WHS +0.045 ns, 22,873 LUT, 12,768 FF, 74 BRAM, 1 DSP); board not run |
 | DNA-07 | on the board: Vivado timing and resources (engine 100 MHz, stack 50 MHz, clock crossings constrained), reads mapped from the PC, the screen on a VGA monitor | gap | Vivado 100 MHz met (ec3d605, WNS +0.021 ns PE->PE, WHS +0.016 ns, bus skew met, 42,829 LUT, 22,269 FF, 83.5 BRAM, 0 DSP); board not run |
 | RAD-08 | on the board: Vivado timing and resources at 50 MHz, frames from rd_host.py, the screen on a VGA monitor | gap | Vivado 50 MHz met (04c1ac4, WNS +1.835 ns rd_text f -> tw_code, 15 levels; WHS +0.030 ns; 8,912 LUT, 8,339 FF, 65 BRAM, 68 DSP); board not run |
-| CT-07 | on the board: Vivado timing and resources at 50 MHz, scans from ct_host.py, the screen on a VGA monitor | gap | not built yet |
+| CT-07 | on the board: Vivado timing and resources at 50 MHz, scans from ct_host.py, the screen on a VGA monitor | gap | Vivado 50 MHz met (abed52d, WNS +3.197 ns RMII in, internal +5.854 ns ct_bp clock enable; WHS +0.007 ns; 15,399 LUT, 13,811 FF, 101.5 BRAM, 136 DSP); board not run |
 
 ## CORE
 
@@ -1267,7 +1267,7 @@ log, ramp filter on FFTs and 16-lane filtered backprojection in RTL with no CPU,
 | CT-04 | system | the whole board top on its pins: ARP, an air scan and a scan, image rows read back, a configuration, queries, malformed datagrams; scans sent back to back with views held in the stack and a query between them that costs scan 2 its first view at the wire's pace | make -C ct board: ct_host.py's datagram builders into RMII | every reply and image row == the model's; counters match | _system test_ | `py/ct/dv/test_board.py::test_board_scan`<br>`py/ct/dv/test_board.py::test_board_back_to_back` | covered |
 | CT-05 | feature | formal: the display gain divider == a textbook long division for every input (k-induction, done timing, saturation); the pair buffer control for any header order, data pace and freeing (no write into a full bank, go only with room, a half bank never full, a full bank's record steady, full falls only when freed) | make -C formal ct_div ct_in | all tasks PASS; formal/mutate.py: 5 ct_* mutants caught | _formal_ | `formal/ct_div/ct_div.sby:prove`<br>`formal/ct_div/ct_div.sby:cover`<br>`formal/ct_in/ct_in.sby:prove`<br>`formal/ct_in/ct_in.sby:cover` | covered |
 | CT-06 | feature | host program: a head scan through the model to a PNG | make -C ct demo | 360 views backprojected, one done reply, the image written | _demo_ | `make/ct:demo` | covered |
-| CT-07 | system | on the board: Vivado timing and resources at 50 MHz, scans from ct_host.py, the screen on a VGA monitor | ct/scripts/build.tcl in Vivado; the board with ct_host.py | WNS/WHS >= 0; image rows == ct_host.py --model | _lab_ |  | gap: not built yet |
+| CT-07 | system | on the board: Vivado timing and resources at 50 MHz, scans from ct_host.py, the screen on a VGA monitor | ct/scripts/build.tcl in Vivado; the board with ct_host.py | WNS/WHS >= 0; image rows == ct_host.py --model | _lab_ |  | gap: Vivado 50 MHz met (abed52d, WNS +3.197 ns RMII in, internal +5.854 ns ct_bp clock enable; WHS +0.007 ns; 15,399 LUT, 13,811 FF, 101.5 BRAM, 136 DSP); board not run |
 
 ## Test reference forms
 

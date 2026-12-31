@@ -93,4 +93,8 @@ Address 192.168.7.10 (or 192.168.7.<SW7..0>). SW9:8 window preset (0 the PC's), 
 the 7-segment shows, BTNC shows the last scan's clocks; LEDs for Ethernet, scan done, air scan,
 working. Steps for the PC: `python3 ct/host/ct_host.py demo --board 192.168.7.10`.
 
-Not yet built in Vivado or run on a board.
+## Vivado
+
+2023.2, commit abed52d: 50 MHz met, WNS +3.197 ns (the RMII input pins; inside the design the worst
+path has +5.854 ns, a high-fanout clock enable in `ct_bp`), WHS +0.007 ns; 15,399 LUTs (24%),
+13,811 flip-flops, 101.5 block RAMs (75%), 136 DSPs (57%). Not yet run on a board.
