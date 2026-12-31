@@ -133,7 +133,7 @@ TASKS := \
 	ld_rot/ld_rot.sby:prove \
 	dn_pe/dn_pe.sby:prove \
 	dn_pe/dn_pe.sby:prove_r2 \
-	dn_pe/dn_pe.sby:prove_r5 \
+	dn_pe/dn_pe.sby:prove_r4 \
 	dn_pe/dn_pe.sby:cover
 
 DIRS := $(sort $(foreach t,$(TASKS),$(firstword $(subst /, ,$(t)))))

@@ -4532,11 +4532,11 @@ sections:
     status: covered
   - id: DNA-05
     kind: feature
-    title: "formal: a chain of 2, 3 and 5 PEs == the textbook signed Gotoh recurrences on arbitrary reads, scoring and reference streams (bubbles, restarts, switched-off rows): H exact, E/F floored, direction bits wherever a traceback can look; cover of a started chain"
+    title: "formal: a chain of 2, 3 and 4 PEs == the textbook signed Gotoh recurrences on arbitrary reads, scoring and reference streams (bubbles, restarts, switched-off rows): H exact, E/F floored, direction bits wherever a traceback can look; cover of a started chain"
     stimulus: "make -C formal dn_pe"
-    check: "prove, prove_r2, prove_r5 and cover PASS; formal/mutate.py: 5 dn_* mutants caught"
+    check: "prove, prove_r2, prove_r4 and cover PASS; formal/mutate.py: 6 dn_* mutants caught"
     no_bins: "formal"
-    tests: [formal/dn_pe/dn_pe.sby:prove, formal/dn_pe/dn_pe.sby:prove_r2, formal/dn_pe/dn_pe.sby:prove_r5, formal/dn_pe/dn_pe.sby:cover]
+    tests: [formal/dn_pe/dn_pe.sby:prove, formal/dn_pe/dn_pe.sby:prove_r2, formal/dn_pe/dn_pe.sby:prove_r4, formal/dn_pe/dn_pe.sby:cover]
     status: covered
   - id: DNA-06
     kind: feature

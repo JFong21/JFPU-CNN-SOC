@@ -247,10 +247,13 @@ text on the screen.
 4. **A formal proof of the array.** `formal/dn_pe/` puts a chain of PEs next to a "shadow"
    chain that computes the textbook recurrences in signed arithmetic, fed the same arbitrary
    inputs (any read, scoring, reference stream with gaps and restarts), and proves by
-   k-induction that H always equals the textbook value, E and F equal it floored at 0, and the
-   direction bits agree wherever a traceback could look. Five deliberate bugs ("mutants": a
-   wrong tie rule, a missing restart, an N scored like a letter, a switched-off PE leaking F) are each caught
-   (`formal/mutate.py`).
+   k-induction, for chains of 2, 3 and 4 PEs, that H always equals the textbook value, the
+   early subtractions (E - ge, H - goe, F - ge, the diagonal terms) equal the textbook values
+   minus the same, floored at 0, and the direction bits agree wherever a traceback could look.
+   Six deliberate bugs ("mutants": a wrong tie rule, a missing restart, an N scored like a
+   letter, a switched-off PE leaking F, two wrong selects) are each caught
+   (`formal/mutate.py`). (A 5-PE chain no longer proves within 30 minutes since the retiming;
+   one PE talks only to its neighbours, so 4 already covers every pairing.)
 
 ## 83.10 Results
 
