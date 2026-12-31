@@ -72,7 +72,7 @@ module ld_out import ld_pkg::*; (
     logic [8:0]  nh, h;                    // chunks, chunk issued
     logic [4:0]  w;
     logic [6:0]  o;
-    logic [17:0] base;
+    logic [24:0] base;                    // (codeword x k/6: 25 bits, any codeword number)
     logic [30:0] prbs;
     logic        anyerr;
     logic [4:0]  w1;
@@ -89,7 +89,7 @@ module ld_out import ld_pkg::*; (
     // stage 2
     logic        c_v, c_last;
     logic [5:0]  c_dec, c_raw;
-    logic [17:0] c_a;
+    logic [24:0] c_a;
     // the next six PRBS bits (first in bit 5) and state
     logic [5:0]  pexp;
     logic [30:0] pnext;
@@ -127,13 +127,13 @@ module ld_out import ld_pkg::*; (
             done <= 1'b0; c_v <= 1'b0; pw_en <= 1'b0;
             case (st)
                 O_IDLE: if (go && !done) begin      // (done: ld_ctl frees the slot next clock)
-                    test <= m_test[op]; nh <= kdiv6(m_rate[op]); base <= 18'(m_cw[op] * kdiv6(m_rate[op]));
+                    test <= m_test[op]; nh <= kdiv6(m_rate[op]); base <= 25'(m_cw[op]) * 25'(kdiv6(m_rate[op]));
                     prbs <= seed(m_seq[op], m_cw[op]); anyerr <= 1'b0; h <= '0; w <= '0; o <= '0;
                     issuing <= 1'b1; st <= O_RUN;
                 end
                 O_RUN: begin
                     if (issuing) begin
-                        c_v <= 1'b1; c_dec <= cd; c_raw <= cr; c_a <= base + 18'(h); c_last <= h == nh - 1'b1;
+                        c_v <= 1'b1; c_dec <= cd; c_raw <= cr; c_a <= base + 25'(h); c_last <= h == nh - 1'b1;
                         if (h == nh - 1'b1) issuing <= 1'b0;
                         h <= h + 1'b1;
                         if (o + 7'd6 >= 7'(Z)) begin o <= o + 7'd6 - 7'(Z); w <= w + 1'b1; end
@@ -146,7 +146,7 @@ module ld_out import ld_pkg::*; (
                             n_raw_err <= n_raw_err + 32'(pop6(c_raw ^ pexp));
                             n_dec_err <= n_dec_err + 32'(pop6(c_dec ^ pexp));
                             if (c_dec != pexp) anyerr <= 1'b1;
-                        end else if (c_a < 18'(HALVES)) begin
+                        end else if (c_a < 25'(HALVES)) begin
                             pw_en <= 1'b1; pw_pix <= c_a[17:1]; pw_half <= c_a[0]; pw_raw <= c_raw; pw_dec <= c_dec;
                         end
                         if (c_last) st <= O_END;

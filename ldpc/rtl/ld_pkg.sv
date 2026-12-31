@@ -5,10 +5,10 @@ package ld_pkg;
     localparam int NB   = 24;          // block columns
     localparam int LB   = 4;           // channel value bits as sent
     localparam int SH   = 1;           // channel value << SH = APP units
-    localparam int AB   = 8;           // APP bits
-    localparam int QB   = 7;           // Q bits
-    localparam int RB   = 4;           // check message magnitude bits
-    localparam int RM   = 15;          // largest check message magnitude
+    localparam int AB   = 9;           // APP bits
+    localparam int QB   = 8;           // Q bits
+    localparam int RB   = 5;           // check message magnitude bits
+    localparam int RM   = 31;          // largest check message magnitude
     localparam int OFF  = 1;           // the offset
     localparam int DMAX = 20;          // most blocks in a layer (rate 5/6)
     localparam int KBMAX = 20;         // most information blocks
@@ -23,7 +23,7 @@ package ld_pkg;
         return r;
     endfunction
     function automatic logic signed [AB-1:0] sat_a(input logic signed [QB:0] v);
-        // (|Q| <= 63 and |R| <= 15: the sum always fits AB = 8 bits, nothing to clip)
+        // (|Q| <= 127 and |R| <= 31: the sum always fits AB = 9 bits, nothing to clip)
         return AB'(v);
     endfunction
     // |Q| capped at RM

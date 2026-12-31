@@ -39,9 +39,9 @@ LB = 4                  # bits of a channel value as sent (-7..7)
 LMAX = (1 << (LB - 1)) - 1
 STEP = 1.0              # LLR per channel unit (the PC's quantizer; tuned in ber.py --tune)
 SH = 1                  # channel value << SH = the APP's units
-AB = 8                  # APP bits (-127..127)
-QB = 7                  # Q bits (-63..63)
-RM = 15                 # largest check message magnitude
+AB = 9                  # APP bits (-255..255)
+QB = 8                  # Q bits (-127..127)
+RM = 31                 # largest check message magnitude (5 bits; 15 left an error floor, results.md)
 OFF = 1                 # the offset
 MAXIT_DEF = 12
 RATE_CODE = {"1/2": 0, "2/3": 1, "3/4": 2, "5/6": 3}

@@ -2,7 +2,7 @@
 // one block of the base matrix a clock. Bit exact with ldpc/model/ld_model.py decode().
 //
 // Memories (all distributed RAM, read without a clock):
-//   APP   two banks x 24 block columns x 81 lanes x 8 bits. The loader (ld_in) fills one bank
+//   APP   two banks x 24 block columns x 81 lanes x 9 bits. The loader (ld_in) fills one bank
 //         while this decodes the other. Blocks are kept rotated (ld_tables.svh, gen.py): a
 //         layer reads a block, rotates it by the table's relative shift with the one rotator,
 //         and writes it back as it is.

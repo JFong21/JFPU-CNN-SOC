@@ -35,21 +35,22 @@ propagation with up to 50 iterations, about the best a practical decoder of this
 
 | rate | Eb/N0 for 1% codeword errors: hw | BP 20 | BP 50 | hw behind BP 50 | at 0.1%: hw | BP 50 | behind |
 |---|---|---|---|---|---|---|---|
-| 1/2 | 1.60 dB | 1.43 | 1.34 | 0.26 dB | 1.82 | 1.57 | 0.25 dB |
-| 2/3 | 2.30 dB | 2.18 | 2.14 | 0.16 dB | 2.48 | 2.35 | 0.14 dB |
-| 3/4 | 2.82 dB | 2.75 | 2.71 | 0.11 dB | 3.02 | 2.90 | 0.13 dB |
-| 5/6 | 3.57 dB | 3.50 | 3.44 | 0.12 dB | 3.80 | 3.67 | 0.13 dB |
+| 1/2 | 1.59 dB | 1.44 | 1.34 | 0.25 dB | 1.79 | 1.57 | 0.22 dB |
+| 2/3 | 2.30 dB | 2.18 | 2.14 | 0.16 dB | 2.49 | 2.35 | 0.14 dB |
+| 3/4 | 2.82 dB | 2.75 | 2.71 | 0.11 dB | 3.02 | 2.90 | 0.12 dB |
+| 5/6 | 3.57 dB | 3.50 | 3.44 | 0.12 dB | 3.79 | 3.67 | 0.13 dB |
 
-The 4-bit hardware decoder gives up 0.11 to 0.26 dB against floating-point BP with 2.5 times
+The 4-bit hardware decoder gives up 0.11 to 0.25 dB against floating-point BP with 2.5 times
 the iterations, the most at rate 1/2. Against a published curve for the same codes
 ([tavildar/LDPC](https://github.com/tavildar/LDPC), floating-point *flooding* BP with 20
 iterations): the same flooding decoder run here lands on its 8 points within the accuracy of
 reading the plot, which cross-checks the channel, the encoder and the BP here against an
 independent program; the hardware decoder is level with that published curve or slightly
-better, because the layered schedule needs about half the iterations of flooding. Below 0.1%
-codeword errors at rate 1/2 the hardware curve flattens (a few small trapping sets of the
-fixed-point decoder, all reported as not converged, never a silent wrong codeword); those
-points rest on few errors. Every table, the published comparison and the notes:
+better, because the layered schedule needs about half the iterations of flooding. An earlier
+version with 4-bit messages had an error floor at rate 1/2 (about 7 in 10,000 codewords not
+converged at 2.25 dB, where BP fixed all of them): stuck fixed points of the integer decoder,
+not of the code. 5-bit messages took it away (results.md, "Error floor"); the points below
+0.1% rest on few errors. Every table, the published comparison and the notes:
 [model/results.md](model/results.md), curves: [model/results.png](model/results.png).
 
 ## How it works
@@ -63,7 +64,8 @@ points rest on few errors. Every table, the published comparison and the notes:
   smallest magnitudes and the sign product (with an offset of 1), and writes the new
   estimates back, still rotated: the schedule table gives the rotation relative to the last
   layer that wrote the column, so one rotator is enough. Messages are kept compressed (min1,
-  min2, index, signs): 4-bit channel values, 8-bit estimates, 7-bit messages capped at 15.
+  min2, index, signs): 4-bit channel values, 9-bit estimates, 8-bit Q, message magnitudes of
+  5 bits capped at 31.
 - **Stopping.** After an iteration with no sign change and every parity check satisfied, or
   at the iteration limit (1-64 from the datagram, 20 by default).
 - **Speed.** About 2d + 7 clocks a layer: ~245 clocks an iteration at rate 1/2, so 12

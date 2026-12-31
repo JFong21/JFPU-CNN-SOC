@@ -113,7 +113,7 @@ def point(args):
     F = Fast(rate)
     rng = np.random.default_rng(seed)
     kk = C.k(rate)
-    st = {d: dict(fe=0, be=0, it=0) for d in DECODERS}
+    st = {d: dict(fe=0, be=0, it=0, nc=0) for d in DECODERS}
     decs = [d for d in DECODERS if d != "flood20" or published_point(rate, eb)]
     n = 0
     while n < maxcw and st["hw"]["fe"] < 200:
@@ -124,13 +124,14 @@ def point(args):
         for i in range(len(cw)):
             for dname in decs:
                 if dname == "hw":
-                    b, it, _ = F.fixed(q[i])
+                    b, it, cv = F.fixed(q[i])
                 elif dname == "flood20":
-                    b, it, _ = F.flood(llr[i], 20)
+                    b, it, cv = F.flood(llr[i], 20)
                 else:
-                    b, it, _ = F.bp(llr[i], 20 if dname == "bp20" else 50)
+                    b, it, cv = F.bp(llr[i], 20 if dname == "bp20" else 50)
                 e = int((b[:kk] != info[i]).sum())
                 s = st[dname]
+                s["nc"] += int(not cv)
                 s["be"] += e
                 s["fe"] += int(e > 0)
                 s["it"] += it
@@ -173,16 +174,17 @@ def report(res, maxcw):
     for r in C.RATES:
         rr = sorted([x for x in res if x[0] == r], key=lambda x: x[1])
         lines += ["## Rate %s (k = %d)" % (r, C.k(r)), "",
-                  "| Eb/N0 dB | codewords | FER hw | FER BP 20 | FER BP 50 | BER hw | BER BP 50 | avg iter hw | avg iter BP 50 |",
-                  "|---|---|---|---|---|---|---|---|---|"]
+                  "| Eb/N0 dB | codewords | FER hw | FER BP 20 | FER BP 50 | not converged hw | BER hw | BER BP 50 | avg iter hw | avg iter BP 50 |",
+                  "|---|---|---|---|---|---|---|---|---|---|"]
         curves = {d: [] for d in DECODERS}
         for _, eb, n, st in rr:
             f = {d: st[d]["fe"] / n for d in DECODERS}
             b = {d: st[d]["be"] / (n * C.k(r)) for d in DECODERS}
             for d in DECODERS:
                 curves[d].append((eb, f[d]))
-            lines.append("| %.2f | %d | %.2e | %.2e | %.2e | %.2e | %.2e | %.2f | %.2f |" % (
-                eb, n, f["hw"], f["bp20"], f["bp50"], b["hw"], b["bp50"], st["hw"]["it"] / n, st["bp50"]["it"] / n))
+            lines.append("| %.2f | %d | %.2e | %.2e | %.2e | %.2e | %.2e | %.2e | %.2f | %.2f |" % (
+                eb, n, f["hw"], f["bp20"], f["bp50"], st["hw"]["nc"] / n, b["hw"], b["bp50"], st["hw"]["it"] / n,
+                st["bp50"]["it"] / n))
         lines.append("")
         x = {d: [at_fer(curves[d], t) for t in (1e-2, 1e-3)] for d in DECODERS}
         fmt = lambda v: "%.2f" % v if v is not None else "-"
@@ -232,11 +234,19 @@ def report(res, maxcw):
              "  Layered BP gets the same result in about half the iterations, so BP 20 here (layered) is",
              "  0.2-0.3 dB better than the published flooding curve, and the hardware is level with it or a\n  little better (4-bit layered min-sum, 20 iterations, against floating-point flooding BP, 20).",
              "* Points with FER below ~1e-3 rest on few codeword errors (the run stops at %d codewords):" % maxcw,
-             "  read them as rough. At rate 1/2 the hardware curve flattens there (6 errors in 100,000 at",
-             "  2.25 dB, BP 50: 1). Every one of those was reported as not converged (no silent wrong",
-             "  codeword), 64 iterations fixed none and BP 50 fixed 5 of 6: small trapping sets (1-8 wrong",
-             "  bits, one oscillation) of the fixed-point decoder. Wider messages (9-bit APP, cap 31) fix",
-             "  some of the six and break others: not studied further.", ""]
+             "  read them as rough. \"not converged hw\" counts codewords the board reports as not",
+             "  converged (its NOT CONVERGED counter), whether or not an information bit was wrong.",
+             "* Error floor (fixed 2026-12-31). With 4-bit messages (capped at 15) and 7-bit Q the",
+             "  decoder had a floor at rate 1/2: not converged 1.0e-3 / 7.0e-4 / 5.8e-4 at 2.0 / 2.25 /",
+             "  2.5 dB (60,000 codewords each), barely falling, while BP 50 fixed every one of those",
+             "  codewords and 64 iterations fixed almost none. Most had their wrong bits only in parity",
+             "  columns, which is why the information-bit FER (the old 6e-5 at 2.25 dB) hid most of it.",
+             "  They were fixed points of the integer decoder: a few weak bits on the dual-diagonal",
+             "  parity chain, each check holding two of them, every message to them 0 or 1, nothing",
+             "  ever growing. The code itself has no floor there (BP). Messages of 5 bits (cap 31), Q",
+             "  8 bits and APP 9 bits remove it: 8.3e-5 / 3.3e-5 / 0 on the same codewords, the",
+             "  waterfall unchanged. Wider Q alone, or keeping a magnitude of 1 through the offset, did",
+             "  not help; the message cap is what mattered.", ""]
     out = lines[:8] + ["## Summary: Eb/N0 (dB) for a codeword error rate", ""] + summ + [""] + pub + [""] + notes + lines[8:]
     open(os.path.join(HERE, "results.md"), "w").write("\n".join(out) + "\n")
     print("\n".join(summ))

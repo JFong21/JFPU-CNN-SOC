@@ -25,11 +25,11 @@ What you'll meet:
   the same codewords and a published curve
 
 ![what the board shows at rate 1/2, Eb/N0 = 1.25 dB, in the middle of the waterfall: left the
-channel's hard decisions (13.6% of bits wrong), right the decoded picture (1.0% wrong: 208 of
+channel's hard decisions (13.6% of bits wrong), right the decoded picture (1.1% wrong: 230 of
 949 codewords didn't converge in 20 iterations; the rest are perfect). Rendered by the model,
 which the board matches bit for bit; codewords per second set to the cable's limit](img/82-screen.png)
 
-![rate 5/6 at 3.5 dB: 2.9% of bits wrong before, 0.02% after](img/82-screen-r56.png)
+![rate 5/6 at 3.5 dB: 2.9% of bits wrong before, 0.03% after](img/82-screen-r56.png)
 
 ## 82.1 Noise, and soft values
 
@@ -129,9 +129,9 @@ The board's numbers (`ld_model.py`), chosen by simulation (`make -C ldpc tune`):
 | | bits | |
 |---|---|---|
 | channel value | 4 (-7..+7) | LLR rounded at a step of 1.0 |
-| APP total | 8 | channel value x 2 at the start, saturating |
-| Q | 7 | saturating |
-| message magnitude | 4 (capped at 15) | offset 1 |
+| APP total | 9 | channel value x 2 at the start (never clips: Q + message fits) |
+| Q | 8 | saturating |
+| message magnitude | 5 (capped at 31) | offset 1 |
 
 4-bit inputs cost about 0.05 to 0.1 dB against 5-bit ones and halve the datagram. The
 quantizer step matters more than you'd think: too small and confident values saturate and look
@@ -195,15 +195,15 @@ Eb/N0 needed for 1% and 0.1% of codewords wrong (lower is better):
 
 | rate | 1%: board | BP 20 | BP 50 | board behind BP 50 | 0.1%: board | BP 50 |
 |---|---|---|---|---|---|---|
-| 1/2 | 1.60 dB | 1.43 | 1.34 | 0.26 dB | 1.82 | 1.57 |
-| 2/3 | 2.30 dB | 2.18 | 2.14 | 0.16 dB | 2.48 | 2.35 |
+| 1/2 | 1.59 dB | 1.44 | 1.34 | 0.25 dB | 1.79 | 1.57 |
+| 2/3 | 2.30 dB | 2.18 | 2.14 | 0.16 dB | 2.49 | 2.35 |
 | 3/4 | 2.82 dB | 2.75 | 2.71 | 0.11 dB | 3.02 | 2.90 |
-| 5/6 | 3.57 dB | 3.50 | 3.44 | 0.12 dB | 3.80 | 3.67 |
+| 5/6 | 3.57 dB | 3.50 | 3.44 | 0.12 dB | 3.79 | 3.67 |
 
 ![error rates: the board's decoder (solid) against floating-point layered BP with 20 and 50
 iterations, and the published points (x)](../../ldpc/model/results.png)
 
-So the 4-bit min-sum decoder costs 0.1 to 0.26 dB against floating-point BP with 50
+So the 4-bit min-sum decoder costs 0.1 to 0.25 dB against floating-point BP with 50
 iterations: the price of comparisons instead of tanh, 4-bit inputs and 20 iterations. The
 loss is largest at rate 1/2 (`make tune` is the place to find out why).
 
@@ -216,12 +216,21 @@ encoder and BP agree with an independent program. And it shows the layered sched
 the board's 4-bit layered min-sum is level with (or slightly better than) floating-point
 flooding BP at the same 20 iterations.
 
-One more honest note. At rate 1/2 below 0.1% codeword errors, the board's curve flattens: at
-2.25 dB, 6 failures in 100,000 against 1 for BP 50. All six were small **trapping sets**
-(1-8 bits stuck wrong, one oscillating) that more iterations don't fix. The good news: the
-board reported every one of them as "not converged", so a receiver would ask for a resend
-rather than accept a wrong codeword. Trapping sets and the error floor they cause are a big
-topic in LDPC design; `model/results.md` has the details.
+One more honest note, and a lesson in where an error floor comes from. The first version of
+this decoder had 4-bit message magnitudes (capped at 15) and a 7-bit Q. At rate 1/2 its curve
+flattened: around 7 in 10,000 codewords at 2.25 dB never converged, and more iterations
+barely helped. The first error-rate run hid most of that, because it counted only codewords
+with a wrong *information* bit, and most of the stuck ones were wrong only in parity bits; the
+screen's NOT CONVERGED counter would have shown them all. Floating-point BP decoded every one
+of those codewords, so the code wasn't to blame. Looking inside one: a few weak bits on the
+dual-diagonal parity chain, each check holding two of them, so every message they got was the
+weaker one's magnitude minus the offset: 0 or 1. Nothing grew, and the decoder sat on that
+fixed point forever. Letting messages reach 31 (5 bits, with Q 8 bits and APP 9 so nothing
+clips) removed the floor at no cost to the waterfall: 0 stuck codewords in 60,000 at 2.5 dB,
+against 35 before. Widening Q alone, or keeping a magnitude of 1 through the offset, didn't
+help. Both versions always flagged the stuck codewords as "not converged", so a receiver would
+have asked for a resend rather than accepted a wrong codeword. `model/results.md` has the
+numbers.
 
 ## 82.8 Try it
 
@@ -233,9 +242,9 @@ topic in LDPC design; `model/results.md` has the details.
   lower `--ebn0` until the right picture starts to break up: that's the waterfall, live.
   `--ber 0.5:2.5:0.25` measures the curve with the board's own counters.
 
-Ideas for more: study and lower the rate-1/2 error floor (wider messages, a different offset
-per rate), a second decoder core to beat the Ethernet limit at high noise, 5G NR's base
-graphs (Z up to 384, lifting sizes chosen per block), normalized min-sum (multiply by 0.75
+Ideas for more: measure where the error floor is now (it needs millions of codewords: the C
+model on more cores), a different offset per rate, a second decoder core to beat the Ethernet
+limit at high noise, 5G NR's base graphs (Z up to 384, lifting sizes chosen per block), normalized min-sum (multiply by 0.75
 instead of subtracting), or early termination of hopeless codewords.
 
 References: R. G. Gallager, "Low-Density Parity-Check Codes", MIT Press 1963; D. J. C. MacKay,

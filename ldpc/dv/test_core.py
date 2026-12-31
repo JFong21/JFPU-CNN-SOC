@@ -89,6 +89,13 @@ def test_picture(rate, eb):
     _, llr = M.channel_llr(rng, C.encode(infos, rate), eb, rate)
     q = M.quantize(llr)
     items = [dict(q=q[i], rate=rate, maxit=20, cw=i, seq=7, pace="fast") for i in range(len(q))]
+    # codeword numbers past the picture must draw nothing, including those whose first half pixel
+    # (cw x k/6) wraps an 18-bit address back into the picture, and the largest number
+    h6 = C.k(rate) // 6
+    junk = C.encode(rng.integers(0, 2, (3, C.k(rate))).astype(np.uint8), rate)
+    jq = M.quantize(M.channel_llr(rng, junk, eb + 3, rate)[1])
+    for j, cw in enumerate([-(-(1 << 18) // h6), -(-(1 << 18) // h6) + 7, 65535]):
+        items.append(dict(q=jq[j], rate=rate, maxit=20, cw=cw, seq=7, pace="fast"))
     out = run("core_pic_" + rate.replace("/", ""), items, ["+pics", "+vga"])
     b, res = model(items)
     bad = check_counts(out, b, res)

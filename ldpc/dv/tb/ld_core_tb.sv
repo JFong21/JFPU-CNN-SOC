@@ -64,7 +64,7 @@ module ld_core_tb;
 
     initial begin
         @(posedge stim_done);
-        while (n_cw < 32'(nsent) && !(busy == 0 && dut.u_ctl.bfull == 0 && dut.u_ctl.sfull == 0 &&
+        while (n_cw < 32'(nsent) && !(busy == 0 && !dut.u_ctl.loading && dut.u_ctl.bfull == 0 && dut.u_ctl.sfull == 0 &&
                dut.u_out.st == 0 && n_cw != 0)) @(negedge clk);
         repeat (10) @(negedge clk);
         $fwrite(fo, "S %0d %0d %0d %0d %0d %0d %0d %0d %0d\n", n_cw, n_unconv, n_iters, n_fixed, n_tcw, n_tbits,
