@@ -134,7 +134,15 @@ TASKS := \
 	dn_pe/dn_pe.sby:prove \
 	dn_pe/dn_pe.sby:prove_r2 \
 	dn_pe/dn_pe.sby:prove_r4 \
-	dn_pe/dn_pe.sby:cover
+	dn_pe/dn_pe.sby:cover \
+	rd_fft/rd_fft.sby:dl \
+	rd_fft/rd_fft.sby:s0 \
+	rd_fft/rd_fft.sby:s0_halve \
+	rd_fft/rd_fft.sby:s2 \
+	rd_fft/rd_fft.sby:s3 \
+	rd_fft/rd_fft.sby:cover \
+	rd_rank/rd_rank.sby:prove \
+	rd_rank/rd_rank.sby:cover
 
 DIRS := $(sort $(foreach t,$(TASKS),$(firstword $(subst /, ,$(t)))))
 
@@ -149,4 +157,4 @@ kvs:
 	@python3 run.py $(filter kv_%,$(TASKS))
 
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve odl/odl stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic gp_simt/gp_simt vs_bufctl/vs_bufctl wind/wind sr_conv/sr_conv kv_tx/kv_tx kv_rx/kv_rx sd_bufctl/sd_bufctl ld_ctl/ld_ctl ld_rot/ld_rot dn_pe/dn_pe systolic/gemm_*/ results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve odl/odl stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic gp_simt/gp_simt vs_bufctl/vs_bufctl wind/wind sr_conv/sr_conv kv_tx/kv_tx kv_rx/kv_rx sd_bufctl/sd_bufctl ld_ctl/ld_ctl ld_rot/ld_rot dn_pe/dn_pe rd_fft/rd_fft_dl rd_fft/rd_fft_s0 rd_fft/rd_fft_s0_halve rd_fft/rd_fft_s2 rd_fft/rd_fft_s3 systolic/gemm_*/ results.txt

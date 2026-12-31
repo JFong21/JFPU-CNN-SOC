@@ -1,0 +1,62 @@
+# rd_fft: the radar's streaming FFT stages (rd_fft_formal.sv, rd_fft_dl_formal.sv; radar/rtl/rd_fft.sv,
+# guide 84) at N = 16 against a textbook butterfly, bit for bit (bounded; the harness says why S = 0
+# runs without gaps and checks the multiplier's operands)
+#   s0         stage 0: RAM delay line, twiddles W^0..W^7 (multiplier operands), a sample a clock
+#   s0_halve   the same with halving (rounding half to even)
+#   s2         stage N-2: shift-register delay line, the 1 / -j stage, free gaps
+#   s3         the last stage: twiddle 1, no multiply, free gaps
+#   dl         the RAM delay line: the word written D samples before, any gaps (k-induction)
+#   cover      three blocks through stage 0 with gaps
+[tasks]
+dl
+s0
+s0_halve
+s2
+s3
+cover
+
+[options]
+dl: mode prove
+dl: depth 12
+s0: mode bmc
+s0: depth 44
+s0_halve: mode bmc
+s0_halve: depth 44
+s2: mode bmc
+s2: depth 20
+s3: mode bmc
+s3: depth 14
+cover: mode cover
+cover: depth 60
+
+[engines]
+dl: smtbmc yices
+cover: smtbmc yices
+s0: abc bmc3
+s0_halve: abc bmc3
+s2: abc bmc3
+s3: abc bmc3
+
+[script]
+dl: read_slang -j 1 -I . rd_fft.sv rd_fft_dl_formal.sv --top rd_fft_dl_formal
+s0: read_slang -j 1 -I . -G S=0 -G GAPS=0 rd_fft.sv rd_fft_formal.sv --top rd_fft_formal
+s0_halve: read_slang -j 1 -I . -G S=0 -G GAPS=0 -G HALVE=1 rd_fft.sv rd_fft_formal.sv --top rd_fft_formal
+s2: read_slang -j 1 -I . -G S=2 rd_fft.sv rd_fft_formal.sv --top rd_fft_formal
+s3: read_slang -j 1 -I . -G S=3 rd_fft.sv rd_fft_formal.sv --top rd_fft_formal
+cover: read_slang -j 1 -I . -D COVER -G S=0 rd_fft.sv rd_fft_formal.sv --top rd_fft_formal
+dl: prep -top rd_fft_dl_formal
+~dl: prep -top rd_fft_formal
+# (bit-level BMC: yices takes minutes a step on the products; abc wants no x bits, so the
+# memories and part selects are mapped first, and every index here is in range)
+flatten
+memory_map -formal
+techmap
+opt -fast
+setundef -zero -init
+setundef -zero
+
+[files]
+../../radar/rtl/rd_fft.sv
+../../radar/rtl/rd_tables.svh
+rd_fft_formal.sv
+rd_fft_dl_formal.sv

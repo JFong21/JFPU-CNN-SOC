@@ -445,6 +445,25 @@ MUTANTS = {
         "eng = eb ? exg : eog;                     fng = fb ? fxg : fog;",
         "eng = eb ? exg : eog;                     fng = fb ? fog : fxg;",
         "dn_pe/dn_pe.sby:prove"),
+    "rd_dl_read_stale": ("../radar/rtl/rd_fft.sv",
+        "q <= mem[in_v ? nxt : ptr];", "q <= mem[ptr];",
+        "rd_fft/rd_fft.sby:dl"),
+    "rd_twiddle_index": ("../radar/rtl/rd_fft.sv",
+        "w1r <= rd_twd_re(6'(32'(k0) << (7 - LOG2N)));", "w1r <= rd_twd_re(6'(32'(k0) << (6 - LOG2N)));",
+        "rd_fft/rd_fft.sby:s0"),
+    "rd_halve_rounds_up": ("../radar/rtl/rd_fft.sv",
+        "x[0] & x[1]", "x[0]",
+        "rd_fft/rd_fft.sby:s0_halve"),
+    "rd_minus_j_late": ("../radar/rtl/rd_fft.sv",
+        "a2_j <= a1_j;", "a2_j <= a0_j;",
+        "rd_fft/rd_fft.sby:s2"),
+    "rd_rank_tie_jumps": ("../radar/rtl/rd_rank.sv",
+        "key > top_k[k]", "key >= top_k[k]",
+        "rd_rank/rd_rank.sby:prove"),
+    "rd_rank_valid_stays": ("../radar/rtl/rd_rank.sv",
+        "end else if (clear) begin\n            for (int k = 0; k < N; k++) top_v[k] <= 1'b0;",
+        "end else if (clear) begin\n            for (int k = 1; k < N; k++) top_v[k] <= 1'b0;",
+        "rd_rank/rd_rank.sby:prove"),
 }
 
 
@@ -457,7 +476,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",
