@@ -4696,4 +4696,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "not built yet"
+    open: "Vivado 50 MHz met (abed52d, WNS +3.197 ns RMII in, internal +5.854 ns ct_bp clock enable; WHS +0.007 ns; 15,399 LUT, 13,811 FF, 101.5 BRAM, 136 DSP); board not run"

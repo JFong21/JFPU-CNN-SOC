@@ -249,6 +249,10 @@ From `ct/model/results.md` (`make -C ct eval`, the plots in `ct/model/results.pn
     make -C ct eval                          # image quality (~25 s)
     make -C ct demo                          # a head scan through the model -> ct/build/head.png
 
+Vivado 2023.2 meets 50 MHz with 3.2 ns to spare (5.9 ns inside the design): 15,399 LUTs,
+101.5 block RAMs (75%: the 16 lane copies, the accumulator, the sinogram and the display), 136
+DSPs (the FFTs, the filter multiply and the 16 interpolators).
+
 On the board: build with `ct/scripts/build.tcl`, plug in Ethernet and VGA, give the PC
 192.168.7.1, then `python3 ct/host/ct_host.py demo --board 192.168.7.10`. SW9:8 switch the
 window (the PC's, soft tissue, lung, bone) on the finished image without rescanning, since the
