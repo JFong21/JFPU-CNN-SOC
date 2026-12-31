@@ -148,6 +148,18 @@ module rd_core import rd_pkg::*; #(
     end
     assign busy = d_busy || c_busy || c_start;
 
+`ifndef SYNTHESIS
+    // the turns (checked in every simulation): the Doppler pass and the detector never share the
+    // log map's port, nothing writes the corner-turn memory while the Doppler pass reads it, and a
+    // Doppler pass starts only with the range side idle
+    always_ff @(posedge clk) if (rst_n) begin
+        assert (!(d_busy && c_busy)) else $error("Doppler pass and detector at once");
+        assert (!(ct_we_r && d_busy)) else $error("corner-turn write during the Doppler pass");
+        assert (!d_start || r_idle) else $error("Doppler pass started with a chirp in the FFT");
+        assert (!(can_load && f_req)) else $error("a chirp taken with a frame waiting");
+    end
+`endif
+
     // ---- screen -------------------------------------------------------------------------------------
     logic       tw_we, pix_en, t_busy;
     logic [8:0] tw_addr;

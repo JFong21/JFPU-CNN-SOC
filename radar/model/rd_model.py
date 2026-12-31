@@ -91,8 +91,8 @@ BR9, BR7 = bitrev(9), bitrev(7)
 def fft_sdf(re, im, w, mask, tw):
     """radix-2 DIF FFT over the last axis, as radar/rtl/rd_fft.sv streams it. Stage s (D = N >> (s+1)):
     a = x[j], b = x[j + D] in each block of 2D; s = a + b, d = a - b (halved when mask bit s is
-    set, rounding halves to even: (v >> 1) + (v & (v >> 1) & 1)), both saturated to w bits; then d *= W^(j 2^s), each component
-    (sum of products + 2^15) >> 16 saturated. Returns the outputs in stream order: position p holds
+    set, rounding halves to even: (v >> 1) + (v & (v >> 1) & 1)), both saturated to w bits; then
+    d *= W^(j 2^s), each component (sum of products + 2^15) >> 16 saturated. Returns the outputs in stream order: position p holds
     X[bitrev(p)]."""
     n = re.shape[-1]
     lg = n.bit_length() - 1

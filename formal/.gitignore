@@ -31,3 +31,10 @@ kv_rx/kv_rx/
 sd_bufctl/sd_bufctl/
 ld_ctl/ld_ctl/
 ld_rot/ld_rot/
+rd_fft/rd_fft/
+rd_fft/rd_fft_dl/
+rd_fft/rd_fft_s0/
+rd_fft/rd_fft_s0_halve/
+rd_fft/rd_fft_s2/
+rd_fft/rd_fft_s3/
+rd_rank/rd_rank/

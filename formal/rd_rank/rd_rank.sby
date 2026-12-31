@@ -1,0 +1,26 @@
+# rd_rank: the radar CFAR's top-N list (rd_rank_formal.sv; radar/rtl/rd_rank.sv, guide 84)
+#   prove  sorted, valid entries a prefix, a watched insertion kept until N entries at least as
+#          strong push it out (k-induction, N = 4)
+#   cover  the watched one pushed out; the watched one in the last slot
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 16
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 rd_pkg.sv rd_rank.sv rd_rank_formal.sv --top rd_rank_formal
+cover: read_slang -j 1 -D COVER rd_pkg.sv rd_rank.sv rd_rank_formal.sv --top rd_rank_formal
+prep -top rd_rank_formal
+
+[files]
+../../radar/rtl/rd_pkg.sv
+../../radar/rtl/rd_rank.sv
+rd_rank_formal.sv

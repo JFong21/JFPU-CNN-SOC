@@ -75,13 +75,15 @@ module rd_text import rd_pkg::*; (
         logic [3:0]  dg;
         logic        lead;
         logic [2:0]  j;
-        det_t        t;
+        /* verilator lint_off UNUSEDSIGNAL */
+        det_t        t;                  // (its L field is not shown)
         logic        tv;
         logic [7:0]  r, rem;
         logic [1:0]  hd;
         logic [3:0]  rt, ro, st_, so, dt, dn;
         logic [6:0]  a, si, db;
-        logic [23:0] dbp;
+        logic [23:0] dbp;                // (the fraction bits are dropped)
+        /* verilator lint_on UNUSEDSIGNAL */
         logic        neg;
         ch = 6'd0;
         j = 3'(f_len - 5'd1 - k);
@@ -175,7 +177,7 @@ module rd_text import rd_pkg::*; (
                         if (f == 5'd17) st <= S_IDLE;
                         else begin
                             f <= f + 1'b1;
-                            bin <= (f < 5'd5) ? v_num[f + 1'b1] : '0;
+                            bin <= (f < 5'd5) ? v_num[3'(f + 1'b1)] : '0;
                             bcd <= '0; step <= '0;
                             st <= S_CONV;
                         end

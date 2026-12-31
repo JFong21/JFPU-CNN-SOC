@@ -131,7 +131,9 @@ module rd_cfar import rd_pkg::*; (
     logic [8:0]  t1i;
     logic [7:0]  t1c;
     logic [13:0] sh [21];                // newest first
-    logic [20:0] cb;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [20:0] cb;                     // (the oldest bit is never read)
+    /* verilator lint_on UNUSEDSIGNAL */
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) t1v <= 1'b0;
         else        t1v <= t0v;
@@ -215,18 +217,18 @@ module rd_cfar import rd_pkg::*; (
     // t5: P1 writes the bitmap; P2 counts, lists, ranks
     det_t nt;
     assign nt = '{r: t4r, d: t4d, l: t4cut, snr: t4snr};
-    logic gt [TOPN];
-    always_comb for (int k = 0; k < TOPN; k++) gt[k] = !top_v[k] || t4snr > top_t[k].snr;
+    rd_rank #(.N (TOPN)) u_rank (
+        .clk, .rst_n, .clear (st == S_IDLE && start), .ins (t4v && t4p2 && t4hit), .key (t4snr), .item (nt),
+        .top_v, .top_t
+    );
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             bm_we <= 1'b0; tl_we <= 1'b0; n_det <= '0; n_list <= '0;
-            for (int k = 0; k < TOPN; k++) top_v[k] <= 1'b0;
         end else begin
             bm_we <= t4v && !t4p2;
             tl_we <= 1'b0;
             if (st == S_IDLE && start) begin
                 n_det <= '0; n_list <= '0;
-                for (int k = 0; k < TOPN; k++) top_v[k] <= 1'b0;
             end
             if (t4v && t4p2 && t4hit) begin
                 if (n_det != 16'hFFFF) n_det <= n_det + 1'b1;
@@ -234,8 +236,6 @@ module rd_cfar import rd_pkg::*; (
                     tl_we <= 1'b1;
                     n_list <= n_list + 1'b1;
                 end
-                for (int k = 0; k < TOPN; k++)          // (the valid bits shift with the entries)
-                    if (gt[k]) top_v[k] <= (k == 0) ? 1'b1 : (gt[k == 0 ? 0 : k - 1] ? top_v[k == 0 ? 0 : k - 1] : 1'b1);
             end
         end
     end
@@ -245,8 +245,9 @@ module rd_cfar import rd_pkg::*; (
         tl_addr <= {bank, n_list[6:0]};
         tl_wd   <= nt;
         if (t4v && t4p2 && t4hit && n_list != 8'(MAXDET)) mk_rd_list[n_list[6:0]] <= {t4r, t4d};
-        if (t4v && t4p2 && t4hit)
-            for (int k = 0; k < TOPN; k++)
-                if (gt[k]) top_t[k] <= (k == 0) ? nt : (gt[k == 0 ? 0 : k - 1] ? top_t[k == 0 ? 0 : k - 1] : nt);
     end
+    // (the colour fields of cfg are the VGA's)
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire unused_cfg = ^{cfg.dfloor, cfg.dshift};
+    /* verilator lint_on UNUSEDSIGNAL */
 endmodule

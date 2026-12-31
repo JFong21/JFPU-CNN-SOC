@@ -16,6 +16,7 @@
 // runs every clock with a valid bit, so a stage's output can come out between inputs.
 // Products are rounded once: (re re' - im im' + 2^15) >>> 16 (twiddles are Q16, +1.0 = 65536),
 // saturated to W bits. The last stage's twiddle is 1 and the one before's 1 or -j: no multipliers.
+// Sizes: N = 512 (the range FFT's table) or any N <= 128 (the 128-point table, every 128/N-th).
 module rd_fft #(
     parameter int          LOG2N = 9,
     parameter int          W     = 18,
@@ -144,6 +145,13 @@ module rd_fft_stage #(
             v0 <= in_v; v1 <= v0; v2 <= v1; out_v <= v2;
         end
     end
+    // (stage LOG2N-2: the index is 0 or N/4; remember which, three clocks on)
+    logic a0_j, a1_j, a2_j;
+    always_ff @(posedge clk) begin
+        a0_j <= cnt[0];
+        a1_j <= a0_j;
+        a2_j <= a1_j;
+    end
     always_ff @(posedge clk) begin
         // p0: a sum goes out as it is; a stored difference goes out times W^(cnt 2^S)
         m0  <= !second;
@@ -153,7 +161,10 @@ module rd_fft_stage #(
         // p1
         m1 <= m0; a1r <= a0r; a1i <= a0i;
         if (LOG2N == 9) begin w1r <= rd_twr_re(8'(k0)); w1i <= rd_twr_im(8'(k0)); end
-        else            begin w1r <= rd_twd_re(6'(k0)); w1i <= rd_twd_im(6'(k0)); end
+        else begin                                          // N <= 128: W_N^k = W_128^(k 128/N)
+            w1r <= rd_twd_re(6'(32'(k0) << (7 - LOG2N)));
+            w1i <= rd_twd_im(6'(32'(k0) << (7 - LOG2N)));
+        end
         // p2
         m2 <= m1; a2r <= a1r; a2i <= a1i;
         prr <= a1r * w1r; pii <= a1i * w1i; pri <= a1r * w1i; pir <= a1i * w1r;
@@ -170,12 +181,5 @@ module rd_fft_stage #(
             out_re <= sat_w((W+2)'((prr - pii + RND) >>> 16));
             out_im <= sat_w((W+2)'((pri + pir + RND) >>> 16));
         end
-    end
-    // (stage LOG2N-2: the index is 0 or N/4; remember which, three clocks on)
-    logic a0_j, a1_j, a2_j;
-    always_ff @(posedge clk) begin
-        a0_j <= cnt[0];
-        a1_j <= a0_j;
-        a2_j <= a1_j;
     end
 endmodule

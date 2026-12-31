@@ -22,7 +22,7 @@ module rd_doppler import rd_pkg::*; (
 );
 `include "rd_tables.svh"
     // ---- reader: 257 blocks of 128 --------------------------------------------------------------
-    logic       rd_on, r0v, r0z, r1v, r1z, r2v, fv;
+    logic       rd_on, r0v, r0z, r1v, r2v, fv;
     logic [8:0] blk;
     logic [6:0] c, c0;
     always_ff @(posedge clk or negedge rst_n) begin
@@ -47,8 +47,8 @@ module rd_doppler import rd_pkg::*; (
     logic signed [34:0] p2r, p2i;
     logic signed [WD-1:0] fr, fi;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin r1v <= 1'b0; r1z <= 1'b0; r2v <= 1'b0; fv <= 1'b0; end
-        else begin r1v <= r0v; r1z <= r0z; r2v <= r1v; fv <= r2v; end
+        if (!rst_n) begin r1v <= 1'b0; r2v <= 1'b0; fv <= 1'b0; end
+        else begin r1v <= r0v; r2v <= r1v; fv <= r2v; end
     end
     always_ff @(posedge clk) begin
         x1r <= r0z ? 18'sd0 : ct_rd[35:18];

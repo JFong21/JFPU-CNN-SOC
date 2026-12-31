@@ -90,7 +90,7 @@ module rd_vga (
                 automatic logic [7:0]  frow = ch_font(t_ch, t_y);
                 automatic logic        on = t_ch != '0 && frow[3'd7 - t_x];
                 automatic logic [14:0] l = lm_rd[13:0];
-                automatic logic [15:0] over = ({2'b0, l} > dfloor) ? {2'b0, l} - dfloor : 16'd0;
+                automatic logic [15:0] over = ({2'b0, l} > dfloor) ? 16'({2'b0, l} - dfloor) : 16'd0;
                 automatic logic [15:0] lv = over >> dshift;
                 automatic logic [11:0] heat = rd_pal((lv > 16'd255) ? 8'd255 : lv[7:0]);
                 if (map_0)   rgb <= lm_rd[15] ? 12'hFFF : lm_rd[14] ? 12'h0F0 : heat;

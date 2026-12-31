@@ -96,14 +96,23 @@ def main():
     L = (f["lm"] & M.LMASK).astype(np.float64)
     Lf = 256 * np.log2(np.maximum(S.power(x), 1e-30))
     strong = Lf > np.median(Lf) + 256 * 20 / 3.0103
+    noisy = (Lf > np.median(Lf)) & ~strong
     e_db = (L - Lf) / 256 * 3.0103
+    off = np.median(e_db[strong])                     # the board's fixed scale against rd_map's
+    e = e_db - off
+
+    def row(name, m):
+        return "| %s | %d | %.3f | %.3f | %.3f |" % (name, m.sum(), e[m].mean(), np.sqrt((e[m] ** 2).mean()),
+                                                     np.abs(e[m]).max())
     lines += ["## 1. The map against float", "",
-              "Street scene, the board's log map minus 10 log10 of the float power, in dB "
-              "(the log is piecewise linear: it reads up to 0.25 dB low between powers of two).", "",
-              "| cells | mean | rms | max abs |", "|---|---|---|---|",
-              "| all | %.3f | %.3f | %.3f |" % (e_db.mean(), np.sqrt((e_db ** 2).mean()), np.abs(e_db).max()),
-              "| 20 dB over the median | %.3f | %.3f | %.3f |" % (e_db[strong].mean(), np.sqrt((e_db[strong] ** 2).mean()),
-                                                                 np.abs(e_db[strong]).max()), ""]
+              "Street scene: the board's log map against 10 log10 of the float power, in dB, after "
+              "taking out one constant for the whole map (%.2f dB: the board's power is a fixed "
+              "multiple of the float reference's, which is scaled differently). The log is piecewise "
+              "linear, so it reads up to 0.26 dB low between powers of two; the noise cells also "
+              "carry the fixed-point rounding of two FFTs." % off, "",
+              "| cells | count | mean | rms | max abs |", "|---|---|---|---|---|",
+              row("20 dB or more over the median", strong),
+              row("over the median, under 20 dB", noisy), ""]
     print("map done %.0f s" % (time.time() - t0))
 
     # 2. false alarms
