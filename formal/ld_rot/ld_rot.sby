@@ -1,0 +1,19 @@
+# ld_rot: the LDPC decoder's 81-lane rotator equals a rotation for every r < 81 and every input
+# (ld_rot_formal.sv; ldpc/rtl/ld_rot.sv, guide 82). Combinational: one step proves it.
+[tasks]
+prove
+
+[options]
+prove: mode prove
+prove: depth 1
+
+[engines]
+smtbmc yices
+
+[script]
+read_slang -j 1 ld_rot.sv ld_rot_formal.sv --top ld_rot_formal
+prep -top ld_rot_formal
+
+[files]
+../../ldpc/rtl/ld_rot.sv
+ld_rot_formal.sv

@@ -227,6 +227,9 @@ builds:
   stereo:
     what: "stand-alone stereo depth camera: left/right 320 x 240 pairs over UDP, 9x7 census + 4-path semi-global matching (64 disparities, quarter-pixel parabola, left-right check, 3x3 median) streaming from a 16-row ring, three disparity buffers newest-wins, Turbo-coloured depth on VGA; no CPU"
     select: "stereo/ (separate top stereo/board/nexys_a7_sd_top.sv)"
+  ldpc:
+    what: "stand-alone LDPC decoder: 802.11n n = 1944 codewords (rates 1/2, 2/3, 3/4, 5/6) as 4-bit soft values over UDP, layered offset min-sum with 81 check-node lanes and one rotator, two banks and two output slots, PRBS test-pattern error counting, damaged and repaired 320 x 240 pictures side by side on VGA with live counters; no CPU, 50 MHz"
+    select: "ldpc/ (separate top ldpc/board/nexys_a7_ld_top.sv)"
 
 sections:
 
@@ -4413,3 +4416,75 @@ sections:
     tests: []
     status: gap
     open: "Vivado 50 MHz met (eff32c8, WNS +0.101 ns, WHS +0.033 ns, 30,121 LUT, 13,312 FF, 127.5 BRAM, 0 DSP); board not run"
+
+# ==================================================================================================
+- id: LDPC
+  title: "LDPC error-correcting decoder (ldpc/)"
+  builds: [ldpc]
+  about: "layered min-sum decoder in RTL, checked bit exact against ldpc/model/ld_model.py, whose error rate is measured next to floating-point belief propagation and a published curve"
+  scenarios:
+  - id: LDPC-01
+    kind: feature
+    title: "reference model: base matrices (structure, row weights, a row of the standard's table), systematic encoder (H c = 0), generated RTL tables current, the RTL's rotated schedule == the model's decoder, C copy == model, PRBS-31 recurrence and seed rule, datagram packing, pictures, screen text"
+    stimulus: "make -C ldpc model: random words, channel noise at several Eb/N0"
+    check: "each piece == an independent re-statement (full H matrix, plain rotated-domain decoder, LFSR recurrence)"
+    no_bins: "independent implementation"
+    tests: [py/ldpc/dv/test_model.py]
+    status: covered
+  - id: LDPC-02
+    kind: feature
+    title: "error rate against Eb/N0 (BPSK, white Gaussian noise) for all four rates: the hardware's 4-bit min-sum next to floating-point layered BP (20 and 50 iterations) on the same codewords, and a published floating-point curve"
+    stimulus: "make -C ldpc eval: until 200 codeword errors or 100,000 codewords a point"
+    check: "model/results.md: Eb/N0 for 1% codeword errors, hw vs BP 50: 1/2 1.59 vs 1.34, 2/3 2.30 vs 2.14, 3/4 2.82 vs 2.71, 5/6 3.57 vs 3.44 dB (0.11-0.25 dB loss); flooding BP 20 here == the published tavildar/LDPC points (same decoder) within plot-reading accuracy, hw level with or better than it; codewords not converged reported per point; no rate-1/2 floor down to the run's 1e-5 (the 4-bit-message version had one, results.md)"
+    no_bins: "Monte Carlo against floating point and a published curve"
+    tests: [make/ldpc:eval]
+    status: covered
+  - id: LDPC-03
+    kind: feature
+    title: "decoder alone: soft values of noisy codewords of every rate into the loader port, decoded bits off the unload port, iteration count, converged flag; the iteration limit from 1 to 64"
+    stimulus: "make -C ldpc units"
+    check: "bits, iterations and converged == ld_model.decode for every codeword"
+    no_bins: "bit-exact model"
+    tests: [py/ldpc/dv/test_dec.py::test_rate, py/ldpc/dv/test_dec.py::test_maxit]
+    status: covered
+  - id: LDPC-04
+    kind: feature
+    title: "core: datagram-shaped input at several byte paces and gaps, mixed rates and limits, test pattern counters; whole pictures at rates 1/2 and 3/4 with the VGA pins grabbed"
+    stimulus: "make -C ldpc test"
+    check: "every decoded codeword, the counters, both frame buffers and the VGA picture == the model's"
+    no_bins: "bit-exact model"
+    tests: [py/ldpc/dv/test_core.py::test_mixed, py/ldpc/dv/test_core.py::test_picture]
+    status: covered
+  - id: LDPC-05
+    kind: system
+    title: "the whole board top on its pins: a picture at the Ethernet's rate, test-pattern codewords of every rate with bad datagrams (wrong magic, short, long) and another port mixed in, overrun (hopeless noise at 64 iterations, the stack holds and then drops)"
+    stimulus: "make -C ldpc board: ld_send.py's datagram builders into RMII"
+    check: "pictures and status counters == model; bad datagrams counted; under overrun every codeword taken is decoded exactly, in order"
+    no_bins: "system test"
+    tests: [py/ldpc/dv/test_board.py::test_board_picture, py/ldpc/dv/test_board.py::test_board_test_pattern_bad, py/ldpc/dv/test_board.py::test_board_overrun]
+    status: covered
+  - id: LDPC-06
+    kind: feature
+    title: "formal: bank and slot turns (a load only into a free bank, the decoder's bank never loaded, its unload slot free, the output slot never the unload one, codewords decoded and output in order, none twice or skipped); cover of both banks and both slots full"
+    stimulus: "make -C formal ld_ctl"
+    check: "prove + cover PASS; formal/mutate.py: 4 ld_* control mutants caught"
+    no_bins: "formal"
+    tests: [formal/ld_ctl/ld_ctl.sby:prove, formal/ld_ctl/ld_ctl.sby:cover]
+    status: covered
+  - id: LDPC-07
+    kind: feature
+    title: "formal: the 81-lane rotator rotates by r mod 81 for every r < 81 and every input, lane bits together"
+    stimulus: "make -C formal ld_rot"
+    check: "prove PASS; formal/mutate.py: wrong wrap mutant caught"
+    no_bins: "formal"
+    tests: [formal/ld_rot/ld_rot.sby:prove]
+    status: covered
+  - id: LDPC-08
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz, pictures from the PC on a VGA monitor, the error-rate curve measured by the board"
+    stimulus: "ldpc/scripts/build.tcl in Vivado; the board with ld_send.py"
+    check: "WNS/WHS >= 0; repaired picture clean above the waterfall; board counters match ld_send.py's model"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado 50 MHz met (b9370d8, WNS +2.597 ns, decoder +2.863 ns, WHS +0.045 ns, 22,873 LUT, 12,768 FF, 74 BRAM, 1 DSP); board not run"
