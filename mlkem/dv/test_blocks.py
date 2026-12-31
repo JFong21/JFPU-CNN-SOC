@@ -259,3 +259,90 @@ def test_engine_trng_and_timing():
     for ps in I.SETS:
         cs = {c for tag, c in cyc if tag and tag[0] == ps}
         assert len(cs) == 1, (ps, cs)
+
+
+def _ek_set(ek, pos, val):
+    """ek with coefficient pos of t^ set to the 12-bit value val"""
+    b = bytearray(ek)
+    i = 3 * (pos // 2)
+    x = b[i] | (b[i + 1] << 8) | (b[i + 2] << 16)
+    x = (x & ~0xFFF) | val if pos % 2 == 0 else (x & 0xFFF) | (val << 12)
+    b[i:i + 3] = x.to_bytes(3, "little")
+    return bytes(b)
+
+
+def test_engine_kyberpy():
+    """the engine against a second, independent FIPS 203 implementation (kyber-py, pip install
+    kyber-py; skipped without it) on random seeds of every set: keygen's ek and the stored dk,
+    encaps to that ek, decaps of the valid c and of random, all-zero, all-0xFF and one-bit-flipped
+    ciphertexts (implicit rejection), an ek coefficient of q-1 taken and of q, q+1, 4095 refused,
+    loads with a wrong H(ek) or a changed ek refused (then the good dk loads); decaps clocks equal
+    for every ciphertext of a key"""
+    kp = pytest.importorskip("kyber_py.ml_kem")
+    kems = {512: kp.ML_KEM_512, 768: kp.ML_KEM_768, 1024: kp.ML_KEM_1024}
+    rnd = random.Random(11)
+    lines, exp = [], []
+
+    def W(a, b):
+        lines.append("W %d %s" % (a, b.hex()))
+
+    def J(ps, job, det, st, tag=None):
+        lines.append("J %d %d %d" % (I.SETS.index(ps), job, int(det)))
+        exp.append(("J", st, tag))
+
+    def Rd(a, want):
+        lines.append("R %d %d" % (a, len(want)))
+        exp.append(("R", want.hex(), None))
+
+    for ps in I.SETS:
+        K = kems[ps]
+        k = K.k
+        for t in range(3):
+            d, z, m = rnd.randbytes(32), rnd.randbytes(32), rnd.randbytes(32)
+            ek, dk = K._keygen_internal(d, z)
+            W(I.SEED_D, d + z)
+            J(ps, I.P_KEYGEN, True, 0)
+            Rd(I.OUT, ek)
+            Rd(I.KEY, dk)
+            Kk, c = K._encaps_internal(ek, m)
+            W(I.IN, ek)
+            W(I.SEED_M, m)
+            J(ps, I.P_ENC, True, 0)
+            Rd(I.OUT, c + Kk)
+            cs = [c, rnd.randbytes(len(c)), bytes(len(c)), b"\xff" * len(c)]
+            for pos in (0, rnd.randrange(len(c)), len(c) - 1):
+                bb = bytearray(c)
+                bb[pos] ^= 1 << rnd.randrange(8)
+                cs.append(bytes(bb))
+            for cc in cs:
+                W(I.IN, cc)
+                J(ps, I.P_DEC, False, 0, (ps, t))
+                Rd(I.OUT, K._decaps_internal(dk, cc))
+            for val in (Q - 1, Q, Q + 1, 4095):
+                e2 = _ek_set(ek, rnd.randrange(256 * k), val)
+                W(I.IN, e2)
+                J(ps, I.P_ENC, True, 0 if val < Q else I.ST_EK_BAD)
+                if val < Q:
+                    K2, c2 = K._encaps_internal(e2, m)
+                    Rd(I.OUT, c2 + K2)
+            for lo, hi in ((768 * k + 32, 768 * k + 64), (384 * k, 768 * k)):
+                bad = bytearray(dk)
+                bad[rnd.randrange(lo, hi)] ^= 1
+                W(I.IN, bytes(bad))
+                J(ps, I.P_LOAD, False, I.ST_DK_BAD)
+            W(I.IN, dk)
+            J(ps, I.P_LOAD, False, 0)
+    d = _script("engine_kyberpy", lines)
+    run(build("mk_engine_tb", V.ENGINE + [os.path.join(V.TB, "mk_engine_tb.sv")], tag="engine"),
+        "engine_kyberpy", ["+in=in.txt", "+out=out.txt"])
+    out = [ln.split() for ln in open(os.path.join(d, "out.txt"))]
+    assert len(out) == len(exp)
+    cyc = {}
+    for i, (e, o) in enumerate(zip(exp, out)):
+        if e[0] == "J":
+            assert int(o[1]) == e[1], (i, e, o)
+            if e[2]:
+                cyc.setdefault(e[2], set()).add(int(o[3]))
+        else:
+            assert o[1] == e[1], i
+    assert all(len(v) == 1 for v in cyc.values()), cyc

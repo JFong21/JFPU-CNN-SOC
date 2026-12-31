@@ -5,6 +5,7 @@ is host/mk_host.py's client, so this runs exactly what a PC runs against the rea
     python3 -m pytest -q mlkem/dv/test_board.py          (make -C mlkem board)
 """
 import os
+import struct
 import subprocess
 import sys
 import time
@@ -277,7 +278,71 @@ def test_board_trng_stuck():
     assert _err(b.trng) == 6
     t = acvp.load()["keyGen"][31]
     assert b.keygen(t["ps"], t["d"], t["z"])[0] == t["ek"]
+    # a keygen refused by the TRNG check never touched KEY: the key made above is still usable
+    assert _err(b.keygen, t["ps"]) == 6
+    m = bytes(range(32))
+    assert b.decaps(t["ps"], R.encaps_internal(t["ps"], t["ek"], m)[1])[0] == R.encaps_internal(t["ps"], t["ek"], m)[0]
     st = b.stats()
     log = s.finish()
     check_frame(os.path.join(s.dir, "frame.txt"), st, test_mode=1)
     print(log[-600:])
+
+
+def test_board_hostile():
+    """what a careless or hostile PC can send: every one-byte datagram (only 'Q' and 'T' answer),
+    every request cut short (no answer, counted bad), a W that runs past the input buffer (the
+    bytes past 0x1000 are dropped, not written into OUT, and the reply says how many were
+    written), R at odd offsets, a W and a G sent without waiting; a refused dk load leaves the key
+    the board made usable (it never reached KEY); the board still works afterwards"""
+    from cryptography.hazmat.primitives.asymmetric import mlkem
+    s = Sim("board_hostile", sw=0x8000)
+    b, net = s.b, s.net
+
+    def ask(p, t=2.0):
+        net.udp(p, H.PORT, sport=SPORT)
+        r = net.poll(t)
+        return None if r is None else r[4]
+
+    for c in range(256):                                               # all at once: none answers
+        if c not in b"QT":
+            net.udp(bytes([c]), H.PORT, sport=SPORT)
+    assert net.poll(1.0) is None
+    assert ask(b"Q")[:3] == b"MKS" and ask(b"T")[:3] == b"MKT"
+    short = [b"WX", b"GK", b"GK\x01", b"GK\x01\x00", b"GK\x01\x00\x00", b"R\x00", b"R\x00\x00\x00", b"B"]
+    for p in short:
+        assert ask(p, 0.3) is None, p
+    st = b.stats()
+    assert st["bad"] == 254 + len(short) and st["drop"] == 0 and st["req"] == 254 + 3 + len(short), st    # + Q, T and this Q
+    # the board's own key survives a refused load, of the same set or another
+    ek, _ = b.keygen(768)
+    dk_bad = bytearray(R.keygen_internal(768, bytes(32), bytes(32))[1])
+    dk_bad[-40] ^= 1                                                   # H(ek) no longer matches
+    assert _err(b.load, 768, bytes(dk_bad)) == 2
+    assert _err(b.load, 1024, bytes(3168)) == 2
+    K, c = mlkem.MLKEM768PublicKey.from_public_bytes(ek).encapsulate()
+    assert b.decaps(768, c)[0] == K
+    # a W running past IN: only what fits is written, OUT is untouched
+    K2, c2, _ = b.encaps(768, ek)
+    out = b.read(len(c2) + 32)
+    assert ask(b"W\x0f\xf0" + b"\xaa" * 64) == b"MKW\0\x0f\xf0\x00\x10"
+    assert ask(b"W\x10\x00" + b"\x55" * 4) == b"MKW\0\x10\x00\x00\x00"
+    assert ask(b"W\xff\xff" + b"\x55" * 4) == b"MKW\0\xff\xff\x00\x00"
+    assert b.read(len(c2) + 32) == out
+    # R at the edges of OUT
+    n = len(c2) + 32
+    for off, want, have in [(0xFFFF, 0xFFFF, 0), (n - 1, 5, 1), (n, 1, 0), (0, 0, 0), (0, 2000, 1024)]:
+        r = ask(b"R" + struct.pack(">HH", off, want))
+        assert r[:8] == b"MKR\0" + struct.pack(">HH", off, have) and len(r) == 8 + have, (off, want)
+    assert r[8:] == out[:1024]
+    # W and G back to back, without waiting for the first reply
+    net.udp(b"W\x00\x00" + c, H.PORT, sport=SPORT)
+    net.udp(b"GD\x01\x00\x12\x34", H.PORT, sport=SPORT)
+    r1, r2 = net.poll(60.0), net.poll(15.0)
+    st = b.stats()
+    assert r1[4][:3] == b"MKW", r1
+    if r2 is None:                                                     # the G came while W was served
+        assert st["drop"] == 1, st
+    else:                                                              # or both served, in order
+        assert st["drop"] == 0 and r2[4][:4] == b"MKG\0", (r2, st)
+    assert b.decaps(768, c)[0] == K
+    s.finish()

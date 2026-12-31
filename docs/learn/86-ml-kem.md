@@ -260,7 +260,11 @@ section 4.4 watch the raw bits:
 
 A failure stops all jobs that need random seeds (status "TRNG FAIL", the screen in red) until
 reset. Seeds are SHAKE256 of a 32-byte pool and the 256 newest raw bytes; the pool is replaced
-from the same output each time, so the output never repeats even if the raw bits were to.
+from the same output each time, so within a power-on the output never repeats even if the raw
+bits were to. (The pool is block RAM that starts at zero with every power-up, so only new raw
+bits make the first seeds after power-up unpredictable; and no seeds are given until the start-up
+test has passed *and* the 256-byte buffer has been filled once, so the first seeds don't hash the
+buffer's power-up zeros.)
 
 What this is **not**: an assessed entropy source. Nobody has measured how much entropy these
 oscillators really give; H = 0.5 is an assumption, and the health tests only catch a source that
@@ -309,9 +313,9 @@ model's picture of the same counters.
 | | |
 |---|---|
 | `make model` | the reference (FIPS 203 written out) passes NIST's 240 ACVP vectors, and fails them with one constant changed; the microprogram model passes them; Barrett, Compress and Decompress over every input; the health cutoffs from the formulas |
-| `make test` | Keccak against `hashlib`; the polynomial unit against the reference; the engine against the vectors and the model; constant-time decapsulation |
-| `make board` | the whole board, a PC on its Ethernet pins: NIST vectors over the network, OpenSSL both ways, the bench, a stuck TRNG, refusals, VGA frames pixel-exact |
-| `make formal` | the network side (k-induction), and 5 mutants it must catch |
+| `make test` | Keccak against `hashlib`; the polynomial unit against the reference; the engine against the vectors, the model, and kyber-py (a second, independent implementation) on random keys and hostile inputs; constant-time decapsulation |
+| `make board` | the whole board, a PC on its Ethernet pins: NIST vectors over the network, OpenSSL both ways, the bench, a stuck TRNG, refusals, hostile and careless datagrams, VGA frames pixel-exact |
+| `make formal` | the network side (k-induction), and 6 mutants it must catch |
 
 The OpenSSL test is the one that would catch a misreading of the standard that the model and the
 RTL shared: the board makes a key pair and OpenSSL encapsulates to it; OpenSSL makes one and the
@@ -320,6 +324,14 @@ board encapsulates; both sides must agree on K.
 A full second of the board simulated (50 million clocks) caught one more bug that the short tests
 couldn't: with the bench switched on from power-up, the bench counted the TRNG's start-up refusals
 as hundreds of failures before the first window of health tests had passed. It now waits.
+
+The review found two more, both in what a real user does rather than what the tests did. A dk
+load that was refused (a typo in the file, a wrong set) marked the stored key as gone, although
+the refusal happens before anything is copied: a key the board had made itself, which never
+leaves the board, was lost for good. The key now stays usable after any refused load, or a keygen
+stopped by the TRNG. And a W that ran past the end of the input buffer (0x1000) wrote on into the
+output buffer; the bytes past the buffer are now dropped, the reply says how many were written,
+and the formal proof checks that network writes stay inside the buffer.
 
 ## 86.15 Try it
 

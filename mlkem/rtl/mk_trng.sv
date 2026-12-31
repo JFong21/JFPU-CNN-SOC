@@ -13,8 +13,9 @@
 //   RCT          repetition count: RCT_C identical bits in a row -> fail (C = 1 + 20 / H, H = 0.5)
 //   APT          adaptive proportion: in each window of APT_W bits, APT_C or more equal to the
 //                window's first -> fail (C = 1 + CRITBINOM(1024, 2^-H, 1 - 2^-20) = 793)
-//   ok           after the first full window has passed (start-up test) and no test has failed;
-//                a failure holds until reset
+//   ok           after the first full window has passed (start-up test), the buffer has been
+//                filled once (so the first seeds hash 256 fresh bytes, not the power-up zeros),
+//                and no test has failed; a failure holds until reset
 // In simulation (and the open-source estimate, which can't take combinational loops) each
 // oscillator is a xorshift generator; +trng_stuck=<n> holds the raw bit at 0 from bit n on.
 module mk_trng #(
@@ -86,9 +87,10 @@ module mk_trng #(
     logic [2:0]    shn;
     logic [7:0]    wp;
     logic [7:0]    buf_ [256];
+    logic          full;                 // every byte of buf_ written since reset
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            dc <= '0; bv <= 1'b0; bit_ <= 1'b0; sh <= '0; shn <= '0; wp <= '0; n_bits <= '0;
+            dc <= '0; bv <= 1'b0; bit_ <= 1'b0; sh <= '0; shn <= '0; wp <= '0; n_bits <= '0; full <= 1'b0;
         end else begin
             bv <= 1'b0;
             dc <= (dc == DW'(DIV - 1)) ? '0 : dc + 1'b1;
@@ -100,7 +102,10 @@ module mk_trng #(
                 n_bits <= n_bits + 1'b1;
                 sh <= {bit_, sh[7:1]};
                 shn <= shn + 1'b1;
-                if (shn == 3'd7) wp <= wp + 1'b1;
+                if (shn == 3'd7) begin
+                    wp <= wp + 1'b1;
+                    if (wp == 8'd255) full <= 1'b1;
+                end
             end
         end
     end
@@ -142,5 +147,5 @@ module mk_trng #(
             end
         end
     end
-    assign ok = started && !fail;
+    assign ok = started && full && !fail;
 endmodule

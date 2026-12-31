@@ -2,7 +2,8 @@
 // datagram, a reply to each (mlkem/README.md "Protocol"; host/mk_host.py speaks it).
 //
 //   'W' off(16) data...            write the bytes into IN at off (ek, c or dk; seeds at 0xF00)
-//                                  -> 'M' 'K' 'W' 0 off(16) n(16)
+//                                  -> 'M' 'K' 'W' 0 off(16) n(16); n = bytes written (what fits
+//                                  below 0x1000, the end of IN)
 //   'G' job set flags seq(16)      run a job: job 'K' keygen, 'E' encaps, 'D' decaps, 'L' load dk;
 //                                  set 0/1/2 = ML-KEM-512/768/1024; flags bit 0: seeds from IN
 //                                  (test mode only) -> 'M' 'K' 'G' status job set flags 0 seq(16)
@@ -97,9 +98,11 @@ module mk_udp import mk_pkg::*; #(
     assign m_tready = !wait_gnt;
     wire take = m_tvalid && m_tready;
 
-    // the W payload straight into IN
+    // the W payload straight into IN (0x000..0xFFF); bytes that would fall past it are dropped,
+    // not wrapped or run on into OUT, and the reply's n says how many were written
     wire [15:0] w_off = {hb[1], hb[2]};
-    assign n_we    = rs == R_BODY && take && op == "W" && bi >= 11'd3;
+    wire [16:0] w_at  = 17'(w_off) + 17'(bi - 11'd3);
+    assign n_we    = rs == R_BODY && take && op == "W" && bi >= 11'd3 && w_at < 17'h1000;
     assign n_wdata = m_tdata;
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -142,7 +145,10 @@ module mk_udp import mk_pkg::*; #(
                         automatic logic [7:0]  h5 = (bi == 11'd5) ? m_tdata : hb[5];
                         n_req <= n_req + 1'b1;
                         if (o == "W" && n >= 11'd3) begin
-                            rk <= T_W; rgo <= 1'b1; r_off <= {h1, h2}; r_n <= 16'(n - 11'd3);
+                            automatic logic [15:0] off  = {h1, h2};
+                            automatic logic [15:0] room = (off >= 16'h1000) ? 16'd0 : 16'h1000 - off;
+                            automatic logic [15:0] got  = 16'(n - 11'd3);
+                            rk <= T_W; rgo <= 1'b1; r_off <= off; r_n <= (got > room) ? room : got;
                         end else if (o == "G" && n >= 11'd6) begin
                             j_go <= 1'b1; jwait <= 1'b1; rk <= T_G;
                             j_job <= (h1 == "K") ? J_KEYGEN : (h1 == "E") ? J_ENC : (h1 == "D") ? J_DEC :
@@ -195,7 +201,7 @@ module mk_udp import mk_pkg::*; #(
     wire         in_data = tb >= hl;
     wire [10:0]  nd = tl - hl;
     wire         d_iss = tx_on && dr != nd && (3'(dq_n) + 3'(dv) < 3'd3);
-    assign n_addr = (rs == R_BODY) ? 14'(w_off[11:0]) + 14'(bi - 11'd3) : 14'h1000 + 14'(r_off) + 14'(dr);
+    assign n_addr = (rs == R_BODY) ? 14'(w_at) : 14'h1000 + 14'(r_off) + 14'(dr);
     assign t_addr = 8'(dr);
     always_comb begin
         case (rk)

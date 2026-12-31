@@ -93,6 +93,8 @@ module mk_core import mk_pkg::*; #(
     logic       running;
     logic [1:0] r_ps;
     logic [2:0] r_job;
+    logic       kv_was;                   // the key before a keygen or load began (put back if it
+    logic [1:0] kps_was;                  // fails: KEY is only written after the job's checks pass)
     assign bench = bench_sw || bcmd;
 
     function automatic logic [1:0] kind(input logic [2:0] j);
@@ -104,6 +106,7 @@ module mk_core import mk_pkg::*; #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             bst <= B_IDLE; bcmd <= 1'b0; bps <= '0; brot <= '0; jc <= '0; running <= 1'b0; r_ps <= '0; r_job <= '0;
+            kv_was <= 1'b0; kps_was <= '0;
             na_gnt <= 1'b0; e_start <= 1'b0; e_ps <= '0; e_job <= '0; e_det <= 1'b0;
             j_done <= 1'b0; j_status <= '0; j_len <= '0; j_cyc <= '0; out_len <= '0;
             for (int s = 0; s < 3; s++) for (int k = 0; k < 3; k++) begin
@@ -136,8 +139,11 @@ module mk_core import mk_pkg::*; #(
                     last[r_ps][kd] <= jc + 1'b1;
                     if (sec != 32'(SEC_CYCLES - 1)) win[r_ps][kd] <= win[r_ps][kd] + 1'b1;
                 end
-                if (e_status == ST_OK && (r_job == J_KEYGEN || r_job == J_LOAD)) begin
-                    key_v <= 1'b1; key_ps <= r_ps;
+                if (r_job == J_KEYGEN || r_job == J_LOAD) begin
+                    // a refused load (bad hash) or a keygen stopped by the TRNG check never
+                    // reaches KEY, so the key that was there is still whole: keep it usable
+                    if (e_status == ST_OK) begin key_v <= 1'b1; key_ps <= r_ps; end
+                    else begin key_v <= kv_was; key_ps <= kps_was; end
                 end
                 if (bst == B_NET) begin
                     j_done <= 1'b1; j_status <= e_status; j_len <= e_len; j_cyc <= jc + 1'b1;
@@ -175,7 +181,7 @@ module mk_core import mk_pkg::*; #(
                         // (the bench waits for the TRNG's start-up test, and stops if it fails:
                         // a loop of refusals would only count failures that aren't the KEM's)
                         automatic logic [1:0] s = (bench_set == 2'd3) ? brot : bench_set;
-                        bps <= s; bst <= B_KG; key_v <= 1'b0;
+                        bps <= s; bst <= B_KG; key_v <= 1'b0; kv_was <= key_v; kps_was <= key_ps;
                         e_start <= 1'b1; e_ps <= s; e_job <= J_KEYGEN; e_det <= 1'b0;
                         running <= 1'b1; jc <= '0; r_ps <= s; r_job <= J_KEYGEN;
                     end
@@ -197,7 +203,9 @@ module mk_core import mk_pkg::*; #(
                     bst <= B_NET;
                     e_start <= 1'b1; e_ps <= j_ps; e_job <= j_job; e_det <= j_det;
                     running <= 1'b1; jc <= '0; r_ps <= j_ps; r_job <= j_job;
-                    if (j_job == J_LOAD || j_job == J_KEYGEN) key_v <= 1'b0;   // KEY is being rewritten
+                    if (j_job == J_LOAD || j_job == J_KEYGEN) begin             // KEY is being rewritten
+                        key_v <= 1'b0; kv_was <= key_v; kps_was <= key_ps;
+                    end
                 end
             end
         end

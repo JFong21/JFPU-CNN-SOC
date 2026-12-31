@@ -89,6 +89,8 @@ class Board:
         raise TimeoutError("no answer to %r" % payload[:6])
 
     def write(self, off, data):
+        if off + len(data) > 0x1000:
+            raise ValueError("the input buffer ends at 0x1000 (W at 0x%x, %d bytes)" % (off, len(data)))
         for i in range(0, len(data), WCHUNK):
             part = data[i:i + WCHUNK]
             o = off + i
@@ -183,8 +185,10 @@ class ModelLink:
         E = self.E
         if p[:1] == b"W":
             o = struct.unpack(">H", p[1:3])[0]
-            E.wr(o & 0xFFF, p[3:])
-            self.q.append(b"MKW\0" + struct.pack(">HH", o, len(p) - 3))
+            d = p[3:3 + max(0, 0x1000 - o)]          # IN only: what would pass 0x1000 is dropped
+            if d:
+                E.wr(o, d)
+            self.q.append(b"MKW\0" + struct.pack(">HH", o, len(d)))
         elif p[:1] == b"G":
             job = b"KEDL".index(p[1:2])
             ps, det = SETS[p[2]], p[3] & 1

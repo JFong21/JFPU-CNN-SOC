@@ -39,7 +39,7 @@ board:
 
 formal:
 	$(MAKE) --no-print-directory -C ../formal mk_udp
-	cd ../formal && $(PY) mutate.py 5 mk_udp_stale_grant mk_udp_t_len_live mk_udp_no_wait mk_udp_queue_deep mk_udp_release_early
+	cd ../formal && $(PY) mutate.py 5 mk_udp_stale_grant mk_udp_t_len_live mk_udp_no_wait mk_udp_queue_deep mk_udp_release_early mk_udp_w_past_in
 
 acvp:
 	$(PY) host/mk_host.py acvp $(if $(BOARD),--board $(BOARD),--model)

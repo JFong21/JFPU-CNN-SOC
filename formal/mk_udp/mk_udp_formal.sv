@@ -84,7 +84,7 @@ module mk_udp_formal import mk_pkg::*; (
         // never stall the stack while a reply is pending or mid-datagram
         if (!m_tready) assert (!dut.rq && !in_dg && !s_tvalid && dut.rs == 2'd0);
         // memory only with the grant; never the key
-        if (n_we) assert (na_gnt && n_addr < 14'h2000);
+        if (n_we) assert (na_gnt && n_addr < 14'h1000);            // IN only: never OUT, never the key
         if (dut.d_iss) assert (na_gnt);
         if (j_go) assert (na_gnt && !jrun);
         // replies only for a served request; the queue fits

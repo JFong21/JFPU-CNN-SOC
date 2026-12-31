@@ -495,6 +495,10 @@ MUTANTS = {
     "mk_udp_release_early": ("../mlkem/rtl/mk_udp.sv",
         "if (tx_end) begin\n                rq <= 1'b0; na_req <= 1'b0;", "if (tx_on) begin\n                rq <= 1'b0; na_req <= 1'b0;",
         "mk_udp/mk_udp.sby:prove"),
+    # the review's find: a W running past IN (0x1000) wrote on into OUT
+    "mk_udp_w_past_in": ("../mlkem/rtl/mk_udp.sv",
+        "bi >= 11'd3 && w_at < 17'h1000;", "bi >= 11'd3;",
+        "mk_udp/mk_udp.sby:prove"),
 }
 
 

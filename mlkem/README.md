@@ -24,11 +24,12 @@ limits" below before you use it for anything.
 | `board/`, `constraints/`, `scripts/` | Nexys A7 top (netstack for Ethernet), the Vivado build, the open-source estimate |
 | `host/mk_host.py` | the PC client: keygen/encaps/decaps/stats/bench/trng, `demo` (board and OpenSSL agree on a key), `acvp` (all 240 vectors through the protocol); `--model` answers from `mk_hw.py` instead of a board |
 | `dv/` | model tests, block tests (Keccak, polynomial unit, engine), whole-board tests |
-| `../formal/mk_udp/` | the network side: no stall while a reply is due, memory only with the grant, the key never written from the network, AXI-Stream replies (k-induction), 5 mutants |
+| `../formal/mk_udp/` | the network side: no stall while a reply is due, memory only with the grant, network writes only inside the input buffer (never OUT, never the key), AXI-Stream replies (k-induction), 6 mutants |
 
 Run: `make -C mlkem model | gen | test | board | formal | acvp | demo | lint | est` (see the
 Makefile header). Tests need Verilator 5 and `pip install numpy scipy pytest matplotlib
-cryptography` (a version with ML-KEM; 51.0.1 was used); formal needs
+cryptography` (a version with ML-KEM; 51.0.1 was used), and `pip install kyber-py` for the
+second-implementation check (skipped without it); formal needs
 `formal/setup.sh`.
 
 ## How it works
@@ -41,8 +42,8 @@ cryptography` (a version with ML-KEM; 51.0.1 was used); formal needs
 | polynomial unit | NTT and inverse NTT in place (961 / 1,099 clocks, the inverse with its 3303 = 128^-1 scale), multiply-accumulate in the NTT domain (141 clocks), SampleNTT from the SHAKE128 stream into a multiply (A is never stored), CBD from the SHAKE256 stream, ByteDecode/Decompress, Compress/ByteEncode with a byte-for-byte compare (for the re-encryption check) |
 | arithmetic | mod q by Barrett (x < 2^25: t = (x * 10079) >> 25, one conditional subtract), Compress_d by a multiply and shift (exact for every input), Decompress_d by an add and shift; all three checked over every input in `dv/test_model.py` |
 | decapsulation | re-encrypts and compares the whole ciphertext, computes both K' and K-bar every time, then a constant-time select: the clocks are the same for a valid and a modified ciphertext (tested for every set) |
-| key checks | encapsulation checks ek (every coefficient < q, FIPS 203 7.2); loading a dk checks its hash (7.3); a bad key is refused with its own status |
-| randomness | 8 ring oscillators XORed, sampled every 4 clocks, SP 800-90B repetition-count and adaptive-proportion tests; seeds = SHAKE256(pool, 256 raw bytes), and the pool is updated each time (see Security limits) |
+| key checks | encapsulation checks ek (every coefficient < q, FIPS 203 7.2); loading a dk checks its hash (7.3); a bad key is refused with its own status, and the key already stored stays usable (a refused load, or a keygen stopped by a TRNG failure, never reaches the stored key) |
+| randomness | 8 ring oscillators XORed, sampled every 4 clocks, SP 800-90B repetition-count and adaptive-proportion tests; seeds = SHAKE256(pool, 256 raw bytes), and the pool is updated each time; no seeds until the start-up test has passed and the 256-byte buffer has been filled once (see Security limits) |
 
 Clocks at 50 MHz (from the simulation, the same every run for a given key; keygen and encaps
 vary by a few clocks with the public seed rho because SampleNTT rejects values >= q):
@@ -64,7 +65,7 @@ request at a time; a datagram that arrives while a request is being served is dr
 
 | request | reply |
 |---|---|
-| `'W' off(16) data` write into the input buffer (ek, c or dk; test-mode seeds d at 0xF00, z at 0xF20, m at 0xF40) | `'M' 'K' 'W' 0 off(16) n(16)` |
+| `'W' off(16) data` write into the input buffer (ek, c or dk; test-mode seeds d at 0xF00, z at 0xF20, m at 0xF40); bytes that would land at 0x1000 or above (past the buffer) are dropped | `'M' 'K' 'W' 0 off(16) n(16)`, n = the bytes written |
 | `'G' job set flags seq(16)` run a job: `'K'` keygen, `'E'` encaps, `'D'` decaps with the stored key, `'L'` load a dk; set 0/1/2; flags bit 0: seeds from the input buffer (test mode only) | when done: `'M' 'K' 'G' status job set flags 0 seq(16) len(16) clocks(32)` |
 | `'R' off(16) n(16)` read the output (keygen: ek; encaps: c then K; decaps: K), n <= 1024 | `'M' 'K' 'R' 0 off(16) n(16)` and the bytes |
 | `'Q'` | `'M' 'K' 'S' 0` and 41 counters (`host/mk_host.py` STATS) |
@@ -102,10 +103,17 @@ Plainly, what this is not:
 - **No authentication, no confidentiality on the wire.** The protocol is plain UDP: anyone can
   replace the stored key, read the ek, or watch the shared secret K go back to the PC. On a real
   device K would never leave the chip; here it does, because the board is a calculator for the PC.
-- **The key lives in block RAM** until it is overwritten (load or keygen). It isn't zeroised at
+- **The key lives in block RAM** until it is overwritten (load, keygen, or the bench: its keygen
+  replaces the stored key, and the bench's key is the one left when it stops). It isn't zeroised at
   power-down, and the FPGA's bitstream and memory can be read back over JTAG.
 - **Test mode** takes seeds from the PC (needed for the NIST vectors). Anything made in test mode
-  is only as secret as the PC's seeds; the screen says so in red.
+  is only as secret as the PC's seeds; the screen says so in red. A key made from PC seeds stays
+  stored when SW15 is turned off: make a new one (keygen) before relying on it. In test mode `'T'`
+  shows the raw bytes the next seeds will hash, so keys made from the TRNG in test mode are not
+  secret either.
+- **The pool starts from zero** at every power-up (it is block RAM loaded with the bitstream), so
+  the seeds don't repeat within a power-on, but nothing carries unpredictability across a power
+  cycle except the new raw bits.
 
 ## Checks
 
@@ -114,14 +122,21 @@ Plainly, what this is not:
   the TRNG cutoffs from SP 800-90B's formulas; the generated tables are current.
 - `make test`: the hash unit against `hashlib` (random jobs, the rate edges, paced streams); the
   polynomial unit against the reference (NTT, inverse, multiply, samplers, edge values); the whole
-  engine against the vectors (every set) and against `mk_hw.py`'s memory; TRNG seeds; the bench's
-  mismatch check; decapsulation clocks equal for valid and modified ciphertexts.
+  engine against the vectors (every set) and against `mk_hw.py`'s memory; the engine against
+  kyber-py, a second FIPS 203 implementation, on random keys of every set (ek, dk, encaps, decaps of
+  valid, random and bit-flipped ciphertexts, ek coefficients q-1/q/q+1/4095, bad dk loads); TRNG
+  seeds; the bench's mismatch check; decapsulation clocks equal for valid and modified ciphertexts.
 - `make board`: the whole board top with a PC on its RMII pins (netstack's simulated cable): NIST
   vectors through the network in test mode; production mode against OpenSSL both ways for 768 and
-  1024, 512 with itself; refusals; the bench (also from power-up); a stuck TRNG; and the VGA frame
+  1024, 512 with itself; refusals; the bench (also from power-up); a stuck TRNG (a refused keygen
+  keeps the stored key); hostile and careless datagrams (every one-byte request, every request cut
+  short, a W past the input buffer, R at the edges, requests back to back, a refused dk load
+  keeping the key); and the VGA frame
   from the pins compared pixel for pixel with `mk_screen.py`'s picture of the same counters.
 - `make formal`: `formal/mk_udp` (found two real bugs: a request could ride on a grant that the
   core was taking back, and a `'T'` reply's length followed the live test-mode switch; both fixed).
+  Network writes are proven to stay inside the input buffer (a 6th mutant: the W that ran on into
+  OUT, found in review).
 
 ## Board
 
