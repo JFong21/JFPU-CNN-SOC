@@ -31,7 +31,9 @@ diag(1, 0) or diag(0, 1) on q (a pass), then an identity pass (so the shift catc
 Resetting qubit q is the same draw, then [[1, 0], [0, 0]] or [[0, 1], [0, 0]] (|1> moved to |0>).
 A shot (a sample of the whole register without collapsing it): r = (rand32 * T) >> 32, the result
 is the smallest index i with p_0 + ... + p_i > r (a pass that only reads).
-rand32: xorshift32 (x ^= x << 13; x ^= x >> 17; x ^= x << 5), advanced before each draw.
+rand32: xorshift32 (x ^= x << 13; x ^= x >> 17; x ^= x << 5), advanced before each draw. A seed s
+sets x = s ^ SEED_DEF (1 if that is 0), then advances it 32 times (xorshift mixes slowly: seeds
+1, 2, 3 would otherwise start with nearly the same draws).
 """
 import math
 import struct
@@ -83,6 +85,13 @@ def xorshift(x):
     x ^= x >> 17
     x ^= (x << 5) & 0xFFFFFFFF
     return x & 0xFFFFFFFF
+
+
+def seed_state(s):
+    x = ((s ^ SEED_DEF) & 0xFFFFFFFF) or 1
+    for _ in range(32):
+        x = xorshift(x)
+    return x
 
 
 def bitlen(v):

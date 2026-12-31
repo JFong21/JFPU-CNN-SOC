@@ -53,7 +53,7 @@ def model_core(items):
         elif it[0] == "Z":
             sim.zero()
         elif it[0] == "E":
-            sim.rng = it[1] if it[1] else 1
+            sim.rng = M.seed_state(it[1])
         elif it[0] == "R":
             sim.run(it[1], it[2])
         elif it[0] == "H":

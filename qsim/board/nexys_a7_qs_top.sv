@@ -101,15 +101,15 @@ module nexys_a7_qs_top #(
     assign erst_n = erst_sr[3];
 
     // the PHY: a reset pulse, then nothing (strapped for auto-negotiation)
-    localparam int PW = $clog2(PHY_RST_CYCLES + 1);
-    logic [PW-1:0] phy_cnt;
+    localparam int PRW = $clog2(PHY_RST_CYCLES + 1);
+    logic [PRW-1:0] phy_cnt;
     always_ff @(posedge eth_clk or negedge erst_n) begin
         if (!erst_n) begin
             phy_cnt  <= '0;
             ETH_RSTN <= 1'b0;
         end else begin
-            if (phy_cnt != PW'(PHY_RST_CYCLES)) phy_cnt <= phy_cnt + 1'b1;
-            ETH_RSTN <= phy_cnt == PW'(PHY_RST_CYCLES);
+            if (phy_cnt != PRW'(PHY_RST_CYCLES)) phy_cnt <= phy_cnt + 1'b1;
+            ETH_RSTN <= phy_cnt == PRW'(PHY_RST_CYCLES);
         end
     end
     assign ETH_MDC  = 1'b0;

@@ -167,7 +167,7 @@ def read_ppm(path):
 def model_run(c, nq, seed=None, n=None):
     sim = M.QSim()
     if seed is not None:
-        sim.rng = seed or 1
+        sim.rng = M.seed_state(seed)
     sim.load(0, c.ins)
     sim.set_nq(nq)
     sim.run(0, len(c.ins) if n is None else n)

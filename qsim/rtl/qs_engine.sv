@@ -59,14 +59,14 @@ module qs_engine import qs_pkg::*; (
     localparam int D = 24;                  // the last stage with group side data
 
     function automatic logic [3:0] fold(input logic [15:0] i);
-        return i[3:0] ^ i[7:4] ^ i[11:8] ^ i[15:12];
+        return qs_fold(i);
     endfunction
-    function automatic logic [3:0] ins0(input logic [2:0] u, input logic [1:0] b);  // insert a 0 at bit b
+    function automatic logic [3:0] ins0(input logic [2:0] v, input logic [1:0] b);  // insert a 0 at bit b
         case (b)
-            2'd0: return {u, 1'b0};
-            2'd1: return {u[2:1], 1'b0, u[0]};
-            2'd2: return {u[2], 1'b0, u[1:0]};
-            default: return {1'b0, u};
+            2'd0: return {v, 1'b0};
+            2'd1: return {v[2:1], 1'b0, v[0]};
+            2'd2: return {v[2], 1'b0, v[1:0]};
+            default: return {1'b0, v};
         endcase
     endfunction
 
@@ -74,7 +74,6 @@ module qs_engine import qs_pkg::*; (
     mode_t              pm;
     logic [3:0]         pt;
     logic [1:0]         tb;
-    logic               thi;                // t >= 4
     logic [15:0]        pcm, pcv, chosen;
     logic [7:0][CW-1:0] pu, pun;
     logic signed [5:0]  s_use;
@@ -94,24 +93,12 @@ module qs_engine import qs_pkg::*; (
 
     // the base of group g: the free bits, lowest first
     logic [15:0] base_g;
-    always_comb begin
-        automatic logic [10:0] hi = g[11:1];
-        automatic logic [11:0] hx;
-        automatic int          k = int'(pt) - 4;
-        if (!thi) base_g = {g, 4'd0};
-        else begin
-            hx = '0;
-            for (int b = 0; b < 12; b++)
-                if (b < k)       hx[b] = hi[b];
-                else if (b > k)  hx[b] = hi[b-1];
-            base_g = {hx, 4'd0} | (16'(g[0]) << tb);
-        end
-    end
+    assign base_g = qs_base(g, pt);
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             es <= E_IDLE; g <= '0; clk_cnt <= '0; done <= 1'b0;
-            pm <= M_GATE; pt <= '0; tb <= '0; thi <= 1'b0; pcm <= '0; pcv <= '0; chosen <= '0;
+            pm <= M_GATE; pt <= '0; tb <= '0; pcm <= '0; pcv <= '0; chosen <= '0;
             pu <= '0; pun <= '0; s_use <= '0; psh <= 5'(FB); prc <= '0; gmax <= '0; pthr <= '0;
             pass_clk <= '0; n_pass <= '0;
         end else begin
@@ -124,7 +111,7 @@ module qs_engine import qs_pkg::*; (
                     automatic logic signed [5:0] su = (mode == M_GATE) ? s_pend : 6'sd0;
                     automatic logic [15:0] cm = (mode == M_GATE) ? (cmask & ~(16'd1 << tt)) : 16'd0;
                     automatic logic [7:0][CW-1:0] uu = (mode == M_GATE) ? u : U_I;
-                    pm <= mode; pt <= tt; tb <= tt[1:0]; thi <= tt >= 4'd4;
+                    pm <= mode; pt <= tt; tb <= tt[1:0];
                     pcm <= cm; pcv <= cval & cm;
                     chosen <= (16'hF & ~(16'd1 << tt[1:0])) | (16'd1 << tt);
                     pu <= uu;
@@ -172,7 +159,7 @@ module qs_engine import qs_pkg::*; (
     always_ff @(posedge clk) begin
         for (int b = 0; b < LANES; b++) begin
             automatic logic [3:0] r = 4'(b) ^ sf[1];
-            ra[b] <= sbase[1][15:4] | ((thi && r[tb]) ? (12'd1 << (pt - 4'd4)) : 12'd0);
+            ra[b] <= qs_loc(sbase[1], r, pt);
             if (!busy) ra[b] <= rd_i[15:4];
         end
     end
@@ -244,7 +231,7 @@ module qs_engine import qs_pkg::*; (
         for (int b = 0; b < LANES; b++) begin
             automatic logic [3:0] r = 4'(b) ^ sf[16];
             bd[b] <= {lr[r], li[r]};
-            wa[b] <= sbase[16][15:4] | ((thi && r[tb]) ? (12'd1 << (pt - 4'd4)) : 12'd0);
+            wa[b] <= qs_loc(sbase[16], r, pt);
         end
     end
 
@@ -265,7 +252,7 @@ module qs_engine import qs_pkg::*; (
         for (int b = 0; b < LANES; b++) begin
             automatic logic [3:0] r = 4'(b) ^ sf[19];
             dd[b] <= ld[r];
-            da[b] <= sbase[19][15:4] | ((thi && r[tb]) ? (12'd1 << (pt - 4'd4)) : 12'd0);
+            da[b] <= qs_loc(sbase[19], r, pt);
         end
     end
     logic [7:0]  vq [LANES];
@@ -278,7 +265,7 @@ module qs_engine import qs_pkg::*; (
     always_ff @(posedge clk) begin vb1 <= vd_bank; vb2 <= vb1; vd_q <= vq[vb2]; end
 
     // ---- the biggest component; saturations ----
-    logic [W-1:0] mx, mx_l;
+    logic [W-1:0] mx_l;
     logic [5:0]   nsat_c;
     always_ff @(posedge clk) begin
         automatic logic [W-1:0] o = '0;
@@ -362,11 +349,11 @@ module qs_engine import qs_pkg::*; (
     // ---- the scan of the sample's group (natural order: chosen bits 0..3, lane r = index bits) ----
     logic [4:0]    sk;
     logic [TW-1:0] sacc;
-    logic          scan_done, sfound;
+    logic          scan_done;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin sk <= '0; sacc <= '0; scan_done <= 1'b0; sfound <= 1'b0; sample <= '0; end
+        if (!rst_n) begin sk <= '0; sacc <= '0; scan_done <= 1'b0; sample <= '0; end
         else if (es != E_SCAN) begin
-            sk <= '0; scan_done <= 1'b0; sfound <= 1'b0;
+            sk <= '0; scan_done <= 1'b0;
         end else if (!scan_done) begin
             if (!found) begin
                 sample <= 16'((1 << ((nq < 5'd4) ? 4 : int'(nq))) - 1); scan_done <= 1'b1;

@@ -1,0 +1,25 @@
+# qs_agen: the quantum simulator's bank layout (qs_agen_formal.sv; qsim/rtl/qs_pkg.sv, guide 88)
+#   prove  16 lanes in 16 banks at the right addresses, pairs differ in bit t only, each index
+#          once a pass, all inside the state, for every qubit count, target and group
+#   cover  the last group of a 16-qubit pass on qubit 15; a 5-qubit pass on qubit 4
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 1
+cover: mode cover
+cover: depth 1
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 qs_pkg.sv qs_agen_formal.sv --top qs_agen_formal
+cover: read_slang -j 1 -D COVER qs_pkg.sv qs_agen_formal.sv --top qs_agen_formal
+prep -top qs_agen_formal
+
+[files]
+../../qsim/rtl/qs_pkg.sv
+qs_agen_formal.sv

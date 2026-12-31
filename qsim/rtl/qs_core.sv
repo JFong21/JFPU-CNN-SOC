@@ -10,7 +10,7 @@
 //   OP_RUN i n fpg      run instructions i .. i+n-1, fpg video frames between them (0: none)
 //   OP_SHOTS n          n shots (samples of the register, no collapse) into the shot buffer
 //   OP_ABORT            stop a run or shots after the instruction / shot under way
-//   OP_SEED s           the random generator (0 -> 1)
+//   OP_SEED s           the random generator: s ^ SEED_DEF (1 if that is 0), advanced 32 times
 //   OP_AMP i / OP_SHOT i   read amplitude i / shot i into cmd_q
 // Out of reset the state is set to |0...0> (a reset pass, busy meanwhile), 16 qubits.
 // SETN, ZERO, RUN and SHOTS are answered at once (busy goes high) and again when they are done
@@ -95,7 +95,8 @@ module qs_core import qs_pkg::*; #(
     ins_t        ins;
     logic [31:0] rng, n_ins, run_clk, frames, n_load;
     logic [83:0] macc;
-    logic [5:0]  mk;
+    logic [TW-1:0] tm;                     // T - M_t (P(outcome 0) x T), ready before the multiply ends
+    logic [5:0]  mk, warm;
     logic        outc;
     assign pend = cmd_t != cmd_a;
     assign ins = ins_t'(p_q);
@@ -112,7 +113,7 @@ module qs_core import qs_pkg::*; #(
             cs <= C_BOOT; cmd_a <= 1'b0; cmd_q <= '0; done_t <= 1'b0; abort <= 1'b0; shots_m <= 1'b0;
             busy <= 1'b1; running <= 1'b0; pc <= '0; left <= '0; sk <= '0; sn <= '0; fpg <= '0; fc <= '0;
             wc <= '0; rng <= SEED_DEF; n_ins <= '0; run_clk <= '0; n_load <= '0; macc <= '0; mk <= '0;
-            outc <= 1'b0; creg <= '0; nq <= 5'd16;
+            outc <= 1'b0; creg <= '0; nq <= 5'd16; tm <= '0; warm <= '0;
             e_go <= 1'b0; e_mode <= M_GATE; e_t <= '0; e_cm <= '0; e_cv <= '0; e_u <= U_I; e_thr <= '0;
             e_rd <= 1'b0; e_rd_i <= '0; p_ra <= '0; p_wa <= '0; p_d <= '0; p_we <= 1'b0;
             s_ra <= '0; s_wa <= '0; s_d <= '0; s_we <= 1'b0;
@@ -124,13 +125,14 @@ module qs_core import qs_pkg::*; #(
                 cmd_a <= cmd_t;
             end
             case (cs)
-                C_IDLE: if (pend) begin
+                C_IDLE: if (warm != '0) begin rng <= xorshift(rng); warm <= warm - 1'b1; end
+                else if (pend) begin
                     case (cmd_op)
                         OP_LOAD: begin
                             p_wa <= PA'(cmd_i); p_d <= cmd_ins; p_we <= 1'b1; n_load <= n_load + 1'b1;
                             cmd_a <= cmd_t;
                         end
-                        OP_SEED: begin rng <= (cmd_seed == '0) ? 32'd1 : cmd_seed; cmd_a <= cmd_t; end
+                        OP_SEED: begin rng <= (cmd_seed == SEED_DEF) ? 32'd1 : cmd_seed ^ SEED_DEF; warm <= 6'd32; cmd_a <= cmd_t; end
                         OP_SETN, OP_ZERO: begin
                             if (cmd_op == OP_SETN) nq <= cmd_n[4:0];
                             creg <= '0; busy <= 1'b1; abort <= 1'b0; run_clk <= '0;
@@ -182,10 +184,11 @@ module qs_core import qs_pkg::*; #(
                 C_MUL: if (mk != '0) begin
                     macc <= {macc[82:0], 1'b0} + (rng[mk - 1] ? 84'(tot) : 84'd0);
                     mk <= mk - 1'b1;
+                    tm <= tot - marg[ins.t];
                 end else if (shots_m) begin
                     e_mode <= M_SAMPLE; e_thr <= macc[83:32]; e_go <= 1'b1; cs <= C_SPASS;
                 end else begin
-                    automatic logic o = macc[83:32] >= tot - marg[ins.t];
+                    automatic logic o = macc[83:32] >= tm;
                     outc <= o;
                     e_mode <= M_GATE; e_t <= ins.t; e_cm <= '0; e_cv <= '0;
                     e_u <= (ins.op == I_MEAS) ? (o ? mat(0, 0, 0, K1) : mat(K1, 0, 0, 0))
@@ -229,26 +232,29 @@ module qs_core import qs_pkg::*; #(
     always_ff @(posedge clk or negedge rst_n)
         if (!rst_n) frames <= '0; else if (vblank) frames <= frames + 1'b1;
 
-    // ---- the bars: B_q = M_q 144 / T, one qubit after another, over and over ----
+    // ---- the bars: B_q = M_q 144 / T, one qubit after another, over and over (restoring division,
+    // 8 quotient bits: B_q <= 144) ----
     logic [3:0]    bq;
     logic [3:0]    bk;
     logic          bact;
-    logic [TW+8:0] bnum;
-    logic [TW-1:0] bden;
+    logic [TW+8:0] bnum, bsub;
+    logic          bz;
     logic [7:0]    bres;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            bq <= '0; bk <= '0; bact <= 1'b0; bnum <= '0; bden <= '0; bres <= '0;
+            bq <= '0; bk <= '0; bact <= 1'b0; bnum <= '0; bsub <= '0; bz <= 1'b1; bres <= '0;
             for (int q = 0; q < NQ; q++) bars[q] <= '0;
         end else if (!bact) begin
             bnum <= (TW+9)'(marg[bq]) * (TW+9)'(144);
-            bden <= tot; bres <= '0; bk <= 4'd8; bact <= 1'b1;
+            bsub <= (TW+9)'(tot) << 7;
+            bz <= tot == '0; bres <= '0; bk <= 4'd8; bact <= 1'b1;
         end else if (bk != '0) begin
-            automatic logic [TW+8:0] sub = (TW+9)'(bden) << (bk - 1);
-            if (bnum >= sub) begin bnum <= bnum - sub; bres[bk - 1] <= 1'b1; end
+            if (bnum >= bsub) begin bnum <= bnum - bsub; bres <= {bres[6:0], 1'b1}; end
+            else bres <= {bres[6:0], 1'b0};
+            bsub <= bsub >> 1;
             bk <= bk - 1'b1;
         end else begin
-            bars[bq] <= (bden == '0 || 5'(bq) >= nq) ? 8'd0 : bres;
+            bars[bq] <= (bz || 5'(bq) >= nq) ? 8'd0 : bres;
             bq <= bq + 1'b1; bact <= 1'b0;
         end
     end

@@ -42,6 +42,30 @@ package qs_pkg;
     localparam int K1 = 1 << FB;
     localparam logic [7:0][CW-1:0] U_I = mat(K1, 0, 0, K1);
 
+    // the bank layout (qs_engine): amplitude i is in bank fold(i) at address i >> 4. In a pass on
+    // target t (tb = t mod 4), lane r of the group with base b holds index qs_idx(b, r, t), which is in
+    // bank fold(b) ^ r at address qs_loc(b, r, t). (formal/qs_agen proves the layout.)
+    function automatic logic [3:0] qs_fold(input logic [15:0] i);
+        return i[3:0] ^ i[7:4] ^ i[11:8] ^ i[15:12];
+    endfunction
+    function automatic logic [15:0] qs_idx(input logic [15:0] b, input logic [3:0] r, input logic [3:0] t);
+        return b | 16'(r & ~(4'd1 << t[1:0])) | (16'(r[t[1:0]]) << t);
+    endfunction
+    function automatic logic [BA-1:0] qs_loc(input logic [15:0] b, input logic [3:0] r, input logic [3:0] t);
+        return b[15:4] | ((t >= 4'd4 && r[t[1:0]]) ? (12'd1 << (t - 4'd4)) : 12'd0);
+    endfunction
+    // the base of group g in a pass on target t: g's bits go to the free index bits (all but t and the
+    // three of 0..3 other than t mod 4), lowest first
+    function automatic logic [15:0] qs_base(input logic [11:0] g, input logic [3:0] t);
+        logic [11:0] hx;
+        if (t < 4'd4) return {g, 4'd0};
+        hx = '0;
+        for (int b = 0; b < 12; b++)
+            if (b < int'(t) - 4)      hx[b] = g[b + 1];
+            else if (b > int'(t) - 4) hx[b] = g[b];
+        return {hx, 4'd0} | (16'(g[0]) << t[1:0]);
+    endfunction
+
     // commands from the network side (qs_udp -> qs_core)
     typedef enum logic [3:0] {
         OP_NONE, OP_LOAD, OP_SETN, OP_ZERO, OP_RUN, OP_ABORT, OP_SHOTS, OP_SEED, OP_AMP, OP_SHOT

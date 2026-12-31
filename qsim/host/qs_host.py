@@ -197,7 +197,7 @@ class ModelLink:
             s.shots(struct.unpack(">H", p[2:4])[0])
         elif op == b"E":
             v = struct.unpack(">I", p[2:6])[0]
-            s.rng = v or 1
+            s.rng = M.seed_state(v)
         elif op == b"A":
             i, cnt = struct.unpack(">HB", p[2:5])
             self.q.append(b"QA" + struct.pack(">BHi", cnt, i, s.E) +
