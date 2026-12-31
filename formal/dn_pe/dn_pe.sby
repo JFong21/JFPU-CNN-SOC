@@ -1,0 +1,33 @@
+# dn_pe: the DNA engine's processing elements (floored unsigned arithmetic) == the textbook Gotoh
+# recurrences (signed, -infinity boundaries), cell for cell, forever: k-induction over a chain of
+# 3 (and 2, 5) PEs with free scoring, queries, N, bubbles and restarts (dn_pe_formal.sv, guide 83).
+[tasks]
+prove
+prove_r2
+prove_r5
+cover
+
+[options]
+prove: mode prove
+prove: depth 6
+prove_r2: mode prove
+prove_r2: depth 6
+prove_r5: mode prove
+prove_r5: depth 9
+cover: mode cover
+cover: depth 14
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 dn_pkg.sv dn_pe.sv dn_pe_formal.sv --top dn_pe_formal
+cover: read_slang -j 1 dn_pkg.sv dn_pe.sv dn_pe_formal.sv --top dn_pe_formal
+prove_r2: read_slang -j 1 -G R=2 dn_pkg.sv dn_pe.sv dn_pe_formal.sv --top dn_pe_formal
+prove_r5: read_slang -j 1 -G R=5 dn_pkg.sv dn_pe.sv dn_pe_formal.sv --top dn_pe_formal
+prep -top dn_pe_formal
+
+[files]
+../../dna/rtl/dn_pkg.sv
+../../dna/rtl/dn_pe.sv
+dn_pe_formal.sv
