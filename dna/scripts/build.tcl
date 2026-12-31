@@ -4,7 +4,7 @@
 #   vivado -mode batch -nojournal -log build/vivado.log -source scripts/build.tcl
 #
 # Outputs in dna/build/: nexys_a7_dn.bit, utilization.rpt, timing.rpt, drc.rpt,
-# timing_summary.txt (one line: WNS / WHS). The stack and the RMII pins run at 50 MHz, as in
+# bus_skew.rpt (the Gray pointers across the clocks), timing_summary.txt (one line: WNS / WHS). The stack and the RMII pins run at 50 MHz, as in
 # netstack/scripts/build.tcl (same RMII constraints); the engine and VGA at 100 MHz.
 # The font and screen tables are dna/rtl/dn_font.svh and dn_screen.svh (include path rtl).
 set part      xc7a100tcsg324-1
@@ -58,6 +58,7 @@ report_timing_summary -max_paths 20 -file $outdir/timing.rpt
 report_timing -from [all_inputs] -max_paths 5 -file $outdir/timing_rmii_in.rpt
 report_timing -to [all_outputs] -max_paths 5 -file $outdir/timing_rmii_out.rpt
 report_timing -from [get_clocks -of_objects [get_pins u_mmcm/CLKOUT0]] -to [get_clocks -of_objects [get_pins u_mmcm/CLKOUT0]] -max_paths 10 -file $outdir/timing_engine.rpt
+report_bus_skew -file $outdir/bus_skew.rpt
 report_drc -file $outdir/drc.rpt
 report_methodology -file $outdir/methodology.rpt
 

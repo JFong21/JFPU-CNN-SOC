@@ -121,3 +121,12 @@ set eng_clk [get_clocks -of_objects [get_pins u_mmcm/CLKOUT0]]
 set eth_clk [get_clocks -of_objects [get_pins u_mmcm/CLKOUT1]]
 set_max_delay -datapath_only -from $eng_clk -to $eth_clk [get_property PERIOD $eth_clk]
 set_max_delay -datapath_only -from $eth_clk -to $eng_clk [get_property PERIOD $eng_clk]
+## A Gray pointer's bits must also arrive within one period of the clock that moves it, or the
+## far side can catch two steps half done (a code that is neither): the 100 MHz pointers (rxf's
+## read pointer, txf's write pointer) may change every 10 ns, which the 20 ns bound above doesn't
+## keep apart. Bus skew holds every Gray bus to the 100 MHz period, as nexys_a7_ddr.xdc does.
+set_bus_skew -from [get_cells -hier -filter {NAME =~ *u_udp/u_rxf/rg_reg[*]}] -to [get_cells -hier -filter {NAME =~ *u_udp/u_rxf/rg_w1_reg[*]}] [get_property PERIOD $eng_clk]
+set_bus_skew -from [get_cells -hier -filter {NAME =~ *u_udp/u_rxf/wg_reg[*]}] -to [get_cells -hier -filter {NAME =~ *u_udp/u_rxf/wg_r1_reg[*]}] [get_property PERIOD $eng_clk]
+set_bus_skew -from [get_cells -hier -filter {NAME =~ *u_udp/u_txf/wg_reg[*]}] -to [get_cells -hier -filter {NAME =~ *u_udp/u_txf/wg_r1_reg[*]}] [get_property PERIOD $eng_clk]
+set_bus_skew -from [get_cells -hier -filter {NAME =~ *u_udp/u_txf/rg_reg[*]}] -to [get_cells -hier -filter {NAME =~ *u_udp/u_txf/rg_w1_reg[*]}] [get_property PERIOD $eng_clk]
+set_bus_skew -from [get_cells -hier -filter {NAME =~ *u_udp/u_g*/g_reg[*]}] -to [get_cells -hier -filter {NAME =~ *u_udp/u_g*/g1_reg[*]}] [get_property PERIOD $eng_clk]
