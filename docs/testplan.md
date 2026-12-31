@@ -72,6 +72,7 @@ so in the coverage column.
 | `ct` | stand-alone CT scanner reconstruction: a simulated parallel-beam scanner's views (256 photon counts each) over UDP, log2 against the detectors' air scan, the band-limited ramp filter (4 windows) on two views at once in one 512-point complex FFT and its inverse, 16-lane filtered backprojection into a 256 x 256 image, the sinogram and the image building up on VGA with a window and dither, image rows back over UDP; no CPU, 50 MHz | ct/ (separate top ct/board/nexys_a7_ct_top.sv) |
 | `mlkem` | stand-alone ML-KEM (FIPS 203) key exchange: keygen, encaps, decaps for ML-KEM-512/768/1024 over UDP from a PC, the decapsulation key kept on the board, a microcoded engine (Keccak a round a clock, NTT/polynomial unit, 16 KB byte memory), ring-oscillator TRNG with SP 800-90B health tests, a bench loop, the status and speed screen on VGA; no CPU, 50 MHz | mlkem/ (separate top mlkem/board/nexys_a7_mk_top.sv) |
 | `gx` | stand-alone gravitational N-body simulator: up to 8,192 stars loaded over UDP, 32 force pipelines summing all pairs (softened gravity, r^-3/2 from a table) at 100 MHz, leapfrog steps, a live VGA picture drawn from the pass stream with trails, the view turned and zoomed from a USB keyboard (PS/2); no CPU | gx/ (separate top gx/board/nexys_a7_gx_top.sv) |
+| `qsim` | stand-alone 16-qubit state-vector quantum computer simulator: circuits (up to 512 instructions: any 2x2 gate with any controls, measure, reset, conditions on 16 classical bits) loaded over UDP, 65,536 amplitudes in 16 banks in block floating point, 8 pair units at 16 amplitudes a clock, measurement and shots from xorshift32, the amplitudes and per-qubit probabilities live on VGA; no CPU, 100 MHz | qsim/ (separate top qsim/board/nexys_a7_qs_top.sv) |
 
 ## How to read the tables
 
@@ -91,7 +92,7 @@ so in the coverage column.
 
 ## Summary
 
-497 scenarios: 20 closed, 434 covered, 43 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+503 scenarios: 20 closed, 439 covered, 44 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -142,6 +143,7 @@ so in the coverage column.
 | [CT](#ct) CT scanner image reconstruction (ct/) | 7 | 6 | 0 | 1 | 0 |
 | [MLKEM](#mlkem) ML-KEM (FIPS 203) key exchange (mlkem/) | 6 | 5 | 0 | 1 | 0 |
 | [GX](#gx) Galaxy simulator: gravitational N-body in RTL (gx/) | 5 | 4 | 0 | 1 | 0 |
+| [QS](#qs) Quantum computer simulator: 16-qubit state vector in RTL (qsim/) | 6 | 5 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -212,6 +214,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | CT-07 | on the board: Vivado timing and resources at 50 MHz, scans from ct_host.py, the screen on a VGA monitor | gap | Vivado 50 MHz met (abed52d, WNS +3.197 ns RMII in, internal +5.854 ns ct_bp clock enable; WHS +0.007 ns; 15,399 LUT, 13,811 FF, 101.5 BRAM, 136 DSP); board not run |
 | MLKEM-06 | on the board: Vivado timing and resources at 50 MHz (with real ring oscillators), the demo and ACVP from mk_host.py, the screen on a VGA monitor, the TRNG's raw bits looked at | gap | Vivado 50 MHz met (3118224, WNS +1.380 ns mk_text f -> bin; WHS +0.034 ns; 17,802 LUT, 9,606 FF, 26.5 BRAM, 21 DSP; ring oscillators LUTLP-2 allowed); board not run |
 | GX-05 | on the board: Vivado timing and resources at 100 MHz with 32 pipelines, gx_host.py check (board == model star for star) and bench, the picture on a VGA monitor, the keyboard | gap | Vivado 100 MHz met (ab017b5: WNS +0.485 ns framebuffer address fanout, WHS +0.021 ns; 30,949 LUT, 35,883 FF, 102 BRAM, 233 DSP); board not run |
+| QS-06 | on the board: Vivado timing and resources at 100 MHz, qs_host.py check (board == model amplitude for amplitude) and bench, the picture on a VGA monitor | gap | Vivado not run yet (OSS estimate 196 DSP, 88 RAMB36, ~31k LUT); board not run |
 
 ## CORE
 
@@ -1303,6 +1306,21 @@ all-pairs N-body with no CPU: the PC loads stars over Ethernet, 32 force pipelin
 | GX-03 | system | the whole board top with a PC on its RMII pins: a disc galaxy loaded and read back over UDP, steps == the model, a settings change, bad datagrams counted, run and pause, keys on the PS/2 pins (turn, trails, run, time step, steps a frame), a VGA frame off the pins == the model's picture | make -C gx board (GX_P=32 for the board's 32 pipelines) | gx_model records, counters and screen | _system test_ | `py/gx/dv/test_board.py::test_board_steps`<br>`py/gx/dv/test_board.py::test_board_run_pause_keys_picture` | covered |
 | GX-04 | proof | formal: the network side for any datagrams, back-pressure and core timing: a command only after the last is taken and its fields held while pending, the stack kept waiting only on the core, loads and read-backs only inside the range named (an L loads exactly its stars), AXI-Stream replies of the right length (k-induction) | make -C formal gx_udp | all tasks PASS; formal/mutate.py: 5 gx_udp_* mutants caught | _formal_ | `formal/gx_udp/gx_udp.sby:prove`<br>`formal/gx_udp/gx_udp.sby:cover` | covered |
 | GX-05 | system | on the board: Vivado timing and resources at 100 MHz with 32 pipelines, gx_host.py check (board == model star for star) and bench, the picture on a VGA monitor, the keyboard | gx/scripts/build.tcl in Vivado; the board with gx_host.py | WNS/WHS >= 0; check prints 0 differ; bench step clocks == step_time | _lab_ |  | gap: Vivado 100 MHz met (ab017b5: WNS +0.485 ns framebuffer address fanout, WHS +0.021 ns; 30,949 LUT, 35,883 FF, 102 BRAM, 233 DSP); board not run |
+
+## QS
+
+**Quantum computer simulator: 16-qubit state vector in RTL (qsim/)** (builds: qsim)
+
+a state-vector simulator with no CPU: the PC loads a circuit over Ethernet, the engine applies every gate to all 2^nq amplitudes bit exact with qsim/model/qs_model.py, which is checked against a float64 simulator and quantum statistics; VGA picture of the state gate by gate
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| QS-01 | feature | model: fidelity vs float64 at 3, 8, 12, 16 qubits with no saturation; measurement trajectories with resets and conditions; block floating point at 16 qubits in superposition; QFT and Grover; P(1) = sin^2(theta/2) within 4 sigma and GHZ shots; teleportation for all four outcomes; the bank layout; the OpenQASM reader; generated palette current | make -C qsim model; make -C qsim gen-check | float64 reference (qs_model.Ref, fidelity), binomial statistics | _independent references (float64, statistics)_ | `py/qsim/dv/test_model.py` | covered |
+| QS-02 | feature | the engine vs the model bit for bit (amplitudes, shift, exponent, sums, display bytes, samples): small cases, random gates with controls at 1, 3, 4, 5, 8 qubits with samples at every group boundary (found a stale partial sum when the crossing group was the last), every target at 16 qubits, pass clocks == qs_model.pass_clocks | make -C qsim engine | qs_model.QSim passes and clock counts | _bit-exact model_ | `py/qsim/dv/test_engine.py` | covered |
+| QS-03 | feature | the controller vs the model: Bell and teleport, random programs with measurements, resets and conditions at 2, 5, 7, 12 qubits, a 16-qubit Grover (15 controls) with shots; seeds mixed before use (small seeds were biased) | make -C qsim test | qs_model.QSim program runs, cbits, shots, amplitudes | _bit-exact model_ | `py/qsim/dv/test_core.py` | covered |
+| QS-04 | system | the whole board top with a PC on its RMII pins: an 8-qubit Grover over UDP (amplitudes, sums, shots, counters == the model), bad datagrams counted, a VGA frame off the pins == the model's picture; teleport under 8 seeds, a paced run refusing other commands while busy, an abort, partial-run state, the picture with classical bits set | make -C qsim board | qs_model records, counters and screen | _system test_ | `py/qsim/dv/test_board.py::test_board_grover`<br>`py/qsim/dv/test_board.py::test_board_teleport_busy_abort` | covered |
+| QS-05 | proof | formal: the memory layout for every target, qubit count and group: a clock's 16 lanes in 16 different banks, every amplitude visited once a pass, lane pairs differ only in the target bit, (bank, address) gives back the index | make -C formal qs_agen | all tasks PASS; 4 hand mutants of the qs_pkg layout functions caught | _formal_ | `formal/qs_agen/qs_agen.sby:prove`<br>`formal/qs_agen/qs_agen.sby:cover` | covered |
+| QS-06 | system | on the board: Vivado timing and resources at 100 MHz, qs_host.py check (board == model amplitude for amplitude) and bench, the picture on a VGA monitor | qsim/scripts/build.tcl in Vivado; the board with qs_host.py | WNS/WHS >= 0; check prints 0 differ; bench clocks == pass_clocks | _lab_ |  | gap: Vivado not run yet (OSS estimate 196 DSP, 88 RAMB36, ~31k LUT); board not run |
 
 ## Test reference forms
 

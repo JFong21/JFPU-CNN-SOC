@@ -271,6 +271,7 @@ def main():
         return
     circ = Q.parse(open(a.arg).read())
     nq = max(1, circ.nq)
+    rng0 = c.query()["rng"]                # the generator before the run, for check's model
     st = c.circuit(circ, nq, a.fpg)
     print("%d qubits, %d instructions, cbits %s, %d clocks" % (nq, len(circ.ins),
           format(st["creg"], "0%db" % max(1, circ.nc)), st["run_clk"]))
@@ -287,6 +288,7 @@ def main():
         e, amps = c.amps(0, 1 << nq)
         sim = M.QSim()
         sim.set_nq(nq)
+        sim.rng = rng0                     # same draws, so measurements agree too
         sim.load(0, circ.ins)
         sim.run(0, len(circ.ins))
         want = [(int(sim.re[k]), int(sim.im[k])) for k in range(1 << nq)]

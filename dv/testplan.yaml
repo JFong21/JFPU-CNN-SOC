@@ -245,6 +245,9 @@ builds:
   gx:
     what: "stand-alone gravitational N-body simulator: up to 8,192 stars loaded over UDP, 32 force pipelines summing all pairs (softened gravity, r^-3/2 from a table) at 100 MHz, leapfrog steps, a live VGA picture drawn from the pass stream with trails, the view turned and zoomed from a USB keyboard (PS/2); no CPU"
     select: "gx/ (separate top gx/board/nexys_a7_gx_top.sv)"
+  qsim:
+    what: "stand-alone 16-qubit state-vector quantum computer simulator: circuits (up to 512 instructions: any 2x2 gate with any controls, measure, reset, conditions on 16 classical bits) loaded over UDP, 65,536 amplitudes in 16 banks in block floating point, 8 pair units at 16 amplitudes a clock, measurement and shots from xorshift32, the amplitudes and per-qubit probabilities live on VGA; no CPU, 100 MHz"
+    select: "qsim/ (separate top qsim/board/nexys_a7_qs_top.sv)"
 
 sections:
 
@@ -4807,3 +4810,59 @@ sections:
     tests: []
     status: gap
     open: "Vivado 100 MHz met (ab017b5: WNS +0.485 ns framebuffer address fanout, WHS +0.021 ns; 30,949 LUT, 35,883 FF, 102 BRAM, 233 DSP); board not run"
+
+# ==================================================================================================
+- id: QS
+  title: "Quantum computer simulator: 16-qubit state vector in RTL (qsim/)"
+  builds: [qsim]
+  about: "a state-vector simulator with no CPU: the PC loads a circuit over Ethernet, the engine applies every gate to all 2^nq amplitudes bit exact with qsim/model/qs_model.py, which is checked against a float64 simulator and quantum statistics; VGA picture of the state gate by gate"
+  scenarios:
+  - id: QS-01
+    kind: feature
+    title: "model: fidelity vs float64 at 3, 8, 12, 16 qubits with no saturation; measurement trajectories with resets and conditions; block floating point at 16 qubits in superposition; QFT and Grover; P(1) = sin^2(theta/2) within 4 sigma and GHZ shots; teleportation for all four outcomes; the bank layout; the OpenQASM reader; generated palette current"
+    stimulus: "make -C qsim model; make -C qsim gen-check"
+    check: "float64 reference (qs_model.Ref, fidelity), binomial statistics"
+    no_bins: "independent references (float64, statistics)"
+    tests: [py/qsim/dv/test_model.py]
+    status: covered
+  - id: QS-02
+    kind: feature
+    title: "the engine vs the model bit for bit (amplitudes, shift, exponent, sums, display bytes, samples): small cases, random gates with controls at 1, 3, 4, 5, 8 qubits with samples at every group boundary (found a stale partial sum when the crossing group was the last), every target at 16 qubits, pass clocks == qs_model.pass_clocks"
+    stimulus: "make -C qsim engine"
+    check: "qs_model.QSim passes and clock counts"
+    no_bins: "bit-exact model"
+    tests: [py/qsim/dv/test_engine.py]
+    status: covered
+  - id: QS-03
+    kind: feature
+    title: "the controller vs the model: Bell and teleport, random programs with measurements, resets and conditions at 2, 5, 7, 12 qubits, a 16-qubit Grover (15 controls) with shots; seeds mixed before use (small seeds were biased)"
+    stimulus: "make -C qsim test"
+    check: "qs_model.QSim program runs, cbits, shots, amplitudes"
+    no_bins: "bit-exact model"
+    tests: [py/qsim/dv/test_core.py]
+    status: covered
+  - id: QS-04
+    kind: system
+    title: "the whole board top with a PC on its RMII pins: an 8-qubit Grover over UDP (amplitudes, sums, shots, counters == the model), bad datagrams counted, a VGA frame off the pins == the model's picture; teleport under 8 seeds, a paced run refusing other commands while busy, an abort, partial-run state, the picture with classical bits set"
+    stimulus: "make -C qsim board"
+    check: "qs_model records, counters and screen"
+    no_bins: "system test"
+    tests: [py/qsim/dv/test_board.py::test_board_grover, py/qsim/dv/test_board.py::test_board_teleport_busy_abort]
+    status: covered
+  - id: QS-05
+    kind: proof
+    title: "formal: the memory layout for every target, qubit count and group: a clock's 16 lanes in 16 different banks, every amplitude visited once a pass, lane pairs differ only in the target bit, (bank, address) gives back the index"
+    stimulus: "make -C formal qs_agen"
+    check: "all tasks PASS; 4 hand mutants of the qs_pkg layout functions caught"
+    no_bins: "formal"
+    tests: [formal/qs_agen/qs_agen.sby:prove, formal/qs_agen/qs_agen.sby:cover]
+    status: covered
+  - id: QS-06
+    kind: system
+    title: "on the board: Vivado timing and resources at 100 MHz, qs_host.py check (board == model amplitude for amplitude) and bench, the picture on a VGA monitor"
+    stimulus: "qsim/scripts/build.tcl in Vivado; the board with qs_host.py"
+    check: "WNS/WHS >= 0; check prints 0 differ; bench clocks == pass_clocks"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado not run yet (OSS estimate 196 DSP, 88 RAMB36, ~31k LUT); board not run"
