@@ -183,13 +183,20 @@ cases (`ct_model.Board.feed`):
 
 - an air view writes L(air) and is not backprojected
 - a view flagged first, arriving with half a pair open, closes that half as a lone view (b
-  empty) and starts a new scan
+  empty) and starts a new scan; so does a view whose scan number isn't the last view's (its
+  scan's first view was lost on the way, and without this rule the new scan would be added onto
+  the old image)
 - a view flagged last closes its pair, lone or not, and the scan's done reply goes back to its
   sender with the clocks it took
 - the first pair of a scan writes the accumulator, later ones add
+- a pair is filtered with the window in force when it closed (it carries it with it), not the
+  one in force when the filter gets to it; a `'C'` in the middle of a scan changes only later pairs
 
 When both banks are full, a new view's header waits and `ct_udp` holds the stack: datagrams queue
-in the stack rather than being dropped (the "clocks held" counter).
+in the stack rather than being dropped (the "clocks held" counter). The stack has only two
+receive slots, though: at the wire's full pace one is still handing the last view over when the
+next arrives, so any other datagram to the board in between (a query, a ping) leaves no room and
+the stack drops the view after it ("stack drops").
 
 ## 85.8 Checks
 
@@ -233,7 +240,8 @@ From `ct/model/results.md` (`make -C ct eval`, the plots in `ct/model/results.pn
   Real scanners fill those lines in from their neighbours before filtering (metal artefact
   reduction).
 - **Speed.** 4,096 clocks a pair (82 us at 50 MHz) against ~95 us for two views on the wire: the
-  board keeps up with 100 Mbit/s, a 360-view scan in ~17 ms.
+  board keeps up with 100 Mbit/s, a 360-view scan in ~17 ms, as long as nothing else is sent to
+  the board during the scan (85.7).
 
 ## 85.10 Try it
 

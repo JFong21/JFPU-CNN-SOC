@@ -129,3 +129,38 @@ def test_core_scans_back_to_back():
     r = V.run_core("core_b2b", items)
     check(r, V.model_of(items))
     assert [d[0] for d in r["D"]] == [40, 41, 42]
+
+
+def test_core_cfg_mid_scan():
+    """a new configuration in the middle of a scan, as a 'C' datagram can come between two views
+    (another host, or the host changing the filter while a demo runs): each pair is filtered with
+    the window in force when it closed, as in the model, whether the core is keeping up (pairs
+    waiting in the banks) or not"""
+    items = []
+    for pace, gap in (("fast", 0), ("slow", 9000)):
+        d = scan(S.head(), 20, seed=31, scanno=40 + gap)
+        items += V.scan_items(d[:9], pace=pace, gap=gap)       # (d[0] is the air view)
+        items.append(dict(kind="C", cfg=dict(filt=3, ssh=5, vsh=1, g=1200, o=-300)))
+        items += V.scan_items(d[9:15], pace=pace, gap=gap)
+        items.append(dict(kind="C", cfg=dict(filt=1, ssh=7, vsh=0)))
+        items += V.scan_items(d[15:], pace=pace, gap=gap)
+        items.append(dict(kind="W"))
+    r = V.run_core("core_cfg_mid", items)
+    m = V.model_of(items)
+    check(r, m)
+
+
+def test_core_lost_first():
+    """a scan whose first view was lost on the way (the stack had no room, say): its first view
+    to arrive has a new scan number and no first flag, and it still starts the scan (the image isn't
+    added to the last scan's); a scan whose last view was lost is closed by the next scan's first
+    view and gives no done event"""
+    a = scan(S.head(), 10, seed=41, scanno=50)
+    b = scan(S.chest(), 11, seed=42, scanno=51, air=False)[1:]         # view 0 (first flag) lost
+    c = scan(S.bars(), 9, seed=43, scanno=52, air=False)[:-1]          # view 8 (last flag) lost
+    d = scan(S.hip(), 8, seed=44, scanno=53, air=False)[1:]            # first lost after a lost last
+    items = V.scan_items(a + b, pace="fast") + V.scan_items(c + d, pace="mid")
+    r = V.run_core("core_lost_first", items)
+    m = V.model_of(items)
+    check(r, m)
+    assert m.done == [(50, 10), (51, 10), (53, 7)], m.done

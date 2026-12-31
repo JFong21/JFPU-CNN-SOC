@@ -20,7 +20,6 @@
 module ct_filt import ct_pkg::*; (
     input  logic          clk,
     input  logic          rst_n,
-    input  logic [1:0]    filt,          // the window (cfg), taken at the start of a pair
     // the pair buffer
     input  logic [1:0]    full,
     input  pair_t         meta [2],
@@ -183,7 +182,7 @@ module ct_filt import ct_pkg::*; (
             if (w2nd && wlast) p2_done <= 1'b1;
             case (st)
                 S_IDLE: if (full[rb] && !lfull[lb]) begin
-                    pm <= meta[rb]; two <= meta[rb].two; sel <= filt;
+                    pm <= meta[rb]; two <= meta[rb].two; sel <= meta[rb].filt;
                     n <= '0; p1_done <= 1'b0; st <= S_P1;
                 end
                 S_P1: begin

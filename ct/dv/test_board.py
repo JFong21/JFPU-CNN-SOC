@@ -9,8 +9,9 @@ a byte every 4 clocks). Checks:
     accumulator read back over UDP ('I', 256 row datagrams) == the model's, bit for bit; the
     counters ('Q'); a configuration ('C') and a few rows read back again
   * bad datagrams (magic, length), another port: counted or ignored, nothing else changes
-  * two scans sent back to back with no wait: whatever the board holds back (n_wait) or the stack
-    drops, every view the core took is modelled, and the done replies and the image == the model's
+  * two scans sent back to back with no wait, a query between them: whatever the board holds back
+    (n_wait) or the stack drops (scan 2's first view), every view the core took is modelled, and the
+    done replies and the image == the model's
 """
 import os
 import subprocess
@@ -169,7 +170,12 @@ def test_board_back_to_back():
     th2, c2 = sc.scan(S.hip(), 31, start=3.0)
     dgs = S.datagrams(th, c, scan=1, air=sc.air()) + S.datagrams(th2, c2, scan=2)
     b = Board("board_b2b")
-    b.scan(dgs, wait=False)
+    b.scan(dgs[:31], wait=False)
+    # a counters query just before scan 2: at the wire's pace the stack (two slots) has no room for
+    # the view after it (still reading the last view out, the query waiting), so scan 2's first view
+    # is lost, and its next view must start the scan by its scan number
+    b.net.udp(b"Q", M.CPORT, sport=CSPORT)
+    b.scan(dgs[31:], wait=False)
     b.pump(lambda: len(b.done) >= 2)
     rows = b.image()
     s = b.query()
@@ -183,3 +189,4 @@ def test_board_back_to_back():
     assert np.array_equal(acc, m.acc)
     assert s["views"] == m.views and s["lost"] == m.lost
     assert "STACK" in log
+    assert (1, 0, 2) not in b.taken() and [(x["scan"], x["views"]) for x in b.done] == [(1, 30), (2, 30)], b.done

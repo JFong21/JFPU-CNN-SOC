@@ -10,6 +10,8 @@
 // stimulus (+in=FILE):
 //   "V gap pace flags view scan cs sn" then the 512 bytes as one hex number
 //   "G filt g o ssh vsh w l"   a new configuration, once the core is idle
+//   "C filt g o ssh vsh w l"   a new configuration now, between two views (as a 'C' datagram can
+//                              arrive in the middle of a scan)
 //   "P preset"                 SW[9:8], once the core is idle
 //   "W"                        wait until the core is idle
 `timescale 1ns/1ps
@@ -58,6 +60,10 @@ module ct_core_tb;
             if (tag == "G") begin
                 void'($fscanf(fi, "%d %d %d %d %d %d %d\n", a1, a2, a3, a4, a5, a6, a7));
                 wait_idle();
+                cfg = '{filt: 2'(a1), g: 16'(a2), o: 16'(a3), ssh: 4'(a4), vsh: 3'(a5), w: 16'(a6), l: 16'(a7)};
+            end else if (tag == "C") begin
+                void'($fscanf(fi, "%d %d %d %d %d %d %d\n", a1, a2, a3, a4, a5, a6, a7));
+                repeat (16) @(negedge clk);     // (ct_udp takes a 'C' datagram's 13 bytes first)
                 cfg = '{filt: 2'(a1), g: 16'(a2), o: 16'(a3), ssh: 4'(a4), vsh: 3'(a5), w: 16'(a6), l: 16'(a7)};
             end else if (tag == "P") begin
                 void'($fscanf(fi, "%d\n", a1));

@@ -78,9 +78,9 @@ def scan_items(dgrams, pace="fast", gap=0):
 def write_stim(path, items):
     with open(path, "w") as f:
         for it in items:
-            if it["kind"] == "G":
+            if it["kind"] in ("G", "C"):
                 c = dict(M.CFG_DEF, **it["cfg"])
-                f.write("G %d %d %d %d %d %d %d\n" % (c["filt"], c["g"], c["o"], c["ssh"], c["vsh"], c["w"], c["l"]))
+                f.write(it["kind"] + " %d %d %d %d %d %d %d\n" % (c["filt"], c["g"], c["o"], c["ssh"], c["vsh"], c["w"], c["l"]))
             elif it["kind"] == "P":
                 f.write("P %d\n" % it["preset"])
             elif it["kind"] == "W":
@@ -123,7 +123,7 @@ class CoreModel(M.Board):
     """ct_model.Board fed the stimulus items (configurations and presets as the core takes them)"""
 
     def apply(self, it):
-        if it["kind"] == "G":
+        if it["kind"] in ("G", "C"):
             self.set_cfg(it["cfg"])
         elif it["kind"] == "P":
             self.sw = (self.sw & ~0x300) | (it["preset"] << 8)

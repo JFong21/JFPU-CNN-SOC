@@ -4658,15 +4658,15 @@ sections:
     status: covered
   - id: CT-03
     kind: feature
-    title: "core: a whole head scan with its VGA frame and a clocks-a-pair bound; every pairing rule (air, lone views closed by a first, last flags, lost views); settings, filters, presets and clamps with the VGA pins; accumulator saturation (800 views of steel) and random views at random angles; scans back to back"
+    title: "core: a whole head scan with its VGA frame and a clocks-a-pair bound; every pairing rule (air, lone views closed by a first, last flags, lost views, a scan whose first view was lost starting by its scan number); settings, filters, presets and clamps with the VGA pins; a new filter in the middle of a scan (each pair keeps the window in force when it closed); accumulator saturation (800 views of steel) and random views at random angles; scans back to back"
     stimulus: "make -C ct test"
     check: "every accumulator, the display and sinogram memories, the counters, the done replies and captured VGA frames == the model; 4,096 clocks a pair"
     no_bins: "bit-exact model"
-    tests: [py/ct/dv/test_core.py::test_core_head, py/ct/dv/test_core.py::test_core_rules, py/ct/dv/test_core.py::test_core_cfg, py/ct/dv/test_core.py::test_core_extremes, py/ct/dv/test_core.py::test_core_scans_back_to_back]
+    tests: [py/ct/dv/test_core.py::test_core_head, py/ct/dv/test_core.py::test_core_rules, py/ct/dv/test_core.py::test_core_cfg, py/ct/dv/test_core.py::test_core_extremes, py/ct/dv/test_core.py::test_core_scans_back_to_back, py/ct/dv/test_core.py::test_core_cfg_mid_scan, py/ct/dv/test_core.py::test_core_lost_first]
     status: covered
   - id: CT-04
     kind: system
-    title: "the whole board top on its pins: ARP, an air scan and a scan, image rows read back, a configuration, queries, malformed datagrams; scans sent back to back with views held in the stack"
+    title: "the whole board top on its pins: ARP, an air scan and a scan, image rows read back, a configuration, queries, malformed datagrams; scans sent back to back with views held in the stack and a query between them that costs scan 2 its first view at the wire's pace"
     stimulus: "make -C ct board: ct_host.py's datagram builders into RMII"
     check: "every reply and image row == the model's; counters match"
     no_bins: "system test"

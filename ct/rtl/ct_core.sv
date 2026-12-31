@@ -94,7 +94,7 @@ module ct_core import ct_pkg::*; #(
     pair_t       lmeta [2];
     logic        lfree_v, lfree_b, f_busy;
     ct_filt u_filt (
-        .clk, .rst_n, .filt (cfg.filt), .full, .meta, .free_v, .free_b, .pb_ra, .pb_rd_re, .pb_rd_im,
+        .clk, .rst_n, .full, .meta, .free_v, .free_b, .pb_ra, .pb_rd_re, .pb_rd_im,
         .lw_we, .lw_wa, .lw_wd_a, .lw_wd_b, .lfull, .lmeta, .lfree_v, .lfree_b, .busy (f_busy)
     );
 

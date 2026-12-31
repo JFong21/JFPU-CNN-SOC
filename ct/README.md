@@ -46,7 +46,9 @@ shows the scan, views, the filter, the window and the scan time.
 Views, UDP 28900, 528 bytes: `'C' 'T' flags 0 view(16) scan(16) cos(32) sin(32)` then 256 counts
 (16-bit, big-endian). Flags: 1 the scan's first view, 2 its last, 4 an air view (the detectors'
 own air counts, no object; it sets L(air) and is not backprojected). Views pair up in order; a
-first view closes a half-open pair as a lone view; the last view closes its pair. After the last
+first view closes a half-open pair as a lone view; the last view closes its pair. A view whose scan
+number differs from the last view's starts a scan too (its scan's first view was lost). A pair is
+filtered with the window in force when it closed, even if a `'C'` comes while it waits. After the last
 pair the board answers the sender with `'C' 'T' 'D' 0 scan(16) views(16) clocks(32)` (the clocks
 from the first view to the finished image).
 
@@ -77,7 +79,13 @@ works G and O out from the window); `'I' r n` reads image rows r..r+n-1 back, a 
   No metal artefact reduction is done.
 - **Speed.** A pair of views takes 4,096 clocks to backproject (82 us at 50 MHz), less than the
   two views take on the 100 Mbit/s wire (~95 us), so the board keeps up with the link: a
-  360-view scan in ~17 ms, about 55 scans a second at best.
+  360-view scan in ~17 ms, about 55 scans a second at best. At that pace the stack's two receive
+  slots are the limit: any other datagram to the board in the middle of a scan (a `'Q'`, `'C'`,
+  `'I'`, a ping) costs the view after it (the stack is still handing the last view over), and
+  reading the image back during a scan holds the backprojector and loses more. A lost view just
+  leaves the scan with one view fewer (a lost first view: the next one starts the scan by its scan
+  number; a lost last view: no done reply). `ct_host.py` sends a scan over `--secs 1` and queries
+  only between scans, so none of this happens there.
 
 ## Board
 

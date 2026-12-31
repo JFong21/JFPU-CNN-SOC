@@ -40,6 +40,7 @@ package ct_pkg;
         logic               two;        // two views (else view b is empty)
         logic               first;      // the scan's first pair: write the accumulator, don't add
         logic               last;       // the scan's last pair: done after it
+        logic [1:0]         filt;       // the ramp window in force when the pair closed
         logic signed [31:0] csa, sna, csb, snb;
         logic [15:0]        scan;
         logic [31:0]        ip;

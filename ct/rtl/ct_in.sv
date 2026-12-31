@@ -19,7 +19,7 @@ module ct_in import ct_pkg::*; #(
     input  logic          rst_n,
     input  logic [31:0]   now,
     /* verilator lint_off UNUSEDSIGNAL */
-    input  cfg_t          cfg,           // (ssh and vsh)
+    input  cfg_t          cfg,           // (ssh, vsh, and filt: a pair keeps the window in force when it closes)
     /* verilator lint_on UNUSEDSIGNAL */
     // from ct_udp
     input  logic          hdr_v,         // a view's header waits (held until go)
@@ -58,6 +58,8 @@ module ct_in import ct_pkg::*; #(
     logic        exp_v;
     logic [15:0] exp_view;
     logic [31:0] t_first;
+    logic        sc_v, hfirst;          // a scan number seen; the waiting view starts a scan
+    logic [15:0] sc_cur;                // the scan number of the last view
     assign idle = st == S_IDLE;
 
     // ---- the sample pipeline -------------------------------------------------------------------------
@@ -124,6 +126,7 @@ module ct_in import ct_pkg::*; #(
         if (!rst_n) begin
             st <= S_IDLE; h <= '0; air <= 1'b0; slotb <= 1'b0; wb <= 1'b0; half <= 1'b0; nb <= '0; hib <= '0;
             drain <= '0; exp_v <= 1'b0; exp_view <= '0; t_first <= '0; go <= 1'b0; full <= '0;
+            sc_v <= 1'b0; hfirst <= 1'b0; sc_cur <= '0;
             meta[0] <= '0; meta[1] <= '0; v0 <= 1'b0; d0 <= '0; i0 <= '0;
             n_views <= '0; n_air <= '0; n_lost <= '0;
         end else begin
@@ -137,17 +140,22 @@ module ct_in import ct_pkg::*; #(
                     if (hdr.flags[2]) begin
                         air <= 1'b1; go <= 1'b1; st <= S_DATA;
                     end else begin
+                        // a view starts a scan with the first flag, or when its scan number isn't
+                        // the last view's (the scan's first view was lost on the way)
+                        automatic logic nf = hdr.flags[0] || (sc_v && hdr.scan != sc_cur);
                         air <= 1'b0;
+                        sc_v <= 1'b1; sc_cur <= hdr.scan; hfirst <= nf;
                         n_views <= n_views + 1'b1;
-                        if (exp_v && !hdr.flags[0] && hdr.view != exp_view)
+                        if (exp_v && !nf && hdr.view != exp_view)
                             n_lost <= n_lost + 32'(16'(hdr.view - exp_view));
                         exp_v <= 1'b1;
                         exp_view <= hdr.view + 1'b1;
-                        if (hdr.flags[0]) t_first <= now;
-                        if (half && hdr.flags[0]) begin      // close the lone view first
+                        if (nf) t_first <= now;
+                        if (half && nf) begin      // close the lone view first
                             full[wb] <= 1'b1;
                             meta[wb].two <= 1'b0;
                             meta[wb].last <= 1'b0;
+                            meta[wb].filt <= cfg.filt;
                             wb <= !wb;
                             half <= 1'b0;
                             st <= S_WAIT;
@@ -162,7 +170,7 @@ module ct_in import ct_pkg::*; #(
                 end
                 S_WAIT: if (!full[wb] || (free_v && free_b == wb)) begin
                     slotb <= 1'b0;
-                    meta[wb] <= '{two: 1'b0, first: h.flags[0], last: 1'b0, csa: h.cs, sna: h.sn,
+                    meta[wb] <= '{two: 1'b0, first: hfirst, last: 1'b0, filt: 2'd0, csa: h.cs, sna: h.sn,
                                   csb: '0, snb: '0, scan: h.scan, ip: h.ip, port: h.port,
                                   t0: t_first};
                     go <= 1'b1;
@@ -185,6 +193,7 @@ module ct_in import ct_pkg::*; #(
                             full[wb] <= 1'b1;
                             meta[wb].two <= slotb;
                             meta[wb].last <= h.flags[1];
+                            meta[wb].filt <= cfg.filt;
                             meta[wb].scan <= h.scan;
                             meta[wb].ip <= h.ip;
                             meta[wb].port <= h.port;

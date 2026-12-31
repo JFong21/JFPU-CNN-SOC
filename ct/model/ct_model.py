@@ -296,9 +296,12 @@ class Board:
     """the board's state as views arrive in order (what ct_core + ct_udp do, in the order they do it).
     feed(dgram) takes a view datagram as the receiver takes it; the pair logic:
       * an air view (flag 4) writes the detectors' L(air) and nothing else
-      * a view with the first flag closes a half-filled pair (as a lone view) and starts a new one
+      * a view starts a scan if it has the first flag, or if its scan number differs from the last
+        view's (the scan's first view was lost); it closes a half-filled pair (as a lone view) and
+        starts a new one
       * a pair closes with its second view, or with a view that has the last flag
-      * a closed pair is filtered and backprojected; the first pair of a scan (first flag on its
+      * a closed pair is filtered (with the ramp window in force when it closed, even if a new
+        configuration comes while it waits for the filter) and backprojected; the first pair of a scan (first flag on its
         first view) writes the accumulator instead of adding; after a last view the scan is done
     """
 
@@ -317,6 +320,7 @@ class Board:
         self.air = 0
         self.lost = 0
         self.exp = None
+        self.cur = None                                  # the last view's scan number
         self.scans = 0
         self.dcfg = None                                 # the settings the display was drawn with
         self.redisplay()                                 # (the board draws it once after reset)
@@ -339,7 +343,9 @@ class Board:
             self.air += 1
             return
         self.views += 1
-        if v["flags"] & F_FIRST:
+        v["first"] = bool(v["flags"] & F_FIRST) or (self.cur is not None and v["scan"] != self.cur)
+        self.cur = v["scan"]
+        if v["first"]:
             self.exp = None
         if self.exp is not None and v["view"] != self.exp:
             self.lost += (v["view"] - self.exp) & 0xFFFF
@@ -348,7 +354,7 @@ class Board:
         r = v["view"] >> self.cfg["vsh"]
         if r < 256:
             self.sino[r] = dither(sino_row(v["p"], self.cfg["ssh"]), r, np.arange(ND))
-        if self.open and v["flags"] & F_FIRST:
+        if self.open and v["first"]:
             self._run(self.open)
             self.open = None
         if self.open is None:
@@ -363,7 +369,7 @@ class Board:
         a = pv[0]
         b = pv[1] if len(pv) == 2 else None
         qa, qb = filt_pair(a["p"], b["p"] if b else np.zeros(ND, np.int64), self.cfg["filt"])
-        first = bool(a["flags"] & F_FIRST)
+        first = a["first"]
         nv = len(pv)
         self.k = nv if first else min(MAXK, self.k + nv)
         self.acc = bp_pair(self.acc, qa, qb, (a["cs"], a["sn"]), (b["cs"], b["sn"]) if b else (0, 0), nv, first)

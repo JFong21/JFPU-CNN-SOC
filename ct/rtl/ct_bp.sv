@@ -63,7 +63,9 @@ module ct_bp import ct_pkg::*; (
     typedef enum logic [2:0] {S_IDLE, S_SETUP, S_DIV, S_PASS, S_DRAIN} st_t;
     st_t         st;
     logic        bb, dsp_only;
-    pair_t       lm;
+    /* verilator lint_off UNUSEDSIGNAL */
+    pair_t       lm;                   // (filt was used by ct_filt)
+    /* verilator lint_on UNUSEDSIGNAL */
     logic [11:0] knew;
     logic [15:0] g_G;
     logic signed [15:0] g_O;
