@@ -230,6 +230,9 @@ builds:
   ldpc:
     what: "stand-alone LDPC decoder: 802.11n n = 1944 codewords (rates 1/2, 2/3, 3/4, 5/6) as 4-bit soft values over UDP, layered offset min-sum with 81 check-node lanes and one rotator, two banks and two output slots, PRBS test-pattern error counting, damaged and repaired 320 x 240 pictures side by side on VGA with live counters; no CPU, 50 MHz"
     select: "ldpc/ (separate top ldpc/board/nexys_a7_ld_top.sv)"
+  dna:
+    what: "stand-alone DNA search engine: a reference of up to 2^20 bases loaded over UDP, reads of up to 128 bases searched over the whole reference on both strands by a 128-PE Smith-Waterman systolic array with affine gaps (100 MHz, one base a clock), second-best score, window pass + traceback to CIGAR-like runs, coverage map and alignment text on VGA; no CPU, engine 100 MHz, stack 50 MHz"
+    select: "dna/ (separate top dna/board/nexys_a7_dn_top.sv)"
 
 sections:
 
@@ -4488,3 +4491,67 @@ sections:
     tests: []
     status: gap
     open: "Vivado 50 MHz met (b9370d8, WNS +2.597 ns, decoder +2.863 ns, WHS +0.045 ns, 22,873 LUT, 12,768 FF, 74 BRAM, 1 DSP); board not run"
+
+# ==================================================================================================
+- id: DNA
+  title: "DNA search engine (dna/)"
+  builds: [dna]
+  about: "Smith-Waterman (Gotoh affine gaps) systolic array in RTL, checked bit exact against dna/model/dn_model.py, whose scores are checked against parasail and Biopython"
+  scenarios:
+  - id: DNA-01
+    kind: feature
+    title: "reference model: floored unsigned recurrences == textbook signed DP, C scan/window == Python, scores == parasail and Biopython, every alignment re-scores to its score and end, long reads on a long reference land where they came from, window clipping flagged, datagrams and the board's bad-datagram rules, screen tables current"
+    stimulus: "make -C dna model; make -C dna gen-check"
+    check: "each piece == an independent statement (textbook DP, parasail sw_trace/striped, Biopython PairwiseAligner, re-scoring)"
+    no_bins: "independent implementation"
+    tests: [py/dna/dv/test_model.py]
+    status: covered
+  - id: DNA-02
+    kind: feature
+    title: "agreement, mapping accuracy and speed: 3,000 random problems with random scoring vs parasail and Biopython; simulated reads (24-128 bases, substitutions, indels, both strands) on a random 2^20-base reference and one with repeats; clocks per read vs parasail SIMD on one CPU core"
+    stimulus: "python3 dna/model/evaluate.py (~15 min)"
+    check: "dna/model/results.md: scores 3000/3000 == parasail, all == Biopython, unclipped alignments re-score, clipped flagged; reads placed right except short error-heavy reads whose best hit is elsewhere; 21 ms/read both strands = 12.8 GCUPS at 128 bases vs 4-9 GCUPS on one core"
+    no_bins: "Monte Carlo against trusted software"
+    tests: [make/dna:eval]
+    status: covered
+  - id: DNA-03
+    kind: feature
+    title: "core: random reads (lengths 1..128, random scoring, regions, strands, N) with statistics between, edge cases (one base, zero match score, empty region, region at the very end, perfect 128-base read, no reference, window clip, new length, write while queries wait, Ethernet-paced input), bad datagrams of every kind, a full 2^20-base reference; VGA frames"
+    stimulus: "make -C dna test"
+    check: "every answer (results, acks, statistics), the engine clocks against the schedule, and the captured VGA frame == the model's; bad datagrams counted, unanswered, nothing else changes"
+    no_bins: "bit-exact model"
+    tests: [py/dna/dv/test_core.py::test_core_random, py/dna/dv/test_core.py::test_core_edges, py/dna/dv/test_core.py::test_core_bad, py/dna/dv/test_core.py::test_core_full_size]
+    status: covered
+  - id: DNA-04
+    kind: system
+    title: "the whole board top on its pins (both MMCM clocks, the async FIFOs): ARP, reference load, reads on both strands, a misaligned write and other bad datagrams, a burst of queries"
+    stimulus: "make -C dna board: dn_host.py's datagram builders into RMII"
+    check: "every answer == the model's, in order; bad datagrams counted; counters match"
+    no_bins: "system test"
+    tests: [py/dna/dv/test_board.py::test_board_map, py/dna/dv/test_board.py::test_board_bad_and_burst]
+    status: covered
+  - id: DNA-05
+    kind: feature
+    title: "formal: a chain of 2, 3 and 4 PEs == the textbook signed Gotoh recurrences on arbitrary reads, scoring and reference streams (bubbles, restarts, switched-off rows): H exact, E/F floored, direction bits wherever a traceback can look; cover of a started chain"
+    stimulus: "make -C formal dn_pe"
+    check: "prove, prove_r2, prove_r4 and cover PASS; formal/mutate.py: 6 dn_* mutants caught"
+    no_bins: "formal"
+    tests: [formal/dn_pe/dn_pe.sby:prove, formal/dn_pe/dn_pe.sby:prove_r2, formal/dn_pe/dn_pe.sby:prove_r4, formal/dn_pe/dn_pe.sby:cover]
+    status: covered
+  - id: DNA-06
+    kind: feature
+    title: "host program: FASTA load with retries, read mapping with a window of outstanding queries, SAM output, parasail check of every score, the demo with simulated reads, against the model"
+    stimulus: "make -C dna demo"
+    check: "reads placed right; scores == parasail"
+    no_bins: "demo"
+    tests: [make/dna:demo]
+    status: covered
+  - id: DNA-07
+    kind: system
+    title: "on the board: Vivado timing and resources (engine 100 MHz, stack 50 MHz, clock crossings constrained), reads mapped from the PC, the screen on a VGA monitor"
+    stimulus: "dna/scripts/build.tcl in Vivado; the board with dn_host.py"
+    check: "WNS/WHS >= 0; answers == dn_host.py --model"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado 100 MHz met (ec3d605, WNS +0.021 ns PE->PE, WHS +0.016 ns, bus skew met, 42,829 LUT, 22,269 FF, 83.5 BRAM, 0 DSP); board not run"

@@ -425,6 +425,26 @@ MUTANTS = {
     "ld_rot_wrap_wrong": ("../ldpc/rtl/ld_rot.sv",
         "prev[((z + (1 << b)) % Z)*W +: W]", "prev[((z + (1 << b)) % (Z + 1)) % Z*W +: W]",
         "ld_rot/ld_rot.sby:prove"),
+    "dn_ext_on_tie": ("../dna/rtl/dn_pe.sv",
+        "eb = ex > eo;", "eb = ex >= eo;",
+        "dn_pe/dn_pe.sby:prove"),
+    "dn_no_first_diag": ("../dna/rtl/dn_pe.sv",
+        "if (first_i)              d = (!q_o[2] && q_o[1:0] == r_i) ? SB'(sc.ma) : '0;",
+        "if (1'b0)                 d = '0;",
+        "dn_pe/dn_pe.sby:prove"),
+    "dn_hdir_e_before_d": ("../dna/rtl/dn_pe.sv",
+        "dge = d >= en;", "dge = d > en;",
+        "dn_pe/dn_pe.sby:prove"),
+    "dn_n_scores_match": ("../dna/rtl/dn_pe.sv",
+        "else if (q_o[2])          d = dmn_r;", "else if (1'b0)            d = dmn_r;",
+        "dn_pe/dn_pe.sby:prove"),
+    "dn_disabled_f_leaks": ("../dna/rtl/dn_pe.sv",
+        "if (!en_o) begin hn = '0; hgn = '0; fgn = '0; end", "if (!en_o) begin hn = '0; hgn = '0; end",
+        "dn_pe/dn_pe.sby:prove"),
+    "dn_hg_wrong_select": ("../dna/rtl/dn_pe.sv",
+        "eng = eb ? exg : eog;                     fng = fb ? fxg : fog;",
+        "eng = eb ? exg : eog;                     fng = fb ? fog : fxg;",
+        "dn_pe/dn_pe.sby:prove"),
 }
 
 
@@ -437,7 +457,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",
