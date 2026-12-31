@@ -24,7 +24,7 @@ LAB, HEAD, NUM, BAD = 0, 1, 2, 3
 COLOUR = {LAB: 0xCCC, HEAD: 0xEE2, NUM: 0xFFF, BAD: 0xF44}
 TXT_COLOUR = [0xCCC, 0x4E4, 0xF44, 0x6AF]       # the text memory's classes
 VALUES = ["reflen", "queries", "good", "clocks", "cells", "cps", "id", "score", "second", "ref_start1",
-          "ref_end1", "q_start1", "q_end1"]
+          "ref_end1", "q_start1", "q_end1", "span"]
 STATIC = [
     (0, 1, "DNA SEARCH ENGINE   SMITH-WATERMAN WITH AFFINE GAPS   128 CELLS", HEAD, 0),
     (2, 1, "REFERENCE BASES", LAB, 0), (2, 41, "QUERIES", LAB, 0),
@@ -41,7 +41,7 @@ STATIC = [
 ]
 NUMBERS = [
     (2, 38, "reflen", 0), (2, 78, "queries", 0), (3, 38, "good", 0), (3, 78, "clocks", 0),
-    (4, 38, "cells", 6), (4, 78, "cps", 6), (15, 71, "reflen", 0),
+    (4, 38, "cells", 6), (4, 78, "cps", 6), (15, 71, "span", 0),
     (17, 38, "id", 0), (17, 78, "score", 0), (18, 78, "second", 0),
     (19, 38, "ref_start1", 0), (19, 78, "ref_end1", 0), (20, 38, "q_start1", 0), (20, 78, "q_end1", 0),
 ]

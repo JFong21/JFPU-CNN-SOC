@@ -20,7 +20,7 @@ module dn_vga (
     input  logic [8:0]  last_bin,
     input  logic        last_bin_v,
     // shown values (dn_screen.py VALUES), the strand and the status line
-    input  logic [47:0] val [13],
+    input  logic [47:0] val [14],
     input  logic        rev,
     input  logic        nohit,
     input  logic        clipped,
@@ -29,7 +29,7 @@ module dn_vga (
 );
 `include "dn_font.svh"
 `include "dn_screen.svh"
-    localparam int NV = 13;
+    localparam int NV = 14;
     // ---- timing ----------------------------------------------------------------------------------
     logic [1:0] pc;
     logic       pix_en;

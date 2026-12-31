@@ -61,13 +61,14 @@ module dn_core #(
     logic [9:0]          res_n, res_nall, tx_ra, txt_wa;
     logic [7:0]          txt_wd;
     logic [8:0]          cv_a, last_bin;
+    logic [4:0]          cov_sh;
     logic [47:0]         n_cells;
     dn_engine #(.REF_AW (REF_AW)) u_eng (
         .clk, .rst_n, .q_pend, .q_take, .q_ra, .q_rd, .q_m, .q_sc, .q_ma, .q_flags, .q_id, .q_rs, .q_rlen,
         .q_ip, .q_port, .reflen, .rf_ra, .rf_rd,
         .res_v, .res_done, .res_flags, .res_id, .res_s1, .res_s2, .res_rs, .res_re, .res_qs, .res_qe, .res_clk,
         .res_n, .res_nall, .res_ip, .res_port, .tx_ra, .op_rd,
-        .txt_we, .txt_wa, .txt_wd, .cov_clr, .cv_a, .cv_we, .cv_wd, .cv_rd, .last_bin, .last_bin_v,
+        .txt_we, .txt_wa, .txt_wd, .cov_clr, .cv_a, .cv_we, .cv_wd, .cv_rd, .last_bin, .last_bin_v, .cov_sh,
         .n_query, .n_good, .n_clip, .n_cells, .n_busy, .busy
     );
 
@@ -107,10 +108,10 @@ module dn_core #(
             end else sec <= sec + 1'b1;
         end
     end
-    logic [47:0] val [13];
+    logic [47:0] val [14];
     assign val = '{48'(reflen), 48'(n_query), 48'(n_good), 48'(last_clocks), n_cells, cps, 48'(sh_id),
                    48'(last_score), 48'(sh_s2), 48'(sh_rs) + 48'd1, 48'(sh_re) + 48'd1, 48'(sh_qs) + 48'd1,
-                   48'(sh_qe) + 48'd1};
+                   48'(sh_qe) + 48'd1, 48'd512 << cov_sh};
     dn_vga u_vga (
         .clk, .rst_n, .txt_we, .txt_wa, .txt_wd, .cv_a, .cv_we, .cv_wd, .cv_rd, .last_bin, .last_bin_v,
         .val, .rev (sh_rev), .nohit (have_res && !sh_found), .clipped (sh_clip),

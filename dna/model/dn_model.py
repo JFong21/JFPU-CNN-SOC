@@ -541,7 +541,7 @@ class Board:
         import dn_screen as S
         r = self.last
         val = dict(reflen=self.reflen, queries=self.cnt["queries"], good=self.cnt["good_hits"], clocks=clocks,
-                   cells=self.cnt["cells"], cps=cps)
+                   cells=self.cnt["cells"], cps=cps, span=512 << bin_shift(self.reflen))
         if r is not None:
             val.update(id=r["id"], score=r["score"], second=r["second"], ref_start1=r["ref_start"] + 1,
                        ref_end1=r["ref_end"] + 1, q_start1=r["q_start"] + 1, q_end1=r["q_end"] + 1)

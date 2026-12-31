@@ -68,6 +68,7 @@ module dn_engine #(
     input  logic [15:0]          cv_rd,         // a clock after cv_a
     output logic [8:0]           last_bin,
     output logic                 last_bin_v,
+    output logic [4:0]           cov_sh,        // bin = position >> cov_sh (for the plot's axis)
     // counters
     output logic [31:0]          n_query,
     output logic [31:0]          n_good,
@@ -216,6 +217,7 @@ module dn_engine #(
         for (int b = 0; b <= REF_AW; b++) if (l1[b]) bl = b + 1;
         sh = (reflen <= (REF_AW+1)'(512)) ? 5'd0 : 5'(bl - 9);
     end
+    assign cov_sh = sh;
     logic [8:0] bin;
     assign bin = 9'(res_re >> sh);
     logic       good;
