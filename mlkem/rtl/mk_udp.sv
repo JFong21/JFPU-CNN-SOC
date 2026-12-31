@@ -84,12 +84,16 @@ module mk_udp import mk_pkg::*; #(
     logic [11:0] g_len;
     logic [31:0] g_cyc;
     logic [31:0] t_bits;
+    logic        t_tm;                   // test mode when the 'T' came (its reply's length)
+    logic        tx_on, tx_end;          // a reply is going out / its last byte is taken
 
     function automatic logic needs(input logic [7:0] o);
         return o == "W" || o == "G" || o == "R" || o == "T";
     endfunction
     wire first_ours = m_tuser.dport == PORT;
-    wire wait_gnt   = rs == R_FIRST && m_tvalid && first_ours && !rq && needs(m_tdata) && !na_gnt;
+    // (the grant only counts with the request up: the core takes it back a clock after a request
+    // goes, and a request starting in that clock must not ride on it - formal/mk_udp found that)
+    wire wait_gnt   = rs == R_FIRST && m_tvalid && first_ours && !rq && needs(m_tdata) && !(na_gnt && na_req);
     assign m_tready = !wait_gnt;
     wire take = m_tvalid && m_tready;
 
@@ -102,7 +106,7 @@ module mk_udp import mk_pkg::*; #(
         if (!rst_n) begin
             rs <= R_FIRST; rq <= 1'b0; bi <= '0; op <= '0; cip <= '0; cport <= '0; jwait <= 1'b0;
             for (int i = 0; i < 6; i++) hb[i] <= '0;
-            rk <= T_IDLE; rgo <= 1'b0; r_off <= '0; r_n <= '0; g_st <= '0; g_len <= '0; g_cyc <= '0; t_bits <= '0;
+            rk <= T_IDLE; rgo <= 1'b0; r_off <= '0; r_n <= '0; g_st <= '0; g_len <= '0; g_cyc <= '0; t_bits <= '0; t_tm <= 1'b0;
             na_req <= 1'b0; j_go <= 1'b0; j_ps <= '0; j_job <= '0; j_det <= 1'b0; bench_on <= 1'b0; bench_off <= 1'b0;
             n_req <= '0; n_bad <= '0; n_drop <= '0;
         end else begin
@@ -158,7 +162,7 @@ module mk_udp import mk_pkg::*; #(
                             if (h1[0]) bench_on <= 1'b1; else bench_off <= 1'b1;
                             rk <= T_S; rgo <= 1'b1;
                         end else if (o == "T") begin
-                            rk <= T_T; rgo <= 1'b1; t_bits <= trng_bits;
+                            rk <= T_T; rgo <= 1'b1; t_bits <= trng_bits; t_tm <= test_mode;
                         end else begin
                             n_bad <= n_bad + 1'b1;
                             rq <= 1'b0; na_req <= 1'b0;
@@ -178,7 +182,6 @@ module mk_udp import mk_pkg::*; #(
     // ================================================================================================
     // replies
     // ================================================================================================
-    logic        tx_on, tx_end;
     logic [10:0] tb;                     // byte of the reply
     logic [10:0] hl, tl;                 // header length, total length
     logic [12:0] hold;                   // the last frame's wire time
@@ -200,7 +203,7 @@ module mk_udp import mk_pkg::*; #(
             T_G: begin hl = 11'd16; tl = 11'd16; end
             T_R: begin hl = 11'd8;  tl = 11'd8 + 11'(r_n); end
             T_S: begin hl = 11'd168; tl = 11'd168; end
-            default: begin hl = 11'd8; tl = test_mode ? 11'd264 : 11'd8; end
+            default: begin hl = 11'd8; tl = t_tm ? 11'd264 : 11'd8; end
         endcase
     end
     always_comb begin
@@ -237,11 +240,11 @@ module mk_udp import mk_pkg::*; #(
             endcase
             T_S: s_tdata = (tb == 11'd3) ? 8'd0 : v[8 * (3 - int'(o[1:0])) +: 8];
             default: case (tb[2:0])          // T_T
-                3'd3: s_tdata = !test_mode ? 8'(ST_TESTMODE) : trng_fail ? 8'(ST_TRNG) : 8'd0;
-                3'd4: s_tdata = test_mode ? t_bits[31:24] : 8'd0;
-                3'd5: s_tdata = test_mode ? t_bits[23:16] : 8'd0;
-                3'd6: s_tdata = test_mode ? t_bits[15:8] : 8'd0;
-                default: s_tdata = test_mode ? t_bits[7:0] : 8'd0;
+                3'd3: s_tdata = !t_tm ? 8'(ST_TESTMODE) : trng_fail ? 8'(ST_TRNG) : 8'd0;
+                3'd4: s_tdata = t_tm ? t_bits[31:24] : 8'd0;
+                3'd5: s_tdata = t_tm ? t_bits[23:16] : 8'd0;
+                3'd6: s_tdata = t_tm ? t_bits[15:8] : 8'd0;
+                default: s_tdata = t_tm ? t_bits[7:0] : 8'd0;
             endcase
         endcase
     end

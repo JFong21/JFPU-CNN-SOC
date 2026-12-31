@@ -70,6 +70,7 @@ so in the coverage column.
 | `dna` | stand-alone DNA search engine: a reference of up to 2^20 bases loaded over UDP, reads of up to 128 bases searched over the whole reference on both strands by a 128-PE Smith-Waterman systolic array with affine gaps (100 MHz, one base a clock), second-best score, window pass + traceback to CIGAR-like runs, coverage map and alignment text on VGA; no CPU, engine 100 MHz, stack 50 MHz | dna/ (separate top dna/board/nexys_a7_dn_top.sv) |
 | `radar` | stand-alone FMCW radar signal processor: 512 ADC samples x 128 chirps a frame over UDP, Hann windows, a 512-point streaming range FFT per chirp into a corner-turn memory, a 128-point Doppler FFT per range bin, power and a piecewise-linear log map, a two-pass log CFAR (CA or GO, notch, rmin), the 128 first targets back over UDP and the map with marks and the top 12 on VGA; no CPU, 50 MHz | radar/ (separate top radar/board/nexys_a7_rd_top.sv) |
 | `ct` | stand-alone CT scanner reconstruction: a simulated parallel-beam scanner's views (256 photon counts each) over UDP, log2 against the detectors' air scan, the band-limited ramp filter (4 windows) on two views at once in one 512-point complex FFT and its inverse, 16-lane filtered backprojection into a 256 x 256 image, the sinogram and the image building up on VGA with a window and dither, image rows back over UDP; no CPU, 50 MHz | ct/ (separate top ct/board/nexys_a7_ct_top.sv) |
+| `mlkem` | stand-alone ML-KEM (FIPS 203) key exchange: keygen, encaps, decaps for ML-KEM-512/768/1024 over UDP from a PC, the decapsulation key kept on the board, a microcoded engine (Keccak a round a clock, NTT/polynomial unit, 16 KB byte memory), ring-oscillator TRNG with SP 800-90B health tests, a bench loop, the status and speed screen on VGA; no CPU, 50 MHz | mlkem/ (separate top mlkem/board/nexys_a7_mk_top.sv) |
 
 ## How to read the tables
 
@@ -89,7 +90,7 @@ so in the coverage column.
 
 ## Summary
 
-486 scenarios: 20 closed, 425 covered, 41 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+492 scenarios: 20 closed, 430 covered, 42 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -138,6 +139,7 @@ so in the coverage column.
 | [DNA](#dna) DNA search engine (dna/) | 7 | 6 | 0 | 1 | 0 |
 | [RAD](#rad) FMCW radar signal processor (radar/) | 8 | 7 | 0 | 1 | 0 |
 | [CT](#ct) CT scanner image reconstruction (ct/) | 7 | 6 | 0 | 1 | 0 |
+| [MLKEM](#mlkem) ML-KEM (FIPS 203) key exchange (mlkem/) | 6 | 5 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -206,6 +208,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | DNA-07 | on the board: Vivado timing and resources (engine 100 MHz, stack 50 MHz, clock crossings constrained), reads mapped from the PC, the screen on a VGA monitor | gap | Vivado 100 MHz met (ec3d605, WNS +0.021 ns PE->PE, WHS +0.016 ns, bus skew met, 42,829 LUT, 22,269 FF, 83.5 BRAM, 0 DSP); board not run |
 | RAD-08 | on the board: Vivado timing and resources at 50 MHz, frames from rd_host.py, the screen on a VGA monitor | gap | Vivado 50 MHz met (04c1ac4, WNS +1.835 ns rd_text f -> tw_code, 15 levels; WHS +0.030 ns; 8,912 LUT, 8,339 FF, 65 BRAM, 68 DSP); board not run |
 | CT-07 | on the board: Vivado timing and resources at 50 MHz, scans from ct_host.py, the screen on a VGA monitor | gap | Vivado 50 MHz met (abed52d, WNS +3.197 ns RMII in, internal +5.854 ns ct_bp clock enable; WHS +0.007 ns; 15,399 LUT, 13,811 FF, 101.5 BRAM, 136 DSP); board not run |
+| MLKEM-06 | on the board: Vivado timing and resources at 50 MHz (with real ring oscillators), the demo and ACVP from mk_host.py, the screen on a VGA monitor, the TRNG's raw bits looked at | gap | not built yet |
 
 ## CORE
 
@@ -1268,6 +1271,21 @@ log, ramp filter on FFTs and 16-lane filtered backprojection in RTL with no CPU,
 | CT-05 | feature | formal: the display gain divider == a textbook long division for every input (k-induction, done timing, saturation); the pair buffer control for any header order, data pace and freeing (no write into a full bank, go only with room, a half bank never full, a full bank's record steady, full falls only when freed) | make -C formal ct_div ct_in | all tasks PASS; formal/mutate.py: 5 ct_* mutants caught | _formal_ | `formal/ct_div/ct_div.sby:prove`<br>`formal/ct_div/ct_div.sby:cover`<br>`formal/ct_in/ct_in.sby:prove`<br>`formal/ct_in/ct_in.sby:cover` | covered |
 | CT-06 | feature | host program: a head scan through the model to a PNG | make -C ct demo | 360 views backprojected, one done reply, the image written | _demo_ | `make/ct:demo` | covered |
 | CT-07 | system | on the board: Vivado timing and resources at 50 MHz, scans from ct_host.py, the screen on a VGA monitor | ct/scripts/build.tcl in Vivado; the board with ct_host.py | WNS/WHS >= 0; image rows == ct_host.py --model | _lab_ |  | gap: Vivado 50 MHz met (abed52d, WNS +3.197 ns RMII in, internal +5.854 ns ct_bp clock enable; WHS +0.007 ns; 15,399 LUT, 13,811 FF, 101.5 BRAM, 136 DSP); board not run |
+
+## MLKEM
+
+**ML-KEM (FIPS 203) key exchange (mlkem/)** (builds: mlkem)
+
+post-quantum key encapsulation in RTL with no CPU, checked against NIST's ACVP vectors (all 240 through the reference and the microprogram model, a subset bit exact through the engine and the whole board) and against OpenSSL through Python's cryptography both ways
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| MLKEM-01 | feature | models and arithmetic: the FIPS 203 reference and the microprogram model on all 240 ACVP vectors (and a tampered reference failing them), Barrett reduction, Compress and Decompress over every input, the ROM's fields, the TRNG health cutoffs from SP 800-90B's formulas, the screen tables, generated files current | make -C mlkem model; make -C mlkem gen-check | NIST's expected outputs; exhaustive comparison with the reference formulas; scipy's binomial for the APT cutoff | _independent references (NIST vectors, exhaustive inputs)_ | `py/mlkem/dv/test_model.py` | covered |
+| MLKEM-02 | feature | blocks: Keccak sponge jobs (SHA3-256/512 and SHAKE128/256 at the rate edges, two runs plus a literal, streamed at random paces) vs hashlib; the polynomial unit (NTT, inverse, ADD, SUB, MAC first/accumulate, MACA with SampleNTT, CBD eta 3/2 and add, edge values) vs the reference; the engine on ACVP keygen/encaps/decaps/key checks of every set == the vectors and mk_hw.py's memory; TRNG seeds and refusal; the bench's mismatch check; decapsulation clocks equal for valid and modified ciphertexts | make -C mlkem test | hashlib, mlkem_ref, ACVP, mk_hw.py; equal clock counts | _bit-exact references_ | `py/mlkem/dv/test_blocks.py` | covered |
+| MLKEM-03 | system | the whole board top on its pins: NIST vectors through the network in test mode with a bad ek and dk refused; production mode against OpenSSL both ways (768, 1024) and with itself (512), seeds from the PC refused, no key / wrong set / bad request statuses, constant-time decaps; the bench by command and from power-up, jobs refused while it runs, rates; a stuck TRNG failing its health test with seeds refused but PC seeds still working; every test's VGA frame == mk_screen.py's picture of the counters | make -C mlkem board: host/mk_host.py over netstack's simulated cable | ACVP, OpenSSL's encapsulate/decapsulate, counters, pixel-exact frames | _system test_ | `py/mlkem/dv/test_board.py::test_board_acvp_subset`<br>`py/mlkem/dv/test_board.py::test_board_production_openssl`<br>`py/mlkem/dv/test_board.py::test_board_bench`<br>`py/mlkem/dv/test_board.py::test_board_bench_from_reset`<br>`py/mlkem/dv/test_board.py::test_board_trng_stuck` | covered |
+| MLKEM-04 | proof | formal: the network side for any datagrams, back-pressure, grant timing and job results: the stack never kept waiting while a reply is due, byte memory only with the grant and never at the key, one job at a time, AXI-Stream replies (k-induction) | make -C formal mk_udp | all tasks PASS; formal/mutate.py: 5 mk_udp_* mutants caught (one is the stale-grant bug this proof found) | _formal_ | `formal/mk_udp/mk_udp.sby:prove`<br>`formal/mk_udp/mk_udp.sby:cover` | covered |
+| MLKEM-05 | feature | host program: all 240 ACVP vectors through the protocol, and the OpenSSL demo, against the model | make -C mlkem acvp; make -C mlkem demo | 240 match; the board's and OpenSSL's K equal | _demo_ | `make/mlkem:acvp`<br>`make/mlkem:demo` | covered |
+| MLKEM-06 | system | on the board: Vivado timing and resources at 50 MHz (with real ring oscillators), the demo and ACVP from mk_host.py, the screen on a VGA monitor, the TRNG's raw bits looked at | mlkem/scripts/build.tcl in Vivado; the board with mk_host.py | WNS/WHS >= 0; demo MATCH; 240 ACVP vectors | _lab_ |  | gap: not built yet |
 
 ## Test reference forms
 

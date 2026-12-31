@@ -1,0 +1,27 @@
+# mk_udp: the ML-KEM board's network side (mk_udp_formal.sv; mlkem/rtl/mk_udp.sv, guide 86)
+#   prove  the stack never waits on a pending reply, memory only with the grant (never the key),
+#          one job at a time, AXI-Stream replies (k-induction)
+#   cover  an R reply with data, a job finishing after a dropped datagram, W data written
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 30
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 -I . net_pkg.sv mk_pkg.sv mk_udp.sv mk_udp_formal.sv --top mk_udp_formal
+cover: read_slang -j 1 -I . -D COVER net_pkg.sv mk_pkg.sv mk_udp.sv mk_udp_formal.sv --top mk_udp_formal
+prep -top mk_udp_formal
+
+[files]
+../../netstack/rtl/net_pkg.sv
+../../mlkem/rtl/mk_pkg.sv
+../../mlkem/rtl/mk_udp.sv
+mk_udp_formal.sv

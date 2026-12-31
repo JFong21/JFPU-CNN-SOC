@@ -54,7 +54,9 @@ module mk_trng #(
 `ifndef MK_TRNG_REAL
     logic [31:0] xs [NRO];
     int stuck_at = -1;
+`ifndef SYNTHESIS
     initial void'($value$plusargs("trng_stuck=%d", stuck_at));
+`endif
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             for (int i = 0; i < NRO; i++) xs[i] <= 32'h9E3779B9 * 32'(i + 1);

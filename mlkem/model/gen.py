@@ -49,8 +49,8 @@ def prog_svh():
         L.append("        10'd%d: return 128'h%032x;   // %s" % (n, I.encode(i), I.OPNAMES[i["op"]]))
     L += ["        default: return 128'h0;", "    endcase", "endfunction",
           "// mk_entry(set 0..2, job 0..5): the job's first instruction",
-          "function automatic logic [9:0] mk_entry(input logic [1:0] ps, input logic [2:0] job);",
-          "    case ({ps, job})"]
+          "function automatic logic [9:0] mk_entry(input logic [1:0] e_set, input logic [2:0] e_job);",
+          "    case ({e_set, e_job})"]
     for s, row in enumerate(entry):
         for j, e in enumerate(row):
             L.append("        5'd%d: return 10'd%d;   // %d %s" % (s * 8 + j, e, I.SETS[s], I.PROGNAMES[j]))

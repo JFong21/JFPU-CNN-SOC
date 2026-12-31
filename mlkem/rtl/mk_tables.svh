@@ -384,24 +384,24 @@ function automatic logic [8:0] mk_static(input logic [4:0] row, input logic [6:0
         12'd437: return 9'h067;
         12'd438: return 9'h048;
         12'd439: return 9'h067;
-        12'd654: return 9'h015;
-        12'd655: return 9'h00f;
-        12'd656: return 9'h023;
-        12'd657: return 9'h011;
-        12'd658: return 9'h00f;
-        12'd659: return 9'h018;
-        12'd676: return 9'h00f;
-        12'd677: return 9'h018;
-        12'd678: return 9'h00d;
-        12'd679: return 9'h00b;
-        12'd680: return 9'h01a;
-        12'd681: return 9'h01d;
-        12'd698: return 9'h00e;
-        12'd699: return 9'h00f;
-        12'd700: return 9'h00d;
-        12'd701: return 9'h00b;
-        12'd702: return 9'h01a;
-        12'd703: return 9'h01d;
+        12'd662: return 9'h015;
+        12'd663: return 9'h00f;
+        12'd664: return 9'h023;
+        12'd665: return 9'h011;
+        12'd666: return 9'h00f;
+        12'd667: return 9'h018;
+        12'd684: return 9'h00f;
+        12'd685: return 9'h018;
+        12'd686: return 9'h00d;
+        12'd687: return 9'h00b;
+        12'd688: return 9'h01a;
+        12'd689: return 9'h01d;
+        12'd706: return 9'h00e;
+        12'd707: return 9'h00f;
+        12'd708: return 9'h00d;
+        12'd709: return 9'h00b;
+        12'd710: return 9'h01a;
+        12'd711: return 9'h01d;
         12'd786: return 9'h05f;
         12'd787: return 9'h05d;
         12'd791: return 9'h05a;
@@ -572,16 +572,16 @@ function automatic logic [8:0] mk_static(input logic [4:0] row, input logic [6:0
         12'd2324: return 9'h05e;
         12'd2325: return 9'h04f;
         12'd2326: return 9'h04e;
-        12'd2336: return 9'h04e;
-        12'd2337: return 9'h055;
-        12'd2339: return 9'h05c;
-        12'd2340: return 9'h04f;
-        12'd2341: return 9'h054;
-        12'd2342: return 9'h04f;
-        12'd2343: return 9'h04d;
-        12'd2344: return 9'h05e;
-        12'd2345: return 9'h04f;
-        12'd2346: return 9'h04e;
+        12'd2335: return 9'h04e;
+        12'd2336: return 9'h055;
+        12'd2338: return 9'h05c;
+        12'd2339: return 9'h04f;
+        12'd2340: return 9'h054;
+        12'd2341: return 9'h04f;
+        12'd2342: return 9'h04d;
+        12'd2343: return 9'h05e;
+        12'd2344: return 9'h04f;
+        12'd2345: return 9'h04e;
         12'd2434: return 9'h016;
         12'd2435: return 9'h00b;
         12'd2436: return 9'h01d;
@@ -878,8 +878,8 @@ function automatic logic [36:0] mk_field(input logic [5:0] i);
         6'd36: return 37'h11481c7900;   // num jobs
         6'd37: return 37'h1168187d00;   // num errs
         6'd38: return 37'h118818b100;   // num drop
-        6'd39: return 37'h1230188100;   // num ekbad
-        6'd40: return 37'h1258188500;   // num dkbad
+        6'd39: return 37'h122e188100;   // num ekbad
+        6'd40: return 37'h1256188500;   // num dkbad
         6'd41: return 37'h13181d9d10;   // str ljob
         6'd42: return 37'h132811a114;   // str lset
         6'd43: return 37'h134235a518;   // str lst

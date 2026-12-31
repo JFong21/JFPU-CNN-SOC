@@ -255,6 +255,15 @@ def test_board_bench():
     print(log[-600:])
 
 
+def test_board_bench_from_reset():
+    """the bench on by switch from power-up (SW14, set 1024): it waits for the TRNG's start-up test
+    instead of counting refusals as failures"""
+    s = Sim("board_bench_rst", sw=0x4000 | (2 << 12), sec=1 << 18)
+    st = _poll(s.b, lambda st: st["pass"] >= 3, "bench passes")
+    assert st["fail"] == 0 and st["cnt_2_0"] >= 3 and st["cnt_0_0"] == 0, st
+    s.finish()
+
+
 def test_board_trng_stuck():
     """the TRNG stuck at 0 (sim +trng_stuck): the repetition test trips, keygen and encaps with
     TRNG seeds refuse (status 6), 'T' refuses, seeds from the PC (test mode) still work, and the

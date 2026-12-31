@@ -171,7 +171,9 @@ module mk_core import mk_pkg::*; #(
                 end else if (bst == B_IDLE) begin
                     if (na_req) begin
                         na_gnt <= 1'b1;
-                    end else if (bench && !na_gnt) begin
+                    end else if (bench && !na_gnt && trng_ok) begin
+                        // (the bench waits for the TRNG's start-up test, and stops if it fails:
+                        // a loop of refusals would only count failures that aren't the KEM's)
                         automatic logic [1:0] s = (bench_set == 2'd3) ? brot : bench_set;
                         bps <= s; bst <= B_KG; key_v <= 1'b0;
                         e_start <= 1'b1; e_ps <= s; e_job <= J_KEYGEN; e_det <= 1'b0;

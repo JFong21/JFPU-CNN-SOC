@@ -1004,8 +1004,8 @@ function automatic logic [127:0] mk_prog(input logic [9:0] pc);
     endcase
 endfunction
 // mk_entry(set 0..2, job 0..5): the job's first instruction
-function automatic logic [9:0] mk_entry(input logic [1:0] ps, input logic [2:0] job);
-    case ({ps, job})
+function automatic logic [9:0] mk_entry(input logic [1:0] e_set, input logic [2:0] e_job);
+    case ({e_set, e_job})
         5'd0: return 10'd0;   // 512 KEYGEN
         5'd1: return 10'd35;   // 512 ENCAPS
         5'd2: return 10'd78;   // 512 ENCAPS_KEY
