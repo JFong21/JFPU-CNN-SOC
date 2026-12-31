@@ -4629,4 +4629,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado 50 MHz met (162cfdc, WNS +1.642 ns rd_text f -> tw_code, 17 levels; WHS +0.023 ns; 8,907 LUT, 8,339 FF, 65 BRAM, 68 DSP); board not run"
+    open: "Vivado 50 MHz met (04c1ac4, WNS +1.835 ns rd_text f -> tw_code, 15 levels; WHS +0.030 ns; 8,912 LUT, 8,339 FF, 65 BRAM, 68 DSP); board not run"

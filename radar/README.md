@@ -74,8 +74,8 @@ pytest`; formal needs `formal/setup.sh`.
 
 ## Vivado
 
-2023.2, commit 162cfdc: 50 MHz met, WNS +1.642 ns (the text writer's field counter to its
-character code, 17 levels), WHS +0.023 ns; 8,907 LUTs (14%), 8,339 flip-flops, 65 block RAMs
+2023.2, commit 04c1ac4: 50 MHz met, WNS +1.835 ns (the text writer's field counter to its
+character code, 15 levels), WHS +0.030 ns; 8,912 LUTs (14%), 8,339 flip-flops, 65 block RAMs
 (48%), 68 DSPs. Not yet run on a board.
 
 ## Datagrams
