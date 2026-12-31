@@ -91,6 +91,7 @@ module dn_engine #(
     logic [3:0]    ma;
     logic          do_f, do_r, no_al;
     logic [REF_AW:0] rs, re;
+    logic [31:0]     rlen_r;               // the region length, for re (worked out a clock later)
     logic          strand, wpass;           // the pass: reverse strand, window pass
     logic [7:0]    k;                       // COPY / LOAD counter
 
@@ -230,7 +231,7 @@ module dn_engine #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             st <= S_IDLE; q_take <= 1'b0; q_ra <= '0; k <= '0; m <= 8'd1; sc <= '0; ma <= '0;
-            do_f <= 1'b0; do_r <= 1'b0; no_al <= 1'b0; rs <= '0; re <= '0; strand <= 1'b0; wpass <= 1'b0;
+            do_f <= 1'b0; do_r <= 1'b0; no_al <= 1'b0; rs <= '0; re <= '0; rlen_r <= '0; strand <= 1'b0; wpass <= 1'b0;
             fj <= '0; fs <= '0; fe <= '0; feeding <= 1'b0; ld <= 1'b0;
             t_s1 <= '0; t_s2 <= '0; t_i1 <= '0; t_j1 <= '0; t_jm <= '0; ocnt <= '0;
             f_s1 <= '0; f_s2 <= '0; f_i1 <= '0; f_j1 <= '0; have_f <= 1'b0; lb <= '0;
@@ -253,14 +254,11 @@ module dn_engine #(
                         m <= q_m; sc <= q_sc; ma <= q_ma; no_al <= q_flags[2];
                         do_f <= q_flags[0] || !q_flags[1]; do_r <= q_flags[1];
                         res_id <= q_id; res_ip <= q_ip; res_port <= q_port;
-                        // the region: rs = min(start, length), re = min(length, rs + region length)
-                        // (0 = to the end)
-                        begin
-                            automatic logic [32:0] s0 = (33'(q_rs) > 33'(reflen)) ? 33'(reflen) : 33'(q_rs);
-                            automatic logic [33:0] e0 = 34'(s0) + 34'(q_rlen);
-                            rs <= (REF_AW+1)'(s0);
-                            re <= (q_rlen == '0 || e0 > 34'(reflen)) ? reflen : (REF_AW+1)'(e0);
-                        end
+                        // the region: rs = min(start, length) here, re = min(length, rs + region
+                        // length) (0 = to the end) on the first copy clock, from the registered rs
+                        // (reflen can't change while a query runs: dn_cmd holds W/L)
+                        rs <= (33'(q_rs) > 33'(reflen)) ? reflen : (REF_AW+1)'(q_rs);
+                        rlen_r <= q_rlen;
                     end
                 end
                 S_CLR: begin                     // coverage bins to 0, one a clock
@@ -269,6 +267,10 @@ module dn_engine #(
                 end
                 S_COPY: begin                    // aq[k] = the pending query's base k (async read)
                     aq[k[6:0]] <= q_rd;
+                    if (k == '0) begin
+                        automatic logic [33:0] e0 = 34'(rs) + 34'(rlen_r);
+                        re <= (rlen_r == '0 || e0 > 34'(reflen)) ? reflen : (REF_AW+1)'(e0);
+                    end
                     q_ra <= q_ra + 1'b1; k <= k + 1'b1;
                     if (k + 1'b1 == m) begin
                         q_take <= 1'b1; n_query <= n_query + 1'b1; have_f <= 1'b0;
