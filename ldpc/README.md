@@ -89,4 +89,7 @@ converged | bit errors after instead of codewords | codewords a second; BTNC hel
 last codeword's clock count. LED2 blinks per codeword, LED3 when one didn't converge, LED4
 while the decoder works. Clock 50 MHz.
 
-Vivado: not built yet.
+Vivado 2023.2 (22eafdf): 50 MHz met, WNS +3.197 ns (RMII input), worst internal +3.355 ns
+(ld_dec state -> 2,767 clock enables of the per-lane registers, 96% routing: duplicate or
+register that enable first if the clock goes up), WHS +0.030 ns; 20,139 LUT, 12,232 FF, 74 of
+135 BRAM, 1 DSP; ~9 min build. Board not run yet (LDPC-08).
