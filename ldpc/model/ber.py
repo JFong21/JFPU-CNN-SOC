@@ -1,8 +1,9 @@
 """Error-rate curves: the hardware decoder (bit exact: ld_fast.c dec_fixed == ld_model.decode) against
 floating-point decoders of the same code on the same noisy codewords, and published numbers.
 
-    python3 ber.py              all four rates -> results.md, results.png (~1 h on 4 cores)
-    python3 ber.py --quick      fewer codewords (a smoke run, ~5 min)
+    python3 ber.py              all four rates -> results.md, results.png (~25 min on 4 cores; PROCS=n)
+    python3 ber.py --quick      fewer codewords (a smoke run, ~2 min)
+    python3 ber.py --report     results.md/png again from the last run (build/ber_results.json)
     python3 ber.py --tune       the quantizer step and offset grid (rate 1/2 and 5/6)
 
 Conditions (the same for every decoder, so the comparison is fair):
@@ -13,10 +14,12 @@ Conditions (the same for every decoder, so the comparison is fair):
     stop rule of ld_model.py, at most 20 iterations (the board's default)
   * "BP 20" / "BP 50": floating-point layered belief propagation (sum-product), unquantized LLRs,
     stop when H x = 0, at most 20 / 50 iterations: the best a practical decoder of this code does
+  * "flood 20", only at the published points: flooding sum-product, as the published curve's code
   * frame error = any information bit wrong after decoding; bit error rate over information bits
 Each point runs until the hardware decoder has seen 200 frame errors or MAXCW codewords.
 """
 import ctypes
+import json
 import os
 import subprocess
 import sys
@@ -30,6 +33,7 @@ import ld_model as M
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SO = os.path.join(HERE, "build", "ld_fast.so")
+RES_JSON = os.path.join(HERE, "build", "ber_results.json")   # the last full run (--report redraws)
 MAXIT_HW = 20
 POINTS = {"1/2": np.arange(0.75, 2.26, 0.25), "2/3": np.arange(1.5, 3.01, 0.25),
           "3/4": np.arange(2.0, 3.51, 0.25), "5/6": np.arange(2.5, 4.26, 0.25)}
@@ -53,6 +57,7 @@ def lib():
     L.dec_fixed.argtypes = [ctypes.c_void_p, ctypes.c_int, ip, ip, ip, ctypes.c_int] + [ctypes.c_int] * 5 + \
         [ctypes.c_void_p, ip]
     L.dec_bp.argtypes = [ctypes.c_void_p, ctypes.c_int, ip, ip, ip, ctypes.c_int, ctypes.c_void_p, ip]
+    L.dec_flood.argtypes = [ctypes.c_void_p, ctypes.c_int, ip, ip, ip, ctypes.c_int, ctypes.c_void_p, ip]
     L.dec_nms.argtypes = [ctypes.c_void_p, ctypes.c_int, ip, ip, ip, ctypes.c_int, ctypes.c_double,
                           ctypes.c_void_p, ip]
     return L
@@ -82,6 +87,12 @@ class Fast:
                            ctypes.byref(self.conv))
         return self.bits.copy(), it, self.conv.value
 
+    def flood(self, llr, maxit):
+        l = np.ascontiguousarray(llr, np.float64)
+        it = self.L.dec_flood(l.ctypes.data, self.mb, self.d, self.col, self.sh, maxit, self.bits.ctypes.data,
+                              ctypes.byref(self.conv))
+        return self.bits.copy(), it, self.conv.value
+
     def nms(self, llr, maxit, alpha):
         l = np.ascontiguousarray(llr, np.float64)
         it = self.L.dec_nms(l.ctypes.data, self.mb, self.d, self.col, self.sh, maxit, alpha, self.bits.ctypes.data,
@@ -89,7 +100,12 @@ class Fast:
         return self.bits.copy(), it, self.conv.value
 
 
-DECODERS = ("hw", "bp20", "bp50")
+DECODERS = ("hw", "bp20", "bp50", "flood20")
+# flood20 (the published curve's decoder) runs only at the published points
+
+
+def published_point(rate, eb):
+    return any(abs(e - eb) < 1e-6 for e, _ in PUBLISHED.get(rate, ()))
 
 
 def point(args):
@@ -98,6 +114,7 @@ def point(args):
     rng = np.random.default_rng(seed)
     kk = C.k(rate)
     st = {d: dict(fe=0, be=0, it=0) for d in DECODERS}
+    decs = [d for d in DECODERS if d != "flood20" or published_point(rate, eb)]
     n = 0
     while n < maxcw and st["hw"]["fe"] < 200:
         info = rng.integers(0, 2, (200, kk)).astype(np.uint8)
@@ -105,9 +122,11 @@ def point(args):
         _, llr = M.channel_llr(rng, cw, eb, rate)
         q = M.quantize(llr)
         for i in range(len(cw)):
-            for dname in DECODERS:
+            for dname in decs:
                 if dname == "hw":
                     b, it, _ = F.fixed(q[i])
+                elif dname == "flood20":
+                    b, it, _ = F.flood(llr[i], 20)
                 else:
                     b, it, _ = F.bp(llr[i], 20 if dname == "bp20" else 50)
                 e = int((b[:kk] != info[i]).sum())
@@ -133,6 +152,7 @@ def run(maxcw, procs=4):
     with Pool(procs) as p:
         res = p.map(point, jobs, chunksize=1)
     print("%.0f s" % (time.time() - t))
+    json.dump(dict(maxcw=maxcw, res=res), open(RES_JSON, "w"))
     return res
 
 
@@ -178,7 +198,10 @@ def report(res, maxcw):
                                                                                  "bp20": "BP 20"}[d]))
         if r in PUBLISHED:
             pe, pf = zip(*PUBLISHED[r])
-            axs[0].semilogy(pe, pf, "kx", ms=7, label="published BP" if r == "1/2" else None)
+            axs[0].semilogy(pe, pf, "kx", ms=7, label="published (flooding BP 20)" if r == "1/2" else None)
+            fp = [(eb, st["flood20"]["fe"] / n) for _, eb, n, st in rr if published_point(r, eb) and st["flood20"]["fe"]]
+            if fp:
+                axs[0].semilogy(*zip(*fp), "k+", ms=8, label="flooding BP 20 here" if r == "1/2" else None)
     for ax, t in ((axs[0], "codeword (frame) error rate"), (axs[1], "bit error rate")):
         ax.set_xlabel("Eb/N0 (dB)")
         ax.set_title(t)
@@ -187,20 +210,34 @@ def report(res, maxcw):
     fig.tight_layout()
     fig.savefig(os.path.join(HERE, "results.png"), dpi=110)
     pub = ["## Against published numbers", "",
-           "tavildar/LDPC (github.com/tavildar/LDPC, results/wifi_ldpc_qpsk.png): floating-point BP of the",
-           "same codes, QPSK (the same curve as BPSK against Eb/N0), iteration count of the plot not",
-           "stated. Points read off the picture (+-0.02 dB, +-10%), FER at that Eb/N0 here:", "",
-           "| rate | Eb/N0 | published | BP 50 here | BP 20 here | hw here |", "|---|---|---|---|---|---|"]
+           "tavildar/LDPC (github.com/tavildar/LDPC, results/wifi_ldpc_qpsk.png, made by its LdpcC/main.cpp):",
+           "the same codes, QPSK (the same curve as BPSK against Eb/N0), *flooding* sum-product BP, at most",
+           "20 iterations, check inputs clipped to +-20, 250 codeword errors or 10,000 codewords a point (and",
+           "a shortcut: a codeword decoded at a lower Eb/N0 is assumed decoded at the higher ones). Flood 20",
+           "here is the same decoder. Points read off the picture (+-0.02 dB, +-10%); FER at that Eb/N0 here:", "",
+           "| rate | Eb/N0 | published | flood 20 here | BP 20 here (layered) | BP 50 here | hw here |",
+           "|---|---|---|---|---|---|---|"]
     for r, pts in PUBLISHED.items():
         rr = {round(eb, 2): (n, st) for rate, eb, n, st in res if rate == r}
         for eb, f in pts:
             if round(eb, 2) in rr:
                 n, st = rr[round(eb, 2)]
-                pub.append("| %s | %.2f | %.1e | %.1e | %.1e | %.1e |" % (r, eb, f, st["bp50"]["fe"] / n,
-                                                                       st["bp20"]["fe"] / n, st["hw"]["fe"] / n))
+                pub.append("| %s | %.2f | %.1e | %.1e | %.1e | %.1e | %.1e |" % (
+                    r, eb, f, st["flood20"]["fe"] / n, st["bp20"]["fe"] / n, st["bp50"]["fe"] / n, st["hw"]["fe"] / n))
             else:
-                pub.append("| %s | %.2f | %.1e | (not run) | | |" % (r, eb, f))
-    out = lines[:8] + ["## Summary: Eb/N0 (dB) for a codeword error rate", ""] + summ + [""] + pub + [""] + lines[8:]
+                pub.append("| %s | %.2f | %.1e | (not on this run's grid) | | | |" % (r, eb, f))
+    notes = ["## Notes", "",
+             "* Flood 20 here lands on the published points (within the +-10% of reading a plot): the",
+             "  channel, the encoder and the floating-point decoders agree with an independent program.",
+             "  Layered BP gets the same result in about half the iterations, so BP 20 here (layered) is",
+             "  0.2-0.3 dB better than the published flooding curve, and the hardware is level with it or a\n  little better (4-bit layered min-sum, 20 iterations, against floating-point flooding BP, 20).",
+             "* Points with FER below ~1e-3 rest on few codeword errors (the run stops at %d codewords):" % maxcw,
+             "  read them as rough. At rate 1/2 the hardware curve flattens there (6 errors in 100,000 at",
+             "  2.25 dB, BP 50: 1). Every one of those was reported as not converged (no silent wrong",
+             "  codeword), 64 iterations fixed none and BP 50 fixed 5 of 6: small trapping sets (1-8 wrong",
+             "  bits, one oscillation) of the fixed-point decoder. Wider messages (9-bit APP, cap 31) fix",
+             "  some of the six and break others: not studied further.", ""]
+    out = lines[:8] + ["## Summary: Eb/N0 (dB) for a codeword error rate", ""] + summ + [""] + pub + [""] + notes + lines[8:]
     open(os.path.join(HERE, "results.md"), "w").write("\n".join(out) + "\n")
     print("\n".join(summ))
 
@@ -228,4 +265,8 @@ if __name__ == "__main__":
         tune()
     else:
         mc = 4000 if "--quick" in sys.argv else 100_000
-        report(run(mc, int(os.environ.get("PROCS", "4"))), mc)
+        if "--report" in sys.argv:          # again from the last run's results
+            j = json.load(open(RES_JSON))
+            report([tuple(x) for x in j["res"]], j["maxcw"])
+        else:
+            report(run(mc, int(os.environ.get("PROCS", "4"))), mc)

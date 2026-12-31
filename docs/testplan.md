@@ -66,6 +66,7 @@ so in the coverage column.
 | `ids` | stand-alone passive network intrusion detection sensor: every sniffed frame (netstack's receiver tapped) -> capture ring -> Ethernet/VLAN/IPv4/TCP/UDP parsing -> 256-entry TCP flow table with per-stream match state (retransmits trimmed, holes reported) -> 256 regex rules as one 1,024-position bit-parallel shift-and NFA (Navarro-Raffinot subtraction for optionals), 1 byte per clock -> alerts over UDP; rules loaded over UDP (double banked, generations); no CPU, 50 MHz. PC side ids/host/ids_load.py, ids_alerts.py, ids_traffic.py; harmless synthetic test patterns only | ids/ (separate top ids/board/nexys_a7_ids_top.sv) |
 | `wind` | stand-alone wind tunnel: a D2Q9 lattice Boltzmann fluid solver (incompressible BGK, 16-bit fixed point, exact mass and momentum conservation) on a 256 x 64 grid in place in one block RAM, one cell per clock (~6,100 steps/s at 100 MHz), bounce-back obstacles drawn with a PS/2 keyboard (brush, presets, painter), velocity inlet, pressure outlet, no-slip walls; speed and vorticity shown live on VGA; no CPU | wind/ (separate top wind/board/nexys_a7_wt_top.sv) |
 | `stereo` | stand-alone stereo depth camera: left/right 320 x 240 pairs over UDP, 9x7 census + 4-path semi-global matching (64 disparities, quarter-pixel parabola, left-right check, 3x3 median) streaming from a 16-row ring, three disparity buffers newest-wins, Turbo-coloured depth on VGA; no CPU | stereo/ (separate top stereo/board/nexys_a7_sd_top.sv) |
+| `ldpc` | stand-alone LDPC decoder: 802.11n n = 1944 codewords (rates 1/2, 2/3, 3/4, 5/6) as 4-bit soft values over UDP, layered offset min-sum with 81 check-node lanes and one rotator, two banks and two output slots, PRBS test-pattern error counting, damaged and repaired 320 x 240 pictures side by side on VGA with live counters; no CPU, 50 MHz | ldpc/ (separate top ldpc/board/nexys_a7_ld_top.sv) |
 
 ## How to read the tables
 
@@ -85,7 +86,7 @@ so in the coverage column.
 
 ## Summary
 
-456 scenarios: 20 closed, 399 covered, 37 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+464 scenarios: 20 closed, 406 covered, 38 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -130,6 +131,7 @@ so in the coverage column.
 | [IDS](#ids) Network threat detector: regex rules on every TCP/UDP payload at line rate, TCP streams across segments, rules loaded over UDP (separate top, guide 79) | 10 | 9 | 0 | 1 | 0 |
 | [WT](#wt) Hardware wind tunnel: lattice Boltzmann fluid solver with keyboard-drawn obstacles on VGA (separate top, guide 80) | 8 | 7 | 0 | 1 | 0 |
 | [DEPTH](#depth) stereo depth camera (stereo/) | 8 | 7 | 0 | 1 | 0 |
+| [LDPC](#ldpc) LDPC error-correcting decoder (ldpc/) | 8 | 7 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -194,6 +196,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | IDS-09 | on the board: Vivado timing and resources at 50 MHz; rules loaded and tcpreplay traffic from a PC over a real cable, alerts collected | gap | Vivado 2023.2 (8170571, reviewed RTL): 50 MHz met, WNS +3.197 ns (RMII input; worst internal +3.645 ns ids_ctl collector address), WHS +0.034 ns, 15,402 LUT, 16,355 FF, 37 RAMB36 + 2 RAMB18, 0 DSP; board not run (PC steps /mnt/project-files/ids/pc-steps.md) |
 | WT-08 | on the board: Vivado timing and resources at 100 MHz, the flow on a VGA monitor, drawing with a USB keyboard | gap | Vivado 100 MHz met (aba6b29, WNS +0.081 ns, WHS +0.024 ns, 3,606 LUT, 84 RAMB36 + 5 RAMB18, 20 DSP); board not run |
 | DEPTH-08 | on the board: Vivado timing and resources at 50 MHz, two cameras or still pairs from the PC, depth on a VGA monitor | gap | Vivado 50 MHz met (eff32c8, WNS +0.101 ns, WHS +0.033 ns, 30,121 LUT, 13,312 FF, 127.5 BRAM, 0 DSP); board not run |
+| LDPC-08 | on the board: Vivado timing and resources at 50 MHz, pictures from the PC on a VGA monitor, the error-rate curve measured by the board | gap | Vivado not run yet; board not run |
 
 ## CORE
 
@@ -1190,6 +1193,23 @@ census + semi-global matching in RTL, checked bit exact against stereo/model/sd_
 | DEPTH-06 | system | the whole board top on its pins: Ethernet RMII frames from sd_send.py's datagram builder, bad and late datagrams, lost rows, line-rate input, sender stop and restart, 7-segment counters, BTNC cycles, VGA | make -C stereo board | screen == model frame; status counters (control port) match what was sent | _system test_ | `py/stereo/dv/test_board.py::test_board_depth`<br>`py/stereo/dv/test_board.py::test_board_lost_bad_late`<br>`py/stereo/dv/test_board.py::test_board_line_rate`<br>`py/stereo/dv/test_board.py::test_board_stale_restart` | covered |
 | DEPTH-07 | feature | formal: three-buffer control never writes the shown buffer, keeps the newest done frame, shows only finished frames, a swap needs a done frame; cover of every role change | make -C formal sd_bufctl | prove + cover PASS; formal/mutate.py: 5 sd_* mutants caught | _formal_ | `formal/sd_bufctl/sd_bufctl.sby:prove`<br>`formal/sd_bufctl/sd_bufctl.sby:cover` | covered |
 | DEPTH-08 | system | on the board: Vivado timing and resources at 50 MHz, two cameras or still pairs from the PC, depth on a VGA monitor | stereo/scripts/build.tcl in Vivado; the board | WNS/WHS >= 0; near objects warm, far cold | _lab_ |  | gap: Vivado 50 MHz met (eff32c8, WNS +0.101 ns, WHS +0.033 ns, 30,121 LUT, 13,312 FF, 127.5 BRAM, 0 DSP); board not run |
+
+## LDPC
+
+**LDPC error-correcting decoder (ldpc/)** (builds: ldpc)
+
+layered min-sum decoder in RTL, checked bit exact against ldpc/model/ld_model.py, whose error rate is measured next to floating-point belief propagation and a published curve
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| LDPC-01 | feature | reference model: base matrices (structure, row weights, a row of the standard's table), systematic encoder (H c = 0), generated RTL tables current, the RTL's rotated schedule == the model's decoder, C copy == model, PRBS-31 recurrence and seed rule, datagram packing, pictures, screen text | make -C ldpc model: random words, channel noise at several Eb/N0 | each piece == an independent re-statement (full H matrix, plain rotated-domain decoder, LFSR recurrence) | _independent implementation_ | `py/ldpc/dv/test_model.py` | covered |
+| LDPC-02 | feature | error rate against Eb/N0 (BPSK, white Gaussian noise) for all four rates: the hardware's 4-bit min-sum next to floating-point layered BP (20 and 50 iterations) on the same codewords, and a published floating-point curve | make -C ldpc eval: until 200 codeword errors or 100,000 codewords a point | model/results.md: Eb/N0 for 1% codeword errors, hw vs BP 50: 1/2 1.60 vs 1.34, 2/3 2.30 vs 2.14, 3/4 2.82 vs 2.71, 5/6 3.57 vs 3.44 dB (0.11-0.26 dB loss); flooding BP 20 here == the published tavildar/LDPC points (same decoder) within plot-reading accuracy, hw level with or better than it; rate 1/2 hw curve flattens below 1e-3 (trapping sets, all reported not converged) | _Monte Carlo against floating point and a published curve_ | `make/ldpc:eval` | covered |
+| LDPC-03 | feature | decoder alone: soft values of noisy codewords of every rate into the loader port, decoded bits off the unload port, iteration count, converged flag; the iteration limit from 1 to 64 | make -C ldpc units | bits, iterations and converged == ld_model.decode for every codeword | _bit-exact model_ | `py/ldpc/dv/test_dec.py::test_rate`<br>`py/ldpc/dv/test_dec.py::test_maxit` | covered |
+| LDPC-04 | feature | core: datagram-shaped input at several byte paces and gaps, mixed rates and limits, test pattern counters; whole pictures at rates 1/2 and 3/4 with the VGA pins grabbed | make -C ldpc test | every decoded codeword, the counters, both frame buffers and the VGA picture == the model's | _bit-exact model_ | `py/ldpc/dv/test_core.py::test_mixed`<br>`py/ldpc/dv/test_core.py::test_picture` | covered |
+| LDPC-05 | system | the whole board top on its pins: a picture at the Ethernet's rate, test-pattern codewords of every rate with bad datagrams (wrong magic, short, long) and another port mixed in, overrun (hopeless noise at 64 iterations, the stack holds and then drops) | make -C ldpc board: ld_send.py's datagram builders into RMII | pictures and status counters == model; bad datagrams counted; under overrun every codeword taken is decoded exactly, in order | _system test_ | `py/ldpc/dv/test_board.py::test_board_picture`<br>`py/ldpc/dv/test_board.py::test_board_test_pattern_bad`<br>`py/ldpc/dv/test_board.py::test_board_overrun` | covered |
+| LDPC-06 | feature | formal: bank and slot turns (a load only into a free bank, the decoder's bank never loaded, its unload slot free, the output slot never the unload one, codewords decoded and output in order, none twice or skipped); cover of both banks and both slots full | make -C formal ld_ctl | prove + cover PASS; formal/mutate.py: 4 ld_* control mutants caught | _formal_ | `formal/ld_ctl/ld_ctl.sby:prove`<br>`formal/ld_ctl/ld_ctl.sby:cover` | covered |
+| LDPC-07 | feature | formal: the 81-lane rotator rotates by r mod 81 for every r < 81 and every input, lane bits together | make -C formal ld_rot | prove PASS; formal/mutate.py: wrong wrap mutant caught | _formal_ | `formal/ld_rot/ld_rot.sby:prove` | covered |
+| LDPC-08 | system | on the board: Vivado timing and resources at 50 MHz, pictures from the PC on a VGA monitor, the error-rate curve measured by the board | ldpc/scripts/build.tcl in Vivado; the board with ld_send.py | WNS/WHS >= 0; repaired picture clean above the waterfall; board counters match ld_send.py's model | _lab_ |  | gap: Vivado not run yet; board not run |
 
 ## Test reference forms
 

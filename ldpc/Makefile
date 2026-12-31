@@ -9,9 +9,9 @@
 #   make units        the decoder alone vs the model, every rate and the iteration limit (~1 min)
 #   make test         the core (loader, decoder, output, VGA) vs the model bit for bit: mixed rates,
 #                     input paces, whole pictures and the VGA pins (~3 min)
-#   make board        the whole board top with a PC on its Ethernet pins (~30 min)
+#   make board        the whole board top with a PC on its Ethernet pins (~2 min)
 #   make formal       k-induction of the bank/slot turns (formal/ld_ctl) + the rotator (formal/ld_rot)
-#   make eval         error rate vs Eb/N0: the hardware decoder next to floating-point BP (~1 h)
+#   make eval         error rate vs Eb/N0: the hardware decoder next to floating-point BP (~25 min)
 #   make tune         the quantizer step / offset grid
 #   make lint         Verilator -Wall lint of the board top
 #   make est          open-source size/timing estimate (needs study/timing/setup.sh tools)

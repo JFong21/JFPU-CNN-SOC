@@ -191,7 +191,37 @@ enough to need fewer than about 16 iterations, the Ethernet link is the limit.
    floating-point layered BP with 20 and 50 iterations, on the very same noisy codewords, and
    against a published floating-point curve.
 
-GUIDE_RESULTS
+Eb/N0 needed for 1% and 0.1% of codewords wrong (lower is better):
+
+| rate | 1%: board | BP 20 | BP 50 | board behind BP 50 | 0.1%: board | BP 50 |
+|---|---|---|---|---|---|---|
+| 1/2 | 1.60 dB | 1.43 | 1.34 | 0.26 dB | 1.82 | 1.57 |
+| 2/3 | 2.30 dB | 2.18 | 2.14 | 0.16 dB | 2.48 | 2.35 |
+| 3/4 | 2.82 dB | 2.75 | 2.71 | 0.11 dB | 3.02 | 2.90 |
+| 5/6 | 3.57 dB | 3.50 | 3.44 | 0.12 dB | 3.80 | 3.67 |
+
+![error rates: the board's decoder (solid) against floating-point layered BP with 20 and 50
+iterations, and the published points (x)](../../ldpc/model/results.png)
+
+So the 4-bit min-sum decoder costs 0.1 to 0.26 dB against floating-point BP with 50
+iterations: the price of comparisons instead of tanh, 4-bit inputs and 20 iterations. The
+loss is largest at rate 1/2 (`make tune` is the place to find out why).
+
+Comparing with someone else's curve needs care, because "BP" isn't one thing. The published
+curve used here ([tavildar/LDPC](https://github.com/tavildar/LDPC)) looked 0.2-0.3 dB *worse*
+than our floating-point BP, which is suspicious until you read its source: it uses the
+**flooding** schedule with 20 iterations. Running that same decoder here lands on all 8
+published points within the accuracy of reading a plot. That is the real check: our channel,
+encoder and BP agree with an independent program. And it shows the layered schedule's worth:
+the board's 4-bit layered min-sum is level with (or slightly better than) floating-point
+flooding BP at the same 20 iterations.
+
+One more honest note. At rate 1/2 below 0.1% codeword errors, the board's curve flattens: at
+2.25 dB, 6 failures in 100,000 against 1 for BP 50. All six were small **trapping sets**
+(1-8 bits stuck wrong, one oscillating) that more iterations don't fix. The good news: the
+board reported every one of them as "not converged", so a receiver would ask for a resend
+rather than accept a wrong codeword. Trapping sets and the error floor they cause are a big
+topic in LDPC design; `model/results.md` has the details.
 
 ## 82.8 Try it
 
@@ -203,7 +233,8 @@ GUIDE_RESULTS
   lower `--ebn0` until the right picture starts to break up: that's the waterfall, live.
   `--ber 0.5:2.5:0.25` measures the curve with the board's own counters.
 
-Ideas for more: a second decoder core to beat the Ethernet limit at high noise, 5G NR's base
+Ideas for more: study and lower the rate-1/2 error floor (wider messages, a different offset
+per rate), a second decoder core to beat the Ethernet limit at high noise, 5G NR's base
 graphs (Z up to 384, lifting sizes chosen per block), normalized min-sum (multiply by 0.75
 instead of subtracting), or early termination of hopeless codewords.
 

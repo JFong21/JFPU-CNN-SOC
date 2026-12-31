@@ -27,7 +27,30 @@ matplotlib`; `eval` and the model tests compile `model/ld_fast.c` with gcc.
 
 ## Error rate
 
-RESULTS_SECTION
+`make eval` (`model/ber.py`): BPSK on white Gaussian noise, Eb/N0 per information bit, random
+codewords, every decoder on the same noisy codewords, each point until the hardware decoder
+saw 200 codeword errors or 100,000 codewords. "hw" is the board's decoder bit for bit (4-bit
+inputs, layered offset min-sum, at most 20 iterations); BP 50 is floating-point layered belief
+propagation with up to 50 iterations, about the best a practical decoder of this code does.
+
+| rate | Eb/N0 for 1% codeword errors: hw | BP 20 | BP 50 | hw behind BP 50 | at 0.1%: hw | BP 50 | behind |
+|---|---|---|---|---|---|---|---|
+| 1/2 | 1.60 dB | 1.43 | 1.34 | 0.26 dB | 1.82 | 1.57 | 0.25 dB |
+| 2/3 | 2.30 dB | 2.18 | 2.14 | 0.16 dB | 2.48 | 2.35 | 0.14 dB |
+| 3/4 | 2.82 dB | 2.75 | 2.71 | 0.11 dB | 3.02 | 2.90 | 0.13 dB |
+| 5/6 | 3.57 dB | 3.50 | 3.44 | 0.12 dB | 3.80 | 3.67 | 0.13 dB |
+
+The 4-bit hardware decoder gives up 0.11 to 0.26 dB against floating-point BP with 2.5 times
+the iterations, the most at rate 1/2. Against a published curve for the same codes
+([tavildar/LDPC](https://github.com/tavildar/LDPC), floating-point *flooding* BP with 20
+iterations): the same flooding decoder run here lands on its 8 points within the accuracy of
+reading the plot, which cross-checks the channel, the encoder and the BP here against an
+independent program; the hardware decoder is level with that published curve or slightly
+better, because the layered schedule needs about half the iterations of flooding. Below 0.1%
+codeword errors at rate 1/2 the hardware curve flattens (a few small trapping sets of the
+fixed-point decoder, all reported as not converged, never a silent wrong codeword); those
+points rest on few errors. Every table, the published comparison and the notes:
+[model/results.md](model/results.md), curves: [model/results.png](model/results.png).
 
 ## How it works
 

@@ -5,6 +5,9 @@
  *   dec_bp     floating-point layered belief propagation (sum-product, the exact check rule),
  *              stopping when H x = 0: the "ideal" decoder the hardware is compared with
  *   dec_nms    floating-point layered normalized min-sum (scale alpha), same stop
+ *   dec_flood  floating-point *flooding* belief propagation (every check from the last
+ *              iteration's totals, then every total), inputs to the check rule clipped to +-20,
+ *              same stop: the decoder of the published curve ber.py compares with
  * The code is given as tables: for layer l, d[l] blocks with columns col[] and shifts sh[]
  * (flattened). Z = 81, N = 1944. Bit order: j * Z + z. */
 #include <math.h>
@@ -163,4 +166,48 @@ int dec_bp(const double *llr, int mb, const int *d, const int *col, const int *s
 int dec_nms(const double *llr, int mb, const int *d, const int *col, const int *sh, int maxit, double alpha,
             uint8_t *bits, int *conv) {
     return dec_float(llr, mb, d, col, sh, maxit, 1, alpha, bits, conv);
+}
+
+int dec_flood(const double *llr, int mb, const int *d, const int *col, const int *sh, int maxit,
+              uint8_t *bits, int *conv) {
+    static double app[N], nxt[N];
+    static double R[MBMAX][DMAX][Z];
+    int it;
+    memcpy(app, llr, sizeof app);
+    memset(R, 0, sizeof R);
+    *conv = 0;
+    for (it = 0; it < maxit; it++) {
+        memcpy(nxt, llr, sizeof nxt);
+        int off = 0;
+        for (int l = 0; l < mb; l++) {
+            int dl = d[l];
+            for (int z = 0; z < Z; z++) {
+                int vi[DMAX];
+                double t[DMAX], pre[DMAX + 1], suf[DMAX + 1];
+                for (int k = 0; k < dl; k++) {
+                    vi[k] = col[off + k] * Z + (z + sh[off + k]) % Z;
+                    double x = app[vi[k]] - R[l][k][z];
+                    if (x > 20) x = 20;
+                    if (x < -20) x = -20;
+                    t[k] = tanh(x / 2);
+                }
+                pre[0] = 1;
+                for (int k = 0; k < dl; k++) pre[k + 1] = pre[k] * t[k];
+                suf[dl] = 1;
+                for (int k = dl - 1; k >= 0; k--) suf[k] = suf[k + 1] * t[k];
+                for (int k = 0; k < dl; k++) {
+                    double e = pre[k] * suf[k + 1];
+                    if (e > 0.999999999999) e = 0.999999999999;
+                    if (e < -0.999999999999) e = -0.999999999999;
+                    R[l][k][z] = 2 * atanh(e);
+                    nxt[vi[k]] += R[l][k][z];
+                }
+            }
+            off += dl;
+        }
+        memcpy(app, nxt, sizeof app);
+        if (syndrome_ok(app, mb, d, col, sh)) { *conv = 1; it++; break; }
+    }
+    for (int i = 0; i < N; i++) bits[i] = app[i] < 0;
+    return it;
 }
