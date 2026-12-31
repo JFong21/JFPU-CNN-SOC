@@ -11,7 +11,9 @@
 // two compares and a choice: a PE keeps E - ge (not E) and the three possible diagonal terms
 // Hup + ma, Hup - mi, Hup - mn (from the last beat's Hup); it sends down H, H - goe and F - ge
 // (not F), and keeps its own H - goe for the next column's E. H - goe is chosen with the same
-// select as H from d - goe, E - goe and F - goe (the floor commutes with max). The floors make
+// select as H from d - goe, E - goe and F - goe (the floor commutes with max),
+// and E - goe and F - goe are chosen in turn, by E's and F's own selects, from two candidates each
+// subtracted straight from the registers (so no subtraction waits for a compare). The floors make
 // all of these exactly the textbook values floored at 0 (formal/dn_pe proves it).
 //
 // The column's best cell travels down one clock behind the column: (m_o, mi_o) = this row's last
@@ -64,7 +66,7 @@ module dn_pe #(
         return (a > SB'(b)) ? a - SB'(b) : '0;
     endfunction
 
-    logic [SB-1:0] d, eo, ex, en, fn, hn, hgn, fgn, egn;
+    logic [SB-1:0] d, eo, ex, en, fn, hn, hgn, fgn, egn, eog, exg, fog, fxg, eng, fng;
     logic          eb, fb, dge, fgt, z;
     logic [1:0]    hdir;
     always_comb begin
@@ -75,11 +77,15 @@ module dn_pe #(
         eo = first_i ? '0 : hg_o;  ex = first_i ? '0 : eg_r;
         eb = ex > eo;              en = eb ? ex : eo;
         fb = fg_i > hg_i;          fn = fb ? fg_i : hg_i;
+        // E - goe and F - goe, from the candidates (the same selects as E and F)
+        eog = first_i ? '0 : sub0(hg_o, sc.goe);  exg = first_i ? '0 : sub0(eg_r, sc.goe);
+        fog = sub0(hg_i, sc.goe);                 fxg = sub0(fg_i, sc.goe);
+        eng = eb ? exg : eog;                     fng = fb ? fxg : fog;
         // H = max(d, E, F); hdir: 0 when H = 0, else the first of d, E, F that equals it
         dge = d >= en;
         fgt = fn > d && fn > en;
         hn  = fgt ? fn : (dge ? d : en);
-        hgn = fgt ? sub0(fn, sc.goe) : (dge ? sub0(d, sc.goe) : sub0(en, sc.goe));
+        hgn = fgt ? fng : (dge ? sub0(d, sc.goe) : eng);
         z   = d == '0 && en == '0 && fn == '0;
         if (z)         hdir = 2'd0;
         else if (fgt)  hdir = 2'd3;

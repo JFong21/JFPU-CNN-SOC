@@ -48,6 +48,8 @@ opt_design
 place_design
 phys_opt_design
 route_design
+# a post-route pass when a few picoseconds are missing (it only runs when setup fails)
+if {[get_property SLACK [get_timing_paths -delay_type max]] < 0} { phys_opt_design }
 write_checkpoint -force $outdir/post_route.dcp
 
 report_utilization -file $outdir/utilization.rpt

@@ -442,8 +442,8 @@ MUTANTS = {
         "if (!en_o) begin hn = '0; hgn = '0; fgn = '0; end", "if (!en_o) begin hn = '0; hgn = '0; end",
         "dn_pe/dn_pe.sby:prove"),
     "dn_hg_wrong_select": ("../dna/rtl/dn_pe.sv",
-        "hgn = fgt ? sub0(fn, sc.goe) : (dge ? sub0(d, sc.goe) : sub0(en, sc.goe));",
-        "hgn = fgt ? sub0(fn, sc.goe) : sub0(d, sc.goe);",
+        "eng = eb ? exg : eog;                     fng = fb ? fxg : fog;",
+        "eng = eb ? exg : eog;                     fng = fb ? fog : fxg;",
         "dn_pe/dn_pe.sby:prove"),
 }
 
