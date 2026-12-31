@@ -1,0 +1,25 @@
+# ct_div: the CT scanner's display gain divider (ct_div_formal.sv; ct/rtl/ct_div.sv, guide 85)
+#   prove  done timing, the long-division invariant, and q = min((num << 8) / den, 2^23 - 1) for
+#          every num and den (k-induction)
+#   cover  a saturated quotient; the largest divisor
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 32
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 ct_div.sv ct_div_formal.sv --top ct_div_formal
+cover: read_slang -j 1 -D COVER ct_div.sv ct_div_formal.sv --top ct_div_formal
+prep -top ct_div_formal
+
+[files]
+../../ct/rtl/ct_div.sv
+ct_div_formal.sv

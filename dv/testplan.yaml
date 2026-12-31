@@ -236,6 +236,9 @@ builds:
   radar:
     what: "stand-alone FMCW radar signal processor: 512 ADC samples x 128 chirps a frame over UDP, Hann windows, a 512-point streaming range FFT per chirp into a corner-turn memory, a 128-point Doppler FFT per range bin, power and a piecewise-linear log map, a two-pass log CFAR (CA or GO, notch, rmin), the 128 first targets back over UDP and the map with marks and the top 12 on VGA; no CPU, 50 MHz"
     select: "radar/ (separate top radar/board/nexys_a7_rd_top.sv)"
+  ct:
+    what: "stand-alone CT scanner reconstruction: a simulated parallel-beam scanner's views (256 photon counts each) over UDP, log2 against the detectors' air scan, the band-limited ramp filter (4 windows) on two views at once in one 512-point complex FFT and its inverse, 16-lane filtered backprojection into a 256 x 256 image, the sinogram and the image building up on VGA with a window and dither, image rows back over UDP; no CPU, 50 MHz"
+    select: "ct/ (separate top ct/board/nexys_a7_ct_top.sv)"
 
 sections:
 
@@ -4630,3 +4633,67 @@ sections:
     tests: []
     status: gap
     open: "Vivado 50 MHz met (04c1ac4, WNS +1.835 ns rd_text f -> tw_code, 15 levels; WHS +0.030 ns; 8,912 LUT, 8,339 FF, 65 BRAM, 68 DSP); board not run"
+
+# ==================================================================================================
+- id: CT
+  title: "CT scanner image reconstruction (ct/)"
+  builds: [ct]
+  about: "log, ramp filter on FFTs and 16-lane filtered backprojection in RTL with no CPU, checked bit exact against ct/model/ct_model.py, whose images are checked against a float FBP, scikit-image's iradon and the independent phantoms of ct/model/ct_scene.py"
+  scenarios:
+  - id: CT-01
+    kind: feature
+    title: "reference model: log2 within its table bound, the filter tables (4 windows) == the band-limited ramp's DFT, the two-views-in-one-FFT path == a direct convolution of each view, interpolation and geometry, reconstructions vs float FBP and the phantom, vs scikit-image's iradon, the display window and dither, datagrams and screen text, generated tables current"
+    stimulus: "make -C ct model; make -C ct gen-check"
+    check: "each piece == an independent statement (numpy convolution, float FBP, scikit-image, ct_scene's exact line integrals)"
+    no_bins: "independent implementation"
+    tests: [py/ct/dv/test_model.py]
+    status: covered
+  - id: CT-02
+    kind: feature
+    title: "image quality: board vs float vs scikit-image on four phantoms, noise against dose, the four filter windows (rod contrast against noise), number of views, the air calibration, metal"
+    stimulus: "python3 ct/model/evaluate.py (~25 s)"
+    check: "ct/model/results.md: board vs float FBP 0.71-0.78 HU rms (2.06 with steel), vs scikit-image 1.4-4.1 HU; noise x sqrt(dose) ~44 HU; Ram-Lak 1.5 mm rods 32% at 63 HU noise, Hann 5% at 24 HU; 30 views 150 HU, 240+ ~37.6; no air scan 75 HU of rings vs 0.9; steel 321 HU of streaks"
+    no_bins: "Monte Carlo against float references"
+    tests: [make/ct:eval]
+    status: covered
+  - id: CT-03
+    kind: feature
+    title: "core: a whole head scan with its VGA frame and a clocks-a-pair bound; every pairing rule (air, lone views closed by a first, last flags, lost views, a scan whose first view was lost starting by its scan number); settings, filters, presets and clamps with the VGA pins; a new filter in the middle of a scan (each pair keeps the window in force when it closed); accumulator saturation (800 views of steel) and random views at random angles; scans back to back"
+    stimulus: "make -C ct test"
+    check: "every accumulator, the display and sinogram memories, the counters, the done replies and captured VGA frames == the model; 4,096 clocks a pair"
+    no_bins: "bit-exact model"
+    tests: [py/ct/dv/test_core.py::test_core_head, py/ct/dv/test_core.py::test_core_rules, py/ct/dv/test_core.py::test_core_cfg, py/ct/dv/test_core.py::test_core_extremes, py/ct/dv/test_core.py::test_core_scans_back_to_back, py/ct/dv/test_core.py::test_core_cfg_mid_scan, py/ct/dv/test_core.py::test_core_lost_first]
+    status: covered
+  - id: CT-04
+    kind: system
+    title: "the whole board top on its pins: ARP, an air scan and a scan, image rows read back, a configuration, queries, malformed datagrams; scans sent back to back with views held in the stack and a query between them that costs scan 2 its first view at the wire's pace"
+    stimulus: "make -C ct board: ct_host.py's datagram builders into RMII"
+    check: "every reply and image row == the model's; counters match"
+    no_bins: "system test"
+    tests: [py/ct/dv/test_board.py::test_board_scan, py/ct/dv/test_board.py::test_board_back_to_back]
+    status: covered
+  - id: CT-05
+    kind: feature
+    title: "formal: the display gain divider == a textbook long division for every input (k-induction, done timing, saturation); the pair buffer control for any header order, data pace and freeing (no write into a full bank, go only with room, a half bank never full, a full bank's record steady, full falls only when freed)"
+    stimulus: "make -C formal ct_div ct_in"
+    check: "all tasks PASS; formal/mutate.py: 5 ct_* mutants caught"
+    no_bins: "formal"
+    tests: [formal/ct_div/ct_div.sby:prove, formal/ct_div/ct_div.sby:cover, formal/ct_in/ct_in.sby:prove, formal/ct_in/ct_in.sby:cover]
+    status: covered
+  - id: CT-06
+    kind: feature
+    title: "host program: a head scan through the model to a PNG"
+    stimulus: "make -C ct demo"
+    check: "360 views backprojected, one done reply, the image written"
+    no_bins: "demo"
+    tests: [make/ct:demo]
+    status: covered
+  - id: CT-07
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz, scans from ct_host.py, the screen on a VGA monitor"
+    stimulus: "ct/scripts/build.tcl in Vivado; the board with ct_host.py"
+    check: "WNS/WHS >= 0; image rows == ct_host.py --model"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "not built yet"
