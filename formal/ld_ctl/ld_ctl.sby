@@ -1,0 +1,25 @@
+# ld_ctl: the LDPC decoder's bank and slot turns (ld_ctl_formal.sv; ldpc/rtl/ld_ctl.sv, guide 82)
+#   prove  loads into free banks only, the decoder's bank full and never loaded, the unload slot
+#          free, the output slot never the unload one, codewords in order (k-induction)
+#   cover  both banks and both slots full at once, then four codewords out
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 16
+cover: mode cover
+cover: depth 40
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 ld_ctl.sv ld_ctl_formal.sv --top ld_ctl_formal
+cover: read_slang -j 1 -D COVER ld_ctl.sv ld_ctl_formal.sv --top ld_ctl_formal
+prep -top ld_ctl_formal
+
+[files]
+../../ldpc/rtl/ld_ctl.sv
+ld_ctl_formal.sv

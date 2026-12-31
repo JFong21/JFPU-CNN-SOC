@@ -29,3 +29,5 @@ sr_conv/sr_conv/
 kv_tx/kv_tx/
 kv_rx/kv_rx/
 sd_bufctl/sd_bufctl/
+ld_ctl/ld_ctl/
+ld_rot/ld_rot/

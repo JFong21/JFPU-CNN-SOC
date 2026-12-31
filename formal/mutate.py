@@ -410,6 +410,21 @@ MUTANTS = {
     "wt_step_while_running": ("../wind/rtl/wt_ctl.sv",
         "kp[15] && paused && core_held && ps == P_IDLE", "kp[15] && paused && ps == P_IDLE",
         "wind/wind.sby:ctl"),
+    "ld_load_while_loading": ("../ldpc/rtl/ld_ctl.sv",
+        "assign can_load = !bfull[lp] && !loading;", "assign can_load = !bfull[lp];",
+        "ld_ctl/ld_ctl.sby:prove"),
+    "ld_start_slot_full": ("../ldpc/rtl/ld_ctl.sv",
+        "assign start    = bfull[dp] && !sfull[up] && !running;", "assign start    = bfull[dp] && !running;",
+        "ld_ctl/ld_ctl.sby:prove"),
+    "ld_start_twice": ("../ldpc/rtl/ld_ctl.sv",
+        "assign start    = bfull[dp] && !sfull[up] && !running;", "assign start    = bfull[dp] && !sfull[up];",
+        "ld_ctl/ld_ctl.sby:prove"),
+    "ld_out_no_turn": ("../ldpc/rtl/ld_ctl.sv",
+        "if (out_done) begin sfull[op] <= 1'b0; op <= !op; end", "if (out_done) begin sfull[op] <= 1'b0; end",
+        "ld_ctl/ld_ctl.sby:prove"),
+    "ld_rot_wrap_wrong": ("../ldpc/rtl/ld_rot.sv",
+        "prev[((z + (1 << b)) % Z)*W +: W]", "prev[((z + (1 << b)) % (Z + 1)) % Z*W +: W]",
+        "ld_rot/ld_rot.sby:prove"),
 }
 
 
@@ -422,7 +437,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",
