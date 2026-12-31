@@ -58,10 +58,10 @@ Cells are read length x reference length x 2 strands.
 
 | read | board ms | board reads/s | board GCUPS | 1 CPU core ms | reads/s | GCUPS |
 |---|---|---|---|---|---|---|
-| 32 | 21.0 | 47.6 | 3.2 | 16.0 | 62.5 | 4.2 |
-| 64 | 21.0 | 47.6 | 6.4 | 21.1 | 47.5 | 6.4 |
+| 32 | 21.0 | 47.6 | 3.2 | 16.2 | 61.8 | 4.1 |
+| 64 | 21.0 | 47.6 | 6.4 | 21.1 | 47.3 | 6.4 |
 | 100 | 21.0 | 47.6 | 10.0 | 28.7 | 34.8 | 7.3 |
-| 128 | 21.0 | 47.6 | 12.8 | 31.5 | 31.8 | 8.5 |
+| 128 | 21.0 | 47.6 | 12.8 | 31.5 | 31.7 | 8.5 |
 
 The array's peak is 128 cells a clock = 12.8 GCUPS; a read shorter than 128 leaves PEs idle,
 so the board's rate grows with read length while the CPU's SIMD kernel is about flat. The board

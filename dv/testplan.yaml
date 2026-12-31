@@ -4510,7 +4510,7 @@ sections:
     kind: feature
     title: "agreement, mapping accuracy and speed: 3,000 random problems with random scoring vs parasail and Biopython; simulated reads (24-128 bases, substitutions, indels, both strands) on a random 2^20-base reference and one with repeats; clocks per read vs parasail SIMD on one CPU core"
     stimulus: "python3 dna/model/evaluate.py (~15 min)"
-    check: "dna/model/results.md: scores 3000/3000 == parasail, all == Biopython, unclipped alignments re-score, clipped flagged; reads placed right except short error-heavy reads whose best hit is elsewhere; 21 ms/read both strands = 12.8 GCUPS at 128 bases vs 5-11 GCUPS on one core"
+    check: "dna/model/results.md: scores 3000/3000 == parasail, all == Biopython, unclipped alignments re-score, clipped flagged; reads placed right except short error-heavy reads whose best hit is elsewhere; 21 ms/read both strands = 12.8 GCUPS at 128 bases vs 4-9 GCUPS on one core"
     no_bins: "Monte Carlo against trusted software"
     tests: [make/dna:eval]
     status: covered

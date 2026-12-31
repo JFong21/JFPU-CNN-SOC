@@ -44,7 +44,7 @@ From [model/results.md](model/results.md) (`make -C dna` ... `python3 model/eval
 - **Speed.** A read against the full reference takes 2 x 1,048,832 clocks for both strands, 21
   ms at 100 MHz, whatever the read: ~48 reads a second. With 128-base reads that's 12.8 GCUPS
   (billions of cell updates a second); with 100-base reads 10. One core of a modern CPU running
-  parasail's SIMD kernel does 5-11 GCUPS on the same job (score only), so the board is about one
+  parasail's SIMD kernel does 4-9 GCUPS on the same job (score only), so the board is about one
   CPU core's worth: exact, simple, and no faster than a PC. Real read mappers (BWA, minimap2)
   skip almost all of the reference with seeds and run Smith-Waterman only near them.
 

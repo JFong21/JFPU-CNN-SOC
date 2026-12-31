@@ -262,13 +262,16 @@ From `dna/model/results.md` (`python3 dna/model/evaluate.py`):
 - **Agreement.** 3,000 random problems with random scoring: the best score equals parasail's
   3,000 times out of 3,000, and Biopython's on all 2,388 it can score; every unclipped
   alignment re-scores correctly, and the 14 clipped ones (all with near-free gaps) are flagged.
-- **Mapping.** On a random million-letter genome, 100-letter reads with up to 8%
-  substitutions and 2% indels land exactly where they came from, on the right strand; very
-  short reads with many errors sometimes really do fit better somewhere else. On a genome with
-  repeats, the second-best score flags the reads that can't be placed for sure.
+- **Mapping.** On a random million-letter genome, 100- and 128-letter reads with up to 8%
+  substitutions and 2% indels all land where they came from, on the right strand (200 of 200
+  in each test). Short reads with many errors sometimes really do fit better somewhere else:
+  195 of 200 at 24 letters, 198 of 200 at 50 letters with 12% substitutions. On a genome where
+  10% is diverged copies of repeated elements, 197 of 200 land right and the second-best score
+  flags 6 as ambiguous. parasail, run over the whole genome, finds the same best score for every
+  read.
 - **Speed.** 21 ms a read, both strands, any read length: 12.8 GCUPS for 128-letter reads,
   10 for 100. One core of this container's CPU running parasail's fastest SIMD kernel does
-  about 5-11 GCUPS on the same job (score only, no alignment). So the board is worth about one
+  about 4-9 GCUPS on the same job (score only, no alignment). So the board is worth about one
   CPU core: what it shows is how the hardware works, not a speed record. Real mappers (BWA,
   minimap2) first look up short exact **seeds** in an index and run Smith-Waterman only around
   them, thousands of times faster; FPGA and GPU genomics accelerators use arrays like this one
