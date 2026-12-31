@@ -31,19 +31,23 @@ module dn_array (
     logic          en  [NPE+1];
     logic          vv  [NPE+1], ff [NPE+1];
     logic [1:0]    rr  [NPE+1];
-    logic [SB-1:0] hh  [NPE+1], fv [NPE+1], mm [NPE+1];
+    logic [SB-1:0] hh  [NPE+1], hg [NPE+1], fg [NPE+1], mm [NPE+1];
     logic [IW-1:0] mi  [NPE+1];
     assign q[0] = ld_q;  assign en[0] = ld_en;
     assign vv[0] = v;    assign ff[0] = first; assign rr[0] = r;
-    assign hh[0] = '0;   assign fv[0] = '0;    assign mm[0] = '0; assign mi[0] = '0;
+    assign hh[0] = '0;   assign hg[0] = '0;   assign fg[0] = '0;    assign mm[0] = '0; assign mi[0] = '0;
     for (genvar k = 0; k < NPE; k++) begin : g_pe
         dn_pe #(.IDX (k)) u_pe (
             .clk, .rst_n, .ld, .q_i (q[k]), .en_i (en[k]), .q_o (q[k+1]), .en_o (en[k+1]), .sc_bus (sc),
-            .v_i (vv[k]), .first_i (ff[k]), .r_i (rr[k]), .h_i (hh[k]), .f_i (fv[k]), .m_i (mm[k]), .mi_i (mi[k]),
-            .v_o (vv[k+1]), .first_o (ff[k+1]), .r_o (rr[k+1]), .h_o (hh[k+1]), .f_o (fv[k+1]), .m_o (mm[k+1]),
+            .v_i (vv[k]), .first_i (ff[k]), .r_i (rr[k]), .h_i (hh[k]), .hg_i (hg[k]), .fg_i (fg[k]), .m_i (mm[k]), .mi_i (mi[k]),
+            .v_o (vv[k+1]), .first_o (ff[k+1]), .r_o (rr[k+1]), .h_o (hh[k+1]), .hg_o (hg[k+1]), .fg_o (fg[k+1]), .m_o (mm[k+1]),
             .mi_o (mi[k+1]), .dir_o (dir[4*k +: 4])
         );
     end
-    assign o_v = vv[NPE]; assign o_m = mm[NPE]; assign o_i = mi[NPE];
+    // the best cell comes out a clock after the last PE's beat
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) o_v <= 1'b0;
+        else        o_v <= vv[NPE];
+    assign o_m = mm[NPE]; assign o_i = mi[NPE];
     assign p0_v = vv[1];  assign p0_first = ff[1];
 endmodule

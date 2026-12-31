@@ -71,7 +71,10 @@ module dn_vga (
     logic [5:0]  bstep;
     logic [3:0]  bsel;
     logic [59:0] dv [NV];
-    logic [14:0] nz [NV];                  // nz[d]: a digit above d is not 0
+    logic [14:0] nz [NV];                  // nz[d]: a digit above d is not 0 (a clock after dv)
+    logic [59:0] nb_q;
+    logic [3:0]  sel_q;
+    logic        nz_go;
     always_comb begin
         bcd_w = bcd;
         for (int i = 0; i < 15; i++)
@@ -82,19 +85,24 @@ module dn_vga (
         if (!rst_n) begin
             bin <= '0; bcd <= '0; bstep <= '0; bsel <= '0;
             for (int i = 0; i < NV; i++) begin dv[i] <= '0; nz[i] <= '0; end
+            nb_q <= '0; sel_q <= '0; nz_go <= 1'b0;
         end else if (bstep == '0) begin
             bin <= val[bsel]; bcd <= '0; bstep <= 6'd1;
+            if (nz_go) begin
+                for (int d = 0; d < 15; d++) begin
+                    automatic logic any = 1'b0;
+                    for (int e = d + 1; e < 15; e++) if (nb_q[4*e +: 4] != 4'd0) any = 1'b1;
+                    nz[sel_q][d] <= any;
+                end
+            end
+            nz_go <= 1'b0;
         end else begin
             bcd <= nb;
             bin <= {bin[46:0], 1'b0};
             if (bstep == 6'd48) begin
                 bstep <= '0;
                 dv[bsel] <= nb;
-                for (int d = 0; d < 15; d++) begin
-                    automatic logic any = 1'b0;
-                    for (int e = d + 1; e < 15; e++) if (nb[4*e +: 4] != 4'd0) any = 1'b1;
-                    nz[bsel][d] <= any;
-                end
+                nb_q <= nb; sel_q <= bsel; nz_go <= 1'b1;
                 bsel <= (bsel == 4'(NV - 1)) ? 4'd0 : bsel + 1'b1;
             end else bstep <= bstep + 1'b1;
         end
@@ -121,7 +129,9 @@ module dn_vga (
         if (tc < 7'd2 || tc > 7'd77) al = 1'b0;
     end
     assign t_ra = {al_row, 7'(tc - 7'd2)};
-    assign c_ra = 9'(hc - 10'd64);
+    // the plot's bin is read a clock early (on pix_en, for the next pixel) and registered once more,
+    // so stage B starts from a flop, not from the block RAM's output
+    assign c_ra = 9'((pix_en ? hc + 10'd1 : hc) - 10'd64);
     logic        de_a, hs_a, vs_a, al_a, sd_a, plot_a;
     logic [9:0]  st_a, nm_a;
     logic [2:0]  fy_a, fx_a;
@@ -147,7 +157,8 @@ module dn_vga (
     logic [11:0] col_b, pc_b;
     logic [2:0]  fy_b, fx_b;
     logic [8:0]  c_ra_b;                   // the bin of the pixel in stage A
-    always_ff @(posedge clk) c_ra_b <= c_ra;
+    logic [15:0] cov_r;
+    always_ff @(posedge clk) begin c_ra_b <= 9'(hc - 10'd64); cov_r <= cov_q; end
     function automatic logic [11:0] tcol(input logic [1:0] c);
         case (c) 2'd0: return 12'hCCC; 2'd1: return 12'h4E4; 2'd2: return 12'hF44; default: return 12'h6AF; endcase
     endfunction
@@ -177,9 +188,9 @@ module dn_vga (
             end
             // the plot: forward count from the bottom, the reverse count on top of it, the cursor
             begin
-                automatic logic [7:0] hf = (cov_q[7:0] > 8'd128) ? 8'd128 : cov_q[7:0];
+                automatic logic [7:0] hf = (cov_r[7:0] > 8'd128) ? 8'd128 : cov_r[7:0];
                 automatic logic [7:0] room = 8'd128 - hf;
-                automatic logic [7:0] hr = (cov_q[15:8] > room) ? room : cov_q[15:8];
+                automatic logic [7:0] hr = (cov_r[15:8] > room) ? room : cov_r[15:8];
                 if ({1'b0, h_a} < hf)             pc_b <= 12'h2C4;
                 else if ({1'b0, h_a} < hf + hr)   pc_b <= 12'hC4C;
                 else if (last_bin_v && c_ra_b == last_bin) pc_b <= 12'hEE2;

@@ -53,6 +53,8 @@ module dn_tx (
     logic [9:0] r;
     logic [31:0] dip;
     logic [15:0] dport;
+    logic [7:0]  hb_q;                     // hb a clock later (the header byte mux is long)
+    logic        hv;                       // hb_q is for the current b
 
     // header byte b (0..5: the destination, then the payload)
     logic [7:0] hb;
@@ -98,8 +100,9 @@ module dn_tx (
         if (!rst_n) begin
             st <= X_IDLE; kind <= K_RES; b <= '0; hn <= '0; r <= '0; dip <= '0; dport <= '0; tx_ra <= '0;
             w_push <= 1'b0; w_data <= '0; done_t <= 1'b0; res_done <= 1'b0; ack_done <= 1'b0; st_done <= 1'b0;
-            n_res <= '0;
+            n_res <= '0; hb_q <= '0; hv <= 1'b0;
         end else begin
+            hb_q <= hb; hv <= st == X_HDR;
             w_push <= 1'b0; res_done <= 1'b0; ack_done <= 1'b0; st_done <= 1'b0;
             case (st)
                 X_IDLE: begin
@@ -112,11 +115,11 @@ module dn_tx (
                         st <= X_HDR; kind <= K_ST; hn <= 7'(6 + 3 + 4 * 16); dip <= a_ip; dport <= a_port;
                     end
                 end
-                X_HDR: if (!w_full && !w_push) begin
+                X_HDR: if (!w_full && !w_push && hv) begin
                     automatic logic lastb = b == hn - 1'b1;
                     w_push <= 1'b1;
-                    w_data <= {lastb && !(kind == K_RES && res_n != '0), hb};
-                    b <= b + 1'b1;
+                    w_data <= {lastb && !(kind == K_RES && res_n != '0), hb_q};
+                    b <= b + 1'b1; hv <= 1'b0;
                     if (lastb) st <= (kind == K_RES && res_n != '0) ? X_RA : X_END;
                 end
                 X_RA: begin tx_ra <= res_nall - 1'b1 - r; st <= X_RW; end

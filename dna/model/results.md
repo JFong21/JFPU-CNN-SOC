@@ -6,16 +6,20 @@ otherwise: match +2, mismatch -4, gap of length k costs 4 + 2k, N in the read -1
 
 ## 1. Scores against trusted aligners
 
-300 random problems: references of 20-3,000 bases, reads of 1-128 bases (half of them a damaged
+3000 random problems: references of 20-3,000 bases, reads of 1-128 bases (half of them a damaged
 piece of the reference with substitutions, N and indels, half unrelated), two thirds of them
 with random scoring (match 1-15, mismatch, gap open, gap extend and N 0-31).
 
 | check | agree |
 |---|---|
-| best score == parasail `sw_trace_scan_32` (open = go + ge, extend = ge) | 300 / 300 |
-| best score == Biopython `PairwiseAligner` local (reads without N) | 235 / 235 |
-| returned alignment re-scores to the reported score and end | 298 / 300 found |
-| alignment clipped by the 896-column window | 2 |
+| best score == parasail `sw_trace_scan_32` (open = go + ge, extend = ge) | 3000 / 3000 |
+| best score == Biopython `PairwiseAligner` local (reads without N) | 2388 / 2388 |
+| returned alignment re-scores to the reported score and end (not clipped) | 2985 / 2985 |
+| alignment clipped by the 896-column window (flagged) | 14 of 2999 found |
+
+A clipped alignment is one longer than the traceback window (896 reference bases): the board
+still reports the right score and end, flags the result, and returns the best alignment that
+fits. Only scorings with free or near-free gaps make such long alignments from a 128-base read.
 
 ## 2. Mapping simulated reads
 
@@ -29,12 +33,15 @@ The *repeats* genome has 10% of it made of 1-3% diverged copies of 20 elements o
 
 | genome | read | subst. | indel | right | unique | right of unique | parasail same |
 |---|---|---|---|---|---|---|---|
-| random | 100 | 1.0% | 0.2% | 20 / 20 | 20 | 20 / 20 | 20 / 20 |
-| random | 100 | 3.0% | 1.0% | 20 / 20 | 20 | 20 / 20 | 20 / 20 |
-| random | 100 | 8.0% | 2.0% | 20 / 20 | 20 | 20 / 20 | 20 / 20 |
-| random | 50 | 3.0% | 1.0% | 20 / 20 | 20 | 20 / 20 | 20 / 20 |
-| random | 128 | 3.0% | 1.0% | 20 / 20 | 20 | 20 / 20 | 20 / 20 |
-| repeats | 100 | 3.0% | 1.0% | 20 / 20 | 19 | 19 / 19 | 20 / 20 |
+| random | 100 | 1.0% | 0.2% | 200 / 200 | 200 | 200 / 200 | 200 / 200 |
+| random | 100 | 3.0% | 1.0% | 200 / 200 | 200 | 200 / 200 | 200 / 200 |
+| random | 100 | 8.0% | 2.0% | 200 / 200 | 200 | 200 / 200 | 200 / 200 |
+| random | 128 | 3.0% | 1.0% | 200 / 200 | 200 | 200 / 200 | 200 / 200 |
+| random | 50 | 3.0% | 1.0% | 200 / 200 | 200 | 200 / 200 | 200 / 200 |
+| random | 50 | 12.0% | 3.0% | 198 / 200 | 198 | 198 / 198 | 200 / 200 |
+| random | 32 | 5.0% | 1.0% | 198 / 200 | 198 | 198 / 198 | 200 / 200 |
+| random | 24 | 5.0% | 1.0% | 195 / 200 | 194 | 192 / 194 | 200 / 200 |
+| repeats | 100 | 3.0% | 1.0% | 197 / 200 | 194 | 194 / 194 | 200 / 200 |
 
 Reads that aren't placed right on the random genome have a better-scoring place elsewhere
 (short reads with many errors score little, and a million bases hold chance matches), so the
@@ -51,10 +58,10 @@ Cells are read length x reference length x 2 strands.
 
 | read | board ms | board reads/s | board GCUPS | 1 CPU core ms | reads/s | GCUPS |
 |---|---|---|---|---|---|---|
-| 32 | 21.0 | 47.6 | 3.2 | 12.5 | 79.9 | 5.4 |
-| 64 | 21.0 | 47.6 | 6.4 | 16.5 | 60.6 | 8.1 |
-| 100 | 21.0 | 47.6 | 10.0 | 22.5 | 44.5 | 9.3 |
-| 128 | 21.0 | 47.6 | 12.8 | 24.7 | 40.5 | 10.9 |
+| 32 | 21.0 | 47.6 | 3.2 | 16.0 | 62.5 | 4.2 |
+| 64 | 21.0 | 47.6 | 6.4 | 21.1 | 47.5 | 6.4 |
+| 100 | 21.0 | 47.6 | 10.0 | 28.7 | 34.8 | 7.3 |
+| 128 | 21.0 | 47.6 | 12.8 | 31.5 | 31.8 | 8.5 |
 
 The array's peak is 128 cells a clock = 12.8 GCUPS; a read shorter than 128 leaves PEs idle,
 so the board's rate grows with read length while the CPU's SIMD kernel is about flat. The board

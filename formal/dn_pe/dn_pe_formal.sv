@@ -6,8 +6,9 @@
 // floored at 0 (H itself exactly), forever, for every query, scoring, reference stream (bubbles
 // and restarts included) and every row past the query's end. The direction bits are checked
 // too: hdir always, eb and fb where they matter (E or F above 0, the only cells a traceback
-// can walk through). k-induction: the equalities and the score bound H <= ma * (row + 1) are
-// the invariant.
+// can walk through). The PE keeps its subtractions a clock early (H - goe, E - ge, F - ge and
+// the three diagonal terms): each must equal the textbook value minus the same, floored.
+// k-induction: the equalities and the score bound H <= ma * (row + 1) are the invariant.
 module dn_pe_formal #(
     parameter int R = 3
 )(
@@ -41,18 +42,18 @@ module dn_pe_formal #(
     logic          en [R+1];
     logic          vv [R+1], ff [R+1];
     logic [1:0]    rr [R+1];
-    logic [SB-1:0] hh [R+1], fv [R+1], mm [R+1];
+    logic [SB-1:0] hh [R+1], hg [R+1], fg [R+1], mm [R+1];
     logic [IW-1:0] mi [R+1];
     logic [3:0]    dir [R];
     assign q[0] = q_in; assign en[0] = en_in; assign vv[0] = v; assign ff[0] = first; assign rr[0] = r;
-    assign hh[0] = '0; assign fv[0] = '0; assign mm[0] = '0; assign mi[0] = '0;
+    assign hh[0] = '0; assign hg[0] = '0; assign fg[0] = '0; assign mm[0] = '0; assign mi[0] = '0;
     logic rst_n;
     assign rst_n = age != 8'd0;
     for (genvar k = 0; k < R; k++) begin : g_pe
         dn_pe #(.IDX (k)) u_pe (
             .clk, .rst_n, .ld, .q_i (q[k]), .en_i (en[k]), .q_o (q[k+1]), .en_o (en[k+1]), .sc_bus (sc),
-            .v_i (vv[k]), .first_i (ff[k]), .r_i (rr[k]), .h_i (hh[k]), .f_i (fv[k]), .m_i (mm[k]), .mi_i (mi[k]),
-            .v_o (vv[k+1]), .first_o (ff[k+1]), .r_o (rr[k+1]), .h_o (hh[k+1]), .f_o (fv[k+1]), .m_o (mm[k+1]),
+            .v_i (vv[k]), .first_i (ff[k]), .r_i (rr[k]), .h_i (hh[k]), .hg_i (hg[k]), .fg_i (fg[k]), .m_i (mm[k]), .mi_i (mi[k]),
+            .v_o (vv[k+1]), .first_o (ff[k+1]), .r_o (rr[k+1]), .h_o (hh[k+1]), .hg_o (hg[k+1]), .fg_o (fg[k+1]), .m_o (mm[k+1]),
             .mi_o (mi[k+1]), .dir_o (dir[k])
         );
     end
@@ -104,19 +105,22 @@ module dn_pe_formal #(
         always_comb if (age != 8'd0 && started[k]) begin
             assert (age > 8'(R));
             assert (hh[k+1] == fl(sH[k]));
-            assert (fv[k+1] == fl(sF[k]));
+            assert (hg[k+1] == fl(sub(sH[k], sc.goe)));
+            assert (fg[k+1] == fl(sub(sF[k], 6'(sc.ge))));
+            assert (g_pe[k].u_pe.dma_r == fl(sHd[k]) + SB'(sc.ma));
+            assert (g_pe[k].u_pe.dmi_r == fl(sub(sHd[k], 6'(sc.mi))));
+            assert (g_pe[k].u_pe.dmn_r == fl(sub(sHd[k], 6'(sc.mn))));
             assert (sH[k] >= 0 && sH[k] <= bnd(k + 1));
             assert (sHd[k] >= 0 && sHd[k] <= bnd(k));
             assert (sF[k] <= bnd(k) && sF[k] >= NEG);
             assert (sE[k] <= bnd(k + 1) && sE[k] >= NEG);
             if (en[k+1]) begin
-                assert (g_pe[k].u_pe.e_r == fl(sE[k]));
-                assert (g_pe[k].u_pe.hd_r == fl(sHd[k]));
+                assert (g_pe[k].u_pe.eg_r == fl(sub(sE[k], 6'(sc.ge))));
                 assert (dir[k][1:0] == sdir[k]);
                 if (sEpos[k]) assert (dir[k][2] == seb[k]);
                 if (sFpos[k]) assert (dir[k][3] == sfb[k]);
             end else begin
-                assert (hh[k+1] == '0 && fv[k+1] == '0);
+                assert (hh[k+1] == '0 && hg[k+1] == '0 && fg[k+1] == '0);
             end
             if (k > 0) assert (started[k - 1]);
         end

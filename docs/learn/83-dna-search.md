@@ -133,6 +133,25 @@ extending (only if strictly better than opening). The tie rules don't change any
 they decide which of several equal alignments you get, so the RTL, the model and the C copy
 must use exactly the same ones, or the alignments would differ while the scores agree.
 
+**Making it fast enough.** Written as above, one clock has to do a subtract-and-floor, then
+three compare-and-choose steps in a row, then the column-best compare (83.6): the open-source
+estimate put that at about 15 ns, too slow for 100 MHz. Two changes, neither costing a clock of
+throughput:
+
+- Every subtraction is done a clock early, on the side. A PE keeps E - ge instead of E, and the
+  three possible diagonal terms Hup + ma, Hup - mi and Hup - mn instead of Hup; it sends H - goe
+  and F - ge down instead of F. H - goe itself would need a subtraction after H is known, but
+  the floor commutes with max: (max(d, E, F) - goe) floored is the same choice made among
+  d - goe, E - goe and F - goe, which are computed alongside the compares. So the cell is two
+  compares and a choice: E (one compare), then H (three compares side by side: d >= E, F > d,
+  F > E).
+- The column-best compare moves a clock later: each PE compares the H it registered last clock
+  with the best from above, which also arrives a clock later. The best cell comes out of the
+  array one clock after the column, which the engine simply waits for.
+
+The estimate dropped to about 7.6 ns, and the array got smaller too (fewer chained
+comparators). The formal proof checks the new registers against the textbook values.
+
 A `first` flag travels with the first reference letter of a pass: when a PE sees it, it treats
 "left" as zeros. So starting a new pass or a new read needs no clearing clock.
 

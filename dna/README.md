@@ -55,7 +55,9 @@ From [model/results.md](model/results.md) (`make -C dna` ... `python3 model/eval
   wavefront. Each PE keeps H and E of its row from the last column and gets H and F from the PE
   above: H = max(0, diag + s, E, F), E = max(H_left - (go+ge), E_left - ge), F likewise down
   the column. All values are unsigned with floors at 0, which the formal proof shows changes
-  nothing.
+  nothing. For 100 MHz the subtractions are done a clock early (a PE keeps E - ge and the three
+  possible diagonal terms, and passes H - goe and F - ge down), so a cell is two levels of
+  compares.
 - **The best cell.** A running (score, row) maximum travels down the chain with the column, so
   the last PE delivers each column's best cell. A tracker keeps the best (s1, where it ends) and
   a second best at least a read length away.

@@ -43,8 +43,15 @@ module dn_core #(
     logic [3:0]          q_ma;
     logic [15:0]         q_id, q_port, ack_nb, a_port;
     logic [31:0]         q_rs, q_rlen, q_ip, ack_word, a_ip, n_dgram, n_bad, n_refb;
+    // one register between the receive FIFO (an asynchronous LUT-RAM read) and the parser
+    logic       c_valid, c_pop;
+    logic [9:0] c_data;
+    assign r_pop = r_valid && (!c_valid || c_pop);
+    always_ff @(posedge clk or negedge rst_n)
+        if (!rst_n) begin c_valid <= 1'b0; c_data <= '0; end
+        else if (!c_valid || c_pop) begin c_valid <= r_valid; c_data <= r_data; end
     dn_cmd #(.REF_AW (REF_AW)) u_cmd (
-        .clk, .rst_n, .r_valid, .r_data, .r_pop, .eng_busy (busy), .rf_we, .rf_wa, .rf_wd, .reflen, .cov_clr,
+        .clk, .rst_n, .r_valid (c_valid), .r_data (c_data), .r_pop (c_pop), .eng_busy (busy), .rf_we, .rf_wa, .rf_wd, .reflen, .cov_clr,
         .q_pend, .q_take, .q_ra, .q_rd, .q_m, .q_sc, .q_ma, .q_flags, .q_id, .q_rs, .q_rlen, .q_ip, .q_port,
         .ack_v, .ack_done, .ack_type, .ack_word, .ack_nb, .st_v, .st_done, .a_ip, .a_port,
         .n_dgram, .n_bad, .n_refb
