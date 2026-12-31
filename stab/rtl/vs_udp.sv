@@ -13,14 +13,16 @@
 // 28301) with 'V' 'S' 'R' and 18 32-bit counters, big-endian (stab/host/vs_send.py STATS).
 // A reply waits until no received frame waits in the stack and the last one has gone out (as in
 // mpeg/rtl/mp_udp.sv).
-// The neural-network upscaler (sr/) reuses this with its own port, magic, pair count and length.
+// The neural-network upscaler (sr/) reuses this with its own port, magic, pair count and length;
+// the stereo depth camera (stereo/) too, with 240 rows (PW = 8 bits of row number).
 module vs_udp import vs_pkg::*; #(
     parameter logic [15:0] PORT   = 16'd28300,
     parameter logic [15:0] CPORT  = 16'd28301,
     parameter logic [7:0]  MAGIC0 = "V",
     parameter logic [7:0]  MAGIC1 = "S",
     parameter int          NPAIR  = 120,
-    parameter int          PBYTES = 960        // bytes of a pair (the datagram has 6 more)
+    parameter int          PBYTES = 960,       // bytes of a pair (the datagram has 6 more)
+    parameter int          PW     = 7          // bits of vin_pair
 )(
     input  logic                  clk,
     input  logic                  rst_n,
@@ -39,7 +41,7 @@ module vs_udp import vs_pkg::*; #(
     output logic                  vin_valid,
     output logic [7:0]            vin_data,
     output logic                  vin_sop,
-    output logic [6:0]            vin_pair,
+    output logic [PW-1:0]         vin_pair,
     output logic                  vin_newf,
     output logic                  vin_news,
     // counters for the reply
@@ -103,7 +105,7 @@ module vs_udp import vs_pkg::*; #(
                                 rs <= R_SKIP; n_late <= n_late + 1'b1;
                             end else begin
                                 rs <= R_DATA; first_b <= 1'b1; n_dgram <= n_dgram + 1'b1;
-                                vin_pair <= 7'(hb[3]);
+                                vin_pair <= PW'(hb[3]);
                                 vin_newf <= news || !have_f || jump != 16'd0;
                                 vin_news <= news;
                                 last_f <= fr; have_f <= 1'b1;

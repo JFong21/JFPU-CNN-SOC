@@ -65,6 +65,7 @@ so in the coverage column.
 | `sr` | stand-alone neural-network video upscaler: 160 x 120 YCbCr 4:2:0 frames from Ethernet (UDP line pairs, sr/host/sr_send.py), a 4-layer int8 CNN (1-16-16-16-4, 3x3, pixel shuffle) as four streaming convolution stages (~160 multipliers) adds detail to MATLAB-exact integer bicubic x2, 320 x 240 shown at 640 x 480 VGA with a split screen against bicubic or nearest; 3 frame buffers newest-wins (stab's vs_bufctl); no CPU, 50 MHz | sr/ (separate top sr/board/nexys_a7_sr_top.sv) |
 | `ids` | stand-alone passive network intrusion detection sensor: every sniffed frame (netstack's receiver tapped) -> capture ring -> Ethernet/VLAN/IPv4/TCP/UDP parsing -> 256-entry TCP flow table with per-stream match state (retransmits trimmed, holes reported) -> 256 regex rules as one 1,024-position bit-parallel shift-and NFA (Navarro-Raffinot subtraction for optionals), 1 byte per clock -> alerts over UDP; rules loaded over UDP (double banked, generations); no CPU, 50 MHz. PC side ids/host/ids_load.py, ids_alerts.py, ids_traffic.py; harmless synthetic test patterns only | ids/ (separate top ids/board/nexys_a7_ids_top.sv) |
 | `wind` | stand-alone wind tunnel: a D2Q9 lattice Boltzmann fluid solver (incompressible BGK, 16-bit fixed point, exact mass and momentum conservation) on a 256 x 64 grid in place in one block RAM, one cell per clock (~6,100 steps/s at 100 MHz), bounce-back obstacles drawn with a PS/2 keyboard (brush, presets, painter), velocity inlet, pressure outlet, no-slip walls; speed and vorticity shown live on VGA; no CPU | wind/ (separate top wind/board/nexys_a7_wt_top.sv) |
+| `stereo` | stand-alone stereo depth camera: left/right 320 x 240 pairs over UDP, 9x7 census + 4-path semi-global matching (64 disparities, quarter-pixel parabola, left-right check, 3x3 median) streaming from a 16-row ring, three disparity buffers newest-wins, Turbo-coloured depth on VGA; no CPU | stereo/ (separate top stereo/board/nexys_a7_sd_top.sv) |
 
 ## How to read the tables
 
@@ -84,7 +85,7 @@ so in the coverage column.
 
 ## Summary
 
-448 scenarios: 20 closed, 392 covered, 36 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+456 scenarios: 20 closed, 399 covered, 37 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -128,6 +129,7 @@ so in the coverage column.
 | [SR](#sr) Neural-network video upscaler: int8 CNN super-resolution x2 over bicubic, streaming convolution stages, split-screen VGA (separate top, guide 78) | 8 | 7 | 0 | 1 | 0 |
 | [IDS](#ids) Network threat detector: regex rules on every TCP/UDP payload at line rate, TCP streams across segments, rules loaded over UDP (separate top, guide 79) | 10 | 9 | 0 | 1 | 0 |
 | [WT](#wt) Hardware wind tunnel: lattice Boltzmann fluid solver with keyboard-drawn obstacles on VGA (separate top, guide 80) | 8 | 7 | 0 | 1 | 0 |
+| [DEPTH](#depth) stereo depth camera (stereo/) | 8 | 7 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -191,6 +193,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | SR-08 | on the board: Vivado timing and resources at 50 MHz, sr_send.py pictures and video from a PC over a real cable, a monitor showing the split screen | gap | Vivado 2023.2 (f046f46): 50 MHz met, WNS +3.197 ns (RMII input), worst internal +5.929 ns (frame buffer -> display bank), WHS +0.023 ns, 24,199 LUT, 21,287 FF, 106.5 BRAM tiles, 12 DSP; board not run (PC steps /mnt/project-files/sr/pc-steps.md) |
 | IDS-09 | on the board: Vivado timing and resources at 50 MHz; rules loaded and tcpreplay traffic from a PC over a real cable, alerts collected | gap | Vivado 2023.2 (8170571, reviewed RTL): 50 MHz met, WNS +3.197 ns (RMII input; worst internal +3.645 ns ids_ctl collector address), WHS +0.034 ns, 15,402 LUT, 16,355 FF, 37 RAMB36 + 2 RAMB18, 0 DSP; board not run (PC steps /mnt/project-files/ids/pc-steps.md) |
 | WT-08 | on the board: Vivado timing and resources at 100 MHz, the flow on a VGA monitor, drawing with a USB keyboard | gap | Vivado 100 MHz met (aba6b29, WNS +0.081 ns, WHS +0.024 ns, 3,606 LUT, 84 RAMB36 + 5 RAMB18, 20 DSP); board not run |
+| DEPTH-08 | on the board: Vivado timing and resources at 50 MHz, two cameras or still pairs from the PC, depth on a VGA monitor | gap | Vivado 50 MHz met (eff32c8, WNS +0.101 ns, WHS +0.033 ns, 30,121 LUT, 13,312 FF, 127.5 BRAM, 0 DSP); board not run |
 
 ## CORE
 
@@ -1170,6 +1173,23 @@ painter/solver hold protocol.
 | WT-06 | system | switches (parabolic inflow, pause), buttons (speed, restart, presets back and forth), 7-segment inflow speed and tau with decimal points, LEDs; the 75 and 50 MHz builds (VGA pixel every 3 / 2 clocks) | switches and buttons on the pins; 7-segment display read off its pins over a full scan | pictures and RAMs == model with those settings; digits == U/tau tables; LED state | _system test_ | `py/wind/dv/test_board.py::test_switches_buttons_display`<br>`py/wind/dv/test_board.py::test_75_and_50mhz_clock` | covered |
 | WT-07 | feature | formal: every wt_core stage counter stays locked to the read counter (position, settings bank parity, live bit) for any clock-enable pattern; the painter writes the mask only while the solver is held, hold stays up while the painter has work, a single step is a one-clock hold release taken only while held, a restart is never offered while a preset is pending or drawn and never lost to the previous acknowledge (k-induction, solver abstracted to its hold protocol) | make -C wind formal | 3 sby tasks PASS; formal/mutate.py: 5 wt_* mutants caught | _formal_ | `formal/wind/wind.sby:pos`<br>`formal/wind/wind.sby:ctl`<br>`formal/wind/wind.sby:cover` | covered |
 | WT-08 | system | on the board: Vivado timing and resources at 100 MHz, the flow on a VGA monitor, drawing with a USB keyboard | wind/scripts/build.tcl in Vivado; the board | WNS/WHS >= 0; vortex street behind the cylinder preset; strokes appear where drawn | _lab_ |  | gap: Vivado 100 MHz met (aba6b29, WNS +0.081 ns, WHS +0.024 ns, 3,606 LUT, 84 RAMB36 + 5 RAMB18, 20 DSP); board not run |
+
+## DEPTH
+
+**stereo depth camera (stereo/)** (builds: stereo)
+
+census + semi-global matching in RTL, checked bit exact against stereo/model/sd_model.py, which is scored against ground truth and OpenCV
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| DEPTH-01 | feature | reference model: census bits, Hamming costs with the left-edge penalty, path recursion against a plain loop, quarter-pixel fit with comparisons only, median network == sort, left-right check, every intermediate inside its RTL width, Turbo map | make -C stereo model: random and synthetic pairs | each function == an independent slow version; widths (L 8-bit, sum 10-bit) never overflow | _independent implementation_ | `py/stereo/dv/test_model.py` | covered |
+| DEPTH-02 | feature | accuracy: Middlebury (tsukuba, venus, teddy, cones) and KITTI 2015 pairs 40-199 against ground truth, compared with OpenCV StereoBM, StereoSGBM and SGBM 8-path, all tuned on separate sets | make -C stereo eval (data from stereo/data/fetch.sh, not committed) | model/results.md: whole picture raw, Middlebury non-occluded bad-1 9.72% vs SGBM 16.30 / HH 15.82 / BM 28.62, KITTI D1-all 15.34% vs 27.50 / 27.57 / 41.94; but OpenCV leaves the left 64 columns empty: scored on x >= 64 only, Middlebury 9.67% vs SGBM 6.34 / HH 5.79, KITTI 12.94% vs 12.27 / 12.35 (OpenCV better on Middlebury, level on KITTI) | _public benchmarks with ground truth_ | `make/stereo:eval` | covered |
+| DEPTH-03 | feature | engine and post filter: every disparity, valid flag and grey pixel of whole frames for layered, flat, low-texture and far scenes; all four P1/P2 presets, median and left-right check off; a Middlebury pair | make -C stereo test: UDP-shaped rows into sd_core at several byte paces | disparity buffer == sd_model.frame bit for bit; ~190k clocks a frame | _bit-exact model_ | `py/stereo/dv/test_core.py::test_scenes`<br>`py/stereo/dv/test_core.py::test_settings`<br>`py/stereo/dv/test_core.py::test_middlebury` | covered |
+| DEPTH-04 | feature | VGA: four views (depth, grey, side by side at 1x, depth over grey), 1x/2x colour scale, timing | test_vga: pixels grabbed off the VGA outputs | picture == sd_model.screen of the buffers | _bit-exact model_ | `py/stereo/dv/test_core.py::test_vga` | covered |
+| DEPTH-05 | feature | faults: lost rows (ring model says which frames finish), rows arriving too fast (engine overrun), sender stops (stale), next frame starts early; newest finished frame wins the screen | test_lost_rows, test_give_up, test_newest_wins | given-up frames counted and never shown; finished frames bit exact; buffer the screen shows is the newest done | _directed faults_ | `py/stereo/dv/test_core.py::test_lost_rows`<br>`py/stereo/dv/test_core.py::test_give_up`<br>`py/stereo/dv/test_core.py::test_newest_wins` | covered |
+| DEPTH-06 | system | the whole board top on its pins: Ethernet RMII frames from sd_send.py's datagram builder, bad and late datagrams, lost rows, line-rate input, sender stop and restart, 7-segment counters, BTNC cycles, VGA | make -C stereo board | screen == model frame; status counters (control port) match what was sent | _system test_ | `py/stereo/dv/test_board.py::test_board_depth`<br>`py/stereo/dv/test_board.py::test_board_lost_bad_late`<br>`py/stereo/dv/test_board.py::test_board_line_rate`<br>`py/stereo/dv/test_board.py::test_board_stale_restart` | covered |
+| DEPTH-07 | feature | formal: three-buffer control never writes the shown buffer, keeps the newest done frame, shows only finished frames, a swap needs a done frame; cover of every role change | make -C formal sd_bufctl | prove + cover PASS; formal/mutate.py: 5 sd_* mutants caught | _formal_ | `formal/sd_bufctl/sd_bufctl.sby:prove`<br>`formal/sd_bufctl/sd_bufctl.sby:cover` | covered |
+| DEPTH-08 | system | on the board: Vivado timing and resources at 50 MHz, two cameras or still pairs from the PC, depth on a VGA monitor | stereo/scripts/build.tcl in Vivado; the board | WNS/WHS >= 0; near objects warm, far cold | _lab_ |  | gap: Vivado 50 MHz met (eff32c8, WNS +0.101 ns, WHS +0.033 ns, 30,121 LUT, 13,312 FF, 127.5 BRAM, 0 DSP); board not run |
 
 ## Test reference forms
 
