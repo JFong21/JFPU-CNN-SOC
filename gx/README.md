@@ -74,7 +74,7 @@ counted. Stars are loaded and read back only between steps, so pause the simulat
   last octet.
 * Keys: arrows turn the view, W A S D pan, Q/E (or PgUp/PgDn, = and -) zoom, Space run/pause,
   Home the starting view, T trails (off, long, medium, short), `[` and `]` halve and double the
-  time step, `,` and `.` fewer and more steps a video frame.
+  time step (it starts at its longest, so `]` only undoes a `[`), `,` and `.` fewer and more steps a video frame.
 
 ## Files
 

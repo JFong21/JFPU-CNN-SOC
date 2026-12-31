@@ -73,6 +73,17 @@ def test_galaxy_steps(p):
     check("disc_p%d" % p, items, p=p)
 
 
+def test_full_memory():
+    """8,192 stars, every one the memories hold, with the board's 32 pipelines: a collision at the
+    default settings, two steps, every star read back; step clocks == gx_model.step_time"""
+    n = M.NMAX
+    cfg = dict(M.CFG_DEF)
+    pos, vel, m, col = S.scene("collision", n, 3, cfg)
+    recs = S.to_recs(pos, vel, m, col, cfg)
+    out, _ = check("full", [("C", cfg), ("L", 0, recs), ("N", n), ("S", 2), ("D", 0, n)], p=32)
+    assert [t[1] for t in out["T"]] == [M.step_time(n, 32)]
+
+
 def test_loads_and_counts_between_steps():
     """stars reloaded, the count lowered and raised, settings changed between steps; stars past n
     keep their state; a dump of stars beyond n"""

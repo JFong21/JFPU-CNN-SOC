@@ -80,7 +80,8 @@ so that every multiply by them is a shift:
 | a step | v += acc >> (ks + k), x += v >> (ds + k) | rounded, saturating; dt = 2^-k |
 
 That makes G = 2^(18 - ks - ds) in these units. The keys `[` and `]` change k, halving or doubling
-the time step without touching anything else.
+the time step without touching anything else. k runs from 0 to 7 and starts at 0, so dt starts at its
+longest: `]` only undoes a `[`.
 
 ## 87.3 r^-3/2 in fixed point
 
@@ -205,7 +206,7 @@ the view once a frame, so the speed doesn't depend on the keyboard's repeat rate
 | check | what it shows |
 |---|---|
 | `make -C gx model` (12 tests) | forces vs double precision; the table's error; widths at the world's corners; a two-body orbit; a cluster's energy, momentum and agreement with a double-precision run; a disc that stays a disc; the projection vs floating point |
-| `make -C gx test` (6) | the engine vs the model bit for bit: star counts on both sides of the pass sizes (1, 31, 32, 33, 47, 48, 49, ...), saturation at the edge of the world, settings changed between steps, loads between steps, the render stream |
+| `make -C gx test` (7) | the engine vs the model bit for bit: star counts on both sides of the pass sizes (1, 31, 32, 33, 47, 48, 49, ...), all 8,192 stars with 32 pipelines, saturation at the edge of the world, settings changed between steps, loads between steps, the render stream |
 | `make -C gx board` (2) | the whole board top, with a PC on its RMII pins: a galaxy loaded and read back over UDP, steps equal to the model, bad datagrams counted, run and pause, keys pressed on the PS/2 pins, and a VGA frame taken off the pins equal to the model's picture |
 | `make -C formal gx_udp` | for any datagrams at any pace, any reply back-pressure and any core timing (bounded): a new command only after the last is taken, its fields held still; the stack kept waiting only on the core; loads and reads only inside the range the datagram named (never past 8,191), and an 'L' loads exactly the stars it carried; AXI-Stream replies of the right length |
 
@@ -243,7 +244,11 @@ The board itself hasn't been run yet. The PC steps are in the README.
   double and the DSP count halve.
 - Make a scene of your own in `gx_scene.py`: a galaxy falling into a bigger one, or a cluster with a
   black hole (one very heavy star) at its centre.
-- The leapfrog keeps energy, but only if dt is small enough. Press `]` a few times on the collision
-  and watch the cores fly apart: the step has become longer than a close orbit.
+- The leapfrog keeps energy, but only if dt is small enough. The keys can't make the step longer
+  than the default (k = 0), so send the collision with a stronger G instead:
+  `gx_host.py send collision --ks 5 --ds 0` is the same pair of galaxies at a step about 5.7 times
+  longer. Watch the cores fly apart as the step becomes longer than a close orbit (the model loses
+  about 30 % of its energy in 800 steps, and a double-precision run does the same). Send it again
+  and press `[` twice at once: at a quarter of the step its energy holds to 0.01 %.
 - Turn the sum into a **tree code** (Barnes-Hut): the pipelines stay the same, but the stream sends
   groups of distant stars as one heavy star. How many more stars would fit?

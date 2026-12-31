@@ -7,7 +7,7 @@
 #   make model        the model: forces vs double precision, table, ranges, the integrator's
 #                     energy and momentum, the projection, the scenes (~1 min)
 #   make gen          rewrite rtl/gx_tables.svh from model/gx_tables.py (make gen-check: compare only)
-#   make test         the engine vs the model bit for bit: star counts around the pass sizes,
+#   make test         the engine vs the model bit for bit: star counts around the pass sizes, 8,192 stars,
 #                     saturation, settings, loads between steps, the render stream (~2 min)
 #   make board        the whole board top with a PC on its Ethernet pins, keys on the keyboard pins
 #                     and the VGA picture off its pins (~1 min; GX_P=32 for the board's 32 pipelines)
