@@ -98,4 +98,8 @@ SW8: 7-segment shows the last query's engine clocks instead of queries | good hi
 shows the last score. LED0/1 Ethernet frames in/out, LED2 a query answered, LED3 a good hit,
 LED4 the engine busy, LED15..8 the IP's last octet.
 
-Vivado: not built yet. Board not run yet (DNA-07).
+Vivado 2023.2 (ec3d605): 100 MHz engine met, WNS +0.021 ns (PE to next PE, H - goe through two
+compare levels, 13 levels, 54% route), WHS +0.016 ns; 50 MHz stack +4.749 ns; bus skew on the
+Gray pointers met (worst +8.58 ns of 10); 42,829 LUT (68%), 22,269 FF, 83.5 of 135 BRAM, 0 DSP;
+~14 min build. The margin is thin: the cell is the limit on every build (+0.047 ns on 970a411,
+same RTL). Before the retiming the cell missed by 14 ps. Board not run yet (DNA-07).

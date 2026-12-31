@@ -4554,4 +4554,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado not built yet; board not run"
+    open: "Vivado 100 MHz met (ec3d605, WNS +0.021 ns PE->PE, WHS +0.016 ns, bus skew met, 42,829 LUT, 22,269 FF, 83.5 BRAM, 0 DSP); board not run"
