@@ -239,6 +239,9 @@ builds:
   ct:
     what: "stand-alone CT scanner reconstruction: a simulated parallel-beam scanner's views (256 photon counts each) over UDP, log2 against the detectors' air scan, the band-limited ramp filter (4 windows) on two views at once in one 512-point complex FFT and its inverse, 16-lane filtered backprojection into a 256 x 256 image, the sinogram and the image building up on VGA with a window and dither, image rows back over UDP; no CPU, 50 MHz"
     select: "ct/ (separate top ct/board/nexys_a7_ct_top.sv)"
+  mlkem:
+    what: "stand-alone ML-KEM (FIPS 203) key exchange: keygen, encaps, decaps for ML-KEM-512/768/1024 over UDP from a PC, the decapsulation key kept on the board, a microcoded engine (Keccak a round a clock, NTT/polynomial unit, 16 KB byte memory), ring-oscillator TRNG with SP 800-90B health tests, a bench loop, the status and speed screen on VGA; no CPU, 50 MHz"
+    select: "mlkem/ (separate top mlkem/board/nexys_a7_mk_top.sv)"
 
 sections:
 
@@ -4697,3 +4700,59 @@ sections:
     tests: []
     status: gap
     open: "Vivado 50 MHz met (abed52d, WNS +3.197 ns RMII in, internal +5.854 ns ct_bp clock enable; WHS +0.007 ns; 15,399 LUT, 13,811 FF, 101.5 BRAM, 136 DSP); board not run"
+
+# ==================================================================================================
+- id: MLKEM
+  title: "ML-KEM (FIPS 203) key exchange (mlkem/)"
+  builds: [mlkem]
+  about: "post-quantum key encapsulation in RTL with no CPU, checked against NIST's ACVP vectors (all 240 through the reference and the microprogram model, a subset bit exact through the engine and the whole board) and against OpenSSL through Python's cryptography both ways"
+  scenarios:
+  - id: MLKEM-01
+    kind: feature
+    title: "models and arithmetic: the FIPS 203 reference and the microprogram model on all 240 ACVP vectors (and a tampered reference failing them), Barrett reduction, Compress and Decompress over every input, the ROM's fields, the TRNG health cutoffs from SP 800-90B's formulas, the screen tables, generated files current"
+    stimulus: "make -C mlkem model; make -C mlkem gen-check"
+    check: "NIST's expected outputs; exhaustive comparison with the reference formulas; scipy's binomial for the APT cutoff"
+    no_bins: "independent references (NIST vectors, exhaustive inputs)"
+    tests: [py/mlkem/dv/test_model.py]
+    status: covered
+  - id: MLKEM-02
+    kind: feature
+    title: "blocks: Keccak sponge jobs (SHA3-256/512 and SHAKE128/256 at the rate edges, two runs plus a literal, streamed at random paces) vs hashlib; the polynomial unit (NTT, inverse, ADD, SUB, MAC first/accumulate, MACA with SampleNTT, CBD eta 3/2 and add, edge values) vs the reference; the engine on ACVP keygen/encaps/decaps/key checks of every set == the vectors and mk_hw.py's memory; the engine vs kyber-py (a second FIPS 203 implementation) on random keys of every set incl. random/zero/0xFF/bit-flipped ciphertexts, ek coefficients q-1/q/q+1/4095 and bad dk loads; TRNG seeds and refusal; the bench's mismatch check; decapsulation clocks equal for valid and modified ciphertexts"
+    stimulus: "make -C mlkem test"
+    check: "hashlib, mlkem_ref, ACVP, mk_hw.py, kyber-py; equal clock counts"
+    no_bins: "bit-exact references"
+    tests: [py/mlkem/dv/test_blocks.py]
+    status: covered
+  - id: MLKEM-03
+    kind: system
+    title: "the whole board top on its pins: NIST vectors through the network in test mode with a bad ek and dk refused; production mode against OpenSSL both ways (768, 1024) and with itself (512), seeds from the PC refused, no key / wrong set / bad request statuses, constant-time decaps; the bench by command and from power-up, jobs refused while it runs, rates; a stuck TRNG failing its health test with seeds refused but PC seeds still working (and the stored key kept); hostile datagrams (every one-byte request, requests cut short, a W past the input buffer, R edges, back-to-back requests, a refused dk load keeping the key); every test's VGA frame == mk_screen.py's picture of the counters"
+    stimulus: "make -C mlkem board: host/mk_host.py over netstack's simulated cable"
+    check: "ACVP, OpenSSL's encapsulate/decapsulate, counters, pixel-exact frames"
+    no_bins: "system test"
+    tests: [py/mlkem/dv/test_board.py::test_board_acvp_subset, py/mlkem/dv/test_board.py::test_board_production_openssl, py/mlkem/dv/test_board.py::test_board_bench, py/mlkem/dv/test_board.py::test_board_bench_from_reset, py/mlkem/dv/test_board.py::test_board_trng_stuck, py/mlkem/dv/test_board.py::test_board_hostile]
+    status: covered
+  - id: MLKEM-04
+    kind: proof
+    title: "formal: the network side for any datagrams, back-pressure, grant timing and job results: the stack never kept waiting while a reply is due, byte memory only with the grant and network writes only inside the input buffer, one job at a time, AXI-Stream replies (k-induction)"
+    stimulus: "make -C formal mk_udp"
+    check: "all tasks PASS; formal/mutate.py: 6 mk_udp_* mutants caught (one is the stale-grant bug this proof found, one the W-past-the-buffer bug the review found)"
+    no_bins: "formal"
+    tests: [formal/mk_udp/mk_udp.sby:prove, formal/mk_udp/mk_udp.sby:cover]
+    status: covered
+  - id: MLKEM-05
+    kind: feature
+    title: "host program: all 240 ACVP vectors through the protocol, and the OpenSSL demo, against the model"
+    stimulus: "make -C mlkem acvp; make -C mlkem demo"
+    check: "240 match; the board's and OpenSSL's K equal"
+    no_bins: "demo"
+    tests: [make/mlkem:acvp, make/mlkem:demo]
+    status: covered
+  - id: MLKEM-06
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz (with real ring oscillators), the demo and ACVP from mk_host.py, the screen on a VGA monitor, the TRNG's raw bits looked at"
+    stimulus: "mlkem/scripts/build.tcl in Vivado; the board with mk_host.py"
+    check: "WNS/WHS >= 0; demo MATCH; 240 ACVP vectors"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado 50 MHz met (3118224, WNS +1.380 ns mk_text f -> bin; WHS +0.034 ns; 17,802 LUT, 9,606 FF, 26.5 BRAM, 21 DSP; ring oscillators LUTLP-2 allowed); board not run"

@@ -479,6 +479,26 @@ MUTANTS = {
     "ct_in_free_both": ("../ct/rtl/ct_in.sv",
         "if (free_v) full[free_b] <= 1'b0;", "if (free_v) full <= '0;",
         "ct_in/ct_in.sby:prove"),
+    # mk_udp: the first is the real bug formal found (a request riding on a grant being taken back)
+    "mk_udp_stale_grant": ("../mlkem/rtl/mk_udp.sv",
+        "needs(m_tdata) && !(na_gnt && na_req);", "needs(m_tdata) && !na_gnt;",
+        "mk_udp/mk_udp.sby:prove"),
+    "mk_udp_t_len_live": ("../mlkem/rtl/mk_udp.sv",
+        "tl = t_tm ? 11'd264 : 11'd8;", "tl = test_mode ? 11'd264 : 11'd8;",
+        "mk_udp/mk_udp.sby:prove"),
+    "mk_udp_no_wait": ("../mlkem/rtl/mk_udp.sv",
+        "assign m_tready = !wait_gnt;", "assign m_tready = 1'b1;",
+        "mk_udp/mk_udp.sby:prove"),
+    "mk_udp_queue_deep": ("../mlkem/rtl/mk_udp.sv",
+        "(3'(dq_n) + 3'(dv) < 3'd3)", "(3'(dq_n) + 3'(dv) < 3'd5)",
+        "mk_udp/mk_udp.sby:prove"),
+    "mk_udp_release_early": ("../mlkem/rtl/mk_udp.sv",
+        "if (tx_end) begin\n                rq <= 1'b0; na_req <= 1'b0;", "if (tx_on) begin\n                rq <= 1'b0; na_req <= 1'b0;",
+        "mk_udp/mk_udp.sby:prove"),
+    # the review's find: a W running past IN (0x1000) wrote on into OUT
+    "mk_udp_w_past_in": ("../mlkem/rtl/mk_udp.sv",
+        "bi >= 11'd3 && w_at < 17'h1000;", "bi >= 11'd3;",
+        "mk_udp/mk_udp.sby:prove"),
 }
 
 
@@ -491,7 +511,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct", "mlkem"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",
