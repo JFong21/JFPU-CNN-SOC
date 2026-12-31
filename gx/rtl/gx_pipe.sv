@@ -44,10 +44,13 @@ module gx_pipe import gx_pkg::*; #(
     end
     // control beside the data: {v, first, last}
     // (power-up zero, like every FPGA flop: no reset, so these can be shift-register LUTs)
-    logic [2:0] cq [L+1] = '{default: 3'b000};
+    // (stage 0 is b itself: an array written by both an assign and a process is an error in Vivado)
+    logic [2:0] cq [1:L] = '{default: 3'b000};
     logic       ld_q = 1'b0;
-    assign cq[0] = {b.v, b.first, b.last};
-    always_ff @(posedge clk) for (int s = 1; s <= L; s++) cq[s] <= cq[s-1];
+    always_ff @(posedge clk) begin
+        cq[1] <= {b.v, b.first, b.last};
+        for (int s = 2; s <= L; s++) cq[s] <= cq[s-1];
+    end
     assign ld = ld_q;
 
     // ---- 2..6: r2 ---------------------------------------------------------------------------
@@ -104,9 +107,11 @@ module gx_pipe import gx_pkg::*; #(
     end
 
     // ---- 12..14: F = (m T + 256) >> 9 ----------------------------------------------------------
-    logic [15:0] mq [12];                  // m from stage 1 to 12
-    assign mq[0] = m1;
-    always_ff @(posedge clk) for (int s = 1; s < 12; s++) mq[s] <= mq[s-1];
+    logic [15:0] mq [1:11];                // m of stages 2 .. 12 (stage 1's is m1)
+    always_ff @(posedge clk) begin
+        mq[1] <= m1;
+        for (int s = 2; s < 12; s++) mq[s] <= mq[s-1];
+    end
     logic signed [16:0] am;
     logic signed [17:0] bt;
     logic signed [34:0] mm;
@@ -139,9 +144,11 @@ module gx_pipe import gx_pkg::*; #(
     end
 
     // ---- 18, 19: >> sh with the rounding bit ---------------------------------------------------
-    logic [5:0] shq [9];                   // sh from stage 9 to 18
-    assign shq[0] = sh9;
-    always_ff @(posedge clk) for (int s = 1; s < 9; s++) shq[s] <= shq[s-1];
+    logic [5:0] shq [1:8];                 // sh of stages 10 .. 17 (stage 9's is sh9)
+    always_ff @(posedge clk) begin
+        shq[1] <= sh9;
+        for (int s = 2; s < 9; s++) shq[s] <= shq[s-1];
+    end
     logic signed [43:0] c18 [3], c19 [3];
     logic [2:0]         sf18;
     always_ff @(posedge clk) begin

@@ -201,7 +201,7 @@ module gx_engine import gx_pkg::*; #(
     end
 
     // ---- the pipelines and the result chain -------------------------------------------------------
-    logic [3*ACCW-1:0] ch [NP2+1];
+    wire  [3*ACCW-1:0] ch [NP2+1];
     logic              ch_shift;
     logic              ld0;
     assign ch[NP2] = '0;
