@@ -28,8 +28,9 @@ What you'll meet:
 
 ![the screen for the street scene: speed up the side (-32 to +31.5 m/s), range across (0-255
 m), log power from black through blue, red and yellow to white. The bright row at 0 m/s is the
-street standing still (parked cars, poles, the road), the green boxes are the five moving
-targets the detector found, listed under the map with range, speed and SNR. Rendered by the
+street standing still (parked cars, poles, the road), the green boxes are four of the five moving
+targets, the ones the detector found (the fifth, 18 dB at 160 m, is the faint red spot just under
+the threshold), listed under the map with range, speed and SNR. Rendered by the
 model, which the RTL matches pixel for pixel; the frame counter and frame rate are made up for
 the picture](img/84-screen.png)
 
@@ -119,11 +120,23 @@ points, 5 for 128.
 and a windowed 12-bit sample is ~14, so some stages must halve. The first version halved the
 first three stages, and the noise floor came out 2.3 times (3.6 dB) above the float reference:
 each early halving rounds, and that rounding noise is then amplified by every later stage like
-the signal. Halving the last three stages instead puts the rounding where nothing amplifies it.
+the signal. Halving late instead puts the rounding where nothing amplifies it.
+
+How many must halve is set by the biggest signal, not the typical one. Stage s adds up 2^(s+1)
+windowed samples spread over the whole chirp, and the Hann window sampled at evenly spaced
+points averages exactly 1/2, so stage s's output is at most 2^(s+2) x 2047 for a 12-bit ADC:
+131,008 at stage 4, just inside 18 bits (131,071). Every later stage must halve to stay there:
+stages 5 to 8, four halvings. The second version halved only the last three, and the radar's
+own leakage (the transmitter heard directly, a near-DC tone of 1500 steps) clipped stage 5 on
+about every other frame. A clipped butterfly spreads into every bin that shares it (here 64,
+128 and 192 m): targets there were found 75 times in 100 instead of 95, with twice the false
+targets (`make eval`, section 5). The fourth halving costs about 2% more noise (the map's
+values are half as big, so the roundings weigh more), too little to show in the detection
+curve.
 Halving also needs the right rounding: rounding half up adds a tiny bias that piles up in the
 0 m/s row (every chirp's bias is the same), rounding half away from zero biases magnitudes. The
 FFT rounds **half to even** ((v >> 1) + (v & (v >> 1) & 1)), which has no bias, and the board's
-map matches the float one within 0.42 dB on every strong cell.
+map matches the float one within 0.54 dB on every strong cell.
 
 The Doppler FFT never halves: 25-bit data has room for its 7 bits of growth.
 
@@ -247,7 +260,7 @@ bit and the 8 round it the near bit, a read-modify-write per cell.
 From `radar/model/results.md`:
 
 - **False alarms.** 600 frames of noise only, 19.7 million cells: the default threshold of 1216
-  (14.3 dB) gives 1.3e-5 false targets a cell, 0.42 a frame. Each 64 more (0.75 dB) divides the
+  (14.3 dB) gives 1.3e-5 false targets a cell, 0.44 a frame. Each 64 more (0.75 dB) divides the
   rate by about 3.
 - **Detection probability.** A target at a random range and speed, 300 trials per SNR, with
   three float detectors calibrated to the same false-alarm rate on the same noise:
@@ -263,7 +276,9 @@ From `radar/model/results.md`:
   gives up about 0.8 dB against averaging powers, and any CFAR about 3 dB against knowing the
   noise exactly (8 training cells a side are a noisy estimate, and a target can fall between
   bins).
-- **The street.** The five moving targets are found, and with the notch on nothing else. Slow
+- **The street.** Four of the five moving targets are found, and with the notch on nothing
+  else; the fifth (18 dB at 160 m, Pd about 0.12 on the curve) falls just under the threshold on
+  this frame. Slow
   targets near the parked cars (1, 1.5 and 4 m/s) are missed: their speed training cells sit
   on the clutter ridge, so their threshold is high. A 16 dB target at 200 m is missed, as the
   curve says. Real radars handle the slow ones with clutter maps (remembering what the street

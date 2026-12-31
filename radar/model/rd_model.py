@@ -7,7 +7,10 @@ PC sends NS = 512 real ADC samples of the beat (IF) signal, int16 (the simulated
 
 1. Range. Per chirp: window xw = (x * WIN_R[n] + 2^12) >> 13 (Hann, Q15, so xw ~ 4 x hann x x,
    18 bits), then a 512-point FFT (fft_sdf: radix-2 decimation in frequency, 18-bit data, the
-   last 3 stages halve). Bins 0..255 are kept (the input is real, so 256..511 mirror them):
+   last 4 stages halve: stage s adds 2^(s+1) windowed samples spread evenly over the chirp,
+   where the Hann window averages 1/2, so its output is at most 2^(s+2) x 2047 halved once per
+   halving stage so far: 131,008 < 2^17 at every stage for any 12-bit input; halving only the
+   last 3 let the leakage, ~DC at 1500 steps, clip at stage 5). Bins 0..255 are kept (the input is real, so 256..511 mirror them):
    range bin r = r metres (bin spacing c / 2B with B = 150 MHz). They go into the corner-turn
    memory CT[chirp][r] as 18 + 18 bits.
 2. Doppler. Per range bin: the 128 chirps' values times WIN_D[c] (Hann, Q15, rounded >> 15,
@@ -40,7 +43,7 @@ NS, NC = 512, 128               # samples per chirp, chirps per frame
 NR, ND = 256, 128               # range bins kept, Doppler bins
 WR, WD = 18, 25                 # FFT data bits: range, Doppler
 TWB = 16                        # twiddle fraction bits (18-bit signed, +1.0 = 65536)
-RSCALE = 0b111000000            # bit s: range FFT stage s halves (the last 3)
+RSCALE = 0b111100000            # bit s: range FFT stage s halves (the last 4: no 12-bit input saturates)
 DSCALE = 0b0000000              # Doppler: none
 GD, TD = 2, 4                   # Doppler CFAR guard / training cells each side
 GR, TR = 2, 8                   # range CFAR
@@ -49,7 +52,7 @@ LMASK = 0x3FFF
 RING, MARK = 1 << 14, 1 << 15
 
 # defaults (evaluate.py chose the thresholds: about 1e-5 false targets a cell on noise alone)
-CFG_DEF = dict(thr_d=1216, thr_r=1216, rmin=3, notch=0, go=0, dfloor=2048, dshift=4)
+CFG_DEF = dict(thr_d=1216, thr_r=1216, rmin=3, notch=0, go=0, dfloor=1536, dshift=4)
 
 # ---- network ------------------------------------------------------------------------------------
 PORT, CPORT = 28800, 28801

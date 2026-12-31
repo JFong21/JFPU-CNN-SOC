@@ -7,7 +7,7 @@ package rd_pkg;
     localparam int ND = 128;            // Doppler bins
     localparam int WR = 18;             // range FFT data bits
     localparam int WD = 25;             // Doppler FFT data bits
-    localparam logic [15:0] RSCALE = 16'b111000000;   // range FFT stages that halve
+    localparam logic [15:0] RSCALE = 16'b111100000;   // range FFT stages that halve (5..8)
     localparam logic [15:0] DSCALE = 16'b0;
     localparam int MAXDET = 128;        // targets listed a frame
     localparam int TOPN = 12;           // targets in the text under the map
@@ -22,7 +22,7 @@ package rd_pkg;
         logic [2:0]  dshift;            // screen: log units a colour step = 2^dshift
     } cfg_t;
     localparam cfg_t CFG_DEF = '{thr_d: 16'd1216, thr_r: 16'd1216, rmin: 8'd3, notch: 8'd0, go: 1'b0,
-                                 dfloor: 16'd2048, dshift: 3'd4};
+                                 dfloor: 16'd1536, dshift: 3'd4};
     typedef struct packed {
         logic [7:0]  r;
         logic [6:0]  d;

@@ -40,11 +40,11 @@ pytest`; formal needs `formal/setup.sh`.
 
 `make eval` (`model/results.md`):
 
-- **The map against float.** On the street scene the board's log map is within 0.42 dB of the
-  float reference (rms 0.10 dB) on every cell 20 dB or more over the median, after one constant
+- **The map against float.** On the street scene the board's log map is within 0.54 dB of the
+  float reference (rms 0.11 dB) on every cell 20 dB or more over the median, after one constant
   for the whole map (the two are scaled differently).
 - **False alarms.** On 600 noise-only frames (19.7 million cells), the default threshold gives
-  1.3e-5 false targets a cell, 0.42 a frame.
+  1.3e-5 false targets a cell, 0.44 a frame.
 - **Detection.** Targets at random ranges and speeds, 300 trials an SNR, all detectors at the
   same false-alarm rate:
 
@@ -58,9 +58,15 @@ pytest`; formal needs `formal/setup.sh`.
   The integer arithmetic costs nothing measurable against the same rule in float. Averaging logs
   instead of powers costs about 0.8 dB against linear cell averaging, the price of needing no
   divider and no 50-bit sums; any CFAR costs about 3 dB against knowing the noise exactly.
-- **The street scene.** The five moving targets are found and nothing else with the notch on;
-  targets slower than about 4 m/s near the parked cars are missed (their training cells sit on
+- **The street scene.** Four of the five moving targets are found and nothing else with the
+  notch on; the fifth, 18 dB at 160 m (Pd about 0.12 on the curve), is just under the threshold
+  (the float log detector catches it on this frame); targets slower than about 4 m/s near the parked cars are missed (their training cells sit on
   the clutter's ridge), and a 16 dB target at 200 m is missed, as the curve predicts.
+- **The leakage.** The transmitter's leakage (1500 ADC steps, nearly DC) must not clip the range
+  FFT: clipping spreads into the bins that share its butterflies (64, 128, 192 m). With the last
+  4 range stages halving no 12-bit input can clip (`test_model.py` checks the worst cases); the
+  earlier version halved only 3 and clipped on 42 of 100 such frames, finding 75 of 100 targets
+  there with 0.59 other targets a frame, against 95 / 100 and 0.32 now.
 - **Speed.** The range FFT keeps up with the chirps as they arrive; after the last chirp the
   Doppler pass, detector and reply take ~104,700 clocks (2.1 ms at 50 MHz). The Ethernet link
   needs ~11 ms a frame, so the board shows ~75 frames a second at best, about 0.3 of real time

@@ -4567,7 +4567,7 @@ sections:
   scenarios:
   - id: RAD-01
     kind: feature
-    title: "reference model: FFT == numpy within twiddle rounding (8, 128, 512 points), halving rounds half to even, log2 within its piecewise-linear bound, the whole map == the float reference within 0.5 dB on strong cells, CFAR finds isolated targets and honours rmin/notch/GO, top-12 order and marks, generated tables current, datagrams, screen text"
+    title: "reference model: FFT == numpy within twiddle rounding (8, 128, 512 points), halving rounds half to even, no 12-bit input saturates the range FFT (DC, square waves, near-DC tone, random signs at full scale), log2 within its piecewise-linear bound, the whole map == the float reference within 0.5 dB on strong cells, CFAR finds isolated targets and honours rmin/notch/GO, top-12 order and marks, generated tables current, datagrams, screen text"
     stimulus: "make -C radar model; make -C radar gen-check"
     check: "each piece == an independent statement (numpy FFT, log2, rd_scene's float physics and processing)"
     no_bins: "independent implementation"
@@ -4577,7 +4577,7 @@ sections:
     kind: feature
     title: "detection performance: false-alarm rate vs threshold on 600 noise frames; detection probability vs SNR (8-26 dB, 300 trials each) for the board and float log, float linear and ideal detectors at the same false-alarm rate; the street scene with clutter"
     stimulus: "python3 radar/model/evaluate.py (~2 min)"
-    check: "radar/model/results.md: Pfa 1.3e-5 a cell at the default threshold; Pd 0.9 at 23.2 dB board vs 23.3 float log, 22.3 float linear, 19.8 ideal; the five moving street targets found"
+    check: "radar/model/results.md: Pfa 1.3e-5 a cell at the default threshold; Pd 0.9 at 23.2 dB board vs 23.3 float log, 22.3 float linear, 19.8 ideal; 4 of the 5 moving street targets found (the fifth is 18 dB, Pd ~0.12); with the street's leakage the range FFT never clips (0 of 100 frames, earlier version 42) and targets at 64/128/192 m are found 95 / 100"
     no_bins: "Monte Carlo against float detectors"
     tests: [make/radar:eval]
     status: covered

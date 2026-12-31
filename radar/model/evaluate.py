@@ -14,6 +14,8 @@ and against textbook detectors. Writes results.md and results.png.
    the noise power exactly (a fixed threshold on the cell, same false-alarm rate).
 4. The street scene (cars, cyclist, people, standing clutter, the leakage): which targets the
    board finds and which the float log detector finds, and how many cells they agree on.
+5. The leakage: frames with the street's leakage and a target in the bins that share its
+   butterflies: the range FFT must not clip, the target must be found, no ghosts.
 """
 import os
 import sys
@@ -192,6 +194,49 @@ def main():
     lines += ["", "Targets reported: board %d (notch 0: %d, most of the rest standing clutter at 0 m/s), "
               "float log %d, the same cells %d." % (int(fb1["det"].sum()), int(fb0["det"].sum()), int(fl1.sum()), agree),
               ""]
+    # 5. the leakage (the street scene's 1500-step echo at 0.3 m, nearly DC): it must not clip the
+    # range FFT, or the clipping spreads into the bins that share its butterflies (64, 128, 192 m).
+    # The same frames through the earlier version's scaling (only the last 3 range stages halving)
+    # and without the leakage, for comparison.
+    nl = 30 if QUICK else 100
+    lim = (1 << (M.WR - 1)) - 1
+    lines += ["## 5. The leakage", "",
+              "%d frames with one 24 dB target at 64, 128 or 192 m (the range bins that share the "
+              "leakage's butterflies, so clipping lands on them), the street scene's leakage (1500 ADC "
+              "steps at 0.3 m, nearly DC), notch 1. The same frames through the earlier version's range "
+              "scaling (only the last 3 stages halving), and without the leakage:" % nl, "",
+              "| range FFT | leakage | frames where it clipped | target found | other targets a frame |",
+              "|---|---|---|---|---|"]
+    rscale = M.RSCALE
+    for name, sc, leak in (("last 4 stages halve (board)", rscale, 1500.0),
+                           ("last 3 stages halve (earlier version)", 0b111000000, 1500.0),
+                           ("last 4 stages halve (board)", rscale, 0.0)):
+        lrng = np.random.default_rng(84)
+        clipped, found, extra = 0, 0, 0
+        M.RSCALE = sc
+        orig = M.sat
+        try:
+            for _ in range(nl):
+                R = lrng.choice([64.0, 128.0, 192.0]) + lrng.uniform(-0.4, 0.4)
+                tgl = [(R, lrng.uniform(5, 25) * lrng.choice([-1, 1]), 24.0)]
+                xl = S.scene(lrng, tgl, sigma=SIGMA, leak=1500.0) if leak else S.scene(lrng, tgl, sigma=SIGMA)
+                xw = (np.asarray(xl, np.int64) * M.WIN_R + 4096) >> 13
+                peak = []
+                M.sat = lambda v, w: (peak.append(int(np.abs(v).max())) if w == M.WR else None, orig(v, w))[1]
+                M.fft_sdf(xw, np.zeros_like(xw), M.WR, M.RSCALE, M.TW_R)
+                M.sat = orig
+                clipped += max(peak) > lim
+                det = M.frame(xl, dict(base, thr_d=t_b, thr_r=t_b, notch=1))["det"]
+                h = S.hits(det, tgl)[0]
+                found += h
+                extra += int(det.sum()) - h
+        finally:
+            M.sat = orig
+            M.RSCALE = rscale
+        lines.append("| %s | %s | %d | %d / %d | %.2f |" % (name, "yes" if leak else "no", clipped, found, nl, extra / nl))
+    lines.append("")
+    print("leakage %.0f s" % (time.time() - t0))
+
     lines.append("Run time %.0f s." % (time.time() - t0))
     open(os.path.join(HERE, "results.md"), "w").write("\n".join(lines) + "\n")
     try:

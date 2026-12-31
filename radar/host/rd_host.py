@@ -11,7 +11,7 @@ targets, which this prints next to where the targets really are. The targets mov
   python rd_host.py demo                 the street, frame after frame (Ctrl-C stops)
   python rd_host.py demo --frames 20 --notch 1
   python rd_host.py stats                the board's counters
-  python rd_host.py config --thr 1216 --notch 1 --go 0 --floor 2048 --shift 4
+  python rd_host.py config --thr 1216 --notch 1 --go 0 --floor 1536 --shift 4
   python rd_host.py demo --model         no board: the bit-exact model answers instead
 Options: --board 192.168.7.10 --seed 1 --wait 0.5 (seconds to wait for a frame's targets)
 """

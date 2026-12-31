@@ -33,6 +33,30 @@ def test_fft_vs_numpy(n):
     assert err < 2e-4 * np.abs(ref).max() + (n.bit_length() - 1), err   # twiddles are Q16
 
 
+def test_range_fft_never_saturates_on_12_bit_input():
+    """no 12-bit input (|x| <= 2047) reaches the 18-bit limit anywhere in the range FFT: DC and
+    square waves at full scale (the worst case: every window-weighted sample adding up), the
+    leakage-like near-DC tone, full-scale tones, random full-scale signs"""
+    t = np.arange(M.NS)
+    xs = [np.full(M.NS, 2047), np.full(M.NS, -2048),
+          2047 * np.where((t // 4) % 2 == 0, 1, -1), 2047 * np.where(t % 2 == 0, 1, -1),
+          np.rint(2047 * np.cos(2 * np.pi * 0.3 * t / M.NS)), np.rint(2047 * np.cos(2 * np.pi * 100.5 * t / M.NS))]
+    rng = np.random.default_rng(5)
+    xs += [2047 * rng.choice([-1, 1], M.NS) for _ in range(20)]
+    x = np.array(xs, np.int64)
+    re = (x * M.WIN_R + 4096) >> 13
+    im = np.zeros_like(re)
+    lim = (1 << (M.WR - 1)) - 1
+    seen = []
+    orig = M.sat
+    try:
+        M.sat = lambda v, w: (seen.append(int(np.abs(v).max())) if w == M.WR else None, orig(v, w))[1]
+        M.fft_sdf(re, im, M.WR, M.RSCALE, M.TW_R)
+    finally:
+        M.sat = orig
+    assert max(seen) <= lim, (max(seen), lim)
+
+
 def test_fft_halving_rounds_to_even():
     """the halving rounds exact halves to the even neighbour: no bias over many values"""
     v = np.arange(-1000, 1000)
