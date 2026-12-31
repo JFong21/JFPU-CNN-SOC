@@ -4487,4 +4487,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado 50 MHz met (22eafdf, WNS +3.197 ns, worst internal +3.355 ns, WHS +0.030 ns, 20,139 LUT, 12,232 FF, 74 BRAM, 1 DSP); board not run"
+    open: "Vivado 50 MHz met (b9370d8, WNS +2.597 ns, decoder +2.863 ns, WHS +0.045 ns, 22,873 LUT, 12,768 FF, 74 BRAM, 1 DSP); board not run"
