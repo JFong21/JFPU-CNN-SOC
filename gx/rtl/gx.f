@@ -1,0 +1,12 @@
+gx_pkg.sv
+gx_ram.sv
+gx_pipe.sv
+gx_pair.sv
+gx_engine.sv
+gx_seg.sv
+gx_keys.sv
+gx_view.sv
+gx_render.sv
+gx_fb.sv
+gx_vga.sv
+gx_core.sv

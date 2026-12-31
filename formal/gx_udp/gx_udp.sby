@@ -1,0 +1,27 @@
+# gx_udp: the galaxy simulator's network side (gx_udp_formal.sv; gx/rtl/gx_udp.sv, guide 87)
+#   prove  commands held while pending, the stack waits only on the core, loads and reads inside
+#          the named range (an L loads all its stars), AXI-Stream replies of the right length
+#   cover  an L of one star, a dump reply, an S done reply, stats after a bad datagram
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 80
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 -I . net_pkg.sv gx_pkg.sv gx_udp.sv gx_udp_formal.sv --top gx_udp_formal
+cover: read_slang -j 1 -I . -D COVER net_pkg.sv gx_pkg.sv gx_udp.sv gx_udp_formal.sv --top gx_udp_formal
+prep -top gx_udp_formal
+
+[files]
+../../netstack/rtl/net_pkg.sv
+../../gx/rtl/gx_pkg.sv
+../../gx/rtl/gx_udp.sv
+gx_udp_formal.sv

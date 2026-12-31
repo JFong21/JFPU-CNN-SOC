@@ -499,6 +499,22 @@ MUTANTS = {
     "mk_udp_w_past_in": ("../mlkem/rtl/mk_udp.sv",
         "bi >= 11'd3 && w_at < 17'h1000;", "bi >= 11'd3;",
         "mk_udp/mk_udp.sby:prove"),
+    # gx_udp: the galaxy simulator's network side
+    "gx_udp_load_past_end": ("../gx/rtl/gx_udp.sv",
+        "{1'b0, hb[2], hb[3]} + 17'(hb[4]) > 17'(NMAX)) begin", "{1'b0, hb[2], hb[3]} + 17'(hb[4]) > 17'(NMAX + 1)) begin",
+        "gx_udp/gx_udp.sby:prove"),
+    "gx_udp_l_long": ("../gx/rtl/gx_udp.sv",
+        "ln != 11'(6 + REC * int'(hb[4]))", "ln < 11'(6 + REC * int'(hb[4]))",
+        "gx_udp/gx_udp.sby:prove"),
+    "gx_udp_dump_while_busy": ("../gx/rtl/gx_udp.sv",
+        "X_DREQ: if (!cbusy && !dump_req) begin", "X_DREQ: if (!dump_req) begin",
+        "gx_udp/gx_udp.sby:prove"),
+    "gx_udp_exec_while_busy": ("../gx/rtl/gx_udp.sv",
+        "R_EXEC: if (!cbusy && !ldgo) begin", "R_EXEC: if (!ldgo) begin",
+        "gx_udp/gx_udp.sby:prove"),
+    "gx_udp_dump_hdr_short": ("../gx/rtl/gx_udp.sv",
+        "if (tb == 11'd5) begin s_tvalid <= 1'b0; xs <= X_DREQ; end", "if (tb == 11'd4) begin s_tvalid <= 1'b0; xs <= X_DREQ; end",
+        "gx_udp/gx_udp.sby:prove"),
 }
 
 
@@ -511,7 +527,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct", "mlkem"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct", "mlkem", "gx"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",
