@@ -45,8 +45,8 @@ the ball will land.
 
 | | mean | median | learned (>= 90%) | failed seeds |
 |---|---:|---:|---:|---|
-| chip (fixed point) | 95.6% | 97.3% | 11 of 12 | 7 (84.4%) |
-| float64 | 94.2% | 96.8% | 10 of 12 | 2 (80.1%), 11 (84.7%) |
+| chip (fixed point) | 95.6% | 97.2% | 11 of 12 | 7 (84.4%) |
+| float64 | 94.2% | 96.7% | 10 of 12 | 2 (80.1%), 11 (84.7%) |
 
 ![learning curves](../docs/learn/img/92-curves.png)
 
@@ -60,9 +60,15 @@ the ball will land.
 - The curves are noisy. Deep Q-learning is known for this: a greedy policy can drop 20-40 points
   between two checkpoints and come back (see seed 7 at 325k-375k). The on-board curve shows the
   same thing, because it is the same arithmetic.
-- The "failed" seeds are still learning at 400k (seed 7 rose from 60% to 84% in the last 50k).
-  The comparison stops at a fixed budget on purpose; with a longer run they may pass, or others
-  may dip.
+- The final scores flatter both learners a little. Over every checkpoint from 200k to 400k (9 per
+  seed, 108 per learner) the chip averages 89.3% (median 95.1%) and float64 89.9% (median 95.0%),
+  and 74% of checkpoints are at or above 90% for both. The on-board exam (one game, 1,024
+  decisions) swings the same way: seed 1's exams average about 82% between 350k and 400k while
+  its greedy score at 400k is 98.5%. Judge a seed by its curve, not one point.
+- A seed's score is one snapshot at 400k, and the curves swing. Float seeds 2 and 11 had passed
+  90% earlier (seed 2 was at 97.2% at 350k, seed 11 at 95.0% at 375k) and dipped at the last
+  exam; chip seed 7 never reached 90% and swung between 60% and 84% over its last 125k. The
+  comparison stops at a fixed budget on purpose; with a longer run they may pass, or others may dip.
 - Twelve seeds is a small sample: a 1-in-12 against a 2-in-12 failure rate is not a real
   difference between fixed point and float.
 - Method choices made on the float model before the fixed-point one existed (see the guide):

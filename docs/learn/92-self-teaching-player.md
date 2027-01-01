@@ -6,8 +6,8 @@ ball, -1 when it misses. Nobody tells it where the ball will land or how to move
 and no PC in the loop: the game, the network, the memory of past games and the training all run in
 RTL, at about 52,000 decisions a second, thousands of times faster than a person plays. A VGA
 monitor shows the game, what the network thinks of each move, and its learning curve climbing from
-random (about 11% of balls returned) to better than a simple hand-written player (73%) and on to
-95-98%, in a few seconds at full speed. You can take the paddle yourself with the USB keyboard, slow
+random (about 11% of balls returned) to better than a simple hand-written player (73%) and, on 11
+of the 12 seeds tried, on to 93-98%, in a few seconds at full speed. You can take the paddle yourself with the USB keyboard, slow
 training down to watch, or wipe the network and make it learn again.
 
 What you'll meet:
@@ -235,12 +235,14 @@ scored greedily on four games it never trained on.
 | random | 11.5% |
 | follow the ball, every step / every 4 steps | 73.5% / 41.5% |
 | predict the landing (hand-written) | 99.8% |
-| **chip (fixed point)**, 12 seeds | mean 95.6%, median 97.3%, 11 of 12 >= 90% |
-| float64, same 12 seeds | mean 94.2%, median 96.8%, 10 of 12 >= 90% |
+| **chip (fixed point)**, 12 seeds | mean 95.6%, median 97.2%, 11 of 12 >= 90% |
+| float64, same 12 seeds | mean 94.2%, median 96.7%, 10 of 12 >= 90% |
 
 Seeds that failed (below 90% at 400,000): chip seed 7 (84.4%), float seeds 2 (80.1%) and 11
-(84.7%). They were still climbing. The fixed-point learner is as good as the float one here (12
-seeds can't tell them apart), every run ends well above the ball chaser, and none reaches the
+(84.7%). The two float seeds had passed 90% earlier (seed 2 was at 97% at 350,000) and dipped at
+the last exam; chip seed 7 was still low and noisy (60-84% over its last 125,000). The fixed-point learner is as good as the float one here (12
+seeds can't tell them apart; averaged over every checkpoint from 200,000 to 400,000 both are near
+90%, with 74% of checkpoints at or above 90%), every run ends well above the ball chaser, and none reaches the
 hand-written predictor on average. The curves are noisy: a greedy policy can lose 20-40 points
 between two exams and recover, which you will see on the board too. That is a well-known trait of
 DQN, not a hardware effect: the float curves do the same.

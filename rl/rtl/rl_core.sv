@@ -263,7 +263,6 @@ module rl_core import rl_pkg::*; (
 
             // tree results
             if (tsv) begin
-                automatic logic [4:0] k = ttag[6:2];
                 automatic logic [1:0] a = ttag[1:0];
                 nres <= nres - 7'd1;
                 case (ph)
@@ -272,17 +271,8 @@ module rl_core import rl_pkg::*; (
                         automatic logic signed [15:0] q = qfrom(tsum, b2t[a]);
                         automatic logic signed [15:0] m = (a == 2'd0 || q > qmax) ? q : qmax;
                         qmax <= m;
-                        if (a == 2'd2) begin
-                            automatic logic [60:0] en = sbuf[k];
-                            automatic logic signed [17:0] rr = $signed({16'd0, en[31:30]}) - 18'sd1;
-                            yv[k] <= (rr <<< 12) + (en[32] ? 18'sd0 : 18'(m) - 18'(16'(m >>> GSH)));
-                        end
                     end
-                    default: begin
-                        automatic logic signed [15:0] q = qfrom(tsum, b2q(b2[a]));
-                        automatic logic signed [18:0] d = 19'(q) - 19'(yv[k]);
-                        ev[k] <= (d > 19'sd4096) ? 14'sd4096 : (d < -19'sd4096) ? -14'sd4096 : d[13:0];
-                    end
+                    default: ;          // the error e: the yv/ev block below
                 endcase
             end
 
@@ -488,6 +478,22 @@ module rl_core import rl_pkg::*; (
             if (f1v) rp_ra <= 14'((32'(f1r[31:16]) * 32'(valid)) >> 16);
             f2v <= f1v; f2k <= f1k;
             f3v <= f2v; f3k <= f2k;
+        end
+    end
+    // the targets y (T phase) and the errors e (F phase). A block of their own with no reset: the
+    // two 32-entry arrays stay LUT RAM (in the reset block above Vivado builds them from flip-flops).
+    always_ff @(posedge clk) begin
+        if (tsv && ph == PH_T && ttag[1:0] == 2'd2) begin
+            automatic logic [60:0] en = sbuf[ttag[6:2]];
+            automatic logic signed [15:0] q = qfrom(tsum, b2t[2]);
+            automatic logic signed [15:0] m = (q > qmax) ? q : qmax;
+            automatic logic signed [17:0] rr = $signed({16'd0, en[31:30]}) - 18'sd1;
+            yv[ttag[6:2]] <= (rr <<< 12) + (en[32] ? 18'sd0 : 18'(m) - 18'(16'(m >>> GSH)));
+        end
+        if (tsv && ph == PH_F) begin
+            automatic logic signed [15:0] q = qfrom(tsum, b2q(b2[ttag[1:0]]));
+            automatic logic signed [18:0] d = 19'(q) - 19'(yv[ttag[6:2]]);
+            ev[ttag[6:2]] <= (d > 19'sd4096) ? 14'sd4096 : (d < -19'sd4096) ? -14'sd4096 : d[13:0];
         end
     end
     // RAM data for the entry asked for at f1 comes two clocks after rp_ra is set (f3 + 1): f4

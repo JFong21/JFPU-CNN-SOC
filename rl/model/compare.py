@@ -11,6 +11,7 @@ Writes the table as Markdown to stdout (rl/EVAL.md is a saved copy) and the lear
 import argparse
 import json
 import random
+import statistics
 from multiprocessing import Pool
 
 import rl_game as G
@@ -92,7 +93,7 @@ def main():
     for fx, name in ((True, "chip"), (False, "float")):
         v = [by[(s, fx)]["final"] for s in seeds]
         ok = sum(x >= LEARNED for x in v)
-        print(f"\n{name}: mean {sum(v) / len(v):.1f}%, median {sorted(v)[len(v) // 2]:.1f}%, "
+        print(f"\n{name}: mean {sum(v) / len(v):.1f}%, median {statistics.median(v):.1f}%, "
               f"learned (>= {LEARNED:.0f}%) {ok} of {len(v)}; failed seeds "
               f"{[s for s in seeds if by[(s, fx)]['final'] < LEARNED] or 'none'}")
 
