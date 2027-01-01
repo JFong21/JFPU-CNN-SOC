@@ -72,7 +72,7 @@ CFG_DEF = dict(k=10, step=64, lxy=4, lth=2, locc=24, lfree=3, lmax=100, rmin=150
 
 # ---- network ------------------------------------------------------------------------------------
 PORT = 28960
-HDR = 20                        # 'S' 'L' n(16) seq(32) ox(32) oy(32) oth(16) a0(16) da(16)... see README
+HDR = 24                        # scan header: "SLS" 0 seq(32) ox(32) oy(32) oth(16) n(16) a0(16) da(16)
 STATS = ["scans", "bad", "dropped", "replies", "busy_clk", "match_clk", "update_clk", "last_clk",
          "resets", "map_reads", "cfgs", "rx_dgram", "used", "score", "frames", "rep_dropped"]
 

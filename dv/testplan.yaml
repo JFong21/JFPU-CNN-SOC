@@ -248,6 +248,9 @@ builds:
   qsim:
     what: "stand-alone 16-qubit state-vector quantum computer simulator: circuits (up to 512 instructions: any 2x2 gate with any controls, measure, reset, conditions on 16 classical bits) loaded over UDP, 65,536 amplitudes in 16 banks in block floating point, 8 pair units at 16 amplitudes a clock, measurement and shots from xorshift32, the amplitudes and per-qubit probabilities live on VGA; no CPU, 100 MHz"
     select: "qsim/ (separate top qsim/board/nexys_a7_qs_top.sv)"
+  slam:
+    what: "stand-alone 2D laser SLAM robot mapper: lidar scans with wheel odometry from a simulated robot over UDP, correlative scan matching (21 headings by default, up to 31, x 17 x 17 shifts, blurred scores) against a 512 x 512 log-odds occupancy grid of 5 cm cells, Bresenham map update, the pose back to the PC, the map, the robot, the SLAM and odometry paths live on VGA; no CPU, 50 MHz"
+    select: "slam/ (separate top slam/board/nexys_a7_sl_top.sv)"
 
 sections:
 
@@ -4866,3 +4869,51 @@ sections:
     tests: []
     status: gap
     open: "Vivado 100 MHz met at 120fc34 (WNS +0.318 ns reset recovery, setup +0.368, WHS +0.013; 23,616 LUT, 18,198 FF, 88 BRAM, 192 DSP); first build cb29a1e missed by 0.257 ns (lane slope compare, shot scan), fixed in bf9d5f6; board not run"
+
+# ==================================================================================================
+- id: SL
+  title: "Robot mapper: 2D laser SLAM in RTL (slam/)"
+  builds: [slam]
+  about: "scan-to-map SLAM with no CPU: the PC simulates a robot with a lidar and drifting wheel odometry in an office floor and sends each scan over Ethernet; the board predicts the pose from the odometry, matches the scan against its occupancy grid, updates the grid and replies with the pose, bit exact with slam/model/sl_model.py, whose accuracy is measured against the simulator's ground truth"
+  scenarios:
+  - id: SL-01
+    kind: feature
+    title: "model: the cell-scaled cos table and the rotation vs floating point, the line walker vs the definition of a digital line (cell count, king's moves, within half a cell), the prediction vs float, the matcher finding a known shift and turn, an empty map keeping the odometry's pose, 400 tour scans within 12 cm and 1.5 degrees of the truth while odometry alone drifts further, datagram packing, screen text, generated tables current; make eval: whole tours (3 seeds: rms 5.5-8.2 cm, precision/recall of the map vs the building) against odometry alone (4.5 m rms)"
+    stimulus: "make -C slam model; make -C slam gen-check; make -C slam eval"
+    check: "floating point and geometric definitions; the simulator's ground truth poses and building raster"
+    no_bins: "independent references (float, ground truth)"
+    tests: [py/slam/dv/test_model.py]
+    status: covered
+  - id: SL-02
+    kind: feature
+    title: "the core vs the model bit for bit (pose, dead reckoning, score, best shift and heading, beams used, then the whole 512 x 512 map, the overlay layers and a VGA frame): the first 60 tour scans, 40 scans after a reset to a new start pose, odometry-only and localise-only modes and other search and map settings, odd scans (1 beam, no returns, 720 beams, ranges past the map, the robot pushed off the map's corner, saturating odometry jumps)"
+    stimulus: "make -C slam test"
+    check: "sl_model.Slam results, map, overlay and screen"
+    no_bins: "bit-exact model"
+    tests: [py/slam/dv/test_core.py]
+    status: covered
+  - id: SL-03
+    kind: system
+    title: "the whole board top with a PC on its RMII pins: 25 tour scans with two in flight, replies == the model, the map read back over UDP (256 datagrams) == the model's, counters, a VGA frame off the pins == the model's picture; configuration and reset, 8 kinds of bad datagram changing nothing, scans sent back to back dropped when both buffers are full and the rest still exact"
+    stimulus: "make -C slam board"
+    check: "sl_model replies, map, counters and screen"
+    no_bins: "system test"
+    tests: [py/slam/dv/test_board.py::test_board_tour, py/slam/dv/test_board.py::test_board_protocol]
+    status: covered
+  - id: SL-04
+    kind: proof
+    title: "formal: the line walker for every pair of cells in the map: D + 1 cells, starts at the start and ends at the end, every step a king's move towards the end inside the box, every cell within half a cell of the true line, start ignored while busy"
+    stimulus: "make -C formal sl_line"
+    check: "all tasks PASS"
+    no_bins: "formal"
+    tests: [formal/sl_line/sl_line.sby:prove, formal/sl_line/sl_line.sby:cover]
+    status: covered
+  - id: SL-05
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz, sl_host.py demo driving the board (replies == the model), the map on a VGA monitor"
+    stimulus: "slam/scripts/build.tcl in Vivado; the board with sl_host.py"
+    check: "WNS/WHS >= 0; demo prints 0 differ"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado not run yet; board not run"

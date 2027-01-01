@@ -1,0 +1,25 @@
+# sl_line: the robot mapper's line walker (sl_line_formal.sv; slam/rtl/sl_line.sv, guide 89)
+#   prove  D + 1 cells from start to end, king's moves towards the end inside the box, each cell
+#          within half a cell of the true line, for every pair of cells in the 512 x 512 map
+#   cover  a short line going left, a one-cell line, a 12-step steep line
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 3
+cover: mode cover
+cover: depth 20
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 sl_line.sv sl_line_formal.sv --top sl_line_formal
+cover: read_slang -j 1 -D COVER sl_line.sv sl_line_formal.sv --top sl_line_formal
+prep -top sl_line_formal
+
+[files]
+../../slam/rtl/sl_line.sv
+sl_line_formal.sv

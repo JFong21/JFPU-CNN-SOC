@@ -182,6 +182,11 @@ def main():
             st = c.query()
             print("board: %d scans, %d dropped, last scan %d clocks (%.2f ms)" %
                   (st["scans"], st["dropped"], st["last_clk"], st["last_clk"] / 50e3))
+            s = M.Slam()                                 # the same drive through the model
+            want = [dict(s.scan(r)) for r in recs]
+            keys = ("seq", "pose", "dr", "score", "dx", "dy", "k", "used")
+            nd = sum(any(g[k] != w[k] for k in keys) for g, w in zip(replies, want))
+            print("board vs model: %d of %d replies differ, %d map cells differ" % (nd, len(want), (L != s.L).sum()))
         e, h, o = errors(replies, run)
         print("position error: rms %.3f m, max %.3f m; heading max %.2f deg; odometry alone rms %.2f m, max %.2f m" %
               (np.sqrt((e ** 2).mean()), e.max(), h.max(), np.sqrt((o ** 2).mean()), o.max()))

@@ -73,6 +73,7 @@ so in the coverage column.
 | `mlkem` | stand-alone ML-KEM (FIPS 203) key exchange: keygen, encaps, decaps for ML-KEM-512/768/1024 over UDP from a PC, the decapsulation key kept on the board, a microcoded engine (Keccak a round a clock, NTT/polynomial unit, 16 KB byte memory), ring-oscillator TRNG with SP 800-90B health tests, a bench loop, the status and speed screen on VGA; no CPU, 50 MHz | mlkem/ (separate top mlkem/board/nexys_a7_mk_top.sv) |
 | `gx` | stand-alone gravitational N-body simulator: up to 8,192 stars loaded over UDP, 32 force pipelines summing all pairs (softened gravity, r^-3/2 from a table) at 100 MHz, leapfrog steps, a live VGA picture drawn from the pass stream with trails, the view turned and zoomed from a USB keyboard (PS/2); no CPU | gx/ (separate top gx/board/nexys_a7_gx_top.sv) |
 | `qsim` | stand-alone 16-qubit state-vector quantum computer simulator: circuits (up to 512 instructions: any 2x2 gate with any controls, measure, reset, conditions on 16 classical bits) loaded over UDP, 65,536 amplitudes in 16 banks in block floating point, 8 pair units at 16 amplitudes a clock, measurement and shots from xorshift32, the amplitudes and per-qubit probabilities live on VGA; no CPU, 100 MHz | qsim/ (separate top qsim/board/nexys_a7_qs_top.sv) |
+| `slam` | stand-alone 2D laser SLAM robot mapper: lidar scans with wheel odometry from a simulated robot over UDP, correlative scan matching (21 headings by default, up to 31, x 17 x 17 shifts, blurred scores) against a 512 x 512 log-odds occupancy grid of 5 cm cells, Bresenham map update, the pose back to the PC, the map, the robot, the SLAM and odometry paths live on VGA; no CPU, 50 MHz | slam/ (separate top slam/board/nexys_a7_sl_top.sv) |
 
 ## How to read the tables
 
@@ -92,7 +93,7 @@ so in the coverage column.
 
 ## Summary
 
-503 scenarios: 20 closed, 439 covered, 44 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+508 scenarios: 20 closed, 443 covered, 45 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -144,6 +145,7 @@ so in the coverage column.
 | [MLKEM](#mlkem) ML-KEM (FIPS 203) key exchange (mlkem/) | 6 | 5 | 0 | 1 | 0 |
 | [GX](#gx) Galaxy simulator: gravitational N-body in RTL (gx/) | 5 | 4 | 0 | 1 | 0 |
 | [QS](#qs) Quantum computer simulator: 16-qubit state vector in RTL (qsim/) | 6 | 5 | 0 | 1 | 0 |
+| [SL](#sl) Robot mapper: 2D laser SLAM in RTL (slam/) | 5 | 4 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -215,6 +217,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | MLKEM-06 | on the board: Vivado timing and resources at 50 MHz (with real ring oscillators), the demo and ACVP from mk_host.py, the screen on a VGA monitor, the TRNG's raw bits looked at | gap | Vivado 50 MHz met (3118224, WNS +1.380 ns mk_text f -> bin; WHS +0.034 ns; 17,802 LUT, 9,606 FF, 26.5 BRAM, 21 DSP; ring oscillators LUTLP-2 allowed); board not run |
 | GX-05 | on the board: Vivado timing and resources at 100 MHz with 32 pipelines, gx_host.py check (board == model star for star) and bench, the picture on a VGA monitor, the keyboard | gap | Vivado 100 MHz met (ab017b5: WNS +0.485 ns framebuffer address fanout, WHS +0.021 ns; 30,949 LUT, 35,883 FF, 102 BRAM, 233 DSP); board not run |
 | QS-06 | on the board: Vivado timing and resources at 100 MHz, qs_host.py check (board == model amplitude for amplitude) and bench, the picture on a VGA monitor | gap | Vivado 100 MHz met at 120fc34 (WNS +0.318 ns reset recovery, setup +0.368, WHS +0.013; 23,616 LUT, 18,198 FF, 88 BRAM, 192 DSP); first build cb29a1e missed by 0.257 ns (lane slope compare, shot scan), fixed in bf9d5f6; board not run |
+| SL-05 | on the board: Vivado timing and resources at 50 MHz, sl_host.py demo driving the board (replies == the model), the map on a VGA monitor | gap | Vivado not run yet; board not run |
 
 ## CORE
 
@@ -1321,6 +1324,20 @@ a state-vector simulator with no CPU: the PC loads a circuit over Ethernet, the 
 | QS-04 | system | the whole board top with a PC on its RMII pins: an 8-qubit Grover over UDP (amplitudes, sums, shots, counters == the model), bad datagrams counted, a VGA frame off the pins == the model's picture; teleport under 8 seeds, hostile instruction records over UDP (op 9, qubit 20, cbit 17, coefficients 2^24, -2^24, 2^31-1, -2^31) == qs_model.ins_from, a paced run refusing other commands while busy, an abort, partial-run state, the picture with classical bits set | make -C qsim board | qs_model records, counters and screen | _system test_ | `py/qsim/dv/test_board.py::test_board_grover`<br>`py/qsim/dv/test_board.py::test_board_teleport_busy_abort` | covered |
 | QS-05 | proof | formal: the memory layout for every target, qubit count and group: a clock's 16 lanes in 16 different banks, every amplitude visited once a pass, lane pairs differ only in the target bit, (bank, address) gives back the index | make -C formal qs_agen | all tasks PASS; 4 hand mutants of the qs_pkg layout functions caught | _formal_ | `formal/qs_agen/qs_agen.sby:prove`<br>`formal/qs_agen/qs_agen.sby:cover` | covered |
 | QS-06 | system | on the board: Vivado timing and resources at 100 MHz, qs_host.py check (board == model amplitude for amplitude) and bench, the picture on a VGA monitor | qsim/scripts/build.tcl in Vivado; the board with qs_host.py | WNS/WHS >= 0; check prints 0 differ; bench clocks == pass_clocks | _lab_ |  | gap: Vivado 100 MHz met at 120fc34 (WNS +0.318 ns reset recovery, setup +0.368, WHS +0.013; 23,616 LUT, 18,198 FF, 88 BRAM, 192 DSP); first build cb29a1e missed by 0.257 ns (lane slope compare, shot scan), fixed in bf9d5f6; board not run |
+
+## SL
+
+**Robot mapper: 2D laser SLAM in RTL (slam/)** (builds: slam)
+
+scan-to-map SLAM with no CPU: the PC simulates a robot with a lidar and drifting wheel odometry in an office floor and sends each scan over Ethernet; the board predicts the pose from the odometry, matches the scan against its occupancy grid, updates the grid and replies with the pose, bit exact with slam/model/sl_model.py, whose accuracy is measured against the simulator's ground truth
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| SL-01 | feature | model: the cell-scaled cos table and the rotation vs floating point, the line walker vs the definition of a digital line (cell count, king's moves, within half a cell), the prediction vs float, the matcher finding a known shift and turn, an empty map keeping the odometry's pose, 400 tour scans within 12 cm and 1.5 degrees of the truth while odometry alone drifts further, datagram packing, screen text, generated tables current; make eval: whole tours (3 seeds: rms 5.5-8.2 cm, precision/recall of the map vs the building) against odometry alone (4.5 m rms) | make -C slam model; make -C slam gen-check; make -C slam eval | floating point and geometric definitions; the simulator's ground truth poses and building raster | _independent references (float, ground truth)_ | `py/slam/dv/test_model.py` | covered |
+| SL-02 | feature | the core vs the model bit for bit (pose, dead reckoning, score, best shift and heading, beams used, then the whole 512 x 512 map, the overlay layers and a VGA frame): the first 60 tour scans, 40 scans after a reset to a new start pose, odometry-only and localise-only modes and other search and map settings, odd scans (1 beam, no returns, 720 beams, ranges past the map, the robot pushed off the map's corner, saturating odometry jumps) | make -C slam test | sl_model.Slam results, map, overlay and screen | _bit-exact model_ | `py/slam/dv/test_core.py` | covered |
+| SL-03 | system | the whole board top with a PC on its RMII pins: 25 tour scans with two in flight, replies == the model, the map read back over UDP (256 datagrams) == the model's, counters, a VGA frame off the pins == the model's picture; configuration and reset, 8 kinds of bad datagram changing nothing, scans sent back to back dropped when both buffers are full and the rest still exact | make -C slam board | sl_model replies, map, counters and screen | _system test_ | `py/slam/dv/test_board.py::test_board_tour`<br>`py/slam/dv/test_board.py::test_board_protocol` | covered |
+| SL-04 | proof | formal: the line walker for every pair of cells in the map: D + 1 cells, starts at the start and ends at the end, every step a king's move towards the end inside the box, every cell within half a cell of the true line, start ignored while busy | make -C formal sl_line | all tasks PASS | _formal_ | `formal/sl_line/sl_line.sby:prove`<br>`formal/sl_line/sl_line.sby:cover` | covered |
+| SL-05 | system | on the board: Vivado timing and resources at 50 MHz, sl_host.py demo driving the board (replies == the model), the map on a VGA monitor | slam/scripts/build.tcl in Vivado; the board with sl_host.py | WNS/WHS >= 0; demo prints 0 differ | _lab_ |  | gap: Vivado not run yet; board not run |
 
 ## Test reference forms
 
