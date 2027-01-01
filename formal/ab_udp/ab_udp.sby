@@ -1,0 +1,29 @@
+# ab_udp: the ADS-B receiver's network side (ab_udp_formal.sv; adsb/rtl/ab_udp.sv, guide 91)
+#   prove  the stack held only where it may be, the sample FIFO never overflows and its fill marks
+#          are sane, valid/ready to the core, the report FIFO and datagram counts, AXI-Stream
+#          replies of the right lengths started only when the stack is free (k-induction)
+#   cover  a counter going out, a report record, a sample into the FIFO and out, a configuration,
+#          a table entry
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 12
+cover: mode cover
+cover: depth 48
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 -I . net_pkg.sv ab_pkg.sv ab_udp.sv ab_udp_formal.sv --top ab_udp_formal
+cover: read_slang -j 1 -I . -D COVER net_pkg.sv ab_pkg.sv ab_udp.sv ab_udp_formal.sv --top ab_udp_formal
+prep -top ab_udp_formal
+
+[files]
+../../netstack/rtl/net_pkg.sv
+../../adsb/rtl/ab_pkg.sv
+../../adsb/rtl/ab_udp.sv
+ab_udp_formal.sv
