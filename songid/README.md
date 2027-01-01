@@ -62,17 +62,28 @@ an unknown command or a write that doesn't fit is answered `'K'` seq 1 and count
 `'R'` (30 bytes): `'R'` seq, flags (bit 0 match, bit 1 from the microphone), s1, c1, s2, c2,
 offset (16 bits, frames into the song the clip starts), seconds (16), frames (16), peaks (16),
 pairs (16), hits (32: entries whose tag matched), votes (32), cycles (32: the engine's busy clocks).
-With the microphone as the source, the board sends an `'R'` for each microphone clip to whoever
-last sent it an `'E'`.
+Microphone clips are not answered over the network: their results are on the screen, the LEDs
+and the 7-segment display (and in the `'T'` counters).
 
 Counters (`'T'`): datagrams, bad, Ethernet samples, microphone samples, overruns, clips, matches,
 frames, pairs, replies, replies dropped, library words written, the last clip's clocks, the
 configuration packed, the switches, the stack's frame counts.
 
 Answers go out one at a time after any received frame waiting in the stack; a newer answer
-replaces one still waiting (counted as dropped), so the PC sends one request at a time and sends
-it again after a timeout, as `si_host.py` does. Flipping SW15 in the middle of an `'E'` loses
-that answer (the PC's retry gets `'K'` 2).
+replaces one still waiting (counted as dropped), so the PC sends one request at a time and waits
+for its answer, as `si_host.py` does. An `'E'` or `'S'` sent while a cut is still being worked off
+waits at its first byte in the stack, and that holds back every answer until the cut is done, so a
+PC that sends cuts back to back without waiting loses answers, results included
+(`dv/test_adversarial.py` shows it). Only `'W'`, `'S'` and `'Q'` may be sent again after a timeout:
+an `'A'` the board took whose answer got lost would put its samples in the clip twice, and a second
+`'E'` cuts an empty clip and answers for that, so after a timeout `si_host.py` starts the clip
+again from its `'S'`. Flipping SW15 in the middle of an `'E'` loses that answer.
+
+Limits: a clip over the network is at most 2^21 samples (257 s): the engine counts frames in 13
+bits, and past that the board and the model differ (`si_host.py` cuts clips there). Load a library
+with SW15 down and no clip under way: while the bucket ends are half written, a bucket can end
+before it starts, and the matcher then walks round all 131,072 entry addresses for that pair
+(slow, and wrong votes, until the load is done; the model would find the bucket empty).
 
 ## Switches and lights
 

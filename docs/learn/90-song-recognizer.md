@@ -234,6 +234,12 @@ votes of the false matches showed pairs from the low bins (bass) with the same t
 and again, a repeated bass figure at the same tempo in two songs. Made-up songs from one synthesizer
 share more than real music does, so real songs should do better here. Raising minv to 10 halves the
 false matches and costs 7 % of the right answers; the board leaves minv at 8, and it's a register.
+The rate depends on the clip's length, because a longer clip gives a wrong song more chances to
+pile up 8 votes: an independent check with 27 other songs in the library and 96 others not in it
+(two clips each) gave no false match in 192 five-second clips, but 10 in 192 ten-second clips
+(5 %), and 10 seconds is the microphone's clip. With minv 10 a second check gave 4 false matches
+in 384 ten-second clips (1 %) for 209 instead of 214 right answers out of 216, and none in 384
+five-second clips for 174 instead of 185: for the microphone, load `minv` 10.
 
 **Where in the song.** Two-thirds of the right answers put the start within one offset bin
 (0.13 s). Most of the rest point at another place where the song repeats the same part, which the

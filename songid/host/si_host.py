@@ -10,7 +10,8 @@
     python3 si_host.py wav --seed 3 --out song3.wav              a song to play to the microphone (8,138 Hz)
     python3 si_host.py demo --model --lib lib.npz                the demo on the model alone
 
-Every request is answered; a lost datagram is sent again after a timeout. The library's songs are
+Every request is answered; a lost 'W', 'S' or 'Q' is sent again after a timeout, and a clip whose
+'A' or 'E' gets no answer starts again from its 'S'. A clip is cut at 257 s (MAX_CLIP). The library's songs are
 numbered in the order given; WAV files are mixed to mono and resampled to the board's 8138.02 Hz.
 A song is laid out over its length (sections, fills), so a WAV for the microphone must be made
 with the same --seconds as the library (120 by default).
@@ -96,6 +97,9 @@ def load_library(path):
 
 
 # ---- the board ----------------------------------------------------------------------------------------
+MAX_CLIP = 1 << 21     # samples: 8191 frames (257 s), the most si_engine's 13-bit frame count t holds
+
+
 class Board:
     def __init__(self, ip, port=M.PORT, timeout=2.0, tries=5):
         self.addr = (ip, port)
@@ -104,11 +108,11 @@ class Board:
         self.tries = tries
         self.seq = 0
 
-    def request(self, make, timeout=None):
+    def request(self, make, timeout=None, tries=None):
         """send make(seq), wait for the answer with that number (sent again on a timeout)"""
         self.seq = (self.seq + 1) & 0xFFFF
         pl = make(self.seq)
-        for _ in range(self.tries):
+        for _ in range(self.tries if tries is None else tries):
             self.s.sendto(pl, self.addr)
             try:
                 while True:
@@ -132,13 +136,22 @@ class Board:
                 print("  %d/%d" % (i, len(w)), flush=True)
 
     def recognize(self, samples):
-        """one clip: 'S', the samples, 'E' -> the result"""
-        r = self.request(M.dg_start)
-        assert r["status"] == 0, "the board's source is the microphone (SW15)"
-        for c in M.audio_chunks(samples):
-            r = self.request(lambda q: M.dg_audio(q, c))
-            assert r["status"] == 0, r
-        return self.request(M.dg_end)
+        """one clip: 'S', the samples, 'E' -> the result. 'A' and 'E' are never sent twice: an 'A'
+        the board took whose answer got lost would put its samples into the clip twice, and a second
+        'E' would cut an empty clip and answer for that. After a timeout the whole clip starts again
+        with an 'S'. The board counts frames in 13 bits, so a clip is cut to MAX_CLIP samples."""
+        samples = np.asarray(samples)[:MAX_CLIP]
+        for _ in range(self.tries):
+            try:
+                r = self.request(M.dg_start)
+                assert r["status"] == 0, "the board's source is the microphone (SW15)"
+                for c in M.audio_chunks(samples):
+                    r = self.request(lambda q: M.dg_audio(q, c), tries=1)
+                    assert r["status"] == 0, r
+                return self.request(M.dg_end, tries=1)
+            except TimeoutError:
+                continue
+        raise TimeoutError("no answer from %s:%d" % self.addr)
 
     def stats(self):
         return self.request(M.dg_query)
@@ -200,6 +213,7 @@ def main():
     elif a.cmd == "recognize":
         lib = load_library(a.lib)
         x = read_wav(a.wav[0]) if a.wav else clip(a.seed, a.at, a.secs, a.snr)
+        x = x[:MAX_CLIP]
         mr = M.recognize(lib, x)
         print("model:", show(mr, lib))
         if a.board:

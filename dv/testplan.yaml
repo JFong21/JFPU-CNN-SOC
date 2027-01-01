@@ -4937,19 +4937,19 @@ sections:
     status: covered
   - id: SI-02
     kind: feature
-    title: "the engine vs the model bit for bit (every pair handed to the matcher, every result, the 320-column spectrogram memory with its peak marks, the vote bars): clips in and out of the library, 5 dB noise, a configuration change, a clip cut without a result, a clip shorter than a frame, an empty clip, a 12-second clip wrapping the screen, samples slow and at full speed; the core with its VGA pins (a whole frame == the model's picture); the microphone pin: PDM bits of a song through the beamformer front end and the /3 filter sample for sample == M.mic_chain, then 40-frame microphone clips == the model"
+    title: "the engine vs the model bit for bit (every pair handed to the matcher, every result, the 320-column spectrogram memory with its peak marks, the vote bars): clips in and out of the library, 5 dB noise, a configuration change, a clip cut without a result, a clip shorter than a frame, an empty clip, a 12-second clip wrapping the screen, samples slow and at full speed; stress inputs (songs no other test uses at full scale and clipped, full-scale white noise for the most pairs, a clipped square wave, clips of 511..769 samples, a library whose entries saturate five songs' counters at 255 with a five-way tie); the core with its VGA pins (a whole frame == the model's picture); the microphone pin: PDM bits of a song through the beamformer front end and the /3 filter sample for sample == M.mic_chain, then 40-frame microphone clips == the model"
     stimulus: "make -C songid test"
     check: "si_model.Engine results, pairs, memory, screen; M.mic_chain samples"
     no_bins: "bit-exact model"
-    tests: [py/songid/dv/test_core.py]
+    tests: [py/songid/dv/test_core.py, py/songid/dv/test_adversarial.py::test_engine_stress, py/songid/dv/test_adversarial.py::test_engine_saturate]
     status: covered
   - id: SI-03
     kind: system
-    title: "the whole board top with a PC on its RMII pins: a library loaded with 'W' datagrams (bucket ends, entries, titles, configuration; the counters), clips sent with 'A'/'E' (in the library, with noise, not in the library) answered with 'R' == the model, 'S' throwing a clip away, six kinds of bad datagram answered 'K' 1 and changing nothing, the microphone switch answering 'K' 2"
+    title: "the whole board top with a PC on its RMII pins: a library loaded with 'W' datagrams (bucket ends, entries, titles, configuration; the counters), clips sent with 'A'/'E' (in the library, with noise, not in the library) answered with 'R' == the model, 'S' throwing a clip away, six kinds of bad datagram answered 'K' 1 and changing nothing, the microphone switch answering 'K' 2; 300 random datagrams (any bytes, wrong lengths, writes at and past every region's end, title writes) between a clip's pieces each answered as a Python rule of the protocol says, the counters adding up and the clip still == the model; two 'E's and an 'S' sent without waiting: every answer that comes back right, the rest counted dropped"
     stimulus: "make -C songid board"
     check: "si_model results and counters"
     no_bins: "system test"
-    tests: [py/songid/dv/test_board.py::test_board_recognize, py/songid/dv/test_board.py::test_board_mic_mode]
+    tests: [py/songid/dv/test_board.py::test_board_recognize, py/songid/dv/test_board.py::test_board_mic_mode, py/songid/dv/test_adversarial.py::test_board_fuzz]
     status: covered
   - id: SI-04
     kind: proof

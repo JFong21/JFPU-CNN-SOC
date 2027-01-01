@@ -8,7 +8,7 @@
 #                     datagrams, gen tables (~5 s)
 #   make gen          rewrite rtl/si_cfg.svh and rtl/si_tables.svh from model/gen.py (gen-check: compare)
 #   make test         the engine, the core with its VGA pins and the microphone pin vs the model bit
-#                     for bit (~2.5 min)
+#                     for bit, stress clips, a saturating library, 300 random datagrams (~4 min)
 #   make board        the whole board top with a PC on its Ethernet pins (~15 s)
 #   make formal       the network side (formal/si_udp): writes stay in their memories, flow, replies
 #   make eval         recognition vs noise and clip length, songs not in the library, library size
@@ -38,7 +38,7 @@ gen-check:
 	cd model && $(PY) gen.py --check
 
 test:
-	cd dv && $(PY) -m pytest -q test_core.py
+	cd dv && $(PY) -m pytest -q test_core.py test_adversarial.py
 
 board:
 	cd dv && $(PY) -m pytest -q test_board.py
