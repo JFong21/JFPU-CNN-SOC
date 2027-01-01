@@ -343,36 +343,42 @@ def view(s):
     return min(32, max(0, rx - 240)), min(32, max(0, ry - 240))
 
 
-def screen(s, dyn, font):
-    """the 640 x 480 picture (RGB 4:4:4 ints) of the mapper s with dynamic text dyn; font(code, row)
-    gives the 8 x 8 font's rows (chesshw/rtl/ch_art.svh, read by the tests)"""
+def _font():
+    import os
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "chesshw", "gfx"))
+    import ch_art
+    return ch_art
+
+
+def screen(s, dyn):
+    """the 640 x 480 picture (RGB 4:4:4 ints) of the mapper s with dynamic text dyn, as the VGA pins
+    show it (the font: chesshw/gfx/ch_art.py, which chesshw/rtl/ch_art.svh is made from)"""
+    A = _font()
     img = np.zeros((480, 640), dtype=np.int64)
     vx, vy = view(s)
     rows = vy + 479 - np.arange(480)
     cols = vx + np.arange(480)
     L = s.L[rows][:, cols]
-    g = 7 - (L >> 4)
-    img[:, :480] = g * 0x111
+    img[:, :480] = (7 - (L >> 4)) * 0x111
+    sub = img[:, :480]
     for layer, colr in ((2, ODOP), (1, PATH), (0, SCAN)):
-        m = s.ov[layer][rows][:, cols] == 1
-        img[:, :480][m] = colr
+        sub[s.ov[layer][rows][:, cols] == 1] = colr
     rx, ry = s.pose[0] >> 8, s.pose[1] >> 8
-    m = (np.abs(rows - ry)[:, None] <= 2) & (np.abs(cols - rx)[None, :] <= 2)
-    img[:, :480][m] = ROBOT
+    sub[(np.abs(rows - ry)[:, None] <= 2) & (np.abs(cols - rx)[None, :] <= 2)] = ROBOT
     grid = text_grid()
     for tr in range(30):
         for tc in range(60, 80):
             ch, cl = grid[tr][tc]
-            cd, cc = code(ch), cl
             if DYN_ROW0 <= tr < DYN_ROW0 + DYN_ROWS:
                 dv = dyn[(tr - DYN_ROW0) * 20 + tc - DYN_COL0]
                 if dv:
-                    cd, cc = dv, 6
-            if cd == 0:
+                    ch, cl = FONT[dv], 6
+            if ch == " ":
                 continue
-            for yy in range(16):
-                bits = font(cd, yy >> 1)
-                for xx in range(8):
-                    if (bits >> (7 - xx)) & 1:
-                        img[tr * 16 + yy, tc * 8 + xx] = TCOL[cc]
+            fr = A.font_rows(ch)
+            for gy in range(8):
+                for gx in range(8):
+                    if fr[gy][gx] == "#":
+                        img[16 * tr + 2 * gy:16 * tr + 2 * gy + 2, 8 * tc + gx] = TCOL[cl]
     return img

@@ -383,7 +383,7 @@ module sl_core import sl_pkg::*; #(
                         mclk <= clocks;
                         st <= S_UCLR;
                     end else begin
-                        kk <= kk + 1'sd1; st <= S_MINIT;
+                        kk <= kk + 5'sd1; st <= S_MINIT;
                     end
                 end
                 // ---- 3. update: the scan layer's old dots

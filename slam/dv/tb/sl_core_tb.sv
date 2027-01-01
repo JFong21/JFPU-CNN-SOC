@@ -1,8 +1,9 @@
 // sl_core with sl_udp's side of the interface driven from a file, as the network side would: the
 // two range buffers, the headers, the reset and map-read handshakes. Stimulus (+in=FILE), one
 // command a line:
-//   C k step lxy lth locc lfree lmax rmin rmax match map sx sy sth   the configuration (taken by
-//                                                the core at the next scan or reset)
+//   C k step lxy lth locc lfree lmax rmin rmax match map sx sy sth   the configuration, once the
+//                                                scans before it are done (the core takes it at
+//                                                the next scan or reset)
 //   R                                            clear the map, restart (waits for clr_done)
 //   S seq ox oy oth n a0 da r0 .. r(n-1)          a scan into the free buffer (decimal; waits for one)
 //   W                                            wait until the core is idle, no scan waiting
@@ -84,6 +85,7 @@ module sl_core_tb;
             code = $fscanf(fi, "%s", tag);
             if (code != 1) break;
             if (tag == "C") begin
+                wait_idle();                      // (scans already sent keep the old one)
                 for (int i = 0; i < 14; i++) void'($fscanf(fi, "%d", a[i]));
                 cfg = '{k: 4'(a[0]), step: 16'(a[1]), lxy: 8'(a[2]), lth: 8'(a[3]), locc: 7'(a[4]), lfree: 7'(a[5]),
                         lmax: 7'(a[6]), rmin: 16'(a[7]), rmax: 16'(a[8]), match: a[9][0], map: a[10][0],
