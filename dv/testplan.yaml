@@ -4968,3 +4968,44 @@ sections:
     tests: []
     status: gap
     open: "Vivado and the board not run yet"
+  - id: ADSB-01
+    kind: feature
+    title: "model: the table-driven CRC residual vs the generator's long division and the 112 single-bit syndromes, published example messages (KLM1023 identity, the 52.2572 N 3.9194 E 38,000 ft CPR pair, a 159 kt velocity), CPR global and local decodes vs the float encoder at random positions worldwide (poles, zone edges; pairs straddling an NL boundary rejected), CORDIC vs atan2/hypot (+-1), altitude and squawk fields, the magnitude vs isqrt for all 65,536 I/Q pairs, a clean message at every tick phase, the weakest-bits insertion, the engine's corrections on built cases (one weak bit, one confident bit known/unknown, two weak bits, chase off, DF11 only for a known aircraft), chunked == whole stream, datagram packing, generated tables current; make eval: decode rate vs SNR, overlapping pairs, false messages in noise + fruit, airspace tracking and position error, a real recording, all against dump1090-fa"
+    stimulus: "make -C adsb model; make -C adsb gen-check; make -C adsb eval"
+    check: "ab_traffic's independent CRC/CPR encoder, published messages, math library references"
+    no_bins: "independent references"
+    tests: [py/adsb/dv/test_model.py]
+    status: covered
+  - id: ADSB-02
+    kind: feature
+    title: "the core (magnitude, preamble detector, candidate FIFO, engine, tracker, screen) vs the model bit for bit: every accepted message (tick, bits, correction, level), the counters, all 64 table records read through the dump port, the character map, the trail bitmap and a whole VGA frame off the pins; clean traffic with a map, weak traffic (1- and 2-bit fixes), samples on 1 clock in 3, overlapping pairs (skip and override), dense fruit (20,000/s: the case that deadlocked a 16-entry candidate FIFO), never-skip/no-chase/other thresholds, a second of busy airspace (faster than real time: 6.2 clocks a sample), more aircraft than the table holds (64 live, full counted), a map change mid-stream (trail cleared, positions placed again), a real recording if a copy is present; review: positions near both poles, on the 180th meridian, the equator, NL transition latitudes and latitude zone edges with moves across them (RTL == model, model within 40 m of the truth), a map centred on the date line near a pole, the core started 2^20 samples before the 40-bit sample count wraps (same messages, counters and rate as the model; it froze for good before the fix); ab_trk alone: a gone aircraft's slot reused, slots unheard for 2 minutes scrubbed, no old slot live again when the 24-bit table time wraps (7.95 h)"
+    stimulus: "make -C adsb test"
+    check: "ab_model.Receiver messages, counters, Tracker, cells, screen"
+    no_bins: "bit-exact model"
+    tests: [py/adsb/dv/test_core.py, py/adsb/dv/test_edges.py, py/adsb/dv/test_trk.py]
+    status: covered
+  - id: ADSB-03
+    kind: system
+    title: "the whole board top with a PC on its RMII pins: a configuration ('C'), traffic at about real-time pace with a 3-datagram gap (filled with silence), wrong magic, short and other-port datagrams; every report == the model fed exactly the datagrams taken, report sequence numbers, the 20 counters ('Q'), both table halves ('T' 0/1) == ab_model.table_dump; wire-speed bursts with two 40-datagram gaps: the stack drops while the board works off the silence, the drops counted and the reports still == the model of what was taken; junk between the sample datagrams (random bytes and lengths, wrong magic, empty datagrams, short 'C', unknown commands, 'T' with any k, a long 'C'): nothing lost, junk counted as bad, reports and table == model"
+    stimulus: "make -C adsb board"
+    check: "ab_model reports, counters, table entries"
+    no_bins: "system test"
+    tests: [py/adsb/dv/test_board.py::test_board_stream, py/adsb/dv/test_board.py::test_board_burst, py/adsb/dv/test_board.py::test_board_garbage]
+    status: covered
+  - id: ADSB-04
+    kind: proof
+    title: "the network side for any datagrams, pace, back-pressure, accepted messages and table answers (k-induction): the stack held only at a sample datagram's first byte, the sample FIFO never overfills and its fill marks ask for 1..64 x 512 samples, valid/ready samples to the core, the report FIFO <= 64 and 1..48 records a datagram it really holds, AXI-Stream replies of 83 / 1160 / 8 + 24n bytes started only with nothing waiting in the stack, table reads held until answered"
+    stimulus: "make -C formal ab_udp"
+    check: "all tasks PASS; formal/mutate.py: 8 ab_udp_* mutants caught (incl. the FIFO overfill-by-one formal found)"
+    no_bins: "formal"
+    tests: [formal/ab_udp/ab_udp.sby:prove, formal/ab_udp/ab_udp.sby:cover]
+    status: covered
+  - id: ADSB-05
+    kind: system
+    title: "on the board: Vivado timing and resources at 50 MHz, ab_host.py demo and a recording driving the board (reports == the model), the map on a VGA monitor"
+    stimulus: "adsb/scripts/build.tcl in Vivado; the board with ab_host.py"
+    check: "WNS/WHS >= 0; reports the same as ab_host.py --model"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado and the board not run yet"
