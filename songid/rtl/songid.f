@@ -1,0 +1,9 @@
+si_pkg.sv
+si_front.sv
+si_pair.sv
+si_match.sv
+si_engine.sv
+si_dec3.sv
+si_text.sv
+si_vga.sv
+si_core.sv

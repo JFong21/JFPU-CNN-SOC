@@ -1,0 +1,29 @@
+# si_udp: the song recognizer's network side (si_udp_formal.sv; songid/rtl/si_udp.sv, guide 90)
+#   prove  writes never land outside their memory and land where the datagram said, the stack is
+#          held only where it may be, samples and cuts only when the engine takes them, AXI-Stream
+#          replies of the right length (k-induction)
+#   cover  the last entry written, an R reply, a K 1 reply, a sample, a cut, configuration written
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 16
+cover: mode cover
+cover: depth 24
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 -I . net_pkg.sv si_pkg.sv si_udp.sv si_udp_formal.sv --top si_udp_formal
+cover: read_slang -j 1 -I . -D COVER net_pkg.sv si_pkg.sv si_udp.sv si_udp_formal.sv --top si_udp_formal
+prep -top si_udp_formal
+
+[files]
+../../netstack/rtl/net_pkg.sv
+../../songid/rtl/si_pkg.sv
+../../songid/rtl/si_cfg.svh
+../../songid/rtl/si_udp.sv
+si_udp_formal.sv
