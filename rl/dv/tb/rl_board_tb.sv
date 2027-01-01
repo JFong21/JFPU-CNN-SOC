@@ -14,6 +14,7 @@ module rl_board_tb;
     logic [7:0]  an;
     logic [3:0]  r, g, b;
     localparam int BAUD = 8;
+    localparam int CE = 2;                 // clocks a pixel (the top's CLK_HZ 50 MHz: 25 MHz pixels)
     nexys_a7_rl_top #(.SEC_CYCLES (1_000_000), .SEG_REF (6), .BAUD_DIV (BAUD)) dut (
         .CLK100MHZ (clk), .CPU_RESETN (rstn), .SW (16'd0), .LED (led), .PS2_CLK (kclk), .PS2_DATA (kdat),
         .UART_RXD_OUT (txd), .CA (ca), .CB (cb), .CC (cc), .CD (cd), .CE (ce), .CF (cf), .CG (cg), .DP (dp),
@@ -56,7 +57,7 @@ module rl_board_tb;
         repeat (1000) @(posedge clk);
     endtask
 
-    // ---- VGA: pixel x of line L comes 4 (144 + x) clocks after line L-1's hsync starts; line
+    // ---- VGA: pixel x of line L comes CE (144 + x) clocks after line L-1's hsync starts; line
     // L-1's is the (L + 35)th after the vsync starts
     task automatic grab_vga(input string fn);
         logic hs_q, vs_q;
@@ -73,10 +74,10 @@ module rl_board_tb;
             if (hs_q && !hs) begin
                 if (n >= 34) begin
                     s = "";
-                    repeat (4 * 144) @(negedge clk);
+                    repeat (CE * 144) @(negedge clk);
                     for (int x = 0; x < 640; x++) begin
                         s = {s, $sformatf("%h%h%h", r, g, b)};
-                        repeat (4) @(negedge clk);
+                        repeat (CE) @(negedge clk);
                     end
                     $fwrite(fv, "V %s\n", s);
                 end

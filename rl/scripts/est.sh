@@ -13,7 +13,7 @@ NEXTPNR=${NEXTPNR:-$TOOLS/nextpnr-xilinx/build/nextpnr-xilinx}; CHIPDB=${CHIPDB:
 O=$R/build/timing/rl; mkdir -p "$O"
 cd "$R"          # yowasp (WebAssembly) only sees files under the directory it starts in
 SRCS="$(sed -e 's#^\.\./\.\./##' -e 's#^\(rl_[a-z_]*\.sv\)#rl/rtl/\1#' rl/rtl/board.f | tr '\n' ' ')"
-yowasp-yosys -q -l "$O/read.log" -p "read_slang -j 1 --allow-use-before-declare --unroll-limit=10000000 -DSYNTHESIS \
+yowasp-yosys -q -l "$O/read.log" -p "read_slang -j 1 --allow-use-before-declare --unroll-limit=10000000 -DSYNTHESIS -DRL_NO_MMCM \
   -I rl/rtl -I chesshw/rtl $SRCS rl/board/nexys_a7_rl_top.sv --top nexys_a7_rl_top; \
   hierarchy -top nexys_a7_rl_top; write_rtlil -readable $O/rl.il"
 "$YOSYS" -q -l "$O/synth_flat.log" -p "read_rtlil $O/rl.il; synth_xilinx -flatten -abc9 -arch xc7 -top nexys_a7_rl_top; \
@@ -26,7 +26,7 @@ python3 "$T/hier.py" "$O/stat_hier.txt" nexys_a7_rl_top 300 4 > "$O/blocks.txt" 
 if [ -x "$NEXTPNR" ] && [ -f "$CHIPDB" ]; then
     grep -E "PACKAGE_PIN|create_clock" rl/constraints/nexys_a7_rl.xdc | sed 's/ PULLUP true//' > "$O/pnr.xdc"
     for S in $SEEDS; do
-        "$NEXTPNR" --chipdb "$CHIPDB" --xdc "$O/pnr.xdc" --json "$O/net.json" --freq 100 --seed "$S" \
+        "$NEXTPNR" --chipdb "$CHIPDB" --xdc "$O/pnr.xdc" --json "$O/net.json" --freq 50 --seed "$S" \
             --report "$O/report_s$S.json" -l "$O/pnr_s$S.log" > /dev/null 2>&1 || echo "nextpnr failed (seed $S)"
         echo "seed $S: $(grep -E 'Max frequency' "$O/pnr_s$S.log" | tail -1 | sed 's/.*: //')"
     done

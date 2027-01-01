@@ -68,7 +68,7 @@ def test_learning_curve_over_uart():
 
 
 def test_keys_and_screen():
-    frame = 1_680_000                   # clocks a VGA frame
+    frame = 840_000                   # clocks a VGA frame
     U, S, F = run_board("keys", [
         "S",                            # 0
         "W %d" % (5 * frame),
@@ -116,5 +116,9 @@ def test_keys_and_screen():
     assert 0xFFF in fld and 0xEE2 in fld                 # the ball; your paddle
     bars = flat(272, 320, 56, 297)
     assert 0x0B0 in bars or 0xB00 in bars                # Q bars (the network's view of the state)
+    # decisions (< 1000 here) in 8 digits, leading zeros blank: the first 5 digit cells are empty
+    # (the leftmost showed a 0: its shift of 32 wrapped to 0 in 5 bits)
+    assert set(flat(336, 352, 176, 216)) == {0x000}
+    assert set(flat(336, 352, 216, 240)) != {0x000}      # the last three digits: something drawn
     img2 = read_vga(F[1])                                # the training game, the network's cyan paddle
     assert 0x4CF in [img2[y][x] for y in range(24, 264) for x in range(8, 328)]

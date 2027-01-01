@@ -255,7 +255,7 @@ builds:
     what: "stand-alone song recognizer: the board's PDM microphone (or clips sent over UDP) -> /3 decimator to 8.14 kHz -> 512-point FFT spectrogram -> spectral peaks -> landmark pairs hashed into a 19-bit key -> lookup in a library of up to 65,536 entries (about 25 two-minute songs) loaded from the PC -> a time-offset vote per song -> the title, or no match; the spectrogram with its peaks, the votes and the title live on VGA; no CPU, 50 MHz"
     select: "songid/ (separate top songid/board/nexys_a7_si_top.sv)"
   rl:
-    what: "stand-alone self-teaching game player: a paddle-and-ball game in logic and a 6-64-3 deep Q-network that learns to play it from its own score, trained on the chip (replay memory 16,384, target network, minibatch 32, fixed point; 64 SIMD lanes with a DSP each), ~104,000 decisions a second; the game, Q values and learning curve live on VGA, USB keyboard takeover/speed/restart, curve points over UART; no CPU, 100 MHz"
+    what: "stand-alone self-teaching game player: a paddle-and-ball game in logic and a 6-64-3 deep Q-network that learns to play it from its own score, trained on the chip (replay memory 16,384, target network, minibatch 32, fixed point; 64 SIMD lanes with a DSP each), ~52,000 decisions a second at 50 MHz; the game, Q values and learning curve live on VGA, USB keyboard takeover/speed/restart, curve points over UART; no CPU, 50 MHz (MMCM)"
     select: "rl/ (separate top rl/board/nexys_a7_rl_top.sv)"
 
 sections:
@@ -5045,23 +5045,23 @@ sections:
     status: covered
   - id: RL-04
     kind: proof
-    title: "the game for any actions, serves and load times (k-induction): ball and paddle always in the field, |vx| 1..6, vy +-4, a reward only on the paddle row, a hit only within the paddle, a new serve from the top after every miss; covers: a hit, a miss, a 40-step rally"
+    title: "the game for any actions, serves and load times (k-induction): ball and paddle always in the field, |vx| 1..6, vy +-4, a hit exactly when the ball reaches the paddle row within 9 pixels of its centre (worked out in the harness) and a miss exactly otherwise, a new serve from the top after every miss; covers: a hit, a miss, a 40-step rally"
     stimulus: "make -C formal rl_game"
-    check: "all tasks PASS"
+    check: "all tasks PASS; formal/mutate.py: 3 rl_game_* mutants caught"
     no_bins: "formal"
     tests: [formal/rl_game/rl_game.sby:prove, formal/rl_game/rl_game.sby:cover]
     status: covered
   - id: RL-05
     kind: proof
-    title: "one lane for any operation stream keeping the core's spacing (BMC, depth 14, products as XOR under RL_ALTOPS): every output-layer product reaches the tree as an unpipelined reference lane computes it, and once quiet every weight, target copy, gradient sum, dh and activation slot (one of each, chosen by the solver) equals the reference's; covers: an update, a tree product"
+    title: "one lane for any operation stream keeping the core's spacing (BMC from any starting state shared by both, depth 8, ops on two solver-chosen activation slots of both parities, products as XOR under RL_ALTOPS): every clock, every output-layer product reaches the tree as an unpipelined reference lane (each op applied at write-back) computes it, and every weight, target copy, gradient sum, dh and activation slot (one of each, chosen by the solver) equals the reference's; covers: an update of a large gradient sum, a target copy that changes, a tree product"
     stimulus: "make -C formal rl_lane"
-    check: "all tasks PASS"
+    check: "all tasks PASS; formal/mutate.py: 4 rl_lane_* mutants caught"
     no_bins: "formal"
     tests: [formal/rl_lane/rl_lane.sby:bmc, formal/rl_lane/rl_lane.sby:cover]
     status: covered
   - id: RL-06
     kind: system
-    title: "on the board: Vivado timing and resources at 100 MHz, the network learning on a VGA monitor, keyboard takeover, the UART curve == the model's for the same seed"
+    title: "on the board: Vivado timing and resources at 50 MHz, the network learning on a VGA monitor, keyboard takeover, the UART curve == the model's for the same seed"
     stimulus: "rl/scripts/build.tcl in Vivado; the board with a monitor, keyboard and a serial terminal"
     check: "WNS/WHS >= 0; UART points == rl_model for seed 1"
     no_bins: "lab"

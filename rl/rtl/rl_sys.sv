@@ -3,8 +3,9 @@
 // the counters for the text panel, the screen (rl_vga) and a line over the UART per curve point:
 //   "P ssss tttttttt ee rr\r\n"   (hex: seed, decisions, exam %, training %)
 module rl_sys import rl_pkg::*; #(
-    parameter int SEC_CYCLES = 100_000_000,
-    parameter int BAUD_DIV   = 100,               // 1 Mbaud at 100 MHz
+    parameter int SEC_CYCLES = 50_000_000,        // clocks a second
+    parameter int BAUD_DIV   = 50,                // 1 Mbaud at 50 MHz
+    parameter int CE_DIV     = 2,                 // clocks a VGA pixel (25 MHz)
     parameter logic [2:0] SPEED0 = 3'd3           // training speed after power-up (64 a frame)
 )(
     input  logic        clk,
@@ -186,9 +187,11 @@ module rl_sys import rl_pkg::*; #(
     end
 
     // ---- the screen -----------------------------------------------------------------------------
-    rl_vga u_vga (.clk, .rst_n, .show_st (view ? train_st : dg_st), .human, .q (q_show), .cv_addr, .cv_rd,
+    logic [6:0] epsp;                             // epsilon in percent (registered: a multiply)
+    always_ff @(posedge clk) epsp <= 7'((32'(eps) * 32'd100) >> 16);
+    rl_vga #(.CE_DIV (CE_DIV)) u_vga (.clk, .rst_n, .show_st (view ? train_st : dg_st), .human, .q (q_show), .cv_addr, .cv_rd,
                   .npts, .wp, .seed, .dec_bcd, .rate_bcd, .exam, .best, .train,
-                  .epsp (7'((32'(eps) * 32'd100) >> 16)), .lr,
+                  .epsp (epsp), .lr,
                   .w_speed ({1'b0, speed}), .w_state (!ready ? 4'd9 : learning ? 4'd10 : 4'd11),
                   .w_screen (view ? 4'd8 : human ? 4'd7 : 4'd6),
                   .ai_hit_bcd (ai_hit), .ai_miss_bcd (ai_miss), .you_hit_bcd (you_hit), .you_miss_bcd (you_miss),

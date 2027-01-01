@@ -1,9 +1,9 @@
 # Self-teaching game player (rl/)
 
 A paddle-and-ball game and a neural network that learns to play it from its own score, trained
-entirely on the chip with no CPU (Nexys A7-100T, 100 MHz). Deep Q-learning: a 6 -> 64 -> 3
+entirely on the chip with no CPU (Nexys A7-100T, 50 MHz). Deep Q-learning: a 6 -> 64 -> 3
 network, replay memory of 16,384 moves, a target network, epsilon-greedy exploration, minibatch 32
-per decision, all in fixed point. About 104,000 training decisions a second, ~6,900x real time.
+per decision, all in fixed point. About 52,000 training decisions a second at 50 MHz, ~3,500x real time.
 VGA shows the game, the network's Q values and the learning curve; a USB keyboard takes over the
 paddle, sets the speed or starts learning again. Guide: [docs/learn/92](../docs/learn/92-self-teaching-player.md).
 Results: [EVAL.md](EVAL.md).

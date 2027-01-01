@@ -10,11 +10,15 @@
 //   7-segment  the last exam's hit rate (decimal) | the seed (hex)
 //   LED0       learning   LED1  you have the paddle   LED15..8  the last exam's hit rate (binary)
 //   CPU_RESET  everything back to power-up (learning starts again from seed 1)
-// One clock, 100 MHz, straight from the pin.
+// One clock, 50 MHz from an MMCM (100 MHz x 9 / 18). The open-source estimate put the worst paths
+// at ~14 ns (the adder tree into the error, the game's step, the screen), so 100 MHz was not tried.
+// In simulation (no SYNTHESIS macro) and in scripts/est.sh (RL_NO_MMCM) the MMCM is left out and
+// the clock pin is used as is.
 module nexys_a7_rl_top #(
-    parameter int SEC_CYCLES = 100_000_000,
-    parameter int SEG_REF    = 17,
-    parameter int BAUD_DIV   = 100
+    parameter int CLK_HZ     = 50_000_000,
+    parameter int SEC_CYCLES = CLK_HZ,
+    parameter int SEG_REF    = 16,
+    parameter int BAUD_DIV   = CLK_HZ / 1_000_000
 )(
     input  logic        CLK100MHZ,
     input  logic        CPU_RESETN,
@@ -31,10 +35,27 @@ module nexys_a7_rl_top #(
     output logic        VGA_HS,
     output logic        VGA_VS
 );
-    wire clk = CLK100MHZ;
+    logic clk, locked;
+`ifdef SYNTHESIS
+`ifndef RL_NO_MMCM
+    logic clk_fb, clk_u;
+    MMCME2_BASE #(.CLKIN1_PERIOD (10.0), .CLKFBOUT_MULT_F (9.0), .DIVCLK_DIVIDE (1),
+                  .CLKOUT0_DIVIDE_F (100.0 * 9.0 / (CLK_HZ / 1.0e6))) u_mmcm (
+        .CLKIN1 (CLK100MHZ), .CLKFBIN (clk_fb), .CLKFBOUT (clk_fb), .CLKOUT0 (clk_u),
+        .CLKOUT0B (), .CLKOUT1 (), .CLKOUT1B (), .CLKOUT2 (), .CLKOUT2B (), .CLKOUT3 (), .CLKOUT3B (),
+        .CLKOUT4 (), .CLKOUT5 (), .CLKOUT6 (), .CLKFBOUTB (), .LOCKED (locked), .PWRDWN (1'b0),
+        .RST (1'b0));
+    BUFG u_bufg (.I (clk_u), .O (clk));
+`else
+    assign clk = CLK100MHZ; assign locked = 1'b1;
+`endif
+`else
+    assign clk = CLK100MHZ; assign locked = 1'b1;
+`endif
+    wire rst_in_n = CPU_RESETN && locked;
     logic [3:0] rst_sr;
-    always_ff @(posedge clk or negedge CPU_RESETN)
-        if (!CPU_RESETN) rst_sr <= '0; else rst_sr <= {rst_sr[2:0], 1'b1};
+    always_ff @(posedge clk or negedge rst_in_n)
+        if (!rst_in_n) rst_sr <= '0; else rst_sr <= {rst_sr[2:0], 1'b1};
     wire rst_n = rst_sr[3];
 
     logic       kb_v, kb_err;
@@ -48,7 +69,7 @@ module nexys_a7_rl_top #(
     logic [15:0] seed;
     logic [6:0]  exam;
     logic        human, learning, frame;
-    rl_sys #(.SEC_CYCLES (SEC_CYCLES), .BAUD_DIV (BAUD_DIV)) u_sys (
+    rl_sys #(.SEC_CYCLES (SEC_CYCLES), .BAUD_DIV (BAUD_DIV), .CE_DIV (CLK_HZ / 25_000_000)) u_sys (
         .clk, .rst_n, .k_left, .k_right, .k_hand, .k_new, .k_same, .k_pause, .k_view, .k_speed, .k_speed_v,
         .vga_r (VGA_R), .vga_g (VGA_G), .vga_b (VGA_B), .vga_hs (VGA_HS), .vga_vs (VGA_VS), .txd (UART_RXD_OUT),
         .seed, .exam, .human, .learning, .frame);

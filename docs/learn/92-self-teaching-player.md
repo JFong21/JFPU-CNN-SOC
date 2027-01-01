@@ -4,7 +4,7 @@
 logic, and a neural network learns to play it from nothing but the score: +1 when it returns the
 ball, -1 when it misses. Nobody tells it where the ball will land or how to move. There is no CPU
 and no PC in the loop: the game, the network, the memory of past games and the training all run in
-RTL, at about 100,000 decisions a second, thousands of times faster than a person plays. A VGA
+RTL, at about 52,000 decisions a second, thousands of times faster than a person plays. A VGA
 monitor shows the game, what the network thinks of each move, and its learning curve climbing from
 random (about 11% of balls returned) to better than a simple hand-written player (73%) and on to
 95-98%, in a few seconds at full speed. You can take the paddle yourself with the USB keyboard, slow
@@ -150,9 +150,9 @@ busy almost every clock. Weights don't change within a minibatch, which is what 
     UPD    10 clocks: every lane updates its 10 weights
     END    decision count; target copy every 1,024; every 2,048 an exam
 
-About 960 clocks a training decision: **~104,000 decisions a second** at 100 MHz. The game runs
+About 960 clocks a training decision: **~52,000 decisions a second** at 50 MHz. The game runs
 at 60 steps a second on screen, a decision every 4 steps: 15 decisions a second. Training at full
-speed is about 6,900 times faster than real time.
+speed is about 3,500 times faster than real time (see 92.10 for why 50 MHz and not 100).
 
 The **exam** is the learning curve: every 2,048 decisions the core plays 1,024 greedy decisions (no
 exploration, no training) on a fixed exam game and records the percentage of balls returned, next
@@ -165,7 +165,7 @@ watch is always played with the latest weights.
 
 ## 92.7 The screen, the keys, the UART
 
-![the VGA screen](img/92-screen.png)
+![the VGA screen from the RTL's own pins in simulation after 191,000 decisions of seed 1: last exam 81%, best 98%, the curve climbing past the 73% line with the noise DQN is known for, the Q bars favouring stay and right (the simulation's short 'second' makes the rate read 0)](img/92-screen.png)
 
 The screen (rtl/rl_vga.sv, 640 x 480, the chess computer's font):
 
@@ -201,13 +201,23 @@ Mbaud): a line per curve point, `P ssss tttttttt ee rr` in hex (seed, decisions,
 | the core vs the model | dv/test_core.py: 3 seeds x 6,200 decisions; every decision (action, reward, state), every curve point, all 643 weights and the output biases at the end, the demo game's Q values, restart, speed | bit exact |
 | a long run | RL_LONG=1: 200,000 decisions of seed 1, past learning-rate halvings and 97 curve points | bit exact |
 | the board | dv/test_board.py: the whole board top on its pins: UART points == the model's, T gives the same curve again, arrows take the paddle, pause and speed limits, screen contents off the VGA pins | pass |
-| the game | formal/rl_game (k-induction): ball and paddle always in the field, speeds in range, rewards only at the paddle row, a serve after every miss | proved |
-| a lane | formal/rl_lane (BMC): the pipelined lane equals an unpipelined reference for any operation stream that keeps the core's spacing | passes to depth 14 |
+| the game | formal/rl_game (k-induction): ball and paddle always in the field, speeds in range, a hit exactly when the ball reaches the paddle row within 9 pixels of the paddle's centre (worked out separately in the harness), a serve after every miss, a reward at least every 56 steps | proved |
+| a lane | formal/rl_lane (BMC): the pipelined lane equals an unpipelined reference, every clock, for any operation stream that keeps the core's spacing | passes, 8 clocks from any starting state (7 min) |
+| the checks themselves | formal/mutate.py: 7 one-line slips (a stage, a bit, a missing clear, the paddle one pixel too wide or narrow, a wall off by one) | all caught |
 
 The formal lane check replaces the multiplications by XOR (`RL_ALTOPS`): a multiplier is hard
-for a solver and its arithmetic is already checked bit for bit against the model; what the proof
+for a solver and its arithmetic is already checked bit for bit against the model; what the check
 adds is that every operand comes from the right place and every result goes to the right place, for
-any order of operations, not only the ones the tests happened to run.
+any order of operations, not only the ones the core's schedule happens to produce. The reference
+applies each operation all at once in the clock the lane writes it back, so the two can be
+compared every clock. Both start from the same state, any state the solver likes, so 8 clocks after it stand for any 8
+clocks of a long run; the pipeline and the spacing rules mean operations only interact within 5
+clocks. To keep that affordable the operations use two activation slots of the 64 (one of each
+parity, picked by the solver). Getting there took three tries: comparing only after the pipeline
+drained needed 14 clocks from reset and the solver gave up at 11; checking every clock from reset
+finished at 10 clocks but missed a planted bug (dh written to the wrong slot) because from a zeroed
+start no non-zero activation could reach it in time. The mutants (formal/mutate.py) are how that
+showed up.
 
 Two bugs the model comparison found that a "does it learn?" test would have missed: a part-select
 `w[23:8]` in SystemVerilog is **unsigned**, so negative weights multiplied as large positive ones
@@ -217,7 +227,7 @@ the next move. Both still learned a little. Only the bit-exact comparison made t
 ## 92.9 How well does it learn
 
 Full table: rl/EVAL.md (`make compare`). Each seed gives its own first weights, exploration,
-replay sampling and training game; after 400,000 decisions (4 seconds of the chip) each learner is
+replay sampling and training game; after 400,000 decisions (8 seconds of the chip) each learner is
 scored greedily on four games it never trained on.
 
 | player | hit rate |

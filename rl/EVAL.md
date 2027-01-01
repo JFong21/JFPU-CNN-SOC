@@ -13,7 +13,7 @@ The score is the hit rate: balls returned / balls that reached the paddle line.
   where the ball will cross the paddle line, bounces included, and go there): hand-written.
 
 Each seed gives the learner its own first weights, exploration, replay sampling and training game.
-400,000 decisions is about 4 seconds of the chip at 100 MHz. A seed "learned" if its final greedy
+400,000 decisions is about 8 seconds of the chip at 50 MHz. A seed "learned" if its final greedy
 hit rate is at least 90%.
 
 | player | hit rate (greedy, 4 eval games) |

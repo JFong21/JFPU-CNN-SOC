@@ -1,9 +1,11 @@
-// The screen, 640 x 480 at 60 Hz (a pixel every 4 clocks at 100 MHz):
+// The screen, 640 x 480 at 60 Hz (a pixel every CE_DIV clocks):
 //   the game (160 x 120, drawn 2x) on the left; below it the network's Q value for each move of
 //   the shown game state (bars); on the right the learning curve, the exam hit rate (green) and
 //   the training hit rate (orange), one point every 2048 decisions, the last 256 points; the text
 //   panel (rl_tables.svh: fixed text from rl/model/gen.py; numbers here).
-module rl_vga import rl_pkg::*; (
+module rl_vga import rl_pkg::*; #(
+    parameter int CE_DIV = 2                  // clocks a pixel: 2 at 50 MHz, 4 at 100 MHz
+)(
     input  logic        clk,
     input  logic        rst_n,
     input  st_t         show_st,            // the game shown
@@ -27,10 +29,10 @@ module rl_vga import rl_pkg::*; (
 );
 `include "ch_art.svh"
 `include "rl_tables.svh"
-    logic [1:0] div;
+    logic [1:0] div;                        // a pixel every CE_DIV clocks (25 MHz pixels)
     always_ff @(posedge clk or negedge rst_n)
-        if (!rst_n) div <= '0; else div <= div + 2'd1;
-    wire pix_en = div == 2'd3;
+        if (!rst_n) div <= '0; else div <= (div == 2'(CE_DIV - 1)) ? 2'd0 : div + 2'd1;
+    wire pix_en = div == 2'(CE_DIV - 1);
 
     // ---- timing --------------------------------------------------------------------------------
     logic [9:0] hc, vc;
@@ -60,7 +62,7 @@ module rl_vga import rl_pkg::*; (
         logic [3:0]  i;
         logic [31:0] hi;
         i = n - 4'd1 - p;
-        hi = b >> (5'(i) * 5'd4 + 5'd4);
+        hi = b >> (6'(i) * 6'd4 + 6'd4);  // 6 bits: 32 for the leftmost of 8 digits
         if (i != 4'd0 && hi == 32'd0 && b[4 * i +: 4] == 4'd0) return 6'd0;
         return 6'(b[4 * i +: 4]) + 6'd1;
     endfunction
@@ -71,9 +73,13 @@ module rl_vga import rl_pkg::*; (
     wire [4:0] trow = vc[8:4];
     wire [6:0] tcol = hc[9:3];
     logic [5:0] dyn;
+    // the percentages in decimal, registered (a multiply each: kept off the pixel path)
+    logic [11:0] e3, b3, t3, p3, l3;
+    always_ff @(posedge clk) begin
+        e3 <= bcd3({1'b0, exam}); b3 <= bcd3({1'b0, best}); t3 <= bcd3({1'b0, train});
+        p3 <= bcd3({1'b0, epsp}); l3 <= bcd3(8'd1 << lr);
+    end
     always_comb begin
-        automatic logic [11:0] e3 = bcd3({1'b0, exam}), b3 = bcd3({1'b0, best}), t3 = bcd3({1'b0, train});
-        automatic logic [11:0] p3 = bcd3({1'b0, epsp}), l3 = bcd3(8'd1 << lr);
         dyn = 6'd0;
         case (trow)
             5'd21: begin

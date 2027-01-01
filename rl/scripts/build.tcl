@@ -4,7 +4,7 @@
 #   vivado -mode batch -nojournal -log build/vivado.log -source scripts/build.tcl
 #
 # Outputs in rl/build/: nexys_a7_rl.bit, utilization.rpt, timing.rpt, drc.rpt,
-# timing_summary.txt (one line: WNS / WHS). One clock, 100 MHz, straight from the pin.
+# timing_summary.txt (one line: WNS / WHS). One clock, 50 MHz from an MMCM (board top's CLK_HZ).
 #
 #   -effort <dir>   place_design directive (e.g. ExtraTimingOpt, Explore); with it opt_design
 #                   Explore, phys_opt AggressiveExplore, route AggressiveExplore
@@ -61,7 +61,7 @@ set wns [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]]
 set whs [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -hold]]
 puts "TIMING: WNS $wns ns, WHS $whs ns"
 set fh [open $outdir/timing_summary.txt w]
-puts $fh "rl 100 MHz effort $effort WNS $wns WHS $whs"
+puts $fh "rl 50 MHz effort $effort WNS $wns WHS $whs"
 close $fh
 
 write_bitstream -force $outdir/nexys_a7_rl.bit

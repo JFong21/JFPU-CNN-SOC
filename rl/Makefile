@@ -1,6 +1,6 @@
 # Self-teaching game player: the board runs a small paddle-and-ball game in logic, and a neural
 # network (6 -> 64 -> 3, deep Q-learning with replay memory and a target network) learns to play
-# it from its own score, trained entirely on the chip with no CPU, ~100,000 decisions a second.
+# it from its own score, trained entirely on the chip with no CPU, ~52,000 decisions a second at 50 MHz.
 # VGA shows the play, the network's three Q values and the learning curve; a USB keyboard can take
 # over the paddle, change the speed or start learning again (Nexys A7). Guide:
 # docs/learn/92-self-teaching-player.md.
@@ -12,7 +12,7 @@
 #   make long         one 200,000-decision run vs the model (RL_LONG=1, ~15 min)
 #   make board        the whole board top: UART points, keyboard, the screen off the VGA pins (~4 min)
 #   make demo         a picture of the screen after ~140,000 decisions (board sim, ~20 min)
-#   make formal       formal/rl_game (k-induction) and formal/rl_lane (BMC vs an unpipelined lane)
+#   make formal       formal/rl_game (k-induction) and formal/rl_lane (BMC vs an unpipelined lane, ~8 min)
 #   make compare      the fair comparison: chip vs float vs random vs hand players, 12 seeds (~1 h)
 #   make lint         Verilator -Wall lint of the board top
 #   make est          open-source size/timing estimate (needs study/timing/setup.sh tools)

@@ -26,14 +26,6 @@ module rl_lane import rl_pkg::*; #(
     (* ram_style = "distributed" *) logic        [15:0] hb [64];
     logic signed [16:0] dh [2];
     logic signed [35:0] z;                  // the L1 sum
-`ifdef FORMAL
-    initial begin                           // formal/rl_lane: the lane and its reference start alike
-        for (int i = 0; i < NP; i++) begin w[i] = '0; wt[i] = '0; g[i] = '0; end
-        for (int i = 0; i < 64; i++) hb[i] = '0;
-        dh[0] = '0; dh[1] = '0; z = '0;
-    end
-`endif
-
     // ---- S1 -----------------------------------------------------------------------------------
     logic               v1, v2, v3;
     op_t                o1, o2, o3;

@@ -16,7 +16,7 @@ def main():
     ap.add_argument("--points", type=int, default=70)
     ap.add_argument("--out", default="screen.png")
     a = ap.parse_args()
-    frame = 1_680_000
+    frame = 840_000
     U, _, F = TB.run_board("demo", [TB.key("2E"), "U %d" % a.points, TB.key("26"),
                                     "W %d" % (40 * frame), "F", "E"])
     print("\n".join(U[-5:]))
