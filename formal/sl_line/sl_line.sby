@@ -1,7 +1,9 @@
 # sl_line: the robot mapper's line walker (sl_line_formal.sv; slam/rtl/sl_line.sv, guide 89)
-#   prove  D + 1 cells from start to end, king's moves towards the end inside the box, each cell
-#          within half a cell of the true line, for every pair of cells in the 512 x 512 map
-#   cover  a short line going left, a one-cell line, a 12-step steep line
+#   prove  king's moves from the start towards the end, each cell within half a cell of the true
+#          line (Bresenham's ties), the last cell the end, for every pair of cells in the map (the
+#          walk's length, D + 1 cells, is assumed here and checked for every line shape by
+#          slam/dv/test_line.py)
+#   cover  a short line going left, a one-cell line, a 12-step steep line, a 16-step line going down
 [tasks]
 prove
 cover

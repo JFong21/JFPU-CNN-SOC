@@ -11,7 +11,8 @@
 #                     frame; modes, resets, odd scans (~2 min)
 #   make board        the whole board top with a PC on its Ethernet pins: a drive, the map read back
 #                     over UDP, the screen, configuration, bad datagrams, dropped scans (~2 min)
-#   make formal       the line walker against the definition of a digital line (formal/sl_line)
+#   make formal       the line walker's steps against the definition of a digital line (formal/sl_line)
+#   make line         the line walker on every line shape in the map: 1,048,576 lines (~2 min)
 #   make eval         whole tours (three drives, a harder one, odometry alone) vs the truth
 #                     -> model/results.md, results.png (~3 min on 4 cores)
 #   make demo         the tour through the model (make demo BOARD=ip: the board)
@@ -23,7 +24,7 @@ NET = ../netstack/rtl/net_pkg.sv ../netstack/rtl/rmii_rx.sv ../netstack/rtl/rmii
       ../netstack/rtl/net_rx.sv ../netstack/rtl/net_engine.sv ../netstack/rtl/net_ram.sv \
       ../netstack/rtl/net_stack.sv
 
-.PHONY: model gen gen-check test board formal eval demo lint est
+.PHONY: model gen gen-check test line board formal eval demo lint est
 model:
 	cd dv && $(PY) -m pytest -q test_model.py
 
@@ -35,6 +36,9 @@ gen-check:
 
 test:
 	cd dv && $(PY) -m pytest -q test_core.py
+
+line:
+	cd dv && $(PY) -m pytest -q test_line.py
 
 board:
 	cd dv && $(PY) -m pytest -q test_board.py

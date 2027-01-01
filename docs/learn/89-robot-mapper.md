@@ -131,12 +131,23 @@ max(|dx|, |dy|) + 1 cells, every step a king's move, every cell within half a ce
 `sl_line.sv` walks one cell a step; each cell is a read-modify-write of the map (2 clocks). A
 scan in the office updates about 27,000 cells, about 54,000 clocks.
 
-Those three promises are exactly what `formal/sl_line` proves, for every start and end cell of the
-map and any pattern of step requests, with k-induction (guide 15), so it holds for lines of any
-length. The harness keeps a tally P (+dy for each step along x, -dx for each step along y), proves
-P = i dy - j dx where (i, j) is how far the walker has gone along each axis, and that |2P| ≤ D:
-within half a cell. The key invariant, which makes the step-by-step proof close, is that
-Bresenham's err is just dx - dy - P.
+Those three promises are what `formal/sl_line` checks, for every start and end cell of the map
+and any pattern of step requests, with k-induction (guide 15), so for lines of any length. The
+harness keeps a tally P (+dy for each step along x, -dx for each step along y: that is i dy - j dx,
+where i and j are the steps taken along each axis) and proves that every step is a king's move
+towards the end and that |2P| ≤ D, within half a cell, even with Bresenham's exact tie-breaking
+(a cell exactly halfway goes along x). The key invariant, which makes the step-by-step proof close,
+is that Bresenham's err is just dx - dy - P.
+
+The one promise the proof can't reach is the count: that the walk stops after exactly D steps, on
+the end. That needs P = i dy - j dx as a real product (after dx steps along x, the y steps must add
+up to exactly dy), and solvers are bad at multiplication: k-induction with the two products ran
+for more than half an hour with three different solvers and no answer. So the proof assumes the
+count, and `make -C slam line` checks it the other way: it simulates every line shape the map can
+hold, all dx and dy from 0 to 511 in all four directions, 1,048,576 lines, in two minutes, and each
+has exactly D + 1 cells and stops on its end. Between them, every line is covered. `formal/mutate.py`
+has four wrong walkers (a bad error update, a bad start value, y stepping backwards, the tie broken
+the other way) that the proof catches.
 
 ## 89.8 What the screen shows
 
@@ -166,7 +177,7 @@ counters.
 | `make -C slam model` (10 tests) | the cos table and `rot` against floating point, the line walker against the definition of a digital line, the prediction against float, the matcher finding a known shift and turn, an empty map keeping the odometry's pose, 400 tour scans within 12 cm and 1.5° of the truth, datagrams, the screen text, the generated tables |
 | `make -C slam test` (4) | the core against the model bit for bit: every reply, then the whole map, the three overlay layers and a VGA frame; the tour's start, a reset to a new start pose mid-tour, all four modes and other settings, odd scans (1 beam, no returns, 720 beams, ranges past the map, the robot pushed off the map's corner, odometry jumps that saturate) |
 | `make -C slam board` (2) | the whole board top with a PC on its RMII pins: 25 scans with two in flight, the map read back over UDP, the counters, a VGA frame off the pins == the model's picture; config and reset, 8 kinds of bad datagram changing nothing, scans sent back to back and dropped, the rest still exact |
-| `make -C formal sl_line` | the line walker, 89.7 |
+| `make -C formal sl_line`, `make -C slam line` | the line walker, 89.7: each step proven, every line shape simulated |
 | `make -C slam eval` | whole tours against the simulator's truth (89.11) |
 
 The model is the specification: the RTL must produce exactly its integers, and the model's

@@ -4902,11 +4902,11 @@ sections:
     status: covered
   - id: SL-04
     kind: proof
-    title: "formal: the line walker for every pair of cells in the map: D + 1 cells, starts at the start and ends at the end, every step a king's move towards the end inside the box, every cell within half a cell of the true line, start ignored while busy"
-    stimulus: "make -C formal sl_line"
-    check: "all tasks PASS"
-    no_bins: "formal"
-    tests: [formal/sl_line/sl_line.sby:prove, formal/sl_line/sl_line.sby:cover]
+    title: "the line walker for every pair of cells in the map: formal k-induction of each step (starts at the start, a king's move towards the end with the long axis by exactly 1, every cell within half a cell of the true line with Bresenham's tie-breaking, the last cell the end, start ignored while busy), assuming the walk's length; simulation of every line shape (all dx, dy in 0..511, four directions, 1,048,576 lines) for the length: exactly D + 1 cells, stopping on the end"
+    stimulus: "make -C formal sl_line; make -C slam line"
+    check: "all tasks PASS; formal/mutate.py: 4 sl_line_* mutants caught; test_line.py 0 errors"
+    no_bins: "formal + exhaustive simulation"
+    tests: [formal/sl_line/sl_line.sby:prove, formal/sl_line/sl_line.sby:cover, py/slam/dv/test_line.py]
     status: covered
   - id: SL-05
     kind: system

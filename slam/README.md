@@ -119,13 +119,13 @@ in orange, the robot as a blue square. Right: scans, x, y, heading, score, the l
 | `rtl/sl_udp.sv` | the network side |
 | `board/nexys_a7_sl_top.sv` | the board top: MMCM, netstack, LEDs, 7-segment |
 | `host/sl_host.py` | the PC side: demo (drive the tour, compare with the model, save the map), map, stats, config, reset |
-| `dv/` | Verilator tests: `test_model.py`, `test_core.py`, `test_board.py` |
-| `../formal/sl_line/` | proof that the line walker draws digital lines |
+| `dv/` | Verilator tests: `test_model.py`, `test_core.py`, `test_line.py`, `test_board.py` |
+| `../formal/sl_line/` | proof that each step of the line walker keeps to a digital line (`dv/test_line.py` checks the length on every line shape) |
 
 ## Running
 
 ```
-make -C slam model test board formal gen-check lint     # sim (apt verilator, pip numpy pytest pillow)
+make -C slam model test line board formal gen-check lint   # sim (apt verilator, pip numpy pytest pillow)
 make -C slam eval                                       # whole tours -> model/results.md, results.png
 python3 slam/host/sl_host.py demo --model               # no board: the model
 python3 slam/host/sl_host.py demo --board 192.168.7.10  # the tour at 10 scans a second; board == model?
