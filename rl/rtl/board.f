@@ -1,0 +1,12 @@
+rl_pkg.sv
+rl_game.sv
+rl_lane.sv
+rl_tree.sv
+rl_ram.sv
+rl_core.sv
+rl_keys.sv
+rl_seg.sv
+rl_vga.sv
+rl_sys.sv
+../../synth/rtl/sy_ps2.sv
+../../chesshw/rtl/ch_uart.sv
