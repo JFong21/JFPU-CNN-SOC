@@ -6,3 +6,4 @@ sl_acc.sv
 sl_text.sv
 sl_vga.sv
 sl_core.sv
+sl_udp.sv

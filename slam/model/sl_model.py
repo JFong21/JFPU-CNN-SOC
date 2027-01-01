@@ -74,7 +74,7 @@ CFG_DEF = dict(k=10, step=64, lxy=4, lth=2, locc=24, lfree=3, lmax=100, rmin=150
 PORT = 28960
 HDR = 20                        # 'S' 'L' n(16) seq(32) ox(32) oy(32) oth(16) a0(16) da(16)... see README
 STATS = ["scans", "bad", "dropped", "replies", "busy_clk", "match_clk", "update_clk", "last_clk",
-         "resets", "map_reads", "cfgs", "rx_dgram", "used", "score", "frames", "zero"]
+         "resets", "map_reads", "cfgs", "rx_dgram", "used", "score", "frames", "rep_dropped"]
 
 
 def sat16(v):
@@ -382,3 +382,48 @@ def screen(s, dyn):
                     if fr[gy][gx] == "#":
                         img[16 * tr + 2 * gy:16 * tr + 2 * gy + 2, 8 * tc + gx] = TCOL[cl]
     return img
+
+
+# ---- datagrams (slam/README.md "Protocol"; sl_udp.sv) ------------------------------------------------
+import struct  # noqa: E402
+
+
+def scan_bytes(rec):
+    r = rec["ranges"]
+    return (b"SLS\x00" + struct.pack(">IiiHHHH", rec["seq"] & 0xFFFFFFFF, rec["ox"], rec["oy"], rec["oth"] & 0xFFFF,
+                                     len(r), rec["a0"] & 0xFFFF, rec["da"] & 0xFFFF) +
+            struct.pack(">%dH" % len(r), *r))
+
+
+def cfg_bytes(c):
+    return b"SLC" + struct.pack(">BHBBBBBHHBIIH", c["k"], c["step"], c["lxy"], c["lth"], c["locc"], c["lfree"],
+                                c["lmax"], c["rmin"], c["rmax"], (c["map"] << 1) | c["match"], c["sx"], c["sy"],
+                                c["sth"])
+
+
+def cfg_as_board(c):
+    """the configuration as the board keeps it from cfg_bytes (k <= KMAX, 7-bit log-odds, start in the map)"""
+    c = dict(c)
+    c["k"] = min(c["k"], KMAX)
+    for f in ("locc", "lfree", "lmax"):
+        c[f] &= 0x7F
+    c["sx"], c["sy"] = min(c["sx"], PMAX), min(c["sy"], PMAX)
+    return c
+
+
+def parse_reply(pl):
+    assert pl[:3] == b"SLP" and len(pl) == 42, pl[:4]
+    seq, x, y, th, drx, dry, drth, score, dx, dy, k, _, used, clocks = struct.unpack(">IIIHIIHIbbbBHI", pl[4:])
+    return dict(seq=seq, pose=(x, y, th), dr=(drx, dry, drth), score=score, dx=dx, dy=dy, k=k, used=used,
+                clocks=clocks, mode=pl[3])
+
+
+def parse_stats(pl):
+    assert pl[:3] == b"SLQ" and len(pl) == 68
+    return dict(zip(STATS, struct.unpack(">16I", pl[4:])))
+
+
+def parse_map(pl):
+    assert pl[:3] == b"SLM" and len(pl) == 1029
+    row = struct.unpack(">H", pl[3:5])[0]
+    return row, np.frombuffer(pl[5:], dtype=np.int8).astype(np.int64).reshape(2, MAP)
