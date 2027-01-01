@@ -31,6 +31,11 @@ about seven tenths matching (21 headings x 360 beams x 19 map rows, each row's 1
 rest updating the map (about 2 clocks a cell along every beam). The lidar sends a scan every
 100 ms, so the board idles 96% of the time.
 
+Size (open-source estimate, `make est`; Vivado not run yet): about 12.8k LUT, 13.3k FF, 91.5 of
+135 block RAM tiles (the map 64, the three overlay layers 24), 17 DSPs; the worst path estimated at
+15.6 ns (the score blur, penalty and 17-way compare in `sl_acc`) against the 20 ns of 50 MHz.
+nextpnr-xilinx could not route one block RAM cascade of the overlay, so there is no routed figure.
+
 ## How it works
 
 Per scan (the full definition is the docstring of [model/sl_model.py](model/sl_model.py)):

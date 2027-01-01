@@ -205,6 +205,11 @@ walls the robot could see. With matching off, only 10 % of the wall cells are ne
 
 ![seed 1 and the harder drive: SLAM maps (left of each pair) and odometry-only maps](img/89-maps.png)
 
+On the chip (open-source estimate, guide 31; Vivado not run yet): about 12.8k LUT, 13.3k flip-flops
+(the 19 x 19 ring of sums alone is 6,137), 91.5 of 135 block RAM tiles (the map takes 64, the three
+overlay layers 24) and 17 DSPs. The worst path is estimated at 15.6 ns, the blur, penalty and
+17-way compare of a score row, inside the 20 ns of the 50 MHz clock.
+
 What it doesn't do: close loops. When the robot comes back to a place it mapped long ago, a full
 SLAM system would notice and correct the whole path; this one only matches against the map, which
 works here because the map is good enough that the error never grows big. On a much bigger
