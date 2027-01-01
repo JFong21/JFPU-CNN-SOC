@@ -53,7 +53,7 @@ module qs_core_tb;
                 cmd(OP_LOAD, 0);
             end else if (c == "N") begin k = $fscanf(fi, "%d", a); cmd_n = 16'(a); cmd(OP_SETN, 1); end
             else if (c == "Z") cmd(OP_ZERO, 1);
-            else if (c == "E") begin k = $fscanf(fi, "%d", v[0]); cmd_seed = 32'(v[0]); cmd(OP_SEED, 0); end
+            else if (c == "E") begin k = $fscanf(fi, "%d", v[0]); cmd_seed = 32'(v[0]); cmd(OP_SEED, 0); repeat (80) @(posedge clk); end  // (fmix32: 68 clocks)
             else if (c == "R") begin
                 k = $fscanf(fi, "%d %d %d", v[0], v[1], v[2]);
                 cmd_i = 16'(v[0]); cmd_n = 16'(v[1]); cmd_fpg = 8'(v[2]);

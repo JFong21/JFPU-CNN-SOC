@@ -32,8 +32,10 @@ Resetting qubit q is the same draw, then [[1, 0], [0, 0]] or [[0, 1], [0, 0]] (|
 A shot (a sample of the whole register without collapsing it): r = (rand32 * T) >> 32, the result
 is the smallest index i with p_0 + ... + p_i > r (a pass that only reads).
 rand32: xorshift32 (x ^= x << 13; x ^= x >> 17; x ^= x << 5), advanced before each draw. A seed s
-sets x = s ^ SEED_DEF (1 if that is 0), then advances it 32 times (xorshift mixes slowly: seeds
-1, 2, 3 would otherwise start with nearly the same draws).
+sets x = fmix32(s ^ SEED_DEF) (1 if that is 0): MurmurHash3's finaliser, a bijection that changes
+about half the bits for any change of the seed. xorshift is linear, so stepping it (the first
+version stepped 32 times) never hides a small seed difference: seeds 0..3 gave first draws within
+3 % of each other, and runs with neighbouring seeds measured the same outcomes.
 """
 import math
 import struct
@@ -87,11 +89,21 @@ def xorshift(x):
     return x & 0xFFFFFFFF
 
 
+FMIX_C1, FMIX_C2 = 0x85EBCA6B, 0xC2B2AE35
+
+
+def fmix32(h):
+    """MurmurHash3's 32-bit finaliser (qs_core does the two multiplies a bit a clock)"""
+    h &= 0xFFFFFFFF
+    h ^= h >> 16
+    h = (h * FMIX_C1) & 0xFFFFFFFF
+    h ^= h >> 13
+    h = (h * FMIX_C2) & 0xFFFFFFFF
+    return h ^ (h >> 16)
+
+
 def seed_state(s):
-    x = ((s ^ SEED_DEF) & 0xFFFFFFFF) or 1
-    for _ in range(32):
-        x = xorshift(x)
-    return x
+    return fmix32(s ^ SEED_DEF) or 1
 
 
 def bitlen(v):
@@ -152,8 +164,14 @@ def ins_bytes(i):
 
 
 def ins_from(b):
+    """a wire record as qs_udp loads it: an op above 4, a qubit or a cbit above 15 makes it a nop;
+    coefficients are clamped to +-CMAX (25 bits, and -2^24 is left out so that negating one, as the
+    pair unit does for the imaginary parts, can't overflow)"""
     v = struct.unpack(">BBBBHHHH8i", b)
-    return Ins(v[0], v[1], tuple(s(x, CW) for x in v[8:]), v[4], v[5], v[6], v[7], v[2])
+    u = tuple(max(-CMAX, min(CMAX, x)) for x in v[8:])
+    if v[0] > OP_RESET or v[1] >= NQ or v[2] >= 16:
+        return Ins(OP_NOP, 0, u, v[4], v[5], v[6], v[7], 0)
+    return Ins(v[0], v[1], u, v[4], v[5], v[6], v[7], v[2])
 
 
 # ---- the engine ----------------------------------------------------------------------------
@@ -300,7 +318,9 @@ class QSim:
             self.n_ins += 1
             return None
         out = None
-        if ins.op == OP_GATE:
+        if ins.op in (OP_GATE, OP_MEAS, OP_RESETQ) and ins.t >= self.nq:
+            pass                   # a qubit the run doesn't have: skipped (as qs_core does)
+        elif ins.op == OP_GATE:
             self.apply(ins.t, ins.u, ins.cmask, ins.cval)
         elif ins.op in (OP_MEAS, OP_RESETQ):
             out = self.measure_draw(ins.t)
@@ -375,6 +395,8 @@ class Ref:
     def execute(self, ins, outcome=None):
         """the instruction with the same measurement outcome as the hardware's"""
         if (self.creg & ins.ccmask) != ins.ccval:
+            return
+        if ins.op in (OP_GATE, OP_MEAS, OP_RESETQ) and ins.t >= self.nq:
             return
         if ins.op == OP_GATE:
             uf = ins.uf if ins.uf is not None else np.array(

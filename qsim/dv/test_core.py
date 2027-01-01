@@ -121,3 +121,19 @@ def test_core_grover_16():
     c = Q.grover(16, 0xBEEF, iters=3)
     items = prog_items(c, 16, shots=20, amps=False) + [("A", 0xBEE0, 32)]
     got, sim = check("core_grover16", items)
+
+
+def test_core_edges():
+    """instructions on qubits above the run's count are skipped; a zero matrix (T = 0) then a
+    measurement and shots; seeds 0..3 (fmix32 in qs_core, 68 clocks) each set the generator"""
+    c = Q.Circuit()
+    c.g(Q.H, 0).g(Q.X, 5).measure(6, 3).g(Q.X, 0, (7,)).resetq(9).g(Q.H, 1)
+    items = [("E", 5), ("N", 3), ("L", 0, c.ins), ("R", 0, len(c.ins), 0), ("Q",), ("A", 0, 64)]
+    z = Q.Circuit()
+    z.g(Q.H, 0).g(np.zeros((2, 2)), 0).measure(0, 0).g(Q.H, 1)
+    items += [("N", 2), ("L", 100, z.ins), ("R", 100, len(z.ins), 0), ("Q",), ("H", 8), ("B", 0, 8), ("Q",),
+              ("A", 0, 16)]
+    for seed in range(4):
+        items += [("E", seed), ("Q",)]
+    items += [("E", 0x2545F491), ("Q",)]
+    check("core_edges", items)

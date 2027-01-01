@@ -10,7 +10,7 @@
 //   OP_RUN i n fpg      run instructions i .. i+n-1, fpg video frames between them (0: none)
 //   OP_SHOTS n          n shots (samples of the register, no collapse) into the shot buffer
 //   OP_ABORT            stop a run or shots after the instruction / shot under way
-//   OP_SEED s           the random generator: s ^ SEED_DEF (1 if that is 0), advanced 32 times
+//   OP_SEED s           the random generator: fmix32(s ^ SEED_DEF) (1 if that is 0), 68 clocks
 //   OP_AMP i / OP_SHOT i   read amplitude i / shot i into cmd_q
 // Out of reset the state is set to |0...0> (a reset pass, busy meanwhile), 16 qubits.
 // SETN, ZERO, RUN and SHOTS are answered at once (busy goes high) and again when they are done
@@ -96,7 +96,10 @@ module qs_core import qs_pkg::*; #(
     logic [31:0] rng, n_ins, run_clk, frames, n_load;
     logic [83:0] macc;
     logic [TW-1:0] tm;                     // T - M_t (P(outcome 0) x T), ready before the multiply ends
-    logic [5:0]  mk, warm;
+    logic [5:0]  mk;
+    logic [2:0]  hs;                       // seeding: fmix32's step (0 = not seeding)
+    logic [5:0]  hk;
+    logic [31:0] hx, hm;
     logic        outc;
     assign pend = cmd_t != cmd_a;
     assign ins = ins_t'(p_q);
@@ -113,7 +116,7 @@ module qs_core import qs_pkg::*; #(
             cs <= C_BOOT; cmd_a <= 1'b0; cmd_q <= '0; done_t <= 1'b0; abort <= 1'b0; shots_m <= 1'b0;
             busy <= 1'b1; running <= 1'b0; pc <= '0; left <= '0; sk <= '0; sn <= '0; fpg <= '0; fc <= '0;
             wc <= '0; rng <= SEED_DEF; n_ins <= '0; run_clk <= '0; n_load <= '0; macc <= '0; mk <= '0;
-            outc <= 1'b0; creg <= '0; nq <= 5'd16; tm <= '0; warm <= '0;
+            outc <= 1'b0; creg <= '0; nq <= 5'd16; tm <= '0; hs <= '0; hk <= '0; hx <= '0; hm <= '0;
             e_go <= 1'b0; e_mode <= M_GATE; e_t <= '0; e_cm <= '0; e_cv <= '0; e_u <= U_I; e_thr <= '0;
             e_rd <= 1'b0; e_rd_i <= '0; p_ra <= '0; p_wa <= '0; p_d <= '0; p_we <= 1'b0;
             s_ra <= '0; s_wa <= '0; s_d <= '0; s_we <= 1'b0;
@@ -125,14 +128,29 @@ module qs_core import qs_pkg::*; #(
                 cmd_a <= cmd_t;
             end
             case (cs)
-                C_IDLE: if (warm != '0) begin rng <= xorshift(rng); warm <= warm - 1'b1; end
+                // seeding: MurmurHash3's fmix32 (qs_model.fmix32), the two multiplies by constants
+                // a bit a clock (shift and add, MSB first): ^>>16, *C1, ^>>13, *C2, ^>>16
+                C_IDLE: if (hs != '0) begin
+                    case (hs)
+                        3'd1: begin hx <= hx ^ (hx >> 16); hm <= '0; hk <= 6'd32; hs <= 3'd2; end
+                        3'd2, 3'd4: if (hk != '0) begin
+                            hm <= {hm[30:0], 1'b0} + (((hs == 3'd2) ? FMIX_C1[hk - 1] : FMIX_C2[hk - 1]) ? hx : 32'd0);
+                            hk <= hk - 1'b1;
+                        end else begin
+                            hx <= (hs == 3'd2) ? hm ^ (hm >> 13) : hm ^ (hm >> 16);
+                            hm <= '0; hk <= 6'd32; hs <= hs + 1'b1;
+                        end
+                        3'd3: hs <= 3'd4;
+                        default: begin rng <= (hx == '0) ? 32'd1 : hx; hs <= '0; end
+                    endcase
+                end
                 else if (pend) begin
                     case (cmd_op)
                         OP_LOAD: begin
                             p_wa <= PA'(cmd_i); p_d <= cmd_ins; p_we <= 1'b1; n_load <= n_load + 1'b1;
                             cmd_a <= cmd_t;
                         end
-                        OP_SEED: begin rng <= (cmd_seed == SEED_DEF) ? 32'd1 : cmd_seed ^ SEED_DEF; warm <= 6'd32; cmd_a <= cmd_t; end
+                        OP_SEED: begin hx <= cmd_seed ^ SEED_DEF; hs <= 3'd1; cmd_a <= cmd_t; end
                         OP_SETN, OP_ZERO: begin
                             if (cmd_op == OP_SETN) nq <= cmd_n[4:0];
                             creg <= '0; busy <= 1'b1; abort <= 1'b0; run_clk <= '0;

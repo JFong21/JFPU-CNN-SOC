@@ -8,6 +8,7 @@ ccx cswap; plus mcx / mcz (any number of controls, last argument the target); me
 barrier (ignored); if (creg == value) <one of these>. Whole-register arguments (h q;) expand.
 Not supported: user `gate` definitions, opaque.
 """
+import ast
 import math
 import re
 
@@ -63,15 +64,41 @@ class QasmError(Exception):
     pass
 
 
+_FUNCS = {"sin": math.sin, "cos": math.cos, "tan": math.tan, "exp": math.exp, "ln": math.log,
+          "sqrt": math.sqrt}
+_BINOPS = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b,
+           ast.Div: lambda a, b: a / b, ast.Pow: lambda a, b: a ** b}
+
+
 def _expr(s, env=None):
+    """a gate parameter: numbers, pi, + - * / ^, parentheses and the OpenQASM 2.0 functions. Walks
+    the syntax tree itself (Python's eval, even without builtins, would let a .qasm file reach
+    object internals through attributes such as ().__class__)"""
     s = s.strip()
-    if not re.fullmatch(r"[0-9a-zA-Z_+\-*/(). ]+", s):
-        raise QasmError("bad expression: " + s)
-    names = {"pi": math.pi, "sin": math.sin, "cos": math.cos, "tan": math.tan, "exp": math.exp,
-             "ln": math.log, "sqrt": math.sqrt}
     try:
-        return float(eval(s, {"__builtins__": {}}, names))
-    except Exception as e:  # noqa: BLE001
+        tree = ast.parse(s.replace("^", "**"), mode="eval")
+    except SyntaxError:
+        raise QasmError("bad expression: " + s)
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and type(n.value) in (int, float):
+            return float(n.value)
+        if isinstance(n, ast.Name) and n.id == "pi":
+            return math.pi
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.UAdd, ast.USub)):
+            v = ev(n.operand)
+            return -v if isinstance(n.op, ast.USub) else v
+        if isinstance(n, ast.BinOp) and type(n.op) in _BINOPS:
+            return _BINOPS[type(n.op)](ev(n.left), ev(n.right))
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in _FUNCS
+                and len(n.args) == 1 and not n.keywords):
+            return _FUNCS[n.func.id](ev(n.args[0]))
+        raise QasmError("bad expression: " + s)
+    try:
+        return float(ev(tree))
+    except (ArithmeticError, ValueError, OverflowError) as e:
         raise QasmError("bad expression: %s (%s)" % (s, e))
 
 

@@ -181,9 +181,14 @@ A shot uses the same r, but looks for the smallest index whose running sum of p 
 read-only pass where each group compares its partial sum, and a 16-step scan inside the one group
 that crosses.
 
-The seed matters more than you'd think: xorshift mixes slowly, so seeds 1, 2 and 3 start out with
-nearly the same draws, and the teleport test came out biased. A seed is now mixed with a constant
-and stepped 32 times before use.
+The seed matters more than you'd think. xorshift is linear (each step is a fixed XOR of shifted
+copies), so two seeds that differ in one bit stay "one fixed pattern apart" however many times you
+step them, and that pattern can leave the top bits, the ones a draw uses, almost untouched. Stepping
+the seed 32 times (the first version) left seeds 0, 1, 2 and 3 with first draws within 3 % of each
+other, and neighbouring seeds agreed on 70 % of fair coin flips instead of 50 %. So the seed now
+goes through a non-linear hash first: MurmurHash3's finaliser fmix32 (xor-shift, multiply by a
+constant, xor-shift, multiply, xor-shift), where any change of the seed flips about half the bits.
+The two multiplies are done a bit a clock with one adder, 68 clocks in all.
 
 ## 88.9 Drawing complex numbers
 
@@ -221,15 +226,21 @@ the model, amplitude for amplitude.
 
 | check | what it shows |
 |---|---|
-| `make -C qsim model` (12 tests) | fidelity vs float64 at 3, 8, 12 and 16 qubits with no saturation; measurement trajectories with conditions and resets; block floating point at 16 qubits in superposition; QFT and Grover; measurement statistics (P(1) = sin²(θ/2) within 4 sigma, GHZ shots only all-0 or all-1); teleportation for all four measurement outcomes; the banking layout; the OpenQASM reader; the palette |
+| `make -C qsim model` (14 tests) | fidelity vs float64 at 3, 8, 12 and 16 qubits with no saturation; measurement trajectories with conditions and resets; block floating point at 16 qubits in superposition; QFT and Grover; measurement statistics (P(1) = sin²(θ/2) within 4 sigma, GHZ shots only all-0 or all-1); teleportation for all four measurement outcomes; the banking layout; the OpenQASM reader and its parameter walker; seeds independent; hostile instruction records; the palette |
 | `make -C qsim engine` (7) | the engine vs the model bit for bit, display bytes included: small cases, random gates at 1, 3, 4, 5 and 8 qubits with samples at every group boundary, all 16 targets at 16 qubits, pass clocks == the formula |
-| `make -C qsim test` (6) | the controller: Bell and teleport, random programs with measurements and conditions at 2, 5, 7 and 12 qubits, a 16-qubit Grover with shots |
-| `make -C qsim board` (2) | the whole board top with a PC on its RMII pins: an 8-qubit Grover loaded over UDP, amplitudes, sums, shots and counters vs the model, bad datagrams counted, a VGA frame off the pins == the model's picture; teleport under 8 seeds, a paced run refusing other commands while busy, an abort, the picture with both classical bits set |
+| `make -C qsim test` (7) | the controller: Bell and teleport, random programs with measurements and conditions at 2, 5, 7 and 12 qubits, a 16-qubit Grover with shots; qubits above the count skipped, a zero matrix then a measurement and shots, seeds 0..3 |
+| `make -C qsim board` (2) | the whole board top with a PC on its RMII pins: an 8-qubit Grover loaded over UDP, amplitudes, sums, shots and counters vs the model, bad datagrams counted, a VGA frame off the pins == the model's picture; teleport under 8 seeds, hostile instruction records (op, qubit, cbit out of range, coefficients past 25 bits), a paced run refusing other commands while busy, an abort, the picture with both classical bits set |
 | `make -C formal qs_agen` | the bank layout for every target, qubit count and group (88.6) |
 
-Two bugs found on the way: the shot scan used a stale partial sum when the crossing group was the
+Bugs found on the way: the shot scan used a stale partial sum when the crossing group was the
 last one issued (fixed, and the engine test now samples at every group boundary), and the seed
-bias of 88.8.
+bias of 88.8. The independent review found four more: the seed warm-up didn't actually remove the
+bias (now fmix32); the model applied gates and measurements on qubits above the qubit count while
+the hardware skips them (the model now skips too); instruction records were cut to their field
+widths, so op 9 ran as a gate, qubit 20 as qubit 4 and a coefficient of 2.0 as -2.0 (now a nop or a
+clamp, in the RTL and the model alike); and the OpenQASM reader evaluated gate parameters with
+Python's eval, which a crafted file could use to reach Python's internals (now a small expression
+walker).
 
 ## 88.12 What it reaches on the chip
 

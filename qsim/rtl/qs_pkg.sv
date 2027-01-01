@@ -15,6 +15,7 @@ package qs_pkg;
     localparam int ONE   = 1 << 15;        // |0...0> after a reset
     localparam logic [15:0] PORT = 16'd28950;
     localparam logic [31:0] SEED_DEF = 32'h2545_F491;
+    localparam logic [31:0] FMIX_C1 = 32'h85EB_CA6B, FMIX_C2 = 32'hC2B2_AE35;   // MurmurHash3 fmix32
 
     // instructions
     localparam logic [2:0] I_NOP = 3'd0, I_GATE = 3'd1, I_MEAS = 3'd2, I_RESETQ = 3'd3, I_RESET = 3'd4;

@@ -41,7 +41,7 @@ Vivado hasn't been run yet, and nor has the board.
 * Probabilities: p_i = re² + im², T = Σ p_i, M_q = Σ p_i over i with bit q set (52 bits), so
   P(q = 1) = M_q / T without a division in hardware.
 * Measurement: r = (rand32 x T) >> 32, outcome 1 when r ≥ T - M_q, then the projection and a
-  renormalising pass. rand32 is xorshift32 (seed through `E`). A shot (`H`) samples the whole
+  renormalising pass. rand32 is xorshift32; a seed `E` s starts it at fmix32(s ^ 0x2545F491) (MurmurHash3's finaliser, 68 clocks), so neighbouring seeds give unrelated runs. A shot (`H`) samples the whole
   register without collapsing it: the smallest index whose running sum of p passes r.
 * Classical bits: 16. Every instruction can be conditioned on (cbits & ccmask) == ccval.
 
@@ -61,7 +61,8 @@ ccmask(16), ccval(16), then the matrix as 8 int32 (u00.re u00.im u01.re u01.im u
 | 4 | reset | the whole state to \|0...0> |
 
 An instruction whose condition fails is skipped, and so is a gate, measurement or reset on a
-qubit at or above the qubit count.
+qubit at or above the qubit count. A record with op above 4, t above 15 or cbit above 15 loads as a
+nop, and each coefficient is clamped to ±(2^24 - 1) (so a value meant as 2.0 can't wrap to -2.0).
 
 ## Protocol (UDP port 28950)
 
@@ -84,8 +85,8 @@ busy, 1 running, 2 shooting, 8..12 the qubit count, 16..24 the program counter),
 pending shift, datagrams, bad datagrams, replies, shots taken, video frames, the last run's clocks,
 saturated components, instructions loaded, the random generator's state. While the simulator is
 busy, everything but `Q` and `X` is answered with the counters at once (busy set) and not done. A
-datagram with an unknown first byte, a wrong length or a field out of range is counted as bad and
-not answered. The board serves one request at a time; a datagram that arrives meanwhile is dropped
+datagram with an unknown first byte, too short (an `L` of any other length than its count says), or a field out of range is counted as bad and
+not answered; bytes past a request's fields are ignored. The board serves one request at a time; a datagram that arrives meanwhile is dropped
 and counted, so wait for each reply (`host/qs_host.py` does).
 
 ## The picture

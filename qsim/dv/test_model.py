@@ -152,6 +152,48 @@ def test_qasm_reader():
                 "gate g a { h a; }"):
         with pytest.raises(Q.QasmError):
             Q.parse(bad)
+    # parameters: arithmetic and the OpenQASM functions only, no attribute access
+    assert Q._expr("-pi/2 + 2^3 * cos(0)") == pytest.approx(8 - math.pi / 2)
+    for bad in ("().__class__", "__import__", "(1).real", "open(1)", "x", "1,2", "1/0"):
+        with pytest.raises(Q.QasmError):
+            Q._expr(bad)
+
+
+def test_seeds_independent():
+    """neighbouring seeds give unrelated draws (the seed goes through fmix32: xorshift is linear, and
+    stepping it 32 times left seeds 0..3 with first draws within 3 % and 70 % equal coin flips)"""
+    agree = 0
+    firsts = []
+    for k in range(512):
+        a, b = M.seed_state(k), M.seed_state(k + 1)
+        for _ in range(8):
+            a, b = M.xorshift(a), M.xorshift(b)
+            agree += (a >> 31) == (b >> 31)
+        firsts.append(M.xorshift(M.seed_state(k)) >> 28)
+    assert 0.46 < agree / (512 * 8) < 0.54
+    assert len(set(firsts[:16])) >= 8
+    assert M.seed_state(M.SEED_DEF) == 1 and M.fmix32(0x12345678) == 0xE37CD1BC
+
+
+def test_wire_records():
+    """a hostile instruction record loads as qs_udp loads it: out-of-range op, qubit or cbit -> nop,
+    coefficients clamped to +-CMAX; instructions on qubits the run doesn't have are skipped"""
+    import struct
+    rec = struct.pack(">BBBBHHHH8i", 9, 0, 0, 0, 0, 0, 0, 0, *M.quant(Q.X))
+    assert M.ins_from(rec).op == M.OP_NOP
+    rec = struct.pack(">BBBBHHHH8i", 1, 20, 0, 0, 0, 0, 0, 0, *M.quant(Q.X))
+    assert M.ins_from(rec).op == M.OP_NOP
+    rec = struct.pack(">BBBBHHHH8i", 2, 1, 17, 0, 0, 0, 0, 0, *M.IDENT)
+    assert M.ins_from(rec).op == M.OP_NOP
+    rec = struct.pack(">BBBBHHHH8i", 1, 3, 0, 0, 0, 0, 0, 0, 1 << 24, -(1 << 24), 2**31 - 1, -2**31, 5, -5, 0, 0)
+    i = M.ins_from(rec)
+    assert i.op == M.OP_GATE and i.t == 3 and i.u[:6] == (M.CMAX, -M.CMAX, M.CMAX, -M.CMAX, 5, -5)
+    sim = M.QSim(3)
+    sim.set_nq(3)
+    creg, n = sim.creg, sim.n_pass
+    for ins in (M.gate(Q.X, 5), Q.Circuit().measure(6, 2).ins[0], Q.Circuit().resetq(3).ins[0]):
+        sim.execute(ins)
+    assert sim.n_pass == n and sim.creg == creg and sim.re[0] == M.ONE
 
 
 def test_palette_tables():

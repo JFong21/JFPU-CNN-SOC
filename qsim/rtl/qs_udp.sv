@@ -88,18 +88,25 @@ module qs_udp import qs_pkg::*; (
         return {a, b, c, d};
     endfunction
 
-    // the record bytes -> an instruction
+    // the record bytes -> an instruction (qs_model.ins_from): an op above 4, a qubit or a cbit above
+    // 15 makes it a nop (rather than being cut to 3 or 4 bits: op 9 would have been a gate);
+    // coefficients are clamped to +-(2^24 - 1): the low 25 bits alone would turn 2.0 into -2.0, and
+    // -2^24 can't be negated in 25 bits (qs_pair negates the imaginary parts)
+    localparam logic signed [31:0] CLIM = 32'sd16777215;
     ins_t ins_in;
     always_comb begin
-        ins_in.op     = rb[0][2:0];
-        ins_in.t      = rb[1][3:0];
-        ins_in.cbit   = rb[2][3:0];
+        automatic logic ok = rb[0] <= 8'd4 && rb[1] <= 8'd15 && rb[2] <= 8'd15;
+        ins_in.op     = ok ? rb[0][2:0] : I_NOP;
+        ins_in.t      = ok ? rb[1][3:0] : 4'd0;
+        ins_in.cbit   = ok ? rb[2][3:0] : 4'd0;
         ins_in.cmask  = {rb[4], rb[5]};
         ins_in.cval   = {rb[6], rb[7]};
         ins_in.ccmask = {rb[8], rb[9]};
         ins_in.ccval  = {rb[10], rb[11]};
-        for (int k = 0; k < 8; k++)
-            ins_in.u[k] = CW'(w32(rb[12 + 4*k], rb[13 + 4*k], rb[14 + 4*k], rb[15 + 4*k]));
+        for (int k = 0; k < 8; k++) begin
+            automatic logic signed [31:0] c = signed'(w32(rb[12 + 4*k], rb[13 + 4*k], rb[14 + 4*k], rb[15 + 4*k]));
+            ins_in.u[k] = (c > CLIM) ? CW'(CLIM) : (c < -CLIM) ? CW'(-CLIM) : CW'(c);
+        end
     end
 
     always_ff @(posedge clk or negedge rst_n) begin

@@ -4819,7 +4819,7 @@ sections:
   scenarios:
   - id: QS-01
     kind: feature
-    title: "model: fidelity vs float64 at 3, 8, 12, 16 qubits with no saturation; measurement trajectories with resets and conditions; block floating point at 16 qubits in superposition; QFT and Grover; P(1) = sin^2(theta/2) within 4 sigma and GHZ shots; teleportation for all four outcomes; the bank layout; the OpenQASM reader; generated palette current"
+    title: "model: fidelity vs float64 at 3, 8, 12, 16 qubits with no saturation; measurement trajectories with resets and conditions; block floating point at 16 qubits in superposition; QFT and Grover; P(1) = sin^2(theta/2) within 4 sigma and GHZ shots; teleportation for all four outcomes; the bank layout; the OpenQASM reader (gates == qelib1.inc, parameters walked, no eval); neighbouring seeds independent (fmix32); hostile instruction records -> nop / clamped coefficients; qubits above the count skipped; generated palette current"
     stimulus: "make -C qsim model; make -C qsim gen-check"
     check: "float64 reference (qs_model.Ref, fidelity), binomial statistics"
     no_bins: "independent references (float64, statistics)"
@@ -4835,7 +4835,7 @@ sections:
     status: covered
   - id: QS-03
     kind: feature
-    title: "the controller vs the model: Bell and teleport, random programs with measurements, resets and conditions at 2, 5, 7, 12 qubits, a 16-qubit Grover (15 controls) with shots; seeds mixed before use (small seeds were biased)"
+    title: "the controller vs the model: Bell and teleport, random programs with measurements, resets and conditions at 2, 5, 7, 12 qubits, a 16-qubit Grover (15 controls) with shots; seeds hashed with fmix32 before use (xorshift steps left neighbouring seeds correlated); instructions on qubits above the count skipped; a zero matrix (T = 0) then a measurement and shots"
     stimulus: "make -C qsim test"
     check: "qs_model.QSim program runs, cbits, shots, amplitudes"
     no_bins: "bit-exact model"
@@ -4843,7 +4843,7 @@ sections:
     status: covered
   - id: QS-04
     kind: system
-    title: "the whole board top with a PC on its RMII pins: an 8-qubit Grover over UDP (amplitudes, sums, shots, counters == the model), bad datagrams counted, a VGA frame off the pins == the model's picture; teleport under 8 seeds, a paced run refusing other commands while busy, an abort, partial-run state, the picture with classical bits set"
+    title: "the whole board top with a PC on its RMII pins: an 8-qubit Grover over UDP (amplitudes, sums, shots, counters == the model), bad datagrams counted, a VGA frame off the pins == the model's picture; teleport under 8 seeds, hostile instruction records over UDP (op 9, qubit 20, cbit 17, coefficients 2^24, -2^24, 2^31-1, -2^31) == qs_model.ins_from, a paced run refusing other commands while busy, an abort, partial-run state, the picture with classical bits set"
     stimulus: "make -C qsim board"
     check: "qs_model records, counters and screen"
     no_bins: "system test"

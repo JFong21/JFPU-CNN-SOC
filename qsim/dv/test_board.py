@@ -222,6 +222,7 @@ def test_board_teleport_busy_abort():
     b = Board("board_teleport")
     cl = b.c
     cl.load(c.ins)
+    st0_sat = 0
     for seed in range(1, 9):
         cl.seed(seed)
         cl.set_n(3)
@@ -229,6 +230,26 @@ def test_board_teleport_busy_abort():
         sim = model_run(c, 3, seed)
         e, amps = cl.amps(0, 8)
         assert st["creg"] == sim.creg and amps == amps_of(sim, 3), seed
+        st0_sat = st["sat"]
+    # hostile records (qs_model.ins_from): op 9, qubit 20, cbit 17 load as nops; coefficients
+    # past 25 bits, and -2^24, are clamped (they used to wrap: 2^24 = 2.0 became -2.0)
+    recs = [struct.pack(">BBBBHHHH8i", 9, 0, 0, 0, 0, 0, 0, 0, *M.quant(Q.X)),
+            struct.pack(">BBBBHHHH8i", 1, 20, 0, 0, 0, 0, 0, 0, *M.quant(Q.H)),
+            struct.pack(">BBBBHHHH8i", 2, 1, 17, 0, 0, 0, 0, 0, *M.IDENT),
+            struct.pack(">BBBBHHHH8i", 1, 1, 0, 0, 0, 0, 0, 0, *M.quant(Q.H)),
+            struct.pack(">BBBBHHHH8i", 1, 0, 0, 0, 0, 0, 0, 0, 1 << 24, -(1 << 24), 0, 0,
+                        0, 0, 2**31 - 1, -2**31),
+            struct.pack(">BBBBHHHH8i", 1, 1, 0, 0, 0, 0, 0, 0, -(1 << 24), -(1 << 24), -(1 << 24), -(1 << 24),
+                        -(1 << 24), -(1 << 24), -(1 << 24), -(1 << 24))]
+    cl.ask(b"L\0" + struct.pack(">HBB", 200, len(recs), 0) + b"".join(recs))
+    cl.set_n(3)
+    st = cl.run(200, len(recs))
+    sim = M.QSim()
+    sim.load(200, [M.ins_from(r) for r in recs])
+    sim.set_nq(3)
+    sim.run(200, len(recs))
+    e, amps = cl.amps(0, 8)
+    assert (e, amps, st["creg"], st["sat"] - st0_sat) == (sim.E, amps_of(sim, 3), sim.creg, sim.n_sat)
     # a slow run: 2 video frames between instructions (so it lasts > 0.5 s of board time)
     g = Q.grover(6, 37, iters=2)
     cl.load(g.ins, 100)
@@ -248,7 +269,7 @@ def test_board_teleport_busy_abort():
     d = cl._wait((b"QS",), 60.0)                 # the run's own answer, when it has stopped
     st = M.parse_stats(d)
     assert st["busy"] == 0
-    n_done = st["n_ins"] - 8 * len(c.ins)
+    n_done = st["n_ins"] - 8 * len(c.ins) - len(recs)
     assert 0 < n_done < len(g.ins)
     sim = M.QSim()
     sim.load(100, g.ins)
