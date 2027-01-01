@@ -1,0 +1,29 @@
+# rl_lane: one lane of the self-teaching game player's learner (rl_lane_formal.sv; rl/rtl/rl_lane.sv,
+# guide 92). The 5-stage pipelined lane against the same lane with no pipeline, for any op stream
+# that keeps the core's spacing rules:
+#   bmc    every clock: every L2 product reaches the tree as the reference computes it, and every
+#          parameter, target copy, gradient sum, dh and activation equals the reference's
+#          (products as XOR: RL_ALTOPS). From any starting state, depth 8
+#   cover  an update of a large gradient sum, a target copy that changes, a product on the tree
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 8
+cover: mode cover
+cover: depth 8
+
+[engines]
+smtbmc yices
+
+[script]
+bmc: read_slang -j 1 -D FORMAL -D RL_ALTOPS rl_pkg.sv rl_lane.sv rl_lane_formal.sv --top rl_lane_formal
+cover: read_slang -j 1 -D FORMAL -D RL_ALTOPS -D COVER rl_pkg.sv rl_lane.sv rl_lane_formal.sv --top rl_lane_formal
+prep -top rl_lane_formal
+
+[files]
+../../rl/rtl/rl_pkg.sv
+../../rl/rtl/rl_lane.sv
+rl_lane_formal.sv

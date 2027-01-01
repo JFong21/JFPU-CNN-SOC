@@ -1,0 +1,30 @@
+# rl_game: the self-teaching game player's paddle game (rl_game_formal.sv; rl/rtl/rl_game.sv, guide 92)
+#   prove  the ball stays on the field, rewards and done are consistent, a hit and a serve leave the
+#          ball where they should, a reward comes at least every 56 steps (k-induction, every state)
+#   cover  a hit sending the ball off at vx 6, a miss with the paddle at the left wall, 56 steps
+#          between rewards
+# (memory_map: the slang front end turns small case tables into ROMs, and k-induction is free to
+# choose a memory's contents; mapped, they are plain logic again)
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 74
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 rl_pkg.sv rl_game.sv rl_game_formal.sv --top rl_game_formal
+cover: read_slang -j 1 -D COVER rl_pkg.sv rl_game.sv rl_game_formal.sv --top rl_game_formal
+prep -top rl_game_formal
+memory_map
+
+[files]
+../../rl/rtl/rl_pkg.sv
+../../rl/rtl/rl_game.sv
+rl_game_formal.sv

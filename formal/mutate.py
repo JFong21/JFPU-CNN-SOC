@@ -579,6 +579,28 @@ MUTANTS = {
     "ab_udp_counter_live": ("../adsb/rtl/ab_udp.sv",
         "default: s_tdata = stw[8 * (3 - int'(sto[1:0])) +: 8];", "default: s_tdata = stv[5'(sto >> 2)][8 * (3 - int'(sto[1:0])) +: 8];",
         "ab_udp/ab_udp.sby:prove"),
+    # rl_game / rl_lane (the self-teaching game player): slips of a stage, a bit, a reset
+    "rl_game_hit_wide": ("../rl/rtl/rl_game.sv",
+        "if (ao <= 10'sd9) begin", "if (ao <= 10'sd10) begin",
+        "rl_game/rl_game.sby:prove"),
+    "rl_game_hit_narrow": ("../rl/rtl/rl_game.sv",
+        "if (ao <= 10'sd9) begin", "if (ao <= 10'sd8) begin",
+        "rl_game/rl_game.sby:prove"),
+    "rl_game_wall_off_by_one": ("../rl/rtl/rl_game.sv",
+        "end else if (x > 10'sd159) begin", "end else if (x > 10'sd160) begin",
+        "rl_game/rl_game.sby:prove"),
+    "rl_lane_dh_stage": ("../rl/rtl/rl_lane.sv",
+        "dh[o3.k[0]] <= hpos3", "dh[o2.k[0]] <= hpos3",
+        "rl_lane/rl_lane.sby:bmc"),
+    "rl_lane_hb_stage": ("../rl/rtl/rl_lane.sv",
+        "hb[k5] <= ", "hb[o3.k] <= ",
+        "rl_lane/rl_lane.sby:bmc"),
+    "rl_lane_upd_keeps_g": ("../rl/rtl/rl_lane.sv",
+        "OP_UPD:       begin w[o3.idx] <= wr3; g[o3.idx] <= '0; end", "OP_UPD:       begin w[o3.idx] <= wr3; end",
+        "rl_lane/rl_lane.sby:bmc"),
+    "rl_lane_sync_bits": ("../rl/rtl/rl_lane.sv",
+        "OP_SYNC:      wt[o3.idx] <= $signed(wr3[23:8]);", "OP_SYNC:      wt[o3.idx] <= $signed(wr3[22:7]);",
+        "rl_lane/rl_lane.sby:bmc"),
 }
 
 
@@ -591,7 +613,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct", "mlkem", "gx", "slam", "songid", "adsb"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct", "mlkem", "gx", "slam", "songid", "adsb", "rl"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",
