@@ -4978,19 +4978,19 @@ sections:
     status: covered
   - id: ADSB-02
     kind: feature
-    title: "the core (magnitude, preamble detector, candidate FIFO, engine, tracker, screen) vs the model bit for bit: every accepted message (tick, bits, correction, level), the counters, all 64 table records read through the dump port, the character map, the trail bitmap and a whole VGA frame off the pins; clean traffic with a map, weak traffic (1- and 2-bit fixes), samples on 1 clock in 3, overlapping pairs (skip and override), dense fruit (20,000/s: the case that deadlocked a 16-entry candidate FIFO), never-skip/no-chase/other thresholds, a second of busy airspace (faster than real time: 6.2 clocks a sample), more aircraft than the table holds (64 live, full counted), a map change mid-stream (trail cleared, positions placed again), a real recording if a copy is present"
+    title: "the core (magnitude, preamble detector, candidate FIFO, engine, tracker, screen) vs the model bit for bit: every accepted message (tick, bits, correction, level), the counters, all 64 table records read through the dump port, the character map, the trail bitmap and a whole VGA frame off the pins; clean traffic with a map, weak traffic (1- and 2-bit fixes), samples on 1 clock in 3, overlapping pairs (skip and override), dense fruit (20,000/s: the case that deadlocked a 16-entry candidate FIFO), never-skip/no-chase/other thresholds, a second of busy airspace (faster than real time: 6.2 clocks a sample), more aircraft than the table holds (64 live, full counted), a map change mid-stream (trail cleared, positions placed again), a real recording if a copy is present; review: positions near both poles, on the 180th meridian, the equator, NL transition latitudes and latitude zone edges with moves across them (RTL == model, model within 40 m of the truth), a map centred on the date line near a pole, the core started 2^20 samples before the 40-bit sample count wraps (same messages, counters and rate as the model; it froze for good before the fix); ab_trk alone: a gone aircraft's slot reused, slots unheard for 2 minutes scrubbed, no old slot live again when the 24-bit table time wraps (7.95 h)"
     stimulus: "make -C adsb test"
     check: "ab_model.Receiver messages, counters, Tracker, cells, screen"
     no_bins: "bit-exact model"
-    tests: [py/adsb/dv/test_core.py]
+    tests: [py/adsb/dv/test_core.py, py/adsb/dv/test_edges.py, py/adsb/dv/test_trk.py]
     status: covered
   - id: ADSB-03
     kind: system
-    title: "the whole board top with a PC on its RMII pins: a configuration ('C'), traffic at about real-time pace with a 3-datagram gap (filled with silence), wrong magic, short and other-port datagrams; every report == the model fed exactly the datagrams taken, report sequence numbers, the 20 counters ('Q'), both table halves ('T' 0/1) == ab_model.table_dump; wire-speed bursts with two 40-datagram gaps: the stack drops while the board works off the silence, the drops counted and the reports still == the model of what was taken"
+    title: "the whole board top with a PC on its RMII pins: a configuration ('C'), traffic at about real-time pace with a 3-datagram gap (filled with silence), wrong magic, short and other-port datagrams; every report == the model fed exactly the datagrams taken, report sequence numbers, the 20 counters ('Q'), both table halves ('T' 0/1) == ab_model.table_dump; wire-speed bursts with two 40-datagram gaps: the stack drops while the board works off the silence, the drops counted and the reports still == the model of what was taken; junk between the sample datagrams (random bytes and lengths, wrong magic, empty datagrams, short 'C', unknown commands, 'T' with any k, a long 'C'): nothing lost, junk counted as bad, reports and table == model"
     stimulus: "make -C adsb board"
     check: "ab_model reports, counters, table entries"
     no_bins: "system test"
-    tests: [py/adsb/dv/test_board.py::test_board_stream, py/adsb/dv/test_board.py::test_board_burst]
+    tests: [py/adsb/dv/test_board.py::test_board_stream, py/adsb/dv/test_board.py::test_board_burst, py/adsb/dv/test_board.py::test_board_garbage]
     status: covered
   - id: ADSB-04
     kind: proof

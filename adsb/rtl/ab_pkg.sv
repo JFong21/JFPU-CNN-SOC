@@ -9,6 +9,7 @@ package ab_pkg;
     localparam int W       = 8;                // the preamble peak's half width, ticks
     localparam int K       = 5;                // weakest bits kept for the two-bit correction
     localparam logic [TW-1:0] EXP_T  = TW'((60 * 2400000) >> 12);
+    localparam logic [TW-1:0] GONE_T = TW'(2 * ((60 * 2400000) >> 12));   // a slot unheard this long is cleared
     localparam logic [TW-1:0] PAIR_T = TW'((10 * 2400000) >> 12);
     localparam logic [TW-1:0] LOC_T  = TW'((60 * 2400000) >> 12);
     localparam int SEC     = 2400000;          // samples in the messages-per-second counter's second

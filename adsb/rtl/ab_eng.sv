@@ -131,7 +131,9 @@ module ab_eng import ab_pkg::*; (
     logic [11:0] abs_c;
     // (a sample the detector counted this clock is written into its bank at the next edge, the
     // same edge the read happens: not yet readable)
-    assign issue = st == S_DEMOD && k_iss < target && (bn + NW'(3) + NW'(rw_en)) < wcount;
+    // sample counts compare by their difference (the 40-bit count wraps after 5.3 days)
+    wire [NW-1:0]  have_d = wcount - (bn + NW'(4) + NW'(rw_en));          // >= 0: bn + 3 + rw_en < wcount
+    assign issue = st == S_DEMOD && k_iss < target && !have_d[NW-1];
     always_comb begin
         automatic logic [1:0] b0 = bn[1:0];
         automatic logic [NW-1:0] s0 = bn + NW'((2'd0 - b0) & 2'd3);
@@ -226,7 +228,8 @@ module ab_eng import ab_pkg::*; (
                     cd <= c_data; c_pop <= 1'b1; st <= S_SKIP; n_cand <= n_cand + 1'b1;
                 end
                 S_SKIP: begin
-                    automatic logic inmsg = acc_v && ({cd.n, cd.ph} < {acc_en, acc_eph});
+                    automatic logic [NW+2:0] in_d = {cd.n, cd.ph} - {acc_en, acc_eph};
+                    automatic logic inmsg = acc_v && in_d[NW+2];
                     automatic logic [4:0] sh = (cfg.skip_sh > 8'd16) ? 5'd16 : 5'(cfg.skip_sh);
                     automatic logic [29:0] lim = 30'(acc_h) << sh;
                     if (inmsg && cfg.skip_sh != 8'hFF && 30'(cd.h) < lim) begin

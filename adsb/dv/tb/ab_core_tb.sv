@@ -11,7 +11,7 @@
 //   T row <448 bits as 112 hex>         the trail bitmap
 //   V line of 640 x 3 hex               one whole VGA frame off the pins (+vga)
 `timescale 1ns/1ps
-module ab_core_tb;
+module ab_core_tb #(parameter int N0M = 0);
     import ab_pkg::*;
     logic clk = 0, rst_n = 0;
     always #10 clk = ~clk;
@@ -31,7 +31,7 @@ module ab_core_tb;
     logic [31:0]   n_cand, n_skip, n_tries, n_acc0, n_acc1, n_acc2, n_pos, n_cprfail, n_created, n_full;
     logic [15:0]   rate;
     logic          busy;
-    ab_core dut (.*);
+    ab_core #(.N0M (N0M)) dut (.*);
 
     integer fi, fo, pace, v, upd, nsm;
     longint clk_n = 0;

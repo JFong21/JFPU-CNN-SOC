@@ -1,7 +1,9 @@
 // The ADS-B receiver without the network (ab_model.Receiver, ab_model.cells, ab_model.screen):
 // samples -> magnitude -> preamble detector (+ the sample ring) -> candidate FIFO -> engine ->
 // tracker; the accepted messages also go out (r_push), and the screen reads the table.
-module ab_core import ab_pkg::*; (
+module ab_core import ab_pkg::*; #(
+    parameter int N0M = 0                     // the sample count after reset, in 2^20s (tests only: the wrap)
+)(
     input  logic          clk,
     input  logic          rst_n,
     input  cfg_t          cfg,
@@ -45,7 +47,7 @@ module ab_core import ab_pkg::*; (
     cand_t         c_in, c_head;
     logic [NW-1:0] eng_lo, lo_n;
     logic [8:0]    c_free;
-    ab_pre u_pre (
+    ab_pre #(.N0M (N0M)) u_pre (
         .clk, .rst_n, .m_valid (mg_valid), .m_ready (mg_ready), .m (mg), .ratio (cfg.ratio), .hmin (cfg.hmin),
         .lo_valid, .lo_n, .rw_en, .rw_addr, .rw_data, .wcount, .c_valid, .c_data (c_in), .c_free
     );
@@ -94,9 +96,13 @@ module ab_core import ab_pkg::*; (
     logic [NW-1:0] sec_end;
     logic [15:0]   sec_cnt;
     logic          rolled;
-    wire           roll = a_valid && a_msg.n >= sec_end;
+    // (sample counts compare by their difference: the 40-bit count wraps after 5.3 days, and a
+    // plain >= there rolled forever near the wrap, the tracker never got the message and the
+    // whole receiver stopped)
+    wire [NW-1:0]  sec_d = a_msg.n - sec_end;
+    wire           roll = a_valid && !sec_d[NW-1];
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin sec_end <= NW'(SEC); sec_cnt <= '0; rate <= '0; rolled <= 1'b0; end
+        if (!rst_n) begin sec_end <= (NW'(N0M) << 20) + NW'(SEC); sec_cnt <= '0; rate <= '0; rolled <= 1'b0; end
         else if (roll) begin
             rate <= rolled ? 16'd0 : sec_cnt; sec_cnt <= '0; rolled <= 1'b1; sec_end <= sec_end + NW'(SEC);
         end else begin
@@ -114,7 +120,7 @@ module ab_core import ab_pkg::*; (
     logic [17:0]    tw_addr;
     assign now = wcount[TSH +: TW];
     ab_trk u_trk (
-        .clk, .rst_n, .cfg, .cfg_upd, .m_valid (a_valid && !roll), .m_ready, .m_msg (a_msg),
+        .clk, .rst_n, .cfg, .cfg_upd, .s_now (now), .m_valid (a_valid && !roll), .m_ready, .m_msg (a_msg),
         .lk_req, .lk_icao, .lk_now, .lk_ack, .lk_known,
         .d_req, .d_slot, .d_now (now), .d_ack, .d_rec, .d_live,
         .rb_addr, .rb_data, .valid_o (valid), .tw_en, .tw_addr, .t_clr, .t_busy,

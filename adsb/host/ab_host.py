@@ -136,7 +136,7 @@ class Link:
         self.cfg.update(cfg)
         if self.rx is not None:
             self.rx.cfg.update(cfg)
-            self.rx.trk.set_cfg(dict(self.rx.cfg))
+            self.rx.trk.set_cfg(dict(self.rx.cfg), self.rx.total >> M.TSH)
             return None
         return M.parse_stats(self.control(cfg_datagram(self.cfg)))
 

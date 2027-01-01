@@ -40,7 +40,7 @@ def model(iq, cfg=None, upd=None):
     if upd:
         rx.feed(m[:upd[0]])
         rx.cfg.update(upd[1])
-        rx.trk.set_cfg(dict(rx.cfg))
+        rx.trk.set_cfg(dict(rx.cfg), upd[0] >> M.TSH)
         rx.feed(m[upd[0]:], final=True)
     else:
         rx.run(m)

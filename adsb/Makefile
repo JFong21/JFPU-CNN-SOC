@@ -9,8 +9,10 @@
 #   make gen          rewrite rtl/ab_tables.svh from model/gen.py (gen-check: compare)
 #   make test         the core (magnitude .. tracker .. VGA pins) vs the model bit for bit:
 #                     clean, weak, slow feed, overlaps, dense fruit, other settings, busy airspace,
-#                     table full, map change (~2 min)
-#   make board        the whole board top with a PC on its Ethernet pins (~40 s)
+#                     table full, map change; positions at the poles / date line / zone edges,
+#                     the 40-bit sample count wrapping (5.3 days); the tracker alone: slot reuse,
+#                     the scrub, the 24-bit table time wrapping (7.95 h) (~3 min)
+#   make board        the whole board top with a PC on its Ethernet pins, junk datagrams too (~50 s)
 #   make formal       the network side (formal/ab_udp): k-induction + covers
 #   make eval         decode rate vs SNR and overlaps, false messages, airspace, against
 #                     dump1090-fa if built -> model/results.md, results.png (AB_QUICK=1: shorter)
@@ -35,7 +37,7 @@ gen-check:
 	cd model && $(PY) gen.py --check
 
 test:
-	cd dv && $(PY) -m pytest -q test_core.py
+	cd dv && $(PY) -m pytest -q test_core.py test_edges.py test_trk.py
 
 board:
 	cd dv && $(PY) -m pytest -q test_board.py

@@ -6,10 +6,14 @@
 // (table time = sample index >> 12 of the message, or of the stream for the screen and dumps).
 //
 // One thing at a time, in this order when several wait: a new map configuration (the trail is
-// cleared, every position placed again), an accepted message, a known-address question from the
-// engine, a dump read. A message:
-//   the slot    DF11/17/18: its address's slot if live; else that slot or the first not-live one,
-//               started afresh (created); none free: dropped (full). Others: only a live slot
+// cleared, every live aircraft's position placed again), an accepted message, a known-address
+// question from the engine, a dump read; with none of those, one slot is scrubbed: cleared if
+// unheard for GONE_T (2 minutes) by the stream's time. A slot that isn't live acts as an empty
+// one everywhere, so when a scrub happens can't be seen; it stops the 24-bit table time of an old
+// slot wrapping round to "live" again after 7.95 h. A message:
+//   the slot    DF11/17/18: its address's slot if live; else the first not-live slot (the old
+//               slot, if any, is freed first), started afresh (created); none free: dropped
+//               (full). Others: only a live slot
 //   fields      DF0/4/16/20 altitude (the 13-bit code, 25 ft steps), DF5/21 squawk,
 //               DF17/18 (DF18 only with CF 0): identification, airborne position (altitude, CPR),
 //               velocity (ground speed + track by CORDIC, or heading + airspeed; vertical rate)
@@ -24,6 +28,7 @@ module ab_trk import ab_pkg::*; (
     input  logic          rst_n,
     input  cfg_t          cfg,
     input  logic          cfg_upd,           // the map centre/scale changed
+    input  logic [TW-1:0] s_now,             // the stream's table time (scrub, map change)
     // accepted messages
     input  logic          m_valid,
     output logic          m_ready,
@@ -138,11 +143,11 @@ module ab_trk import ab_pkg::*; (
         T_IDLE, T_LK, T_LK2, T_DUMP, T_DUMP2, T_M1, T_M2, T_SCAN, T_UPD, T_ME,
         T_VEL, T_COR, T_COR2, T_POS, T_G1, T_G2, T_G3, T_G4, T_G5, T_G6, T_G7, T_G8, T_G9, T_G10,
         T_L1, T_L2, T_L3, T_L4, T_L5, T_L6, T_MOD, T_PWAIT, T_SCR, T_SCR2, T_WB, T_PLOT,
-        T_CFG, T_CFG1, T_CFG2, T_CFG3} st_t;
+        T_CFG, T_CFG1, T_CFG2, T_CFG3, T_SCRUB} st_t;
     st_t           st, ret;
     msg_t          m;
     rec_t          w;
-    logic [5:0]    idx, scan;
+    logic [5:0]    idx, scan, scrub;
     logic [TW-1:0] now;
     logic          plot, in_cfg;
     logic [4:0]    df;
@@ -162,7 +167,7 @@ module ab_trk import ab_pkg::*; (
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            st <= T_IDLE; ret <= T_IDLE; m <= '0; w <= '0; idx <= '0; scan <= '0; now <= '0; plot <= 1'b0; in_cfg <= 1'b0;
+            st <= T_IDLE; ret <= T_IDLE; m <= '0; w <= '0; idx <= '0; scan <= '0; scrub <= '0; now <= '0; plot <= 1'b0; in_cfg <= 1'b0;
             df <= '0; f <= 1'b0; clat <= '0; clon <= '0; rle <= '0; rlo <= '0; rlat <= '0; nle <= '0; nlo <= '0; ni <= '0;
             jj <= '0; mm <= '0; md <= '0; mdn <= '0; cx <= '0; cy <= '0; cz <= '0; ci <= '0; cfg_pend <= '0;
             valid <= '0; for (int i = 0; i < NAC; i++) cam[i] <= '0;
@@ -186,7 +191,14 @@ module ab_trk import ab_pkg::*; (
                         cam_key <= lk_icao; now <= lk_now; st <= T_LK;
                     end else if (d_req && !d_ack) begin
                         a_addr <= d_slot; now <= d_now; st <= T_DUMP;
+                    end else begin
+                        a_addr <= scrub; st <= T_SCRUB;
                     end
+                end
+                // ---- scrub a slot ----
+                T_SCRUB: begin
+                    if (valid[a_addr] && !young(s_now, ra.last, GONE_T)) valid[a_addr] <= 1'b0;
+                    scrub <= scrub + 1'b1; st <= T_IDLE;
                 end
                 // ---- known? ----
                 T_LK: begin a_addr <= cam_idx; st <= T_LK2; lk_known <= cam_hit; end
@@ -209,8 +221,10 @@ module ab_trk import ab_pkg::*; (
                     automatic logic lv  = hit && young(now, ra.last, EXP_T);
                     if (df == 5'd11 || df == 5'd17 || df == 5'd18) begin
                         if (lv) begin w <= ra; st <= T_UPD; end
-                        else if (hit) begin w <= '0; w.icao <= m.icao; n_created <= n_created + 1'b1; st <= T_UPD; end
-                        else begin a_addr <= '0; st <= T_SCAN; end
+                        else begin
+                            if (hit) valid[cam_idx] <= 1'b0;       // the old slot is free like any other
+                            a_addr <= '0; st <= T_SCAN;
+                        end
                     end else begin
                         if (lv) begin w <= ra; st <= T_UPD; end
                         else st <= T_IDLE;
@@ -380,7 +394,7 @@ module ab_trk import ab_pkg::*; (
                 // ---- a new map: clear the trail, place every position again ----
                 T_CFG: begin in_cfg <= 1'b1; a_addr <= '0; st <= T_CFG1; end      // (the clear starts)
                 T_CFG1: begin
-                    if (valid[a_addr] && ra.has_pos) begin w <= ra; idx <= a_addr; plot <= 1'b0; st <= T_SCR; end
+                    if (valid[a_addr] && ra.has_pos && young(s_now, ra.last, EXP_T)) begin w <= ra; idx <= a_addr; plot <= 1'b0; st <= T_SCR; end
                     else st <= T_CFG2;
                 end
                 T_CFG3: begin wb_en <= 1'b1; wb_addr <= idx; wb_data <= w; st <= plot ? T_PWAIT : T_CFG2; end

@@ -194,8 +194,8 @@ never allowed to block the decoder. A control port answers counters, takes a new
 | check | what it shows |
 |---|---|
 | `make -C adsb model` (15 tests) | the CRC against the generator's long division; published example messages; CPR worldwide against the float encoder; CORDIC; fields; the magnitude for every input; a message at every tick phase; the corrections on built cases; chunked == whole; datagrams; tables current |
-| `make -C adsb test` (10) | the core against the model bit for bit: every message, every counter, all 64 table records, the character map, the trail, a whole VGA frame off the pins; clean, weak, slow feed, overlaps, dense fruit, other settings, a second of busy airspace, a full table, a map change, and a real recording |
-| `make -C adsb board` (2) | the whole board with a PC on its Ethernet pins: reports, counters and table == model; a gap filled with silence; bad datagrams; wire-speed bursts where the stack drops, with the model fed exactly what was taken |
+| `make -C adsb test` (14) | the core against the model bit for bit: every message, every counter, all 64 table records, the character map, the trail, a whole VGA frame off the pins; clean, weak, slow feed, overlaps, dense fruit, other settings, a second of busy airspace, a full table, a map change, and a real recording; positions at the poles, on the date line and on zone edges; the sample count wrapping; the tracker alone for slot reuse and the table time wrapping |
+| `make -C adsb board` (3) | the whole board with a PC on its Ethernet pins: reports, counters and table == model; a gap filled with silence; bad datagrams; wire-speed bursts where the stack drops, with the model fed exactly what was taken; junk datagrams of every kind in between |
 | `make -C formal ab_udp` | the network side for any datagrams (below) |
 | `make -C adsb eval` | the measurements in 91.12 |
 
@@ -218,6 +218,26 @@ All found during the work: the heading arrow came out as the wrong character for
 track from 158 to 337 degrees (a 3-bit count, cast from a signed sum, was sign-extended), the pixel one-off above, the engine reading a
 sample the clock before it was written into the ring, the deadlock, the "planes live" count
 wrapping at 64, and the two formal finds.
+
+**Found in review: two clocks that wrap.** Both only show after the board has run for hours or
+days, far longer than any simulation, so they were found by reading the code and then tested by
+starting the clocks close to the wrap.
+
+- The table keeps time in 24 bits of 1.7 ms, which wraps after 7.95 hours, and "live" means "heard
+  less than a minute ago" by the difference of two such times. A slot nobody had reused was
+  therefore live again for a minute every 7.95 hours: an old aircraft back on the map and in the
+  list. Now the tracker, whenever it has nothing else to do, looks at one slot and clears it if it
+  hasn't been heard for 2 minutes. That can't change anything the model can see, because a slot
+  that isn't live already behaves as an empty one everywhere (a returning aircraft takes the first
+  free slot, the map change only places live aircraft), so the model just clears the same slots
+  at its own moments. `test_trk.py` drives the tracker alone with table times across the wrap.
+- The sample count is 40 bits, which wraps after 5.3 days at 2.4 Msps, and three places compared
+  sample counts with a plain `<` or `>=`. The worst was the messages-a-second counter: near the
+  wrap its "end of this second" kept wrapping past the message, so it rolled over forever, the
+  tracker never took the message, and the whole receiver stopped for good. Counts are now compared
+  by the sign of their difference, the way the table time already was. `test_edges.py` starts the
+  core 2^20 samples before the wrap (a test-only parameter) and gets the same messages, counters
+  and message rate as the model.
 
 ## 91.12 What it reaches
 

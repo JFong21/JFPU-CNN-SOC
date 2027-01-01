@@ -10,7 +10,9 @@
 // A sample is taken only when the candidate FIFO has room for two (one from the positions still in
 // the pipeline, one from this sample's) and the ring wouldn't overwrite a sample the engine may
 // still read (lo_n: the oldest it needs, when lo_valid).
-module ab_pre import ab_pkg::*; (
+module ab_pre import ab_pkg::*; #(
+    parameter int N0M = 0                     // the sample count after reset, in 2^20s (tests only: the wrap)
+)(
     input  logic          clk,
     input  logic          rst_n,
     input  logic          m_valid,
@@ -36,12 +38,13 @@ module ab_pre import ab_pkg::*; (
     logic [2:0]    ph;                        // 5: idle
     logic [NW-1:0] nb;                        // the window's first sample
     logic          room;
+    logic [4:0]    nfill;                     // samples since reset, up to PW - 1 (the window is full)
     assign room    = !lo_valid || (wcount - lo_n) < NW'(RING - 8);
     assign m_ready = ph == 3'd5 && c_free >= 9'd2 && room;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            ph <= 3'd5; nb <= '0; wcount <= '0; rw_en <= 1'b0; rw_addr <= '0; rw_data <= '0;
+            ph <= 3'd5; nb <= '0; wcount <= NW'(N0M) << 20; nfill <= '0; rw_en <= 1'b0; rw_addr <= '0; rw_data <= '0;
             for (int k = 0; k < PW; k++) win[k] <= '0;
         end else begin
             rw_en <= 1'b0;
@@ -50,7 +53,8 @@ module ab_pre import ab_pkg::*; (
                 win[PW - 1] <= m;
                 rw_en <= 1'b1; rw_addr <= wcount[10:0]; rw_data <= m;
                 wcount <= wcount + 1'b1;
-                if (wcount >= NW'(PW - 1)) begin
+                if (nfill != 5'(PW - 1)) nfill <= nfill + 1'b1;
+                if (nfill == 5'(PW - 1)) begin
                     ph <= 3'd0;
                     nb <= wcount - NW'(PW - 1);
                 end

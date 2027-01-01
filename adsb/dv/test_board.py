@@ -222,3 +222,57 @@ def test_board_burst():
     assert s["dgrams"] == len(taken) and s["samples"] == rx.total and s["wait"] > 0
     assert len(taken) < len(dgs) - len(gaps) and "rx_drop 0" not in log
     assert s["lost"] >= 80 and s["repdrop"] == 0
+
+
+def test_board_garbage():
+    """review (PR #120): junk on both ports between the sample datagrams: random bytes of random
+    lengths, the right length with the wrong magic, empty datagrams, control datagrams that are too
+    short ('C' under 20 bytes must not change the configuration), unknown commands, 'T' with any k
+    and 'C' longer than needed; the board keeps taking samples, the reports still == the model fed
+    exactly the datagrams taken, and the counters count the junk as bad"""
+    rng = np.random.default_rng(77)
+    c = dict(M.CFG_DEF)
+    kx, ky = M.map_scale(47.5, 150)
+    c.update(lat0=M.deg2ang(47.5) & 0xFFFFFFFF, lon0=M.deg2ang(-122.0) & 0xFFFFFFFF, kx=kx, ky=ky, range_nm=150)
+    iq = traffic(0.08, seed=33)
+    dgs = H.sample_datagrams(iq, 5000)
+    dmap = {5000 + k: np.frombuffer(dg[8:], np.uint8) for k, dg in enumerate(dgs)}
+    b = Board("board_garbage", extra=["+ifg=6000"])
+    # 'C' longer than 20 bytes: the first 19 after 'C' count
+    st = M.parse_stats(b.control(H.cfg_datagram(c) + bytes(rng.integers(0, 256, 40, dtype=np.uint8))))
+    assert st["dgrams"] == 0
+    bad = empty = 0
+    for k, dg in enumerate(dgs):
+        if k % 7 == 3:
+            n = int(rng.integers(1, 1400))
+            if n == M.DGRAM_LEN:
+                n += 1
+            b.send(bytes(rng.integers(0, 256, n, dtype=np.uint8)))            # random junk, wrong length
+            bad += 1
+        if k % 11 == 5:
+            b.send(b"AC" + dg[2:])                                            # right length, wrong magic
+            bad += 1
+        if k % 13 == 6:
+            b.send(b"")                                                       # empty, to the sample port
+            empty += 1
+        if k % 5 == 2:
+            junk = [b"C" + bytes(rng.integers(0, 256, int(rng.integers(0, 19)), dtype=np.uint8)),   # short 'C'
+                    b"T", b"Z" * int(rng.integers(1, 30)), b"", b"q", bytes([ord("T"), int(rng.integers(2, 256))])]
+            b.net.udp(junk[k % len(junk)], H.CPORT, sport=CSPORT)
+        b.send(dg)
+        b.take()
+    b.pump(lambda: len(b.reports) > 0)
+    b.drain(3.0)
+    s = b.query()
+    t0 = b.control(b"T\x00")
+    log = b.finish()
+    taken = b.taken()
+    assert taken == [5000 + k for k in range(len(dgs))]
+    rx = model_of(dmap, taken, c)
+    check_reports(b.reports, rx)
+    assert s["dgrams"] == len(taken) and bad <= s["bad"] <= bad + empty and s["lost"] == 0 and s["resync"] == 0
+    assert s["samples"] == rx.total and s["repdrop"] == 0
+    kk, ents = M.parse_table(t0)
+    assert kk == 0 and ents == M.table_dump(rx.trk, rx.total >> M.TSH, 0)
+    # the table answered with the map set by the long 'C' (the short ones changed nothing)
+    assert any(e[0] & 0x80 and (e[4] >> 6) & 1 for e in ents)

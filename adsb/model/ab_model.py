@@ -40,6 +40,9 @@ RING = 2048                    # the sample ring (the engine reads a candidate's
 TSH = 12                       # table time = sample index >> TSH (1.7 ms)
 TW = 24                        # table time bits
 EXP_T = (60 * FS) >> TSH       # an aircraft not heard for 60 s is gone
+GONE_T = 2 * EXP_T             # ... and its slot is cleared once unheard for 2 minutes (the table
+                               # time wraps after 2^24 x 1.7 ms = 7.95 h: without the clear an old
+                               # slot came back to life for a minute every 7.95 h)
 PAIR_T = (10 * FS) >> TSH      # an even/odd pair must be within 10 s
 LOC_T = (60 * FS) >> TSH       # a local decode needs a position from the last 60 s
 NAC = 64                       # aircraft table size
@@ -603,13 +606,23 @@ class Tracker:
         if on:
             self.trail[y, x] = 1
 
-    def set_cfg(self, cfg):
-        """a new map centre or scale: the trail is cleared, every position placed again"""
+    def set_cfg(self, cfg, now):
+        """a new map centre or scale: the trail is cleared, every live aircraft's position placed
+        again (now: the stream's table time)"""
         self.cfg = dict(cfg)
         self.trail[:] = 0
         for a in self.ac:
-            if a["valid"] and a["has_pos"]:
+            if self.live(a, now) and a["has_pos"]:
                 self.screen_xy(a)
+
+    def scrub(self, now):
+        """clear the slots unheard for GONE_T or more. The RTL does this one slot at a time
+        whenever the tracker is idle, at times the model can't know; it can't be seen, because a
+        slot that isn't live behaves as an empty one everywhere (apply, known, the screen, dumps,
+        set_cfg). It only stops an old slot's age wrapping round to "live" after 7.95 h."""
+        for a in self.ac:
+            if a["valid"] and age(now, a["last"]) >= GONE_T:
+                a["valid"] = 0
 
     def apply(self, msg):
         """an accepted message (Engine.candidate's dict)"""
@@ -622,14 +635,19 @@ class Tracker:
             icao = field(bits, 8, 24)
         if df == 18 and field(bits, 5, 3) != 0:
             return                              # TIS-B / ADS-R: reported, not tracked
+        self.scrub(now)
         i = self.find(icao)
         if df in (11, 17, 18):
             if i is None or not self.live(self.ac[i], now):
+                # a gone aircraft's old slot is free like any other: the first slot not live is
+                # taken (the old one or an earlier one), so it doesn't matter whether the old
+                # slot was scrubbed yet
+                if i is not None:
+                    self.ac[i]["valid"] = 0
+                i = next((k for k, a in enumerate(self.ac) if not self.live(a, now)), None)
                 if i is None:
-                    i = next((k for k, a in enumerate(self.ac) if not self.live(a, now)), None)
-                    if i is None:
-                        self.n["full"] += 1
-                        return
+                    self.n["full"] += 1
+                    return
                 self.ac[i] = blank_ac()
                 self.ac[i].update(valid=1, icao=icao)
                 self.n["created"] += 1
@@ -745,6 +763,7 @@ class Receiver:
                 self.trk.apply(r)
         if c_to is not None:
             self.c_next = max(self.c_next, c_to)
+        self.trk.scrub(self.total >> TSH)
         nb = max(self.base, (self.c_next - W - 5) // 5 - 1)
         self.buf = self.buf[nb - self.base:]
         self.base = nb
