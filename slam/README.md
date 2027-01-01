@@ -18,23 +18,28 @@ Whole tours of the office (2,137 scans, 3.5 minutes of driving), bit-exact model
 
 | drive | board's position error, rms / max | heading max | odometry alone, rms / max | map walls right / walls found |
 |---|---|---|---|---|
-| seed 1 | 5.5 cm / 9.2 cm | 1.2° | 4.5 m / 9.6 m | 82% / 91% |
-| seed 2 | 6.1 cm / 10.1 cm | 3.1° | 3.8 m / 8.4 m | 83% / 94% |
-| seed 3 | 8.2 cm / 14.2 cm | 2.4° | 4.2 m / 9.1 m | 65% / 84% |
-| odometry 3x worse | 6.2 cm / 9.9 cm | 3.4° | 12.1 m / 24.4 m | 83% / 95% |
+| seed 1 | 5.6 cm / 10.9 cm | 1.1° | 4.5 m / 9.6 m | 73% / 85% |
+| seed 2 | 3.7 cm / 6.5 cm | 0.7° | 3.8 m / 8.4 m | 85% / 97% |
+| seed 3 | 5.2 cm / 8.0 cm | 0.9° | 4.2 m / 9.1 m | 76% / 92% |
+| odometry 3x worse | 6.5 cm / 10.7 cm | 2.4° | 12.1 m / 24.4 m | 68% / 80% |
 
-Mapping with the odometry alone (the board with matching off) gives a smeared map: 10% of its wall
+In a warehouse (`make eval-wh`, [model/results_warehouse.md](model/results_warehouse.md): 12 m
+shelf aisles, a 10 m lidar, turns 3 % wrong, five drives each with nobody, three and five people
+walking): never more than 0.5 m off in any of the 15 drives, 4-14 cm rms, 33 cm at worst. The
+first version was lost within about a second in all ten drives with nobody or five people; guide 89.12 says why (dotted walls
+at grazing angles) and what's left.
+
+Mapping with the odometry alone (the board with matching off) gives a smeared map: 12% of its wall
 cells are near a real wall ([model/results.png](model/results.png)).
 
-A scan takes about 190,000 clocks (3.8 ms at 50 MHz, mean 190,405 and at most 196,683 on the tour):
+A scan takes about 190,000 clocks (3.8 ms at 50 MHz, mean 191,733 and at most 198,039 over the first 60 tour scans; joining wall hits added about 0.7 %):
 about seven tenths matching (21 headings x 360 beams x 19 map rows, each row's 19 cells in one clock), the
 rest updating the map (about 2 clocks a cell along every beam). The lidar sends a scan every
 100 ms, so the board idles 96% of the time.
 
-Size (open-source estimate, `make est`; Vivado not run yet): about 12.8k LUT, 13.3k FF, 91.5 of
-135 block RAM tiles (the map 64, the three overlay layers 24), 17 DSPs; the worst path estimated at
-15.6 ns (the score blur, penalty and 17-way compare in `sl_acc`) against the 20 ns of 50 MHz.
-nextpnr-xilinx could not route one block RAM cascade of the overlay, so there is no routed figure.
+Vivado 2023.2 (50 MHz): 9,687 LUTs, 8,446 FFs, 93.5 of 135 block RAM tiles (the map 64, the three
+overlay layers 24), 14 DSPs; worst setup slack +0.80 ns (the score blur, penalty and 17-way compare
+in `sl_acc`), hold +0.011 ns. Not run on the board yet.
 
 ## How it works
 

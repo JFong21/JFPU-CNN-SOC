@@ -53,9 +53,11 @@ module sl_acc import sl_pkg::*; (
         end else if (!rd) begin
             if (go) begin
                 automatic logic [3:0]  ak = k[4] ? 4'(-k) : 4'(k);
+                /* verilator lint_off UNUSEDSIGNAL */
                 automatic logic [9:0]  u16 = used + 10'd16;
                 automatic logic [17:0] pu = 18'(lxy) * 18'(u16);
-                automatic logic [21:0] tu = 22'(12'(lth) * 12'(ak)) * 22'(u16);
+                automatic logic [21:0] tu = 22'(12'(lth) * 12'(ak)) * 22'(u16);   // low 4 bits: the / 16
+                /* verilator lint_on UNUSEDSIGNAL */
                 rd <= 1'b1; turn <= '0; k_q <= k; used_q <= used;
                 pxy <= pu[17:4]; pth <= tu[21:4];
             end

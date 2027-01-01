@@ -214,46 +214,98 @@ over (Verilog sizes literals literally: `5'sd1`).
 
 ## 89.11 What it reaches
 
-Whole tours (2,137 scans), the bit-exact model, so exactly the board's numbers:
+Whole tours of the office (2,137 scans), the bit-exact model, so exactly the board's numbers. The
+first version's numbers are in brackets; the warehouse changes (89.12) are in both:
 
-| drive | position error, rms / max | heading max | odometry alone, rms / max |
-|---|---|---|---|
-| seed 1 | 5.5 cm / 9.2 cm | 1.2° | 4.5 m / 9.6 m |
-| seed 2 | 6.1 cm / 10.1 cm | 3.1° | 3.8 m / 8.4 m |
-| seed 3 | 8.2 cm / 14.2 cm | 2.4° | 4.2 m / 9.1 m |
-| odometry 3x worse | 6.2 cm / 9.9 cm | 3.4° | 12.1 m / 24.4 m |
+| drive | position error, rms / max | heading max | odometry alone, rms / max | map walls right / found |
+|---|---|---|---|---|
+| seed 1 | 5.6 cm / 10.9 cm (5.5 / 9.2) | 1.1° (1.2) | 4.5 m / 9.6 m | 73 % / 85 % (82 / 91) |
+| seed 2 | 3.7 cm / 6.5 cm (6.1 / 10.1) | 0.7° (3.1) | 3.8 m / 8.4 m | 85 % / 97 % (83 / 94) |
+| seed 3 | 5.2 cm / 8.0 cm (8.2 / 14.2) | 0.9° (2.4) | 4.2 m / 9.1 m | 76 % / 92 % (65 / 84) |
+| odometry 3x worse | 6.5 cm / 10.7 cm (6.2 / 9.9) | 2.4° (3.4) | 12.1 m / 24.4 m | 68 % / 80 % (83 / 95) |
 
-Of the map's wall cells, 65-83 % are within a cell of a real wall, and it finds 84-95 % of the
-walls the robot could see. With matching off, only 10 % of the wall cells are near a real wall:
+"Walls right" is how many of the map's wall cells lie within a cell of a real wall, "found" how
+many of the real walls the robot could see have a wall cell within a cell. With matching off, only
+12 % of the wall cells are near a real wall:
 
 ![seed 1 and the harder drive: SLAM maps (left of each pair) and odometry-only maps](img/89-maps.png)
 
-On the chip (open-source estimate, guide 31; Vivado not run yet): about 12.8k LUT, 13.3k flip-flops
-(the 19 x 19 ring of sums alone is 6,137), 91.5 of 135 block RAM tiles (the map takes 64, the three
-overlay layers 24) and 17 DSPs. The worst path is estimated at 15.6 ns, the blur, penalty and
-17-way compare of a score row, inside the 20 ns of the 50 MHz clock.
+The position is as good as before or better on three drives and 0.3 cm rms worse on the fourth.
+The map got less tidy on two drives: joining wall hits (89.7) also draws short chords across
+corners and door jambs, and thickens some walls by a cell. Joining with less weight (6 instead of
+24) brings the office maps back to 83-87 % right, but then one warehouse drive in two with people
+walking gets lost, so the board keeps the full weight.
+
+On the chip (Vivado 2023.2, 50 MHz): 9,687 LUTs, 8,446 flip-flops, 93.5 of 135 block RAM tiles (the
+map takes 64, the three overlay layers 24) and 14 DSPs; worst setup slack +0.80 ns, hold +0.011 ns.
+The worst path is the blur, penalty and 17-way compare of a score row in `sl_acc` (22 logic levels,
+68 % of it routing); a pipeline stage there is the next step if the clock goes up.
 
 What it doesn't do: close loops. When the robot comes back to a place it mapped long ago, a full
 SLAM system would notice and correct the whole path; this one only matches against the map, which
 works here because the map is good enough that the error never grows big. On a much bigger
-building it would.
+building it would. The map is 25.6 m square around the start pose: a building that doesn't fit
+needs a start pose near its edge (config `sx`, `sy`); past the map's edge the pose sticks there,
+with nothing in the reply to say so.
 
-An independent review drove a different building through it: a 22 x 16 m warehouse
-with four rows of 12 m shelves (long, even aisles), 540 beams out to 10 m, and odometry whose turns
-come out wrong. Three things showed up:
+## 89.12 In a warehouse
 
-- With nothing moving, two of five drives stayed within 14 cm rms (24-36 cm at worst); in the
-  other three the match crept backwards along an aisle (89.4), a metre or so, 1.3-1.8 m at worst,
-  and carried that error on. Neither a penalty of 255 a cell nor a cap on the cell score fixed
-  every drive.
-- People walking in the aisles (three 40 cm wide, at walking pace) lose it within 8-12 s: the
-  map fills with their trails (a hit adds 24, a pass takes off only 3), and the scan matches those.
-  A static map is the assumption behind this whole design.
-- The map is 25.6 m square around the start pose: a building that doesn't fit needs a start pose
-  near its edge (config `sx`, `sy`); past the map's edge the pose sticks there, with nothing in the
-  reply to say so.
+An independent review of the first version drove a warehouse through it (22 x 16 m, four rows of
+12 m shelves, 540 beams out to 10 m, odometry whose turns come out wrong) and found two limits: in
+three drives of five the pose crept about a metre backwards along an aisle, and with people walking
+in the aisles it was lost within 8-12 s. `model/sl_warehouse.py` is a warehouse like that, written
+again for this (the review's was a scratch script), with people who walk loops around the shelves
+at 1.0-1.4 m/s and step aside to pass the robot. On it, the first version did worse than the review
+saw: lost (more than 0.5 m off) within about a second in all ten drives, with or without people,
+0.9-5.4 m rms over the tour. It starts in the middle of an aisle, where the far walls are out of
+the lidar's reach.
 
-## 89.12 Try it
+**Why it creeps.** The review's guess was that older, more certain walls pull the match back. Part
+of it, but watching the score grid along the aisle showed something bigger. In an aisle 2.5 m wide
+most beams hit the side walls at a shallow angle, and there a lidar's beams land far apart: at 6 m
+ahead the wall is 1.25 m to the side, and one degree of beam spacing moves the hit 34 cm along the
+wall (at 10 m, 93 cm). So the map's side walls are rows of dots with unknown cells between them,
+and the blur only reaches one cell. The next scan, 5 cm further on, puts its beams between the
+dots; the candidate that puts them back on the dots is the one 5 cm behind, where the robot was
+last time. The match takes it, maps the scan there, and the same thing happens again: the robot
+stands still on the map while it drives on. Score differences along the aisle were a few thousand
+out of 400,000, far more than the penalty of 4 a cell, which is why a bigger fixed penalty or a cap
+on the cell score didn't fix it.
+
+**The fixes**, all small in hardware:
+
+1. Join neighbouring wall hits (89.7): the side walls become lines, and sliding along them scores
+   the same, as it should. This is the one that matters; without it the board is lost in the first
+   aisle whatever the penalty.
+2. A penalty that grows with the beams used (89.4): once the walls are lines, the aisle really is
+   flat along its length, and the odometry, which over one scan is good to a millimetre or two,
+   decides. With the old fixed 4 a cell the noise in a flat score still moved it.
+3. People count for little (89.2): hits on cells the map has as free add ldyn instead of locc.
+
+Whole tours (`make -C slam eval-wh`, 3,000 scans, five minutes of driving):
+
+| people walking | drives lost (> 0.5 m off) | position rms | position max | heading max | odometry alone, rms |
+|---|---|---|---|---|---|
+| none | 0 of 5 (first version: 5 of 5, within 1.1 s) | 6.4-12.2 cm (first: 1.6-4.5 m) | 13-33 cm | 0.9-1.3° | 6.0-7.0 m |
+| three | 0 of 5 | 8.1-13.6 cm | 14-24 cm | 1.1-1.7° | 6.2-7.4 m |
+| five | 0 of 5 (first version: 5 of 5, within 1.1 s) | 4.3-12.4 cm (first: 0.9-5.4 m) | 7-22 cm | 0.7-1.5° | 6.4-7.4 m |
+
+Per drive in [slam/model/results_warehouse.md](../../slam/model/results_warehouse.md). The settings
+were chosen on these worlds, so take them as tuned, not blind: the penalty was 128 a cell per 16
+beams after 32 lost drives and 64 came close (50 cm), and lth 0 drifted in heading until lost in every drive.
+
+**What's left.** The margins aren't wide. Joining wall hits with less weight, or a penalty of 32, loses some
+of these drives again; the office map is less tidy than before (89.11). The people in the
+simulation step aside when they pass the robot; in an earlier version of it one walked straight
+through the robot, filling every beam at 20 cm, and the board was lost (a real person next to the
+lidar blocks most of the view the same way; nothing here handles that). Someone who stands still
+for a few seconds becomes a wall, as a pallet should. The review's own warehouse script wasn't kept,
+so these numbers come from a warehouse written again to its description, not the same one. And all
+of it is simulation: no real lidar, warehouse or board yet.
+
+![the warehouse, seed 1: nobody about (left) and five people walking (right); green the board's path, orange the odometry's](img/89-warehouse.png)
+
+## 89.13 Try it
 
 - Run `python3 slam/host/sl_host.py demo --model` and look at `slam_map.png`, then turn the
   blur off in `sl_model.py` (`BLUR = [0, 1, 0]`) and run it again.
