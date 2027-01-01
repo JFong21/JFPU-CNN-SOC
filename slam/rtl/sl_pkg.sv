@@ -14,8 +14,8 @@ package sl_pkg;
     typedef struct packed {
         logic [3:0]  k;                 // heading candidates -k..k
         logic [15:0] step;              // between them (1/65536 turn)
-        logic [7:0]  lxy;               // penalty a cell of shift
-        logic [7:0]  lth;               // penalty a heading step
+        logic [7:0]  lxy;               // penalty a cell of shift, per 16 beams used
+        logic [7:0]  lth;               // penalty a heading step, per 16 beams used
         logic [6:0]  locc;              // log-odds added to a hit cell
         logic [6:0]  lfree;             // taken from a cell a beam passes
         logic [6:0]  lmax;              // |L| <= lmax
@@ -25,10 +25,13 @@ package sl_pkg;
         logic        map;               // map updates on (off: localise on the map as it is)
         logic [16:0] sx, sy;            // the start pose after a reset (Q8 cells)
         logic [15:0] sth;
+        logic [7:0]  gap;               // join neighbouring wall hits up to gap cells apart (0: off)
+        logic [6:0]  ldyn;              // added to a hit on a cell the map has as free (someone walking)
     } cfg_t;
-    localparam cfg_t CFG_DEF = '{k: 4'd10, step: 16'd64, lxy: 8'd4, lth: 8'd2, locc: 7'd24, lfree: 7'd3,
+    localparam cfg_t CFG_DEF = '{k: 4'd10, step: 16'd64, lxy: 8'd128, lth: 8'd2, locc: 7'd24, lfree: 7'd3,
                                  lmax: 7'd100, rmin: 16'd150, rmax: 16'd12000, match: 1'b1, map: 1'b1,
-                                 sx: 17'd65536, sy: 17'd65536, sth: 16'd0};
+                                 sx: 17'd65536, sy: 17'd65536, sth: 16'd0,
+                                 gap: 8'd20, ldyn: 7'd2};
     // a scan's header (sl_udp -> sl_core)
     typedef struct packed {
         logic [31:0] seq;

@@ -132,7 +132,7 @@ def test_datagrams():
     rec = dict(seq=7, ox=-5, oy=123456, oth=65535, a0=100, da=182, ranges=list(range(360)))
     b = M.scan_bytes(rec)
     assert len(b) == 24 + 720 and b[:4] == b"SLS\x00"
-    assert len(M.cfg_bytes(M.CFG_DEF)) == 26
+    assert len(M.cfg_bytes(M.CFG_DEF)) == 28
     import struct
     pl = b"SLP\x03" + struct.pack(">IIIHIIHIbbbBHI", 1, 2, 3, 4, 5, 6, 7, 8, -1, 2, -3, 0, 9, 10)
     r = M.parse_reply(pl)
@@ -151,3 +151,24 @@ def test_gen_check():
     """rtl/sl_tables.svh is what gen.py makes from the model"""
     r = subprocess.run([sys.executable, os.path.join(V.ROOT, "model", "gen.py"), "--check"], capture_output=True)
     assert r.returncode == 0, r.stdout
+
+
+def _warehouse_err(n, people, **cfg):
+    items, run = V.warehouse_items(n, seed=2, people=people)
+    s = M.Slam(**cfg)
+    e = []
+    for it in items:
+        r = s.scan(it[1])
+        tx, ty, _ = run.truth[r["seq"]]
+        x, y, _ = M.pose_m(r["pose"])
+        e.append(math.hypot(x - tx, y - ty))
+    return max(e)
+
+
+def test_warehouse_aisle():
+    """the first 250 scans of the warehouse (down the middle aisle, five people walking): within
+    15 cm of the truth; without joining wall hits (gap 0) the match sticks to the dotted walls and
+    the board falls more than half a metre behind (make eval-wh: whole tours)"""
+    good = _warehouse_err(250, 5)
+    dotted = _warehouse_err(250, 5, gap=0)
+    assert good < 0.15 and dotted > 0.5, (good, dotted)

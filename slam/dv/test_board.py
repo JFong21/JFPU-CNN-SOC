@@ -178,7 +178,7 @@ def _counted_bad(pl):
         n = int.from_bytes(pl[18:20], "big")
         return n == 0 or n > M.NBMAX or len(pl) != 24 + 2 * n
     if cmd == b"C":
-        return len(pl) != 26
+        return len(pl) != 28
     if cmd == b"M":
         return len(pl) != 5
     return cmd not in (b"R", b"Q")
@@ -210,7 +210,7 @@ def test_board_fuzz():
         elif kind == 3:                              # config, map read of the wrong length
             cmd = [b"SLC", b"SLM"][int(rng.integers(0, 2))]
             n = int(rng.integers(0, 40))
-            if (cmd == b"SLC" and n == 23) or (cmd == b"SLM" and n == 2):
+            if (cmd == b"SLC" and n == 25) or (cmd == b"SLM" and n == 2):
                 n += 1
             pl = cmd + bytes(rng.integers(0, 256, n, dtype=np.uint8))
         elif kind == 4:                              # an unknown command

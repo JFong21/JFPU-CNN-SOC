@@ -14,6 +14,7 @@ TB = os.path.join(HERE, "tb")
 sys.path.insert(0, os.path.join(ROOT, "model"))
 import sl_model as M   # noqa: E402,F401
 import sl_world as Wd  # noqa: E402,F401
+import sl_warehouse as WH  # noqa: E402,F401
 
 VCOV = bool(os.environ.get("SL_VCOV"))
 COV_MAIN = os.path.join(REPO, "beamformer", "dv", "tb", "bf_cov_main.cpp")
@@ -64,7 +65,7 @@ def run(exe, name, args, timeout=3600):
 
 # ---- core stimulus: items are ("C", cfg dict) ("R",) ("S", record) ("W",) ("M",) ("O",) ("V",) ----
 
-CFG_KEYS = ["k", "step", "lxy", "lth", "locc", "lfree", "lmax", "rmin", "rmax", "match", "map", "sx", "sy", "sth"]
+CFG_KEYS = ["k", "step", "lxy", "lth", "locc", "lfree", "lmax", "rmin", "rmax", "match", "map", "sx", "sy", "sth", "gap", "ldyn"]
 
 
 def write_core_stim(path, items):
@@ -129,4 +130,9 @@ class CoreModel:
 
 def world_items(n, seed=1, start=0, **kw):
     run = Wd.Run(seed=seed, max_scans=start + n, **kw)
+    return [("S", run.scan_record(i)) for i in range(start, min(start + n, len(run)))], run
+
+
+def warehouse_items(n, seed=1, start=0, people=0):
+    run = WH.Run(seed=seed, people=people, max_scans=start + n)
     return [("S", run.scan_record(i)) for i in range(start, min(start + n, len(run)))], run

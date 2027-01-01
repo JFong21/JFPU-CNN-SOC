@@ -4878,15 +4878,15 @@ sections:
   scenarios:
   - id: SL-01
     kind: feature
-    title: "model: the cell-scaled cos table and the rotation vs floating point, the line walker vs the definition of a digital line (cell count, king's moves, within half a cell), the prediction vs float, the matcher finding a known shift and turn, an empty map keeping the odometry's pose, 400 tour scans within 12 cm and 1.5 degrees of the truth while odometry alone drifts further, datagram packing, screen text, generated tables current; make eval: whole tours (3 seeds: rms 5.5-8.2 cm, precision/recall of the map vs the building) against odometry alone (4.5 m rms)"
-    stimulus: "make -C slam model; make -C slam gen-check; make -C slam eval"
+    title: "model: the cell-scaled cos table and the rotation vs floating point, the line walker vs the definition of a digital line (cell count, king's moves, within half a cell), the prediction vs float, the matcher finding a known shift and turn, an empty map keeping the odometry's pose, 400 tour scans within 12 cm and 1.5 degrees of the truth while odometry alone drifts further, 250 warehouse scans with five people walking within 15 cm (over 50 cm off with wall joining off), datagram packing, screen text, generated tables current; make eval: whole office tours (3 seeds + harder odometry, precision/recall of the map vs the building) against odometry alone (4.5 m rms); make eval-wh: whole warehouse tours (12 m shelf aisles, 5 seeds x 0/3/5 people walking) against the truth"
+    stimulus: "make -C slam model; make -C slam gen-check; make -C slam eval; make -C slam eval-wh"
     check: "floating point and geometric definitions; the simulator's ground truth poses and building raster"
     no_bins: "independent references (float, ground truth)"
     tests: [py/slam/dv/test_model.py]
     status: covered
   - id: SL-02
     kind: feature
-    title: "the core vs the model bit for bit (pose, dead reckoning, score, best shift and heading, beams used, then the whole 512 x 512 map, the overlay layers and a VGA frame): the first 60 tour scans, 40 scans after a reset to a new start pose, odometry-only and localise-only modes and other search and map settings, odd scans (1 beam, no returns, 720 beams, ranges past the map, the robot pushed off the map's corner, saturating odometry jumps), configurations changed between scans without a reset (lmax lowered under cells already above it)"
+    title: "the core vs the model bit for bit (pose, dead reckoning, score, best shift and heading, beams used, then the whole 512 x 512 map, the overlay layers and a VGA frame): the first 60 tour scans, 40 scans after a reset to a new start pose, odometry-only and localise-only modes and other search and map settings, odd scans (1 beam, no returns, 720 beams, ranges past the map, the robot pushed off the map's corner, saturating odometry jumps), configurations changed between scans without a reset (lmax lowered under cells already above it); the warehouse with five people walking (hits on cells known free, wall hits joined to the beam before, penalty scaled by beams used) and the extremes of gap, ldyn, lxy, lth and k without a reset"
     stimulus: "make -C slam test"
     check: "sl_model.Slam results, map, overlay and screen"
     no_bins: "bit-exact model"
@@ -4916,4 +4916,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado not run yet; board not run"
+    open: "Vivado 2023.2 run 2027-01-01 (warehouse version): 50 MHz met, WNS +0.801 ns, WHS +0.011 ns, 9,687 LUT, 8,446 FF, 93.5 BRAM tiles, 14 DSP; board not run"

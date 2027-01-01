@@ -1,7 +1,8 @@
 // The robot mapper (sl_model.Slam.scan, step for step): for each scan, predict the pose from the
 // odometry, match the scan against the map (every heading candidate: all beam ends through the
 // rotation unit, 19 map rows a beam into the score ring, readout, best), then add the scan to the
-// map (one Bresenham line a beam, a read-modify-write a cell) and to the screen's layers.
+// map (one Bresenham line a beam, a read-modify-write a cell; then, for a wall hit next to the last
+// beam's, a second line joining the two ends) and to the screen's layers.
 //
 // Memories: the map (2 banks x 4096 x 32 cells: even and odd 32-cell words, so any 19 cells of a
 // row come in one clock), the three overlay layers (262,144 x 1 each), the list of the scan layer's
@@ -99,7 +100,7 @@ module sl_core import sl_pkg::*; #(
     // ---- state -----------------------------------------------------------------------------------------
     typedef enum logic [3:0] {S_CLEAR, S_IDLE, S_MAPRD, S_PRED, S_PWAIT, S_MINIT, S_MATCH, S_MFIN, S_UCLR,
                               S_UTRAIL, S_UBEAM, S_DONE} st_t;
-    typedef enum logic [2:0] {U_RD, U_DATA, U_ROT, U_LRD, U_LWR} ust_t;
+    typedef enum logic [2:0] {U_RD, U_DATA, U_ROT, U_LRD, U_LWR, U_FST, U_FRD, U_FWR} ust_t;
     st_t         st;
     ust_t        us;
     logic [18:0] cl;                         // clear address
@@ -133,6 +134,8 @@ module sl_core import sl_pkg::*; #(
     logic [9:0]  ui, dci;
     logic [15:0] uang;
     logic        hit_q, dcl_v;
+    logic        pv, fl_first;               // the last beam ended in a wall hit at (pvx, pvy); joining: first cell
+    logic [8:0]  pvx, pvy, cx1, cy1;         // ... and this beam's end cell
     logic [1:0]  trail;
     logic [31:0] scans, busy_clk, resets, last_used, last_score, frames;
 
@@ -164,7 +167,15 @@ module sl_core import sl_pkg::*; #(
     wire [3:0]  m_w1 = m_w0 + 4'd1;
     // a cell's update: L - lfree, or L + locc at a hit's end, clamped to +-lmax
     wire signed [8:0] cell_old = $signed({ma_rd[ln_x[5]][8 * ln_x[4:0] + 7], ma_rd[ln_x[5]][8 * ln_x[4:0] +: 8]});
-    wire signed [8:0] cell_d = (ln_last && hit_q) ? $signed({2'b00, c.locc}) : -$signed({2'b00, c.lfree});
+    wire              fill = us == U_FRD || us == U_FWR;
+    wire              wall = hit_q && !cell_old[8];                // a hit on a cell not known free
+    wire signed [8:0] cell_d = (fill || (ln_last && wall)) ? $signed({2'b00, c.locc}) :
+                               (ln_last && hit_q) ? $signed({2'b00, c.ldyn}) : -$signed({2'b00, c.lfree});
+    // joining this wall hit to the last beam's: their end cells at most gap apart (and a cell between)
+    wire [8:0]  jdx = (cx1 >= pvx) ? cx1 - pvx : pvx - cx1;
+    wire [8:0]  jdy = (cy1 >= pvy) ? cy1 - pvy : pvy - cy1;
+    wire [8:0]  jd = (jdx > jdy) ? jdx : jdy;
+    wire        join_ = pv && jd >= 9'd2 && jd <= 9'(c.gap);
     wire signed [8:0] cell_sum = cell_old + cell_d;
     wire signed [8:0] cell_lm = $signed({2'b00, c.lmax});
     wire [7:0]  cell_new = (cell_sum > cell_lm) ? cell_lm[7:0] : (cell_sum < -cell_lm) ? 8'(-cell_lm) : cell_sum[7:0];
@@ -199,7 +210,7 @@ module sl_core import sl_pkg::*; #(
                 if (us == U_ROT && rot_ov && r_in && hit_q) begin
                     ov_addr = {riy, rix}; ov_wd = 1'b1; ov_we[0] = 1'b1;
                 end
-                if (us == U_LWR) begin
+                if (us == U_LWR || (us == U_FWR && !fl_first && !ln_last)) begin
                     ma_wd = {32{cell_new}};
                     ma_we[ln_x[5]] = 32'd1 << ln_x[4:0];
                 end
@@ -251,8 +262,9 @@ module sl_core import sl_pkg::*; #(
             end
             ln_start = !ln_busy && trail != 2'd0 && trail != 2'd3;
         end else if (st == S_UBEAM) begin
-            ln_start = us == U_ROT && rot_ov && r_in && c.map;
-            ln_step = us == U_LWR;
+            ln_start = (us == U_ROT && rot_ov && r_in && c.map) || us == U_FST;
+            ln_step = us == U_LWR || us == U_FWR;
+            if (us == U_FST) begin ln_x0 = pvx; ln_y0 = pvy; ln_x1 = cx1; ln_y1 = cy1; end
         end
     end
 
@@ -295,6 +307,7 @@ module sl_core import sl_pkg::*; #(
             clocks <= '0; mclk <= '0; ndots <= '0; kk <= '0; ang <= '0; pi_ <= '0; used_cnt <= '0;
             p1_v <= 1'b0; p1_ang <= '0; infl <= '0; f_wp <= '0; f_rp <= '0; f_cnt <= '0;
             c_act <= 1'b0; c_j <= '0; c_xs <= '0; c_ys <= '0; ui <= '0; dci <= '0; uang <= '0; hit_q <= 1'b0;
+            pv <= 1'b0; fl_first <= 1'b0; pvx <= '0; pvy <= '0; cx1 <= '0; cy1 <= '0;
             dcl_v <= 1'b0; trail <= '0; scan_take <= 1'b0; scan_done <= 1'b0; clr_done <= 1'b0; res <= '0;
             scans <= '0; busy_clk <= '0; resets <= '0; last_used <= '0; last_score <= '0;
             for (int i = 0; i < 16; i++) fifo[i] <= '0;
@@ -401,7 +414,7 @@ module sl_core import sl_pkg::*; #(
                 S_UTRAIL: begin
                     if (ln_last) trail <= trail + 1'b1;
                     if (trail == 2'd3 && !ln_busy) begin
-                        st <= S_UBEAM; us <= U_RD; ui <= '0; uang <= nth + h.a0;
+                        st <= S_UBEAM; us <= U_RD; ui <= '0; uang <= nth + h.a0; pv <= 1'b0;
                     end
                 end
                 S_UBEAM: begin
@@ -410,18 +423,30 @@ module sl_core import sl_pkg::*; #(
                         U_DATA: begin
                             hit_q <= r1 <= c.rmax;
                             if (r1 != '0 && r1 >= c.rmin) us <= U_ROT;
-                            else us <= U_RD;
+                            else begin us <= U_RD; pv <= 1'b0; end
                         end
                         U_ROT: if (rot_ov) begin
                             if (r_in && hit_q) ndots <= ndots + 1'b1;
                             us <= (r_in && c.map) ? U_LRD : U_RD;
+                            cx1 <= rix; cy1 <= riy;
+                            if (!(r_in && c.map)) pv <= 1'b0;
                         end
                         U_LRD: us <= U_LWR;
-                        default: us <= (ln_last) ? U_RD : U_LRD;     // U_LWR
+                        U_LWR: if (ln_last) begin
+                            if (wall && join_) us <= U_FST;
+                            else begin us <= U_RD; pv <= wall; pvx <= cx1; pvy <= cy1; end
+                        end else us <= U_LRD;
+                        U_FST: begin us <= U_FRD; fl_first <= 1'b1; end
+                        U_FRD: us <= U_FWR;
+                        default: begin                              // U_FWR
+                            fl_first <= 1'b0;
+                            if (ln_last) begin us <= U_RD; pv <= 1'b1; pvx <= cx1; pvy <= cy1; end
+                            else us <= U_FRD;
+                        end
                     endcase
                     // next beam
                     if ((us == U_DATA && !(r1 != '0 && r1 >= c.rmin)) || (us == U_ROT && rot_ov && !(r_in && c.map)) ||
-                        (us == U_LWR && ln_last)) begin
+                        (us == U_LWR && ln_last && !(wall && join_)) || (us == U_FWR && ln_last)) begin
                         ui <= ui + 1'b1; uang <= uang + h.da;
                         if (ui == h.n - 1'b1) st <= S_DONE;
                     end

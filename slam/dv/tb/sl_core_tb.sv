@@ -86,10 +86,11 @@ module sl_core_tb;
             if (code != 1) break;
             if (tag == "C") begin
                 wait_idle();                      // (scans already sent keep the old one)
-                for (int i = 0; i < 14; i++) void'($fscanf(fi, "%d", a[i]));
+                for (int i = 0; i < 16; i++) void'($fscanf(fi, "%d", a[i]));
                 cfg = '{k: 4'(a[0]), step: 16'(a[1]), lxy: 8'(a[2]), lth: 8'(a[3]), locc: 7'(a[4]), lfree: 7'(a[5]),
                         lmax: 7'(a[6]), rmin: 16'(a[7]), rmax: 16'(a[8]), match: a[9][0], map: a[10][0],
-                        sx: 17'(a[11]), sy: 17'(a[12]), sth: 16'(a[13])};
+                        sx: 17'(a[11]), sy: 17'(a[12]), sth: 16'(a[13]), gap: 8'(a[14]),
+                        ldyn: 7'(a[15])};
             end else if (tag == "R") begin
                 wait_idle();
                 @(negedge clk); clr_req = 1; @(negedge clk); clr_req = 0;

@@ -6,7 +6,7 @@
 //               go into a free buffer of the two as they come; with none free (the core busy with
 //               one, the next waiting) the scan is dropped (counted). The core takes the buffers
 //               in order; each result goes to the sender of the latest scan as 'S' 'L' 'P' (42 bytes).
-//   'C' config: 'S' 'L' 'C' + 23 bytes: the core takes it at its next scan or reset. Answered
+//   'C' config: 'S' 'L' 'C' + 25 bytes: the core takes it at its next scan or reset. Answered
 //               with the counters.
 //   'R' reset:  clear the map, restart from the start pose (when the core is free). Answered with
 //               the counters (resets counts when the clear is done).
@@ -77,7 +77,7 @@ module sl_udp import sl_pkg::*; #(
     logic [9:0]  ri;
     logic        rlo;
     logic [7:0]  rhi;
-    logic [7:0]  cb [23];
+    logic [7:0]  cb [25];
     logic [4:0]  ci;
     logic        c_apply;
     logic [31:0] n_bad, n_dgram, n_cfg, n_rep, n_mreads, n_repdrop;
@@ -94,7 +94,7 @@ module sl_udp import sl_pkg::*; #(
             rport <= '0; qport <= '0; mport <= '0; q_req <= 1'b0; m_pend <= 1'b0; m_row <= '0;
             bst[0] <= 2'd0; bst[1] <= 2'd0; bh[0] <= '0; bh[1] <= '0; nextb <= 1'b0; curb <= 1'b0;
             for (int k = 0; k < 24; k++) hb[k] <= '0;
-            for (int k = 0; k < 23; k++) cb[k] <= '0;
+            for (int k = 0; k < 25; k++) cb[k] <= '0;
         end else begin
             rw_we <= 1'b0; clr_req <= 1'b0; c_apply <= 1'b0;
             if (q_take) q_req <= 1'b0;
@@ -108,7 +108,7 @@ module sl_udp import sl_pkg::*; #(
                          lth: cb[4], locc: cb[5][6:0], lfree: cb[6][6:0], lmax: cb[7][6:0], rmin: {cb[8], cb[9]},
                          rmax: {cb[10], cb[11]}, match: cb[12][0], map: cb[12][1],
                          sx: (sx > 32'(PMAX)) ? 17'(PMAX) : 17'(sx), sy: (sy > 32'(PMAX)) ? 17'(PMAX) : 17'(sy),
-                         sth: {cb[21], cb[22]}};
+                         sth: {cb[21], cb[22]}, gap: cb[23], ldyn: cb[24][6:0]};
                 n_cfg <= n_cfg + 1'b1;
                 q_req <= 1'b1;
             end
@@ -126,7 +126,7 @@ module sl_udp import sl_pkg::*; #(
                             if (hb[0] != "S" || hb[1] != "L") begin rs <= R_SKIP; n_bad <= n_bad + 1'b1; end
                             else case (m_tdata)
                                 "S": if (rlen < 11'd26) begin rs <= R_SKIP; n_bad <= n_bad + 1'b1; end
-                                "C": if (rlen == 11'd26) begin
+                                "C": if (rlen == 11'd28) begin
                                     rs <= R_CFG; ci <= '0; qip <= m_tuser.sip; qport <= m_tuser.sport;
                                 end else begin rs <= R_SKIP; n_bad <= n_bad + 1'b1; end
                                 "R": begin
@@ -165,7 +165,7 @@ module sl_udp import sl_pkg::*; #(
                         end
                         rlo <= !rlo;
                     end
-                    R_CFG: if (ci != 5'd23) begin cb[ci] <= m_tdata; ci <= ci + 1'b1; end
+                    R_CFG: if (ci != 5'd25) begin cb[ci] <= m_tdata; ci <= ci + 1'b1; end
                     R_ROW: begin
                         if (hi == 5'd3) m_row[15:8] <= m_tdata;
                         else begin m_row[7:0] <= m_tdata; m_pend <= 1'b1; end
