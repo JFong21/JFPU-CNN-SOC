@@ -82,7 +82,11 @@ For every scan:
 
 A small penalty per cell and per heading step of distance from the prediction breaks ties towards
 the odometry, which matters in a long corridor, where sliding along it changes nothing the lidar can
-see: then the wheels are the only information, and the penalty uses it.
+see: then the wheels are the only information, and the penalty uses it. But it is small next to the
+scores (4 a cell against sums in the hundreds of thousands), so it only decides near-exact ties. In a
+long, even corridor the scores aren't exactly even: walls the robot saw long ago are more certain
+(higher L) than the ones it has just met, so sliding back scores a little better, and the match can
+creep backwards (89.11).
 
 This is **correlative scan matching** (Edwin Olson's name for it): brute force over a window
 instead of a gradient search that can get stuck. It's a poor fit for a CPU (21 x 17 x 17 x 360 =
@@ -175,8 +179,8 @@ counters.
 | check | what it shows |
 |---|---|
 | `make -C slam model` (10 tests) | the cos table and `rot` against floating point, the line walker against the definition of a digital line, the prediction against float, the matcher finding a known shift and turn, an empty map keeping the odometry's pose, 400 tour scans within 12 cm and 1.5° of the truth, datagrams, the screen text, the generated tables |
-| `make -C slam test` (4) | the core against the model bit for bit: every reply, then the whole map, the three overlay layers and a VGA frame; the tour's start, a reset to a new start pose mid-tour, all four modes and other settings, odd scans (1 beam, no returns, 720 beams, ranges past the map, the robot pushed off the map's corner, odometry jumps that saturate) |
-| `make -C slam board` (2) | the whole board top with a PC on its RMII pins: 25 scans with two in flight, the map read back over UDP, the counters, a VGA frame off the pins == the model's picture; config and reset, 8 kinds of bad datagram changing nothing, scans sent back to back and dropped, the rest still exact |
+| `make -C slam test` (5) | the core against the model bit for bit: every reply, then the whole map, the three overlay layers and a VGA frame; the tour's start, a reset to a new start pose mid-tour, all four modes and other settings, odd scans (1 beam, no returns, 720 beams, ranges past the map, the robot pushed off the map's corner, odometry jumps that saturate), settings changed between scans without a reset |
+| `make -C slam board` (3) | the whole board top with a PC on its RMII pins: 25 scans with two in flight, the map read back over UDP, the counters, a VGA frame off the pins == the model's picture; config and reset, 8 kinds of bad datagram changing nothing, scans sent back to back and dropped, the rest still exact; 300 random broken datagrams counted exactly as the README says |
 | `make -C formal sl_line`, `make -C slam line` | the line walker, 89.7: each step proven, every line shape simulated |
 | `make -C slam eval` | whole tours against the simulator's truth (89.11) |
 
@@ -214,6 +218,21 @@ What it doesn't do: close loops. When the robot comes back to a place it mapped 
 SLAM system would notice and correct the whole path; this one only matches against the map, which
 works here because the map is good enough that the error never grows big. On a much bigger
 building it would.
+
+An independent review drove a different building through it: a 22 x 16 m warehouse
+with four rows of 12 m shelves (long, even aisles), 540 beams out to 10 m, and odometry whose turns
+come out wrong. Three things showed up:
+
+- With nothing moving, two of five drives stayed within 14 cm rms (24-36 cm at worst); in the
+  other three the match crept backwards along an aisle (89.4), a metre or so, 1.3-1.8 m at worst,
+  and carried that error on. Neither a penalty of 255 a cell nor a cap on the cell score fixed
+  every drive.
+- People walking in the aisles (three 40 cm wide, at walking pace) lose it within 8-12 s: the
+  map fills with their trails (a hit adds 24, a pass takes off only 3), and the scan matches those.
+  A static map is the assumption behind this whole design.
+- The map is 25.6 m square around the start pose: a building that doesn't fit needs a start pose
+  near its edge (config `sx`, `sy`); past the map's edge the pose sticks there, with nothing in the
+  reply to say so.
 
 ## 89.12 Try it
 

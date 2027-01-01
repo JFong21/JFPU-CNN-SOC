@@ -14,7 +14,8 @@ import numpy as np
 import sldv as V
 from sldv import M
 
-SRCS = V.core_srcs() + [os.path.join(V.TB, "sl_core_tb.sv")]
+# the core alone: the testbench plays sl_udp's part, and sl_udp needs netstack's net_pkg
+SRCS = [f for f in V.core_srcs() if not f.endswith("sl_udp.sv")] + [os.path.join(V.TB, "sl_core_tb.sv")]
 
 
 def run(name, items):
@@ -121,3 +122,12 @@ def test_odd_scans():
         seq += 1
     its += [("M",), ("O",), ("V",)]
     check(run("odd", its), model(its))
+
+
+def test_config_mid_run():
+    """configurations taken between scans without a reset: lmax lowered under cells that are already
+    above it (they must come down to it on their next update, free or hit), then raised again"""
+    items, _ = V.world_items(36, start=100)
+    st = (items[:15] + [("C", dict(M.CFG_DEF, lmax=40))] + items[15:25] +
+          [("C", dict(M.CFG_DEF, lmax=90, locc=60, lfree=20))] + items[25:] + [("M",), ("O",)])
+    check(run("config_mid_run", st), model(st))

@@ -4886,7 +4886,7 @@ sections:
     status: covered
   - id: SL-02
     kind: feature
-    title: "the core vs the model bit for bit (pose, dead reckoning, score, best shift and heading, beams used, then the whole 512 x 512 map, the overlay layers and a VGA frame): the first 60 tour scans, 40 scans after a reset to a new start pose, odometry-only and localise-only modes and other search and map settings, odd scans (1 beam, no returns, 720 beams, ranges past the map, the robot pushed off the map's corner, saturating odometry jumps)"
+    title: "the core vs the model bit for bit (pose, dead reckoning, score, best shift and heading, beams used, then the whole 512 x 512 map, the overlay layers and a VGA frame): the first 60 tour scans, 40 scans after a reset to a new start pose, odometry-only and localise-only modes and other search and map settings, odd scans (1 beam, no returns, 720 beams, ranges past the map, the robot pushed off the map's corner, saturating odometry jumps), configurations changed between scans without a reset (lmax lowered under cells already above it)"
     stimulus: "make -C slam test"
     check: "sl_model.Slam results, map, overlay and screen"
     no_bins: "bit-exact model"
@@ -4894,11 +4894,11 @@ sections:
     status: covered
   - id: SL-03
     kind: system
-    title: "the whole board top with a PC on its RMII pins: 25 tour scans with two in flight, replies == the model, the map read back over UDP (256 datagrams) == the model's, counters, a VGA frame off the pins == the model's picture; configuration and reset, 8 kinds of bad datagram changing nothing, scans sent back to back dropped when both buffers are full and the rest still exact"
+    title: "the whole board top with a PC on its RMII pins: 25 tour scans with two in flight, replies == the model, the map read back over UDP (256 datagrams) == the model's, counters, a VGA frame off the pins == the model's picture; configuration and reset, 8 kinds of bad datagram changing nothing, scans sent back to back dropped when both buffers are full and the rest still exact; 300 random broken datagrams (random bytes, cut or grown scans, wrong beam counts, wrong command lengths, bad magic): the bad counter counts exactly the ones the README calls bad, scans around them still exact"
     stimulus: "make -C slam board"
     check: "sl_model replies, map, counters and screen"
     no_bins: "system test"
-    tests: [py/slam/dv/test_board.py::test_board_tour, py/slam/dv/test_board.py::test_board_protocol]
+    tests: [py/slam/dv/test_board.py::test_board_tour, py/slam/dv/test_board.py::test_board_protocol, py/slam/dv/test_board.py::test_board_fuzz]
     status: covered
   - id: SL-04
     kind: proof

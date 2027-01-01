@@ -163,3 +163,67 @@ def test_board_protocol():
     check_replies(g1, want)
     check_replies(g2, want2)
     check_replies(g3, want3)
+
+
+def _counted_bad(pl):
+    """what sl_udp counts as bad (slam/README.md "Protocol"): 3 bytes or more, and wrong"""
+    if len(pl) < 3:
+        return False
+    if pl[:2] != b"SL":
+        return True
+    cmd = pl[2:3]
+    if cmd == b"S":
+        if len(pl) < 26:
+            return True
+        n = int.from_bytes(pl[18:20], "big")
+        return n == 0 or n > M.NBMAX or len(pl) != 24 + 2 * n
+    if cmd == b"C":
+        return len(pl) != 26
+    if cmd == b"M":
+        return len(pl) != 5
+    return cmd not in (b"R", b"Q")
+
+
+def test_board_fuzz():
+    """300 random broken datagrams (random bytes, cut or grown scans, wrong beam counts, wrong
+    lengths of every command) between scans: the bad counter counts exactly the ones the README
+    calls bad, and the scans around them stay bit-exact with the model"""
+    rng = np.random.default_rng(11)
+    items, _ = V.world_items(8, start=200)
+    recs = [it[1] for it in items]
+    b = Board("board_fuzz")
+    c = b.c
+    got = c.run(recs[:4], timeout=300)
+    nbad = 0
+    for i in range(300):
+        good = bytearray(M.scan_bytes(recs[4 + i % 4]))
+        kind = i % 6
+        if kind == 0:
+            pl = bytes(rng.integers(0, 256, int(rng.integers(1, 80)), dtype=np.uint8))
+        elif kind == 1:                              # a scan cut or grown
+            n = int(rng.integers(1, len(good) - 1))
+            pl = bytes(good[:n]) if rng.random() < 0.5 else bytes(good) + bytes(int(rng.integers(1, 30)))
+        elif kind == 2:                              # a scan with a wrong beam count
+            v = int(rng.choice([0, 721, 1000, 65535, len(recs[4 + i % 4]["ranges"]) + int(rng.choice([-1, 1]))]))
+            good[18:20] = v.to_bytes(2, "big")
+            pl = bytes(good)
+        elif kind == 3:                              # config, map read of the wrong length
+            cmd = [b"SLC", b"SLM"][int(rng.integers(0, 2))]
+            n = int(rng.integers(0, 40))
+            if (cmd == b"SLC" and n == 23) or (cmd == b"SLM" and n == 2):
+                n += 1
+            pl = cmd + bytes(rng.integers(0, 256, n, dtype=np.uint8))
+        elif kind == 4:                              # an unknown command
+            pl = b"SL" + bytes([int(rng.choice([ord("A"), ord("s"), 0, 255, ord("P")]))]) + bytes(int(rng.integers(0, 30)))
+        else:                                        # a bad magic on a real command
+            pl = bytes([ord("S"), int(rng.integers(0, 256)) | 0x80]) + bytes(good[2:])
+        assert not (len(pl) >= 3 and pl[:2] == b"SL" and pl[2:3] in (b"R", b"Q")), pl[:4]
+        nbad += _counted_bad(pl)
+        b.link.send(pl)
+        c.query()                                    # one at a time: the stack drops what comes while it answers
+    st = c.query()
+    assert st["bad"] == nbad and st["scans"] == 4 and st["dropped"] == 0, (st, nbad)
+    got += c.run(recs[4:], timeout=300)
+    b.finish()
+    s = M.Slam()
+    check_replies(got, [dict(s.scan(r)) for r in recs])

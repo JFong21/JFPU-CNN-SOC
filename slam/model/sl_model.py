@@ -219,8 +219,8 @@ class Slam:
             if c["map"]:
                 cells = line(x0, y0, x1, y1)
                 for (x, y) in cells[:-1]:
-                    v = L[y, x] - lfree
-                    L[y, x] = v if v >= -lmax else -lmax
+                    # clamped both ways: a cell above a lowered lmax (config without a reset) comes down to it
+                    L[y, x] = max(-lmax, min(lmax, L[y, x] - lfree))
                 v = L[y1, x1] + (locc if hit else -lfree)
                 L[y1, x1] = max(-lmax, min(lmax, v))
             if hit:
