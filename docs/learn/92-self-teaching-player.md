@@ -247,7 +247,26 @@ DQN, not a hardware effect: the float curves do the same.
 
 ## 92.10 Size and timing
 
-SIZE_PLACEHOLDER
+Vivado has not been run on this design yet. The open-source estimate (`make est`, guide 31's
+flow: Yosys + nextpnr-xilinx; estimates, not sign-off) for the whole board top:
+
+| | Yosys (flattened) | of the XC7A100T |
+|---|---:|---:|
+| LUTs (logic) | ~23,900 | ~38% |
+| LUT RAM cells | 1,298 RAM32M + 384 RAM64M (the lanes' parameters, sums, activations) | |
+| flip-flops | ~16,400 | 13% |
+| DSP48 | 83 (64 lane multipliers, the rest constant multiplies) | 35% |
+| block RAM | 28 RAMB36 + 1 RAMB18 (replay memory 16,384 x 64 bits, curve) | 21% |
+
+Timing: guide 31's depth estimate put the worst paths at about 13-14 ns (the adder tree into the
+error e, the game's one-step logic, the screen's text), and nextpnr-xilinx, which guide 31 found
+30-45% pessimistic, first said 32 MHz: two multipliers in a row on the screen's numbers. Those were
+registered (and the text lookups, which the pixel pipeline allows because a pixel lasts 2 clocks),
+giving 40.8 MHz in nextpnr before the text change. So the board runs on **50 MHz** from an MMCM:
+half the decisions a second of 100 MHz, still thousands of times faster than real time. Getting to
+100 MHz would mean pipelining the error calculation after the tree and the game step, which the
+bit-exact tests would check for free (they compare decisions, not clock cycles). PC steps:
+/mnt/project-files/rl/pc-steps.md.
 
 ## 92.11 Try it
 

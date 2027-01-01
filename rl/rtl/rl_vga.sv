@@ -72,7 +72,7 @@ module rl_vga import rl_pkg::*; #(
 
     wire [4:0] trow = vc[8:4];
     wire [6:0] tcol = hc[9:3];
-    logic [5:0] dyn;
+    logic [5:0] dyn_c, dyn;
     // the percentages in decimal, registered (a multiply each: kept off the pixel path)
     logic [11:0] e3, b3, t3, p3, l3;
     always_ff @(posedge clk) begin
@@ -80,34 +80,39 @@ module rl_vga import rl_pkg::*; #(
         p3 <= bcd3({1'b0, epsp}); l3 <= bcd3(8'd1 << lr);
     end
     always_comb begin
-        dyn = 6'd0;
+        dyn_c = 6'd0;
         case (trow)
             5'd21: begin
-                if (tcol >= 7'd6 && tcol < 7'd10)  dyn = hexc(seed[4'(4'd3 - 4'(tcol - 7'd6)) * 4 +: 4]);
-                if (tcol >= 7'd22 && tcol < 7'd30) dyn = num(dec_bcd, 4'd8, 4'(tcol - 7'd22));
-                if (tcol >= 7'd43 && tcol < 7'd50) dyn = num({4'd0, rate_bcd}, 4'd7, 4'(tcol - 7'd43));
-                if (tcol >= 7'd60 && tcol < 7'd72) dyn = rl_word(w_speed, 4'(tcol - 7'd60));
+                if (tcol >= 7'd6 && tcol < 7'd10)  dyn_c = hexc(seed[4'(4'd3 - 4'(tcol - 7'd6)) * 4 +: 4]);
+                if (tcol >= 7'd22 && tcol < 7'd30) dyn_c = num(dec_bcd, 4'd8, 4'(tcol - 7'd22));
+                if (tcol >= 7'd43 && tcol < 7'd50) dyn_c = num({4'd0, rate_bcd}, 4'd7, 4'(tcol - 7'd43));
+                if (tcol >= 7'd60 && tcol < 7'd72) dyn_c = rl_word(w_speed, 4'(tcol - 7'd60));
             end
             5'd22: begin
-                if (tcol >= 7'd6 && tcol < 7'd9)   dyn = num({20'd0, e3}, 4'd3, 4'(tcol - 7'd6));
-                if (tcol >= 7'd15 && tcol < 7'd18) dyn = num({20'd0, b3}, 4'd3, 4'(tcol - 7'd15));
-                if (tcol >= 7'd28 && tcol < 7'd31) dyn = num({20'd0, t3}, 4'd3, 4'(tcol - 7'd28));
-                if (tcol >= 7'd40 && tcol < 7'd43) dyn = num({20'd0, p3}, 4'd3, 4'(tcol - 7'd40));
-                if (tcol >= 7'd60 && tcol < 7'd63) dyn = num({20'd0, l3}, 4'd3, 4'(tcol - 7'd60));
-                if (tcol >= 7'd66 && tcol < 7'd78) dyn = rl_word(w_state, 4'(tcol - 7'd66));
+                if (tcol >= 7'd6 && tcol < 7'd9)   dyn_c = num({20'd0, e3}, 4'd3, 4'(tcol - 7'd6));
+                if (tcol >= 7'd15 && tcol < 7'd18) dyn_c = num({20'd0, b3}, 4'd3, 4'(tcol - 7'd15));
+                if (tcol >= 7'd28 && tcol < 7'd31) dyn_c = num({20'd0, t3}, 4'd3, 4'(tcol - 7'd28));
+                if (tcol >= 7'd40 && tcol < 7'd43) dyn_c = num({20'd0, p3}, 4'd3, 4'(tcol - 7'd40));
+                if (tcol >= 7'd60 && tcol < 7'd63) dyn_c = num({20'd0, l3}, 4'd3, 4'(tcol - 7'd60));
+                if (tcol >= 7'd66 && tcol < 7'd78) dyn_c = rl_word(w_state, 4'(tcol - 7'd66));
             end
             5'd24: begin
-                if (tcol >= 7'd24 && tcol < 7'd28) dyn = num({16'd0, ai_hit_bcd}, 4'd4, 4'(tcol - 7'd24));
-                if (tcol >= 7'd37 && tcol < 7'd41) dyn = num({16'd0, ai_miss_bcd}, 4'd4, 4'(tcol - 7'd37));
-                if (tcol >= 7'd52 && tcol < 7'd66) dyn = rl_word(w_screen, 4'(tcol - 7'd52));
+                if (tcol >= 7'd24 && tcol < 7'd28) dyn_c = num({16'd0, ai_hit_bcd}, 4'd4, 4'(tcol - 7'd24));
+                if (tcol >= 7'd37 && tcol < 7'd41) dyn_c = num({16'd0, ai_miss_bcd}, 4'd4, 4'(tcol - 7'd37));
+                if (tcol >= 7'd52 && tcol < 7'd66) dyn_c = rl_word(w_screen, 4'(tcol - 7'd52));
             end
             5'd25: begin
-                if (tcol >= 7'd24 && tcol < 7'd28) dyn = num({16'd0, you_hit_bcd}, 4'd4, 4'(tcol - 7'd24));
-                if (tcol >= 7'd37 && tcol < 7'd41) dyn = num({16'd0, you_miss_bcd}, 4'd4, 4'(tcol - 7'd37));
+                if (tcol >= 7'd24 && tcol < 7'd28) dyn_c = num({16'd0, you_hit_bcd}, 4'd4, 4'(tcol - 7'd24));
+                if (tcol >= 7'd37 && tcol < 7'd41) dyn_c = num({16'd0, you_miss_bcd}, 4'd4, 4'(tcol - 7'd37));
             end
             default: ;
         endcase
     end
+
+    // registered: a character cell lasts 8 pixels and a pixel CE_DIV >= 2 clocks, so dyn follows hc
+    // a clock later and is ready at the next pixel enable (keeps the text lookup off the pixel path)
+    logic [8:0] stat;                       // the fixed text, registered the same way
+    always_ff @(posedge clk) begin dyn <= dyn_c; stat <= rl_static(trow, tcol); end
 
     // ---- pixels: stage 0 registers what the pixel is (the curve memory answers meanwhile),
     // stage 1 its colour, stage 2 the pins
@@ -132,7 +137,6 @@ module rl_vga import rl_pkg::*; #(
             cvalid_0 <= 1'b0; bar_0 <= '0; bx_0 <= '0; py_0 <= '0; pe <= '0; pt <= '0; rgb <= '0;
             vga_hs <= 1'b1; vga_vs <= 1'b1; vga_r <= '0; vga_g <= '0; vga_b <= '0;
         end else if (pix_en) begin
-            automatic logic [8:0] stat = rl_static(trow, tcol);
             de_0 <= de; hs_0 <= !(hc >= 10'd656 && hc < 10'd752); vs_0 <= !(vc >= 10'd490 && vc < 10'd492);
             t_ch <= (dyn != 6'd0) ? dyn : stat[5:0];
             t_cl <= (dyn != 6'd0) ? 3'd7 : stat[8:6];
