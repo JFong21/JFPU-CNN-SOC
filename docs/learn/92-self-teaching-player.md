@@ -247,6 +247,18 @@ hand-written predictor on average. The curves are noisy: a greedy policy can los
 between two exams and recover, which you will see on the board too. That is a well-known trait of
 DQN, not a hardware effect: the float curves do the same.
 
+**Left running.** The board is meant to be left on, so the review ran the model (bit exact with
+the chip) of seed 1 for 8 million decisions (about 2.5 minutes at full speed): it kept playing well
+(greedy score 95-99% at every million), and nothing it sums came near its register width. The
+largest weight keeps creeping up, though, by about 6% of the 24-bit range for every doubling of
+the run (46% at 1M, 58% at 4M, 64% at 8M). At that pace one would reach the limit after a few
+hundred million decisions, roughly 2 hours at full speed or a day at the power-up speed. The chip
+then clamps the weight (it never wraps), and what learning does after that has not been simulated.
+The counters are safe: epsilon's and the learning rate's counters stop at their last value, the
+decisions shown on screen stop at 99,999,999 (about 32 minutes at full speed), and only the
+decision count in the UART lines wraps, after 2^32 (about 23 hours at full speed); the target copy
+and the exams only look at its low bits, so they carry on unchanged.
+
 ## 92.10 Size and timing
 
 Vivado has not been run on this design yet. The open-source estimate (`make est`, guide 31's
@@ -264,7 +276,9 @@ Timing: guide 31's depth estimate put the worst paths at about 13-14 ns (the add
 error e, the game's one-step logic, the screen's text), and nextpnr-xilinx, which guide 31 found
 30-45% pessimistic, first said 32 MHz: two multipliers in a row on the screen's numbers. Those were
 registered (and the text lookups, which the pixel pipeline allows because a pixel lasts 2 clocks),
-giving 40.8 MHz in nextpnr before the text change. So the board runs on **50 MHz** from an MMCM:
+giving 40.8 MHz in nextpnr before the text change. A rerun with every change in (the review's,
+seed 1) gave 44.1 MHz routed, and the depth estimate 12.3 ns at worst (the adder tree into the
+error), against the 20 ns of 50 MHz. So the board runs on **50 MHz** from an MMCM:
 half the decisions a second of 100 MHz, still thousands of times faster than real time. Getting to
 100 MHz would mean pipelining the error calculation after the tree and the game step, which the
 bit-exact tests would check for free (they compare decisions, not clock cycles). PC steps:
