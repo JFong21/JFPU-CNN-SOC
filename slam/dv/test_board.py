@@ -210,7 +210,7 @@ def test_board_fuzz():
         elif kind == 3:                              # config, map read of the wrong length
             cmd = [b"SLC", b"SLM"][int(rng.integers(0, 2))]
             n = int(rng.integers(0, 40))
-            if (cmd == b"SLC" and n == 23) or (cmd == b"SLM" and n == 2):
+            if (cmd == b"SLC" and n == 25) or (cmd == b"SLM" and n == 2):
                 n += 1
             pl = cmd + bytes(rng.integers(0, 256, n, dtype=np.uint8))
         elif kind == 4:                              # an unknown command

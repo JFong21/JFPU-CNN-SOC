@@ -15,6 +15,8 @@
 #   make line         the line walker on every line shape in the map: 1,048,576 lines (~2 min)
 #   make eval         whole tours (three drives, a harder one, odometry alone) vs the truth
 #                     -> model/results.md, results.png (~3 min on 4 cores)
+#   make eval-wh      the warehouse (12 m shelf aisles, 0, 3 or 5 people walking), five drives each
+#                     -> model/results_warehouse.md, results_warehouse.png (~25 min on 4 cores)
 #   make demo         the tour through the model (make demo BOARD=ip: the board)
 #   make lint         Verilator -Wall lint of the board top
 #   make est          open-source size/timing estimate (needs study/timing/setup.sh tools)
@@ -24,7 +26,7 @@ NET = ../netstack/rtl/net_pkg.sv ../netstack/rtl/rmii_rx.sv ../netstack/rtl/rmii
       ../netstack/rtl/net_rx.sv ../netstack/rtl/net_engine.sv ../netstack/rtl/net_ram.sv \
       ../netstack/rtl/net_stack.sv
 
-.PHONY: model gen gen-check test line board formal eval demo lint est
+.PHONY: model gen gen-check test line board formal eval eval-wh demo lint est
 model:
 	cd dv && $(PY) -m pytest -q test_model.py
 
@@ -48,6 +50,9 @@ formal:
 
 eval:
 	cd model && $(PY) evaluate.py
+
+eval-wh:
+	cd model && $(PY) evaluate_warehouse.py
 
 demo:
 	$(PY) host/sl_host.py demo $(if $(BOARD),--board $(BOARD),--model)

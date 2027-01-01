@@ -77,7 +77,7 @@ NBMAX = 720                     # beams a scan at most
 KMAX = 15                       # heading candidates -K..K, K <= KMAX
 PMAX = MAP * 256 - 1            # pose limit (Q8)
 START = (256 * 256, 256 * 256, 0)
-LTH_DEF = 8
+LTH_DEF = 2
 
 COS = [int(round(math.cos(2 * math.pi * i / 4096) * (1 << 22) / CELL_MM)) for i in range(4096)]
 

@@ -45,10 +45,13 @@ Per scan (the full definition is the docstring of [model/sl_model.py](model/sl_m
 2. **Match** (correlative scan matching): for every candidate heading (pred ± k x step), turn every
    beam's end into a map cell, then add up the map's values (walls only, `max(L, 0)`) under it for
    every shift in a 19 x 19 window. The window's sums are blurred by [1 2 1] x [1 2 1] (so a beam a
-   cell off a wall still counts), giving 17 x 17 scores; a small penalty for moving away from the
-   prediction; the best wins.
+   cell off a wall still counts), giving 17 x 17 scores; a penalty for moving away from the
+   prediction that grows with the beams used; the best wins.
 3. **Update** the map: every beam walks the cells from the robot to its end (Bresenham,
-   `sl_line.sv`): free cells go down by lfree, the end cell (a hit) up by locc, clamped to ±lmax.
+   `sl_line.sv`): free cells go down by lfree, the end cell (a hit) up by locc, clamped to ±lmax;
+   a hit on a cell the map has as free (someone walking past) only by ldyn. A wall hit less than
+   gap cells from the previous beam's wall hit is joined to it by a second line (the cells between
+   get locc), so a wall seen at a shallow angle is a line, not dots.
 4. The screen's overlays: the scan's hits, a line from the last pose to this one, the same for the
    dead-reckoning pose (the odometry alone).
 
@@ -72,7 +75,7 @@ Every datagram starts `S` `L` and a command byte; numbers are big-endian (`sl_mo
 | request | bytes | reply |
 |---|---|---|
 | scan | `SLS` 0 seq(32) ox(32) oy(32) oth(16) n(16) a0(16) da(16) + n ranges(16) | `SLP` mode seq(32) x(32) y(32) th(16) drx(32) dry(32) drth(16) score(32) dx(8) dy(8) k(8) 0 used(16) clocks(32), when done |
-| config | `SLC` k(8) step(16) lxy lth locc lfree lmax (8 each) rmin(16) rmax(16) flags(8) sx(32) sy(32) sth(16) | counters |
+| config | `SLC` k(8) step(16) lxy lth locc lfree lmax (8 each) rmin(16) rmax(16) flags(8) sx(32) sy(32) sth(16) gap(8) ldyn(8) | counters |
 | reset | `SLR` | counters (clears the map, back to the start pose sx, sy, sth) |
 | map | `SLM` row(16) | `SLM` row(16) + 1024 cells (int8): rows row and row + 1 |
 | counters | `SLQ` | `SLQ` 0 + 16 counters (32 bits each) |
@@ -82,9 +85,12 @@ Every datagram starts `S` `L` and a command byte; numbers are big-endian (`sl_mo
   buffers: a scan arriving when both are full is dropped (counted), so keep at most two in flight
   (`sl_host.Client.run` does). The reply goes to the sender of the latest scan.
 * Config: flags bit 0 matching on, bit 1 mapping on (both off: dead reckoning; matching without
-  mapping: localising on a fixed map). k ≤ 15. Defaults: k 10, step 64 (0.35°), lxy 4, lth 2,
-  locc 24, lfree 3, lmax 100, rmin 150 mm, rmax 12,000 mm, start (256, 256) cells, heading 0.
-  Taken at the next scan or reset.
+  mapping: localising on a fixed map). k ≤ 15. lxy and lth are penalties per cell of shift and
+  per heading step for every 16 beams used; gap joins wall hits of neighbouring beams up to gap
+  cells apart (0: off); ldyn is added instead of locc to a hit on a cell the map has as free.
+  Defaults: k 10, step 64 (0.35°), lxy 128, lth 2, locc 24, lfree 3, lmax 100, rmin 150 mm,
+  rmax 12,000 mm, start (256, 256) cells, heading 0, gap 20, ldyn 2. Taken at the next scan or
+  reset.
 * Counters: scans, bad datagrams, scans dropped, replies, busy clocks, the last scan's match
   clocks, update clocks and total clocks, resets, map reads, configs, datagrams received, beams
   used, score, VGA frames, replies replaced (a reply that hadn't gone out when the next was ready).
@@ -116,6 +122,8 @@ in orange, the robot as a blue square. Right: scans, x, y, heading, score, the l
 | `model/sl_model.py` | the bit-exact specification: prediction, matching, map update, overlays, screen, datagrams |
 | `model/gen.py` | writes `rtl/sl_tables.svh` (cos table, screen text) |
 | `model/evaluate.py` | whole tours vs the truth -> `results.md`, `results.png` |
+| `model/sl_warehouse.py` | a second world: a warehouse with 12 m shelf aisles, a 10 m lidar, turns that come out wrong, people walking |
+| `model/evaluate_warehouse.py` | whole warehouse tours vs the truth -> `results_warehouse.md`, `results_warehouse.png` |
 | `rtl/sl_pkg.sv` | sizes, the configuration, the scan header, the result |
 | `rtl/sl_rot.sv`, `sl_line.sv`, `sl_ram.sv` | the rotation pipeline, the line walker, the map banks |
 | `rtl/sl_acc.sv` | the 19 x 19 ring of sums, the blur, the penalty and the best |
@@ -132,6 +140,7 @@ in orange, the robot as a blue square. Right: scans, x, y, heading, score, the l
 ```
 make -C slam model test line board formal gen-check lint   # sim (apt verilator, pip numpy pytest pillow)
 make -C slam eval                                       # whole tours -> model/results.md, results.png
+make -C slam eval-wh                                    # the warehouse -> model/results_warehouse.md (~25 min)
 python3 slam/host/sl_host.py demo --model               # no board: the model
 python3 slam/host/sl_host.py demo --board 192.168.7.10  # the tour at 10 scans a second; board == model?
 python3 slam/host/sl_host.py map board_map.png --board 192.168.7.10

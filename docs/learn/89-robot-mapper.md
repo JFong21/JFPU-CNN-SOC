@@ -51,6 +51,14 @@ map can still change its mind (a door that opens). Here L is a signed byte, locc
 lfree = 3, lmax = 100: a wall needs a few hits to be certain; free space needs dozens of passes,
 which it gets, since every beam crosses many free cells but ends in one.
 
+That imbalance is a problem when things move. A person walking past leaves a hit in every cell
+they stand in, and each of those hits needs eight passes to undo; with a few people in the aisles
+the map fills with their trails, and the scan matcher matches those. So a hit on a cell the map
+already believes free (L < 0) adds only ldyn = 2 instead of locc: something is there now that
+wasn't before, which is most likely someone walking by. Someone who stays put (a pallet put down)
+still gets in, just slowly: a few seconds of hits instead of one. A cell nobody has seen (L = 0) or
+a wall (L > 0) takes the full locc, so the map still builds as fast in new places (89.12).
+
 On the screen a cell's grey is 7 - L/16 (in 16 levels): mid grey unknown, white free, black wall.
 
 ## 89.3 Numbers: cells with fractions, turns in 16 bits
@@ -80,13 +88,15 @@ For every scan:
    max(L, 0)). The candidate with the biggest score is where the scan fits the map best.
 3. **Update** the map with the scan at the new pose (89.7).
 
-A small penalty per cell and per heading step of distance from the prediction breaks ties towards
-the odometry, which matters in a long corridor, where sliding along it changes nothing the lidar can
-see: then the wheels are the only information, and the penalty uses it. But it is small next to the
-scores (4 a cell against sums in the hundreds of thousands), so it only decides near-exact ties. In a
-long, even corridor the scores aren't exactly even: walls the robot saw long ago are more certain
-(higher L) than the ones it has just met, so sliding back scores a little better, and the match can
-creep backwards (89.11).
+A penalty per cell and per heading step of distance from the prediction pulls towards the
+odometry, which matters in a long corridor, where sliding along it changes nothing the lidar can
+see: then the wheels are the only information, and the penalty uses it. The penalty has to be
+weighed against the scores, which are sums over the beams, so it grows with them: a cell of shift
+costs lxy = 128 per 16 beams used, a heading step lth = 2 per 16 beams (pxy = lxy (used + 16) / 16;
+the + 16 keeps a scan with no beams on the prediction). With 450 beams that's about 3,700 a cell
+against sums of about 400,000: a handful of beams landing clearly better pays for a cell, the
+noise of a flat score doesn't. The first version had a fixed 4 a cell, which decided only exact
+ties; why that wasn't enough in a warehouse is 89.12.
 
 This is **correlative scan matching** (Edwin Olson's name for it): brute force over a window
 instead of a gradient search that can get stuck. It's a poor fit for a CPU (21 x 17 x 17 x 360 =
@@ -135,6 +145,14 @@ max(|dx|, |dy|) + 1 cells, every step a king's move, every cell within half a ce
 `sl_line.sv` walks one cell a step; each cell is a read-modify-write of the map (2 clocks). A
 scan in the office updates about 27,000 cells, about 54,000 clocks.
 
+The same walker joins wall hits up. When a beam ends in a wall hit and the beam before it did too,
+and the two end cells are at most gap = 20 cells (1 m) apart, it walks a second line from the last
+end to this one and adds locc to the cells in between. Along a wall seen at a shallow angle, the
+beams land far apart (89.12), and this draws the wall as a line instead of a row of dots. A real
+gap between two objects is usually further than a metre from one beam to the next, so it stays
+open; a person 40 cm wide in front of a wall a metre away can be joined to it, which is one more
+reason people count for little (89.2).
+
 Those three promises are what `formal/sl_line` checks, for every start and end cell of the map
 and any pattern of step requests, with k-induction (guide 15), so for lines of any length. The
 harness keeps a tally P (+dy for each step along x, -dx for each step along y: that is i dy - j dx,
@@ -178,11 +196,12 @@ counters.
 
 | check | what it shows |
 |---|---|
-| `make -C slam model` (10 tests) | the cos table and `rot` against floating point, the line walker against the definition of a digital line, the prediction against float, the matcher finding a known shift and turn, an empty map keeping the odometry's pose, 400 tour scans within 12 cm and 1.5° of the truth, datagrams, the screen text, the generated tables |
-| `make -C slam test` (5) | the core against the model bit for bit: every reply, then the whole map, the three overlay layers and a VGA frame; the tour's start, a reset to a new start pose mid-tour, all four modes and other settings, odd scans (1 beam, no returns, 720 beams, ranges past the map, the robot pushed off the map's corner, odometry jumps that saturate), settings changed between scans without a reset |
+| `make -C slam model` (11 tests) | the cos table and `rot` against floating point, the line walker against the definition of a digital line, the prediction against float, the matcher finding a known shift and turn, an empty map keeping the odometry's pose, 400 tour scans within 12 cm and 1.5° of the truth, 250 warehouse scans with five people within 15 cm (and more than 50 cm off without joining wall hits), datagrams, the screen text, the generated tables |
+| `make -C slam test` (6) | the core against the model bit for bit: every reply, then the whole map, the three overlay layers and a VGA frame; the tour's start, a reset to a new start pose mid-tour, all four modes and other settings, odd scans (1 beam, no returns, 720 beams, ranges past the map, the robot pushed off the map's corner, odometry jumps that saturate), settings changed between scans without a reset; the warehouse with five people walking and the extremes of gap, ldyn and the penalties |
 | `make -C slam board` (3) | the whole board top with a PC on its RMII pins: 25 scans with two in flight, the map read back over UDP, the counters, a VGA frame off the pins == the model's picture; config and reset, 8 kinds of bad datagram changing nothing, scans sent back to back and dropped, the rest still exact; 300 random broken datagrams counted exactly as the README says |
 | `make -C formal sl_line`, `make -C slam line` | the line walker, 89.7: each step proven, every line shape simulated |
-| `make -C slam eval` | whole tours against the simulator's truth (89.11) |
+| `make -C slam eval` | whole tours of the office against the simulator's truth (89.11) |
+| `make -C slam eval-wh` | whole tours of the warehouse, nobody about, three and five people (89.12) |
 
 The model is the specification: the RTL must produce exactly its integers, and the model's
 accuracy is measured against `sl_world.py`, written separately in floating point, so a model bug

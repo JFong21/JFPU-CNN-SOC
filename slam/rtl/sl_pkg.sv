@@ -28,7 +28,7 @@ package sl_pkg;
         logic [7:0]  gap;               // join neighbouring wall hits up to gap cells apart (0: off)
         logic [6:0]  ldyn;              // added to a hit on a cell the map has as free (someone walking)
     } cfg_t;
-    localparam cfg_t CFG_DEF = '{k: 4'd10, step: 16'd64, lxy: 8'd128, lth: 8'd8, locc: 7'd24, lfree: 7'd3,
+    localparam cfg_t CFG_DEF = '{k: 4'd10, step: 16'd64, lxy: 8'd128, lth: 8'd2, locc: 7'd24, lfree: 7'd3,
                                  lmax: 7'd100, rmin: 16'd150, rmax: 16'd12000, match: 1'b1, map: 1'b1,
                                  sx: 17'd65536, sy: 17'd65536, sth: 16'd0,
                                  gap: 8'd20, ldyn: 7'd2};

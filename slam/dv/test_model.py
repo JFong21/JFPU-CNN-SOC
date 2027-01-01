@@ -151,3 +151,24 @@ def test_gen_check():
     """rtl/sl_tables.svh is what gen.py makes from the model"""
     r = subprocess.run([sys.executable, os.path.join(V.ROOT, "model", "gen.py"), "--check"], capture_output=True)
     assert r.returncode == 0, r.stdout
+
+
+def _warehouse_err(n, people, **cfg):
+    items, run = V.warehouse_items(n, seed=2, people=people)
+    s = M.Slam(**cfg)
+    e = []
+    for it in items:
+        r = s.scan(it[1])
+        tx, ty, _ = run.truth[r["seq"]]
+        x, y, _ = M.pose_m(r["pose"])
+        e.append(math.hypot(x - tx, y - ty))
+    return max(e)
+
+
+def test_warehouse_aisle():
+    """the first 250 scans of the warehouse (down the middle aisle, five people walking): within
+    15 cm of the truth; without joining wall hits (gap 0) the match sticks to the dotted walls and
+    the board falls more than half a metre behind (make eval-wh: whole tours)"""
+    good = _warehouse_err(250, 5)
+    dotted = _warehouse_err(250, 5, gap=0)
+    assert good < 0.15 and dotted > 0.5, (good, dotted)
