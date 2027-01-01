@@ -515,6 +515,18 @@ MUTANTS = {
     "gx_udp_dump_hdr_short": ("../gx/rtl/gx_udp.sv",
         "if (tb == 11'd5) begin s_tvalid <= 1'b0; xs <= X_DREQ; end", "if (tb == 11'd4) begin s_tvalid <= 1'b0; xs <= X_DREQ; end",
         "gx_udp/gx_udp.sby:prove"),
+    "sl_line_err_wrong_add": ("../slam/rtl/sl_line.sv",
+        "+ (my ? 11'(dx) : 11'd0);", "+ (my ? 11'(dy) : 11'd0);",
+        "sl_line/sl_line.sby:prove"),
+    "sl_line_err_init": ("../slam/rtl/sl_line.sv",
+        "err <= 11'(adx) - 11'(ady);", "err <= 11'(adx) - 11'(ady) - 11'(ady);",
+        "sl_line/sl_line.sby:prove"),
+    "sl_line_y_backwards": ("../slam/rtl/sl_line.sv",
+        "if (my) y <= sy ? y - 1'b1 : y + 1'b1;", "if (my) y <= sy ? y + 1'b1 : y - 1'b1;",
+        "sl_line/sl_line.sby:prove"),
+    "sl_line_tie_x": ("../slam/rtl/sl_line.sv",
+        "mx = e2 > ndy;", "mx = e2 >= ndy;",
+        "sl_line/sl_line.sby:prove"),
 }
 
 
@@ -527,7 +539,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct", "mlkem", "gx"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct", "mlkem", "gx", "slam"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",
