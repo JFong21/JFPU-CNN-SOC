@@ -76,6 +76,7 @@ so in the coverage column.
 | `slam` | stand-alone 2D laser SLAM robot mapper: lidar scans with wheel odometry from a simulated robot over UDP, correlative scan matching (21 headings by default, up to 31, x 17 x 17 shifts, blurred scores) against a 512 x 512 log-odds occupancy grid of 5 cm cells, Bresenham map update, the pose back to the PC, the map, the robot, the SLAM and odometry paths live on VGA; no CPU, 50 MHz | slam/ (separate top slam/board/nexys_a7_sl_top.sv) |
 | `songid` | stand-alone song recognizer: the board's PDM microphone (or clips sent over UDP) -> /3 decimator to 8.14 kHz -> 512-point FFT spectrogram -> spectral peaks -> landmark pairs hashed into a 19-bit key -> lookup in a library of up to 65,536 entries (about 25 two-minute songs) loaded from the PC -> a time-offset vote per song -> the title, or no match; the spectrogram with its peaks, the votes and the title live on VGA; no CPU, 50 MHz | songid/ (separate top songid/board/nexys_a7_si_top.sv) |
 | `rl` | stand-alone self-teaching game player: a paddle-and-ball game in logic and a 6-64-3 deep Q-network that learns to play it from its own score, trained on the chip (replay memory 16,384, target network, minibatch 32, fixed point; 64 SIMD lanes with a DSP each), ~52,000 decisions a second at 50 MHz; the game, Q values and learning curve live on VGA, USB keyboard takeover/speed/restart, curve points over UART; no CPU, 50 MHz (MMCM) | rl/ (separate top rl/board/nexys_a7_rl_top.sv) |
+| `fm` | stand-alone FM broadcast receiver: the FM band as 8-bit I/Q at 2.048 Msps over UDP -> NCO tuner -> three /2 filters to 256 kHz -> CORDIC discriminator -> 19 kHz pilot PLL, stereo decoding with a pilot-SNR blend, 50/75 us de-emphasis -> 32 kHz stereo back over UDP; RDS (57 kHz, Costas + Gardner, block sync, burst correction, PS/RT/PI/PTY/CT); the mono mix through a clock-drift ASRC to the audio jack; band and multiplex spectra (512-point FFT), tuning, signal quality and RDS text on VGA; USB keyboard tune/seek; no CPU, 50 MHz | fm/ (separate top fm/board/nexys_a7_fm_top.sv) |
 
 ## How to read the tables
 
@@ -95,7 +96,7 @@ so in the coverage column.
 
 ## Summary
 
-524 scenarios: 20 closed, 456 covered, 48 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+531 scenarios: 20 closed, 462 covered, 49 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -150,6 +151,7 @@ so in the coverage column.
 | [SL](#sl) Robot mapper: 2D laser SLAM in RTL (slam/) | 5 | 4 | 0 | 1 | 0 |
 | [SI](#si) Song recognizer: landmark fingerprints in RTL (songid/) | 10 | 8 | 0 | 2 | 0 |
 | [RL](#rl) Self-teaching game player: deep Q-learning trained on the chip (rl/) | 6 | 5 | 0 | 1 | 0 |
+| [FM](#fm) FM broadcast receiver with stereo and RDS (fm/) | 7 | 6 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -225,6 +227,7 @@ Closed by this plan's own work, still open, or waiting on an unmerged change.
 | SI-05 | on the board: Vivado timing and resources at 50 MHz, si_host.py demo driving the board (results == the model), a song played to the board's microphone recognized, the picture on a VGA monitor | gap | Vivado and the board not run yet |
 | ADSB-05 | on the board: Vivado timing and resources at 50 MHz, ab_host.py demo and a recording driving the board (reports == the model), the map on a VGA monitor | gap | Vivado and the board not run yet |
 | RL-06 | on the board: Vivado timing and resources at 50 MHz, the network learning on a VGA monitor, keyboard takeover, the UART curve == the model's for the same seed | gap | Vivado and the board not run yet |
+| FM-07 | on the board: Vivado timing and resources at 50 MHz, fm_host.py demo and a recording driving the board (audio and RDS == fm_host.py --model), the jack on headphones, the screen on a VGA monitor, keyboard tuning and seek | gap | Vivado and the board not run yet |
 
 ## CORE
 
@@ -1379,6 +1382,22 @@ A paddle game and a neural network that learns it from the score with no CPU, bi
 | RL-04 | proof | the game for any actions, serves and load times (k-induction): ball and paddle always in the field, \|vx\| 1..6, vy +-4, a hit exactly when the ball reaches the paddle row within 9 pixels of its centre (worked out in the harness) and a miss exactly otherwise, a new serve from the top after every miss; covers: a hit, a miss, a 40-step rally | make -C formal rl_game | all tasks PASS; formal/mutate.py: 3 rl_game_* mutants caught | _formal_ | `formal/rl_game/rl_game.sby:prove`<br>`formal/rl_game/rl_game.sby:cover` | covered |
 | RL-05 | proof | one lane for any operation stream keeping the core's spacing (BMC from any starting state shared by both, depth 8, ops on two solver-chosen activation slots of both parities, products as XOR under RL_ALTOPS): every clock, every output-layer product reaches the tree as an unpipelined reference lane (each op applied at write-back) computes it, and every weight, target copy, gradient sum, dh and activation slot (one of each, chosen by the solver) equals the reference's; covers: an update of a large gradient sum, a target copy that changes, a tree product | make -C formal rl_lane | all tasks PASS; formal/mutate.py: 4 rl_lane_* mutants caught | _formal_ | `formal/rl_lane/rl_lane.sby:bmc`<br>`formal/rl_lane/rl_lane.sby:cover` | covered |
 | RL-06 | system | on the board: Vivado timing and resources at 50 MHz, the network learning on a VGA monitor, keyboard takeover, the UART curve == the model's for the same seed | rl/scripts/build.tcl in Vivado; the board with a monitor, keyboard and a serial terminal | WNS/WHS >= 0; UART points == rl_model for seed 1 | _lab_ |  | gap: Vivado and the board not run yet |
+
+## FM
+
+**FM broadcast receiver with stereo and RDS (fm/)** (builds: fm)
+
+An FM radio in RTL with no CPU, bit exact with fm/model/fm_model.py (audio, RDS groups), fm_screen.py (spectra, text, the VGA frame) and fm_proto.py (datagrams); bands made by an independent generator (fm_tx.py); measured against GNU Radio 3.10's stereo FM receiver (fm/model/results.md)
+
+| id | kind | scenario | stimulus | check | coverage | tests | status |
+|---|---|---|---|---|---|---|---|
+| FM-01 | feature | model: every encoded RDS block has its offset word's syndrome, the burst table holds exactly the bursts of 1..5 bits (all syndromes distinct), RDS encoder -> decoder gives back PI/PTY/PS/RT/CT, a clean stereo station end to end (audio, > 40 dB separation, pilot flag, groups with no bad block), generated tables current, the control and sample datagrams, the screen's number formats (signed, zero-padded, hex PI, PTY names, dashes when not valid), log2q; make eval: SINAD and separation vs CNR, RDS block errors, neighbours, multipath, the ASRC at +-100/300 ppm with jitter, against GNU Radio on the same bytes | make -C fm model; make -C fm gen-check; make -C fm eval | fm_tx's independent RDS encoder and CRC, long-division syndromes, GNU Radio 3.10 | _independent references_ | `py/fm/dv/test_model.py` | covered |
+| FM-02 | feature | the core (tuner, filters, CORDIC, pilot PLL, stereo, de-emphasis, RDS demodulator, block sync, group decoder, signal quality) vs the model sample for sample: every multiplex, L and R sample, the blend and pilot state, every RDS chip and block with its status, every group and the decoder's PI/PS/RT/CT; clean stereo with RDS, a weak mono station with sample gaps, a crowded band with a strong neighbour, a mono station (no pilot: blend 0), and (FM_LONG=1) 2.5 s of RDS with a clock-time group | make -C fm test (FM_LONG=1 for the long run) | fm_model.receive: mpx, L, R, chips, blocks, groups, decoder state | _bit-exact model_ | `py/fm/dv/test_core.py` | covered |
+| FM-03 | feature | the ASRC vs the model output for output: the stream 300 ppm fast and 700 ppm slow (settles, no underrun), an overrun at 50,000 ppm (resync counted, recovers), pauses in the stream (underrun, holds silence, restarts only with the buffer primed again, no stale samples from the uncleared RAM) | make -C fm test | fm_model.Asrc: every output sample, fill, step, counters | _bit-exact model_ | `py/fm/dv/test_asrc.py` | covered |
+| FM-04 | feature | the screen: the 512-point FFT, the averaged level RAM (band and multiplex) and seek answers vs fm_screen; the text sequencer (34 number fields, RDS text, PTY names) over 40 random receiver states vs fm_screen's character map; a whole 640x480 VGA frame off the pins vs fm_screen.render | make -C fm test | fm_screen.spectra, fields, render | _bit-exact model_ | `py/fm/dv/test_screen.py` | covered |
+| FM-05 | system | the whole board top with a PC on its RMII pins and a keyboard on its PS/2 pins: a configuration ('C'), the band at real-time pace, audio datagrams (L/R == the model fed the datagrams taken, group slots == the model's groups), the 24 counters ('Q'), keys (tune, mode, volume, seek) typed on PS/2 changing the settings as fm_ctl says, the audio jack's PWM pin == the ASRC + volume + delta-sigma model, a VGA screenshot == fm_screen.render of the same state; a 3-datagram gap (filled, counted lost) and a jump (resync); junk between sample datagrams (wrong magic, random lengths, empty datagrams, short and long 'C', unknown commands): nothing lost, junk counted as bad, empty datagrams dropped by the stack | make -C fm board | fm_model audio and groups, fm_proto stats, fm_screen frame, the jack model | _system test_ | `py/fm/dv/test_board.py::test_board_radio`<br>`py/fm/dv/test_board.py::test_board_garbage` | covered |
+| FM-06 | proof | the network side for any datagrams, pace, back-pressure and audio/group rates (k-induction): the stack held only at a sample datagram's first byte, the sample FIFO never overfills and its fill marks ask for 1..64 x 512 samples, valid/ready samples to the core, a configuration only from a 'C' of 13+ bytes with all 12 bytes in, audio FIFO <= 512 and group FIFO <= 4 with 256 frames there before an audio datagram starts, AXI-Stream replies of 99 / 1056 bytes with their magic, started only with nothing waiting in the stack and the last reply's wire time (counted independently) gone by | make -C formal fm_udp | all tasks PASS; formal/mutate.py: 8 fm_udp_* mutants caught | _formal_ | `formal/fm_udp/fm_udp.sby:prove`<br>`formal/fm_udp/fm_udp.sby:cover` | covered |
+| FM-07 | system | on the board: Vivado timing and resources at 50 MHz, fm_host.py demo and a recording driving the board (audio and RDS == fm_host.py --model), the jack on headphones, the screen on a VGA monitor, keyboard tuning and seek | fm/scripts/build.tcl in Vivado; the board with fm_host.py | WNS/WHS >= 0; RDS and audio the same as fm_host.py --model | _lab_ |  | gap: Vivado and the board not run yet |
 
 ## Test reference forms
 

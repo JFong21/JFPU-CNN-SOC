@@ -579,6 +579,31 @@ MUTANTS = {
     "ab_udp_counter_live": ("../adsb/rtl/ab_udp.sv",
         "default: s_tdata = stw[8 * (3 - int'(sto[1:0])) +: 8];", "default: s_tdata = stv[5'(sto >> 2)][8 * (3 - int'(sto[1:0])) +: 8];",
         "ab_udp/ab_udp.sby:prove"),
+    # fm_udp (the FM receiver's network side)
+    "fm_udp_room_short": ("../fm/rtl/fm_udp.sv",
+        "<= 11'd1024 - 11'd513;", "<= 11'd1024 - 11'd512;",
+        "fm_udp/fm_udp.sby:prove"),
+    "fm_udp_fill_65": ("../fm/rtl/fm_udp.sv",
+        "if (d <= 32'd64) begin", "if (d <= 32'd65) begin",
+        "fm_udp/fm_udp.sby:prove"),
+    "fm_udp_cfg_short": ("../fm/rtl/fm_udp.sv",
+        "m_tuser.len >= 11'd13", "m_tuser.len >= 11'd12",
+        "fm_udp/fm_udp.sby:prove"),
+    "fm_udp_cfg_11": ("../fm/rtl/fm_udp.sv",
+        "if (kcfg && ci != 4'd12)", "if (kcfg && ci != 4'd11)",
+        "fm_udp/fm_udp.sby:prove"),
+    "fm_udp_audio_255": ("../fm/rtl/fm_udp.sv",
+        "af_used >= 10'd256 && have_r", "af_used >= 10'd255 && have_r",
+        "fm_udp/fm_udp.sby:prove"),
+    "fm_udp_audio_long": ("../fm/rtl/fm_udp.sv",
+        "s_tlast = bi == 11'd1023;", "s_tlast = bi == 11'd1027;",
+        "fm_udp/fm_udp.sby:prove"),
+    "fm_udp_no_gap": ("../fm/rtl/fm_udp.sv",
+        "13'((1056 + 66) * 4)", "13'd0",
+        "fm_udp/fm_udp.sby:prove"),
+    "fm_udp_reply_over_rx": ("../fm/rtl/fm_udp.sv",
+        "assign may_go = !rx_pend && hold == '0;", "assign may_go = hold == '0;",
+        "fm_udp/fm_udp.sby:prove"),
     # rl_game / rl_lane (the self-teaching game player): slips of a stage, a bit, a reset
     "rl_game_hit_wide": ("../rl/rtl/rl_game.sv",
         "if (ao <= 10'sd9) begin", "if (ao <= 10'sd10) begin",
@@ -613,7 +638,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct", "mlkem", "gx", "slam", "songid", "adsb", "rl"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct", "mlkem", "gx", "slam", "songid", "adsb", "rl", "fm"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",
