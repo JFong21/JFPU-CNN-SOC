@@ -299,8 +299,15 @@ of these drives again; the office map is less tidy than before (89.11). The peop
 simulation step aside when they pass the robot; in an earlier version of it one walked straight
 through the robot, filling every beam at 20 cm, and the board was lost (a real person next to the
 lidar blocks most of the view the same way; nothing here handles that). Someone who stands still
-for a few seconds becomes a wall, as a pallet should. The review's own warehouse script wasn't kept,
-so these numbers come from a warehouse written again to its description, not the same one. And all
+for a few seconds becomes a wall, as a pallet should. The review then ran this version in its own warehouse
+(shelves 0.6 m deep, aisles 3.4 m wide, a building wider than the map so the start sits near its
+edge, people who walk up and down the aisles at 0.8 m/s and don't step aside). With nobody about,
+all seven drives stayed within 44 cm (12-19 cm rms), the creep gone. With people, three drives of
+five were fine (25-29 cm at worst); in the other two the board was lost after 40 s and 79 s, both
+the same way: someone walking just ahead of the robot down its aisle, the same way at about its speed. Their
+back keeps stepping into cells they stood in a moment ago, which the map already has as a wall
+(L > 0), so the ldyn gate doesn't apply; the match follows them and the robot slides back on the
+map, about a cell a scan. Nothing here handles someone walking with the robot. And all
 of it is simulation: no real lidar, warehouse or board yet.
 
 ![the warehouse, seed 1: nobody about (left) and five people walking (right); green the board's path, orange the odometry's](img/89-warehouse.png)
