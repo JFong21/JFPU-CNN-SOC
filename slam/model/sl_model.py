@@ -35,15 +35,28 @@ frame, n ranges):
     score(dx, dy) = sum of raw(dx + a, dy + b) x BLUR[a + 1] x BLUR[b + 1] over a, b in -1..1,
     which is the same as matching against the map blurred by that kernel (a beam that lands a
     cell off a wall still scores; without it, matching a sparse young map sticks). Penalised
-    score ps = score - lxy (|dx| + |dy|) - lth |k| (it stays where the odometry says when the
-    scan can't tell, as in a long corridor or on an empty map). The best ps wins; ties: the
-    first in the order k, dy, dx ascending. pose = (px + 256 dx, py + 256 dy, pth + k step), clamped.
+    score ps = score - pxy (|dx| + |dy|) - pth, pxy = (lxy (used + 16)) >> 4, pth = (lth |k|
+    (used + 16)) >> 4, used = the beams used at that heading: the penalty grows with the score
+    it is weighed against, so lxy is a penalty a cell per 16 beams (+ 16: never 0, so a scan
+    with no beams keeps the prediction) (the odometry's word counts the same
+    however many beams come back; it stays where the odometry says when the scan can't tell,
+    as along a long aisle or on an empty map). The best ps wins; ties: the first in the order
+    k, dy, dx ascending. pose = (px + 256 dx, py + 256 dy, pth + k step), clamped.
     When cfg.match is off: pose = pred (mapping with the odometry alone).
  3. Update the map (when cfg.map), beams in order: a beam with r != 0 and r >= rmin; hit = r <=
     rmax; its end cell (x1, y1) from rot(x, y, min(r, rmax), 0, th + a0 + i da) >> 8; skipped if
     outside the map. The cells of the line from the robot's cell (x >> 8, y >> 8) to (x1, y1)
     (line(): Bresenham, max(|dx|, |dy|) + 1 cells) get L - lfree, except the last, which gets
-    L + locc if hit (else L - lfree), each clamped to [-lmax, lmax].
+    L + locc if hit and L >= 0 there (a wall hit), L + ldyn if hit and L < 0 (the map says the
+    cell is free: most likely someone walking by, so it counts for little; a new object that
+    stays still gets in after a while), else L - lfree; each clamped to [-lmax, lmax].
+    Walls join up: when this beam is a wall hit and the beam before it (i - 1) was too, and
+    their end cells are at most gap cells apart (max(|dx|, |dy|)), the cells between them
+    (line(prev end, this end) without its two ends) get L + locc. At a grazing angle a lidar's
+    beams land far apart on a wall (34 cm at 6 m along a 1.25 m-away aisle wall); left as
+    dots, the map rewards the pose that puts the next scan's beams on the same dots, and the
+    match sticks where it was (the aisle creep); joined, the wall is a line, and sliding along
+    it scores the same. gap = 0: no joining.
  4. The overlay (the screen's layers, 1 bit a cell each): the scan layer loses last scan's dots
     and gets this scan's hit cells; the SLAM path layer gets line(old pose cell, new pose cell),
     the odometry layer line(old dr cell, new dr cell) (the first scan: a dot).
@@ -64,11 +77,12 @@ NBMAX = 720                     # beams a scan at most
 KMAX = 15                       # heading candidates -K..K, K <= KMAX
 PMAX = MAP * 256 - 1            # pose limit (Q8)
 START = (256 * 256, 256 * 256, 0)
+LTH_DEF = 8
 
 COS = [int(round(math.cos(2 * math.pi * i / 4096) * (1 << 22) / CELL_MM)) for i in range(4096)]
 
-CFG_DEF = dict(k=10, step=64, lxy=4, lth=2, locc=24, lfree=3, lmax=100, rmin=150, rmax=12000,
-               match=1, map=1, sx=START[0], sy=START[1], sth=START[2])
+CFG_DEF = dict(k=10, step=64, lxy=128, lth=LTH_DEF, locc=24, lfree=3, lmax=100, rmin=150, rmax=12000,
+               match=1, map=1, sx=START[0], sy=START[1], sth=START[2], gap=20, ldyn=2)
 
 # ---- network ------------------------------------------------------------------------------------
 PORT = 28960
@@ -192,7 +206,8 @@ class Slam:
                 for b in range(2 * BR + 1):
                     score += kern[a, b] * raw[a:a + NW, b:b + NW]
             o = np.arange(-W, W + 1)
-            pen = c["lxy"] * (np.abs(o)[:, None] + np.abs(o)[None, :]) + c["lth"] * abs(k)
+            pxy, pth = (c["lxy"] * (used + 16)) >> 4, (c["lth"] * abs(k) * (used + 16)) >> 4
+            pen = pxy * (np.abs(o)[:, None] + np.abs(o)[None, :]) + pth
             ps = score - pen
             j = int(np.argmax(ps))                           # first of the largest, dy-major
             if best is None or ps.flat[j] > best[0]:
@@ -207,22 +222,32 @@ class Slam:
         L = self.L
         x0, y0 = pose[0] >> 8, pose[1] >> 8
         dots = []
-        lmax, locc, lfree = c["lmax"], c["locc"], c["lfree"]
+        lmax, locc, lfree, gap = c["lmax"], c["locc"], c["lfree"], c["gap"]
+
+        def clamp(v):
+            # both ways: a cell above a lowered lmax (config without a reset) comes down to it
+            return max(-lmax, min(lmax, v))
+        prev = None                     # the last beam's end, if it was a wall hit (joins the next)
         for i, r in enumerate(ranges):
             if r == 0 or r < c["rmin"]:
+                prev = None
                 continue
             hit = r <= c["rmax"]
             ex, ey = rot(pose[0], pose[1], min(r, c["rmax"]), 0, pose[2] + a0 + i * da)
             x1, y1 = ex >> 8, ey >> 8
             if not (0 <= x1 < MAP and 0 <= y1 < MAP):
+                prev = None
                 continue
             if c["map"]:
                 cells = line(x0, y0, x1, y1)
                 for (x, y) in cells[:-1]:
-                    # clamped both ways: a cell above a lowered lmax (config without a reset) comes down to it
-                    L[y, x] = max(-lmax, min(lmax, L[y, x] - lfree))
-                v = L[y1, x1] + (locc if hit else -lfree)
-                L[y1, x1] = max(-lmax, min(lmax, v))
+                    L[y, x] = clamp(L[y, x] - lfree)
+                wall = hit and L[y1, x1] >= 0
+                L[y1, x1] = clamp(L[y1, x1] + ((locc if wall else c["ldyn"]) if hit else -lfree))
+                if wall and prev is not None and max(abs(x1 - prev[0]), abs(y1 - prev[1])) <= gap:
+                    for (x, y) in line(prev[0], prev[1], x1, y1)[1:-1]:
+                        L[y, x] = clamp(L[y, x] + locc)
+                prev = (x1, y1) if wall else None
             if hit:
                 dots.append((x1, y1))
         return dots
@@ -396,16 +421,16 @@ def scan_bytes(rec):
 
 
 def cfg_bytes(c):
-    return b"SLC" + struct.pack(">BHBBBBBHHBIIH", c["k"], c["step"], c["lxy"], c["lth"], c["locc"], c["lfree"],
+    return b"SLC" + struct.pack(">BHBBBBBHHBIIHBB", c["k"], c["step"], c["lxy"], c["lth"], c["locc"], c["lfree"],
                                 c["lmax"], c["rmin"], c["rmax"], (c["map"] << 1) | c["match"], c["sx"], c["sy"],
-                                c["sth"])
+                                c["sth"], c["gap"], c["ldyn"])
 
 
 def cfg_as_board(c):
     """the configuration as the board keeps it from cfg_bytes (k <= KMAX, 7-bit log-odds, start in the map)"""
     c = dict(c)
     c["k"] = min(c["k"], KMAX)
-    for f in ("locc", "lfree", "lmax"):
+    for f in ("locc", "lfree", "lmax", "ldyn"):
         c[f] &= 0x7F
     c["sx"], c["sy"] = min(c["sx"], PMAX), min(c["sy"], PMAX)
     return c

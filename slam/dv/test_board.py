@@ -178,7 +178,7 @@ def _counted_bad(pl):
         n = int.from_bytes(pl[18:20], "big")
         return n == 0 or n > M.NBMAX or len(pl) != 24 + 2 * n
     if cmd == b"C":
-        return len(pl) != 26
+        return len(pl) != 28
     if cmd == b"M":
         return len(pl) != 5
     return cmd not in (b"R", b"Q")

@@ -6,7 +6,8 @@
 // ever selected by a multiplexer.
 // Readout (go): the ring turns 19 times more, rows cleared behind it. At turns 0..16, rows 0..2
 // are raw dy = j-9..j-7: stage A blurs them ([1 2 1] down, then across: blurred row dy = j - 8, 17
-// lanes dx = -8..8) and takes the penalty off; stage B finds the row's best lane (ties: the lower
+// lanes dx = -8..8) and takes the penalty off (pxy (|dx| + |dy|) + pth, both worked out at go from
+// the beams used: pxy = (lxy (used + 16)) >> 4, pth = (lth |k| (used + 16)) >> 4); stage B finds the row's best lane (ties: the lower
 // dx); stage C keeps the best so far (strictly better only, so ties go to the earlier heading,
 // then row). first clears the best at a scan's first heading.
 module sl_acc import sl_pkg::*; (
@@ -31,6 +32,8 @@ module sl_acc import sl_pkg::*; (
     logic            rd;                       // readout under way
     logic signed [4:0] k_q;
     logic [9:0]      used_q;
+    logic [13:0]     pxy;                      // the heading's penalty a cell of shift
+    logic [17:0]     pth;                      // its heading penalty
 
     // ---- the ring -------------------------------------------------------------------------------
     always_ff @(posedge clk or negedge rst_n) begin
@@ -46,9 +49,16 @@ module sl_acc import sl_pkg::*; (
     logic a_v, b_v, c_v, last_a, last_b, last_c;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            rd <= 1'b0; turn <= '0; k_q <= '0; used_q <= '0;
+            rd <= 1'b0; turn <= '0; k_q <= '0; used_q <= '0; pxy <= '0; pth <= '0;
         end else if (!rd) begin
-            if (go) begin rd <= 1'b1; turn <= '0; k_q <= k; used_q <= used; end
+            if (go) begin
+                automatic logic [3:0]  ak = k[4] ? 4'(-k) : 4'(k);
+                automatic logic [9:0]  u16 = used + 10'd16;
+                automatic logic [17:0] pu = 18'(lxy) * 18'(u16);
+                automatic logic [21:0] tu = 22'(12'(lth) * 12'(ak)) * 22'(u16);
+                rd <= 1'b1; turn <= '0; k_q <= k; used_q <= used;
+                pxy <= pu[17:4]; pth <= tu[21:4];
+            end
         end else begin
             turn <= turn + 1'b1;
             if (turn == 5'(NR - 1)) rd <= 1'b0;
@@ -70,12 +80,11 @@ module sl_acc import sl_pkg::*; (
             if (rd && turn < 5'(NW)) begin
                 automatic logic [18:0] vs [NR];
                 automatic logic [4:0]  ady = (turn >= 5'd8) ? turn - 5'd8 : 5'd8 - turn;
-                automatic logic [4:0]  ak = k_q[4] ? 5'(-k_q) : 5'(k_q);
-                automatic logic [12:0] pdy = 13'(lxy) * 13'(ady) + 13'(lth) * 13'(ak);
+                automatic logic [18:0] pdy = 19'(pxy) * 19'(ady) + 19'(pth);
                 for (int l = 0; l < NR; l++) vs[l] = 19'(ring[0][l]) + 19'({ring[1][l], 1'b0}) + 19'(ring[2][l]);
                 for (int l = 0; l < NW; l++) begin
                     automatic logic [20:0] b = 21'(vs[l]) + 21'({vs[l + 1], 1'b0}) + 21'(vs[l + 2]);
-                    automatic logic [12:0] pdx = 13'(lxy) * 13'((l >= 8) ? l - 8 : 8 - l);
+                    automatic logic [17:0] pdx = 18'(pxy) * 18'((l >= 8) ? l - 8 : 8 - l);
                     bl_a[l] <= b;
                     ps_a[l] <= $signed(PSW'(b)) - $signed(PSW'(pdx)) - $signed(PSW'(pdy));
                 end

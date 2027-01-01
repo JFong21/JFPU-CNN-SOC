@@ -132,7 +132,7 @@ def test_datagrams():
     rec = dict(seq=7, ox=-5, oy=123456, oth=65535, a0=100, da=182, ranges=list(range(360)))
     b = M.scan_bytes(rec)
     assert len(b) == 24 + 720 and b[:4] == b"SLS\x00"
-    assert len(M.cfg_bytes(M.CFG_DEF)) == 26
+    assert len(M.cfg_bytes(M.CFG_DEF)) == 28
     import struct
     pl = b"SLP\x03" + struct.pack(">IIIHIIHIbbbBHI", 1, 2, 3, 4, 5, 6, 7, 8, -1, 2, -3, 0, 9, 10)
     r = M.parse_reply(pl)

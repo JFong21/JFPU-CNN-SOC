@@ -131,3 +131,23 @@ def test_config_mid_run():
     st = (items[:15] + [("C", dict(M.CFG_DEF, lmax=40))] + items[15:25] +
           [("C", dict(M.CFG_DEF, lmax=90, locc=60, lfree=20))] + items[25:] + [("M",), ("O",)])
     check(run("config_mid_run", st), model(st))
+
+
+def test_warehouse_people():
+    """the warehouse with five people walking (model/sl_warehouse.py): hits on cells the map has as
+    free (ldyn), wall hits joined to the beam before (gap), the penalty scaled by the beams used;
+    then the extremes of those settings (gap 0 and 255, ldyn 0 and 127, the largest penalties, the
+    widest search) without a reset. The model's map must depend on gap and ldyn here, so both
+    paths are exercised"""
+    items, _ = V.warehouse_items(70, seed=3, people=5, start=120)
+    cx = [dict(M.CFG_DEF, gap=0), dict(M.CFG_DEF, gap=255, ldyn=127),
+          dict(M.CFG_DEF, ldyn=0, lxy=255, lth=255, k=15), dict(M.CFG_DEF, lxy=1, lth=0, gap=3)]
+    st = items[:30]
+    for j, c in enumerate(cx):
+        st += [("C", c)] + items[30 + 10 * j:40 + 10 * j]
+    st += [("M",), ("O",), ("V",)]
+    m = model(st)
+    for alt in (dict(gap=0), dict(ldyn=M.CFG_DEF["locc"])):
+        a = model([("C", dict(M.CFG_DEF, **alt)), ("R",)] + items[:30])
+        assert (a.s.L != model(items[:30]).s.L).any(), alt
+    check(run("warehouse_people", st), m)

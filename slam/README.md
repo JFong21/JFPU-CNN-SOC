@@ -89,7 +89,7 @@ Every datagram starts `S` `L` and a command byte; numbers are big-endian (`sl_mo
   clocks, update clocks and total clocks, resets, map reads, configs, datagrams received, beams
   used, score, VGA frames, replies replaced (a reply that hadn't gone out when the next was ready).
 * Bad (counted, ignored; a datagram under 3 bytes is ignored without counting): not `SL`, an unknown command, a scan whose length isn't 24 + 2n or whose
-  n is 0 or over 720, a config that isn't 26 bytes, a map request that isn't 5 bytes or comes while
+  n is 0 or over 720, a config that isn't 28 bytes, a map request that isn't 5 bytes or comes while
   the last one is still being answered.
 
 ## The screen
