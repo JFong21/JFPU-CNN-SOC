@@ -35,21 +35,27 @@ module qs_lane import qs_pkg::*; (
         else if (re[W-1])             begin q1 <= 2'd2; x1 <= -r; y1 <= -i; end
         else                          begin q1 <= 2'd3; x1 <= -i; y1 <= r;  end
     end
+    // the slope products are registered here and compared in the next stage (a multiply and a
+    // 28-bit compare in one clock missed 100 MHz in Vivado)
     logic [1:0]  q2;
-    logic        yle, k1, k2;
+    logic        yle;
+    logic [18:0] lo2;
+    logic [27:0] h51, h171;
     logic [19:0] m;
     always_ff @(posedge clk) begin
         automatic logic        le = y1 <= x1;
         automatic logic [18:0] hi = le ? x1 : y1;
         automatic logic [18:0] lo = le ? y1 : x1;
-        automatic logic [27:0] l8 = {lo, 8'd0};
-        q2  <= q1;
-        yle <= le;
-        k1  <= l8 > 28'(hi) * 28'd51;
-        k2  <= l8 > 28'(hi) * 28'd171;
-        m   <= 20'(hi) + 20'(lo >> 2) + 20'(lo >> 3);
+        q2   <= q1;
+        yle  <= le;
+        lo2  <= lo;
+        h51  <= 28'(hi) * 28'd51;
+        h171 <= 28'(hi) * 28'd171;
+        m    <= 20'(hi) + 20'(lo >> 2) + 20'(lo >> 3);
     end
     always_ff @(posedge clk) begin
+        automatic logic       k1 = {lo2, 8'd0} > h51;
+        automatic logic       k2 = {lo2, 8'd0} > h171;
         automatic logic [2:0] sub = 3'(k1) + 3'(k2);
         automatic logic [2:0] idx = yle ? sub : 3'd4 - sub;
         automatic logic [4:0] L = '0;

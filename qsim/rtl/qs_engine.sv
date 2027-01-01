@@ -304,7 +304,7 @@ module qs_engine import qs_pkg::*; (
     logic [TW-1:0] tacc, macc [NQ], cprev;
     logic          found, f_pend;
     logic [PW-1:0] cap_p [LANES], lpd [LANES][5];
-    logic [TW-1:0] cap_c;
+    logic [TW-1:0] cap_r;          // thr - the sum before the sample's group (>= 0)
     logic [15:0]   cap_base;
     logic [W-1:0]  mxacc;
     logic [31:0]   satacc;
@@ -317,7 +317,7 @@ module qs_engine import qs_pkg::*; (
     end
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            tacc <= '0; cprev <= '0; found <= 1'b0; f_pend <= 1'b0; cap_c <= '0; cap_base <= '0;
+            tacc <= '0; cprev <= '0; found <= 1'b0; f_pend <= 1'b0; cap_r <= '0; cap_base <= '0;
             for (int q = 0; q < NQ; q++) macc[q] <= '0;
             for (int r = 0; r < LANES; r++) cap_p[r] <= '0;
             mxacc <= '0; satacc <= '0;
@@ -340,27 +340,36 @@ module qs_engine import qs_pkg::*; (
             end
             // s24: tacc includes this group; cprev is the sum before it; lpd[*][4] its lanes' p
             if (f_pend && !found && tacc > pthr) begin
-                found <= 1'b1; cap_c <= cprev; cap_base <= sbase[24];
+                found <= 1'b1; cap_r <= pthr - cprev; cap_base <= sbase[24];
                 for (int r = 0; r < LANES; r++) cap_p[r] <= lpd[r][4];
             end
         end
     end
 
     // ---- the scan of the sample's group (natural order: chosen bits 0..3, lane r = index bits) ----
+    // The running sum passes thr at lane k when p_k > rem_k = thr - (the sum before lane k): one
+    // compare a clock, the subtraction beside it, and the lanes' p shifted past (no 16-way mux).
     logic [4:0]    sk;
-    logic [TW-1:0] sacc;
+    logic [TW-1:0] rem;
+    logic [PW-1:0] sp [LANES];
     logic          scan_done;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin sk <= '0; sacc <= '0; scan_done <= 1'b0; sample <= '0; end
-        else if (es != E_SCAN) begin
+        if (!rst_n) begin
+            sk <= '0; rem <= '0; scan_done <= 1'b0; sample <= '0;
+            for (int r = 0; r < LANES; r++) sp[r] <= '0;
+        end else if (es != E_SCAN) begin
             sk <= '0; scan_done <= 1'b0;
         end else if (!scan_done) begin
             if (!found) begin
                 sample <= 16'((1 << ((nq < 5'd4) ? 4 : int'(nq))) - 1); scan_done <= 1'b1;
             end else begin
-                automatic logic [TW-1:0] a = ((sk == '0) ? cap_c : sacc) + TW'(cap_p[sk[3:0]]);
-                sacc <= a;
-                if (a > pthr || sk == 5'd15) begin sample <= cap_base | 16'(sk[3:0]); scan_done <= 1'b1; end
+                // the first step reads the capture itself (it can land in the clock the scan starts)
+                automatic logic          first = (sk == '0);
+                automatic logic [PW-1:0] p0 = first ? cap_p[0] : sp[0];
+                automatic logic [TW-1:0] r0 = first ? cap_r : rem;
+                if (TW'(p0) > r0 || sk == 5'd15) begin sample <= cap_base | 16'(sk[3:0]); scan_done <= 1'b1; end
+                rem <= r0 - TW'(p0);
+                for (int r = 0; r < LANES - 1; r++) sp[r] <= first ? cap_p[r + 1] : sp[r + 1];
                 sk <= sk + 1'b1;
             end
         end
