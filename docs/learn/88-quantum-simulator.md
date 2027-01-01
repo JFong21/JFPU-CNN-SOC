@@ -244,12 +244,30 @@ walker).
 
 ## 88.12 What it reaches on the chip
 
-Vivado hasn't been run yet. The open-source estimate (`make -C qsim est`, guide 31) gives 196
-DSP48E1 (of 240), 88 RAMB36 (of 135), about 31k LUT and 31k FF, with the worst 100 MHz paths
-estimated at about 9 ns in the controller and the engine (two slower paths found this way were
-fixed before Vivado: the bars' division used a variable shifter, and the measurement compare
-subtracted in the same clock; both now do less per clock). The estimate is known to be rough
-(guide 31), so the Vivado numbers will go here.
+Vivado 2023.2, xc7a100t, at 120fc34 (the reviewed head):
+
+| | |
+|---|---|
+| timing | 100 MHz met: WNS +0.318 ns (reset recovery), worst ordinary setup path +0.368 ns; WHS +0.013 ns; the 50 MHz network side +3.302 ns |
+| LUT | 23,616 of 63,400 (37 %) |
+| FF | 18,198 (14 %) |
+| block RAM | 88 of 135 tiles (65 %) |
+| DSP | 192 of 240 (80 %) |
+| build | 8 minutes, no critical warnings |
+
+The first build missed 100 MHz by 0.257 ns. Two paths were too long: each lane multiplied by the
+slope constants and compared in the same clock (DSP, then a 28-bit carry chain), and the shot scan
+picked a lane's p through a 16-way multiplexer, added it to a 52-bit running sum and compared that
+with the threshold, 20 logic levels in one clock. The lane now registers the products and compares
+in the next clock (the same latency: the compare moved into the stage that had room), and the scan
+keeps the *remainder* (threshold minus the sum so far), so each clock is one compare and one
+subtraction side by side, with the lanes' p shifted past instead of selected. That gave +0.5 ns.
+The margin left is all wiring: the reset reaching every register and the coefficients driving the
+DSPs' inputs across the chip.
+
+The open-source estimate (guide 31) had said 196 DSP, 88 RAMB36, about 31k LUT and worst paths near
+9 ns: right on the memories, 30 % high on LUTs, and, as guide 31 warns, it did not see the two
+paths Vivado found. The board itself hasn't been run yet.
 
 ## 88.13 Try it
 

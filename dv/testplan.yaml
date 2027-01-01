@@ -4865,4 +4865,4 @@ sections:
     no_bins: "lab"
     tests: []
     status: gap
-    open: "Vivado not run yet (OSS estimate 196 DSP, 88 RAMB36, ~31k LUT); board not run"
+    open: "Vivado 100 MHz met at 120fc34 (WNS +0.318 ns reset recovery, setup +0.368, WHS +0.013; 23,616 LUT, 18,198 FF, 88 BRAM, 192 DSP); first build cb29a1e missed by 0.257 ns (lane slope compare, shot scan), fixed in bf9d5f6; board not run"

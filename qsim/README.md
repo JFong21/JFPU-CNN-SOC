@@ -29,8 +29,8 @@ state), gate coefficients 25-bit. Against a float64 simulator, random circuits (
 keep fidelity above 1 - 10^-4 at 3, 8, 12 and 16 qubits (16 qubits, 150 gates: about 5 x 10^-7);
 Grover on 12 qubits (1,312 gates) 0.99998; a 16-qubit QFT is exact to the last bit of the model.
 
-Size (open-source estimate, `make -C qsim est`): 196 DSP48E1, 88 RAMB36, about 31k LUT and 31k FF.
-Vivado hasn't been run yet, and nor has the board.
+Vivado 2023.2 (xc7a100t) at 120fc34: 100 MHz met, WNS +0.318 ns, WHS +0.013 ns; 23,616 LUT,
+18,198 FF, 88 of 135 block RAM tiles, 192 of 240 DSPs. The board itself hasn't been run yet.
 
 ## Numbers
 
