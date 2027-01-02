@@ -117,3 +117,13 @@ PH = {
 
 # schwa and the reduced vowels: an unstressed AH (AH0) is a schwa, shorter and central
 SCHWA = vowel(500, 1400, 2500, 70, b=(80, 100, 160), av=56)
+
+# The table above is the textbook voice. The voice that ships adds the changes model/tune.py found by
+# listening with speech recognizers (voice.py, voice_tuned.json); TTS_VOICE=textbook keeps the table
+# as written.
+import copy as _copy  # noqa: E402
+
+import voice as _voice  # noqa: E402
+
+PH_TEXTBOOK, SCHWA_TEXTBOOK = _copy.deepcopy(PH), _copy.deepcopy(SCHWA)
+_voice.apply(PH, SCHWA, _voice.state(), _voice.specs(PH_TEXTBOOK))
