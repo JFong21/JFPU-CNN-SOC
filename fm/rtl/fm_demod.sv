@@ -61,11 +61,15 @@ module fm_demod (
         end
     end
 
-    // quality: a clock behind ov (mag is registered with it)
-    logic               q1;
+    // quality: a clock behind ov (mag is registered with it). The variance takes three clocks (the
+    // deviation, its square, the average: one clock for all three was the chip's worst path, a
+    // 44 x 44 multiply between two adders); demodulated samples are 8 input samples (8 SPC clocks) apart.
+    logic               q1, q2, q3;
     logic [51:0]        va;                  // var_q x 2^10, full precision
     logic signed [24:0] dev;
     logic signed [20:0] dq;
+    logic signed [20:0] dq_r;                // the deviation, at q2
+    logic [41:0]        sq;                  // its square, at q3
     logic [15:0]        a8;
     always_comb begin
         dev = $signed({1'b0, mag, 4'd0}) - $signed({1'b0, m1});
@@ -74,15 +78,19 @@ module fm_demod (
     end
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            q1 <= 1'b0; m1 <= '0; var_q <= '0; va <= '0; pw <= '0;
+            q1 <= 1'b0; q2 <= 1'b0; q3 <= 1'b0; m1 <= '0; var_q <= '0; va <= '0; pw <= '0; dq_r <= '0; sq <= '0;
         end else begin
-            q1 <= ov;
+            q1 <= ov; q2 <= q1; q3 <= q2;
             if (q1) begin
-                automatic logic [51:0] vn = va + 52'($signed(44'(dq) * 44'(dq))) - (va >> 10);
+                dq_r  <= dq;
                 m1    <= 24'($signed({1'b0, m1}) + (dev >>> 8));
+                pw    <= 33'($signed({2'b0, pw}) + (($signed({3'b0, 32'(a8) * 32'(a8)}) - $signed({2'b0, pw})) >>> 10));
+            end
+            if (q2) sq <= 42'($signed(44'(dq_r) * 44'(dq_r)));
+            if (q3) begin
+                automatic logic [51:0] vn = va + 52'(sq) - (va >> 10);
                 va    <= vn;
                 var_q <= 42'(vn >> 10);
-                pw    <= 33'($signed({2'b0, pw}) + (($signed({3'b0, 32'(a8) * 32'(a8)}) - $signed({2'b0, pw})) >>> 10));
             end
         end
     end

@@ -90,7 +90,9 @@ module nexys_a7_fm_top #(
     // reset: the MMCM losing lock clears it at once (locked comes straight from a flip-flop
     // inside the MMCM, so it can't glitch); the button is sampled on the clock, which keeps a
     // gate (that could glitch) off the asynchronous clear. Released 4 clocks after both are up.
-    logic [3:0] rst_sr;
+    // rst_sr starts at 0 as the FPGA's flip-flops do after configuration; without it a simulation
+    // with random start values could run the first clock edge out of reset (seen in the review)
+    logic [3:0] rst_sr = '0;
     logic       rst_n;
     always_ff @(posedge eth_clk or negedge locked) begin
         if (!locked)          rst_sr <= '0;

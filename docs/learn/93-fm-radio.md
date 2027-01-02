@@ -290,6 +290,14 @@ high), 10.0k flip-flops, 79 DSPs, 23 RAMB36 + 10 RAMB18, and a worst logic path 
 (the ASRC's loop) against the 20 ns clock. nextpnr placed and routed it at 44.6 MHz; it is usually
 30..45 % pessimistic, so 50 MHz should close, but that is for Vivado to say.
 
+The review ran nextpnr again with two seeds: 37.8 and 41.6 MHz, both with the same worst path, which
+depth.py ranks low because it doesn't weigh DSP cascades: the demodulator's signal-quality variance
+did the deviation (an adder), its square (a 44 × 44 multiply, two DSPs in a row) and the running
+average (a 52-bit adder) in one clock, 26 ns. It only needs an answer once per demodulated sample
+(every 160 clocks), so it now takes three clocks, same numbers: 47.5 and 45.3 MHz. The worst paths
+left are the RDS loop update (21 ns, 15 ns of it routing) and netstack's engine (22 ns, almost all
+routing), both places where Vivado's router does much better than nextpnr's.
+
 The first estimate was 30.8 MHz. Four paths were split over two clocks, each checked to stay bit exact:
 
 - the output scaling, out = (7y + 8) >> 4, made a 43 × 43-bit multiplier (three DSPs in a row) for
