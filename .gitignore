@@ -29,3 +29,6 @@ sboot/coverage.dat
 
 learn/ml/data/
 manycore/formal/*/*_*/
+tts/data/
+tts/dv/build/
+tts/model/__pycache__/
