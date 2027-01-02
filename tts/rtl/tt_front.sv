@@ -168,6 +168,16 @@ module tt_front #(
     end
     wire [4:0] kc = (s_j < wn) ? w[s_j] : 5'd0;           // the word's byte s_j (0 past the end)
 
+    // The word letters' and the descriptor queue's writes, in processes of their own without a reset
+    // (in the state machine's process, which has an asynchronous reset, Vivado would make them flip-
+    // flops rather than LUT RAM: guide 31). Same conditions as the state machine's S_NEXT / A_APP and
+    // S_PHR branches below, same clock.
+    always_ff @(posedge clk)
+        if (!abort && st == S_NEXT && ai != 3'd4 && act[ai[1:0]] == A_APP && !b_dig)
+            w[wn] <= b_apo ? 5'd27 : 5'(bl - 8'h60);
+    always_ff @(posedge clk)
+        if (!abort && st == S_PHR && cnt != 8'd0 && dq_n != 5'd16) dq[dq_t] <= {cstart, cnt, cut ? 2'd1 : bt};
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             st <= S_IDLE; b <= '0; in_take <= 1'b0; ai <= '0; bt <= '0;
@@ -244,7 +254,6 @@ module tt_front #(
                                     dg[dn] <= 4'(bl - 8'h30);
                                     dn     <= dn + 3'd1;
                                 end else begin
-                                    w[wn] <= b_apo ? 5'd27 : 5'(bl - 8'h60);
                                     wn    <= wn + 5'd1;
                                 end
                             end
@@ -513,7 +522,6 @@ module tt_front #(
                     if (cnt == 8'd0) st <= S_NEXT;
                     else if (dq_n != 5'd16) begin
                         push      = 1'b1;
-                        dq[dq_t] <= {cstart, cnt, cut ? 2'd1 : bt};
                         dq_t     <= dq_t + 4'd1;
                         cstart   <= wr;
                         cnt      <= '0;

@@ -5179,7 +5179,7 @@ sections:
     status: covered
   - id: TTS-05
     kind: system
-    title: "the whole board top from its pins: a sentence with a number over the UART pin, a question typed at the PS/2 pins with a backspace, a switch change (speed, pitch) between them: the bytes into the front end and the screen operations == ui.Editor, the phrases the frame engine started == tts_model.Front, every frame and sample == tts_model.render with the logged phrase starts, aborts and switches, the audio pin == x3 + interpolation + delta-sigma, a whole 640x480 VGA frame == ui.render of ui.Console and the chart"
+    title: "the whole board top from its pins: a sentence with a number over the UART pin, a question typed at the PS/2 pins with a backspace, a switch change (speed, pitch) between them: the bytes into the front end and the screen operations == ui.Editor, the phrases the frame engine started == tts_model.Front, every frame and sample == tts_model.render with the logged phrase starts, aborts and switches, the audio pin == x3 + interpolation + delta-sigma, a whole 640x480 VGA frame == ui.render of ui.Console and the chart, and HS/VS at the pins from power-up: 800 x 525 periods, 96-pixel and 2-line pulses, VS on a line start, every pixel where the syncs put it, no colour in blanking"
     stimulus: "make -C tts board"
     check: "ui.Kbd/Editor/Console/render, tts_model.Front/render, synth's delta-sigma model"
     no_bins: "system test"

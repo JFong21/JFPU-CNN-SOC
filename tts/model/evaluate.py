@@ -183,8 +183,12 @@ def main():
     p("|---|---|---|---|")
     p("| word error rate, %d sentences (%d words) from Alice and Sense and Sensibility | %d | **%.1f %%** | "
       "**%.1f %%** |" % (si["n"], si["words"], si["n"], 100 * si["ours"], 100 * si["espeak"]))
-    p("| isolated held-out words not in the dictionary, word wrong | %d | %.1f %% | %.1f %% |"
+    p("| isolated words of the CMUdict test split, not in the dictionary, word wrong | %d | %.1f %% | %.1f %% |"
       % (wi["n"], 100 * wi["ours"], 100 * wi["espeak"]))
+    p("")
+    p("The isolated words are spoken by the shipped system, whose tree was trained on all of CMUdict, "
+      "test split included: they are not new words to it (section 1's held-out table is). eSpeak may "
+      "have them in its own dictionary too. Whisper fails most isolated rare words from either voice.")
     p("")
     gap = si["ours"] - si["espeak"]
     p("**The gap:** on sentences the recognizer gets %.1f %% of our words wrong against %.1f %% of eSpeak's, "

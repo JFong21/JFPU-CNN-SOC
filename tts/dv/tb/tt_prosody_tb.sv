@@ -23,7 +23,7 @@ module tt_prosody_tb;
     always_ff @(posedge clk) rd <= ram[ra];
     assign q_v = qh < nq && nfr_done >= lead;
     assign q_start = ds[qh]; assign q_len = dl[qh]; assign q_bt = db[qh];
-    always @(posedge clk) if (q_pop) qh <= qh + 1;
+    always @(posedge clk) if (rst_n && q_pop) qh <= qh + 1;   // (outputs are random before the first reset edge)
     int nfr_done = 0;
     initial begin
         if (!$value$plusargs("in=%s", fn)) fn = "phr.txt";
@@ -63,5 +63,5 @@ module tt_prosody_tb;
         end
         $finish;
     end
-    always @(posedge clk) if (rel) $display("R %0d", rel_len);
+    always @(posedge clk) if (rst_n && rel) $display("R %0d", rel_len);
 endmodule

@@ -24,8 +24,8 @@ module tt_front_tb;
     end
     assign in_v = rst_n && pos < n;
     assign in_d = text[pos];
-    always @(posedge clk) if (in_take) pos <= pos + 1;
-    always @(posedge clk) if (w_v) $display("W %0d", w_src);
+    always @(posedge clk) if (rst_n && in_take) pos <= pos + 1;   // (outputs are random before the first reset edge)
+    always @(posedge clk) if (rst_n && w_v) $display("W %0d", w_src);
     int maxu = 0;
     always @(posedge clk) if (rst_n && int'(dut.used) > maxu) maxu = int'(dut.used);   // (random before reset)
     // drain: wait slow clocks, then read the phrase's tokens and pop it

@@ -154,6 +154,12 @@ def check(d, log, end, acts, final_sw):
     cols = [U.pack_col(U.chart_col(fr)) for fr in trace_fr]
     vga = np.loadtxt(os.path.join(d, "vga.txt"), dtype=str)
     assert len(vga) == 640 * 480
+    # the syncs at the pins put every pixel where the picture does (and 800 x 525 timing, no colour in
+    # blanking, counted by the bench from power-up)
+    assert end["X"][0] == 0, "%d VGA timing errors at the pins" % end["X"][0]
+    assert (vga[:, 4].astype(int) == vga[:, 0].astype(int)).all() and \
+        (vga[:, 5].astype(int) == vga[:, 1].astype(int)).all(), "pixel not where the syncs put it"
+    assert end["V"][0] >= 2
     got = np.array([int(v, 16) for v in vga[:, 2]]).reshape(480, 640)
     wp = vga[:, 3].astype(int).reshape(480, 640)
     assert not trace_fr[-1]["busy"], "still speaking when the VGA frame was taken"

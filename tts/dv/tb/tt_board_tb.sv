@@ -8,7 +8,7 @@
 //                        "A <frame>" an abort is applied, "W <frame> <spd> <f0top>" switches from then, "F <17 tracks>" per frame, "S <smp>" per
 //                        sample, "O <byte>" per byte into the front end, "C <op> <ch>" per screen op;
 //               pins.txt the audio pin at each modulator step, 32 characters per 48.8 kHz tick;
-//               vga.txt  "<x> <y> <rgb hex> <chart write pointer>" for the 640 x 480 visible pixels; end.txt LEDs, syncs.
+//               vga.txt  "<x> <y> <rgb hex> <chart write pointer> <x, y from the syncs>" for the 640 x 480 visible pixels; end.txt LEDs, syncs.
 module tt_board_tb;
     logic clk = 0;
     always #5 clk = !clk;
@@ -101,7 +101,7 @@ module tt_board_tb;
         @(posedge clk iff dut.u_core.tick);
         #1;
         fe = $fopen({sdir, "/end.txt"}, "w");
-        $fwrite(fe, "L %0d\nV %0d %0d\nN %0d\n", led, nvs, nhs, nfs);
+        $fwrite(fe, "L %0d\nV %0d %0d\nN %0d\nX %0d\n", led, nvs, nhs, nfs, vga_err);
         for (int q = 0; q < 640; q++) $fwrite(fe, "H%0d %0d\n", q, dut.u_core.u_vga.chart[q]);
         $fclose(fe);
         $fclose(fo);
@@ -113,13 +113,39 @@ module tt_board_tb;
     // addresses were taken at the enable before: its chart column came from the write pointer then.
     logic ce_q = 0;
     int   w_e = 0, w_prev = 0;
+    // The syncs, from the pins alone: hx counts pixels since HS fell (HS falls 656 pixels into a line:
+    // 640 + 16 front porch), vl lines since VS fell (at the start of line 490). From them a monitor's
+    // idea of the pixel (hx - 144, vl - 35); vga_err counts any period, pulse width or VS/HS alignment
+    // that isn't 640x480 at 60 Hz (800 x 525, HS 96, VS 2 lines), a visible pixel where the syncs put
+    // blanking (or the reverse), and colour during blanking.
+    int   hx = -1, vl = -1, vga_err = 0, sx, sy;
+    logic phs = 1, pvs = 1;
     always @(posedge clk) begin
         #3;
+        if (ce_q && rst_n) begin
+            if (phs && !hs) begin
+                if (hx >= 0 && hx != 799) vga_err++;
+                hx = 0;
+            end else if (hx >= 0) hx++;
+            if (!phs && hs && hx != 96) vga_err++;
+            if (pvs && !vs) begin
+                if (hx != 144 || (vl >= 0 && !(vl == 524 && hx == 144))) vga_err++;
+                vl = 0;
+            end else if (vl >= 0 && hx == 144) vl++;
+            if (!pvs && vs && !(vl == 2 && hx == 144)) vga_err++;
+            phs = hs; pvs = vs;
+            sx = hx - 144; sy = vl - 35;
+            if (hx >= 0 && vl >= 0) begin
+                if ((sx >= 0 && sx < 640 && sy >= 0 && sy < 480) != dut.u_core.px_de) vga_err++;
+                if (!(sx >= 0 && sx < 640 && sy >= 0 && sy < 480) && {r, g, b} != 12'd0) vga_err++;
+            end
+        end
         if (ce_q) begin
             if (grab && !grabbing && dut.u_core.px_de && dut.u_core.px_x == 0 && dut.u_core.px_y == 0)
                 grabbing = 1;
             if (grabbing && dut.u_core.px_de) begin
-                $fwrite(fv, "%0d %0d %h %0d\n", dut.u_core.px_x, dut.u_core.px_y, {r, g, b}, w_prev);
+                $fwrite(fv, "%0d %0d %h %0d %0d %0d\n", dut.u_core.px_x, dut.u_core.px_y, {r, g, b}, w_prev,
+                        sx, sy);
                 npix++;
                 if (npix == 640 * 480) grabbing = 0;
             end
@@ -131,6 +157,7 @@ module tt_board_tb;
 
     always @(posedge clk) begin
         #2;
+        if (rst_n) begin                            // (outputs are random before the first reset edge)
         ds_q <= dut.u_core.ds_stb;                  // the pin changes at the clock after the step
         if (ds_q) begin
             bits = {bits, aud_pin === 1'b0 ? "0" : "1"};
@@ -165,5 +192,6 @@ module tt_board_tb;
         hs_q <= hs; vs_q <= vs;
         if (hs_q && !hs) nhs++;
         if (vs_q && !vs) nvs++;
+        end
     end
 endmodule

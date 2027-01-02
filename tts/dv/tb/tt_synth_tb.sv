@@ -21,7 +21,7 @@ module tt_synth_tb;
         #100 rst_n = 1;
     end
     // a frame per fstep, 37 clocks later
-    always @(posedge clk) if (fstep) begin
+    always @(posedge clk) if (rst_n && fstep) begin   // (outputs are random before the first reset edge)
         repeat (37) @(posedge clk);
         code = $fscanf(fd, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
                        v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12],
@@ -36,7 +36,7 @@ module tt_synth_tb;
     end
     int ns = 0;
     always @(posedge clk) begin
-        if (smp_v) begin
+        if (rst_n && smp_v) begin
             $display("S %0d", smp);
             ns++;
             if (ns == nsmp) begin
@@ -44,6 +44,6 @@ module tt_synth_tb;
                 $finish;
             end
         end
-        if (tick) $display("T %0d", s48);
+        if (rst_n && tick) $display("T %0d", s48);
     end
 endmodule

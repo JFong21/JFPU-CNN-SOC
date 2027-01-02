@@ -125,7 +125,7 @@ pixel every fourth clock; the phoneme being spoken is drawn inverted.
 | check | what it shows |
 |---|---|
 | `make -C tts test` (15) | the synthesizer sample for sample, its 48.8 kHz stream; the frame engine frame for frame (statement, question, every phoneme, a long phrase, speed and pitch switches, Esc); the front end token for token (numbers, spelling, the ring full, 300 random CMUdict words and junk) |
-| `make -C tts board` | the whole board from its pins: a sentence over the UART pin, a question on the PS/2 pins with a backspace, a switch change: editor bytes and screen operations, phrases, every frame and sample, the audio pin, and a whole VGA frame, all against the models |
+| `make -C tts board` | the whole board from its pins: a sentence over the UART pin, a question on the PS/2 pins with a backspace, a switch change: editor bytes and screen operations, phrases, every frame and sample, the audio pin, and a whole VGA frame, all against the models; the bench also follows HS and VS at the pins from power-up (800 x 525 timing, pulse widths, no colour in blanking) and checks every pixel sits where the syncs put it |
 | `make -C formal tt_edit` | the line editor for any input (below) |
 | `make -C tts eval` | the measurements in 94.7 |
 
@@ -149,7 +149,18 @@ Found during the work, in simulation against the models:
   summed the wrong taps, the pitch track reset to the switch's pitch instead of 125 Hz
 - two arrays written in a process with an asynchronous reset (the output FIFO and the phoneme
   positions) would have become 3,400 flip-flops in Vivado (see guide 31's blind spot): their writes
-  moved to processes of their own
+  moved to processes of their own. An independent review found four more the open-source estimate
+  had counted as LUT RAM (the key FIFO and the pending word in tt_edit, the word's letters and the
+  phrase queue in tt_front, about 850 bits that Vivado would have made flip-flops); their writes are
+  now decoded in processes without a reset too
+- the testbenches counted DUT outputs at the very first clock edge, before the asynchronous reset had
+  taken effect, when Verilator's random start values are showing: a random `q_pop` or `in_take`
+  skipped the first phrase or byte, so whether a test passed depended on the Verilator build's random
+  values. Every bench now ignores its DUT's outputs while reset is held
+- the board test took its VGA frame by the picture's own pixel counters and never looked at HS and VS.
+  Following the sync pins from power-up showed one spurious VS/HS pulse right after reset (the sync
+  pipeline's three stages weren't initialized); they now start idle, and the bench checks the sync
+  timing and where each pixel lands for every frame of the run
 
 ## 94.7 What it reaches
 
@@ -179,8 +190,9 @@ eSpeak NG 1.51:
 **The gap is real: the recognizer gets about half again as many of our words wrong as eSpeak's.**
 eSpeak is a mature system with thousands of hand-written rules, a large dictionary and a voice tuned
 for years; this one fits its rules in 40 block RAMs, has one segment table and simple prosody, and
-was tuned on 30 sentences. A small recognizer is also harsh on any synthetic voice (isolated unknown
-words fail 97 % vs 91 % for eSpeak), and no human listening test was done.
+was tuned on 30 sentences. A small recognizer is also harsh on any synthetic voice (isolated rare
+words fail 97 % vs 91 % for eSpeak; those words were in the shipped tree's training data, so
+that row is about the voice and the recognizer, not about guessing new words), and no human listening test was done.
 
 **Size and speed** (`make -C tts est`, the open-source flow of guide 31; estimates, not Vivado):
 about 5.3k LUTs (+200 as LUT RAM), 3.8k flip-flops, 7 DSPs, 43 RAMB36 + 20 RAMB18 (the tree alone is

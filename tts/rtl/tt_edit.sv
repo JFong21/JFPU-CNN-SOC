@@ -55,6 +55,13 @@ module tt_edit (
     wire k_dig  = k >= 8'h30 && k <= 8'h39;
     wire k_word = k_let || k_dig || k == 8'h27;
 
+    // The key FIFO's and the pending word's writes, in processes of their own without a reset: an array
+    // written in a process with an asynchronous reset becomes flip-flops in Vivado, not LUT RAM (guide
+    // 31). Same conditions as the state machine below, same clock.
+    always_ff @(posedge clk) if (key_v && kn != 5'd16) kq[kt] <= key;
+    always_ff @(posedge clk)
+        if (st == E_CON && c_rdy && c_op == 2'd0 && !(spell && (k_let || k_dig)) && k_word) p[pn] <= k;
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             kh <= '0; kt <= '0; kn <= '0; oh <= '0; ot <= '0; on <= '0; pn <= '0; pi <= '0;
@@ -68,7 +75,6 @@ module tt_edit (
             opush = 1'b0;
             od    = '0;
             abort <= 1'b0;
-            if (kpush) kq[kt] <= key;
             case (st)
                 E_IDLE: if (kn != 5'd0) begin
                     k    <= kq[kh];
@@ -110,7 +116,6 @@ module tt_edit (
                     if (c_op == 2'd1) st <= E_IDLE;
                     else if (c_op == 2'd0 && spell && (k_let || k_dig)) st <= E_ONE;
                     else if (c_op == 2'd0 && k_word) begin
-                        p[pn] <= k;
                         if (pn == 6'd39) begin pn <= 6'd40; st <= E_COMMIT; then_key <= 1'b0; then_cr <= 1'b0; end
                         else begin pn <= pn + 6'd1; st <= E_IDLE; end
                     end else st <= E_COMMIT;

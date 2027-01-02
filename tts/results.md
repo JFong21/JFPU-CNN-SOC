@@ -1,6 +1,6 @@
 # Talking keyboard: measured results
 
-Produced by `python3 tts/model/evaluate.py` (191 s). Every synthesized sample comes from `tts_model.py`, the model the RTL matches sample for sample (tts/dv). Nothing here was run on the board.
+Produced by `python3 tts/model/evaluate.py` (186 s). Every synthesized sample comes from `tts_model.py`, the model the RTL matches sample for sample (tts/dv). Nothing here was run on the board.
 
 ## 1. Pronunciation (words outside the exceptions dictionary vs CMUdict)
 
@@ -31,7 +31,9 @@ Recognizer: Whisper tiny.en (int8 ONNX, sherpa-onnx), which neither system was t
 | test | items | ours | eSpeak NG |
 |---|---|---|---|
 | word error rate, 100 sentences (926 words) from Alice and Sense and Sensibility | 100 | **54.6 %** | **36.0 %** |
-| isolated held-out words not in the dictionary, word wrong | 100 | 97.0 % | 91.0 % |
+| isolated words of the CMUdict test split, not in the dictionary, word wrong | 100 | 97.0 % | 91.0 % |
+
+The isolated words are spoken by the shipped system, whose tree was trained on all of CMUdict, test split included: they are not new words to it (section 1's held-out table is). eSpeak may have them in its own dictionary too. Whisper fails most isolated rare words from either voice.
 
 **The gap:** on sentences the recognizer gets 54.6 % of our words wrong against 36.0 % of eSpeak's, 18.7 points worse (1.52x the errors). eSpeak has a hand-written rule set of thousands of rules plus a large dictionary, and a tuned Klatt-style voice; this design has a 40k-node tree, 2048 exceptions, one segment table and simple prosody, in 100 % RTL. A small recognizer is also harsh on any synthetic voice; both numbers would be lower with a larger model or human listeners, and no human listening test was done.
 

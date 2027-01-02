@@ -74,7 +74,11 @@ module tt_vga #(
         hs  = !(hc >= 10'(H_VIS + H_FP) && hc < 10'(H_VIS + H_FP + H_SY));
         vs  = !(vc >= 10'(V_VIS + V_FP) && vc < 10'(V_VIS + V_FP + V_SY));
     end
-    logic        vis1, txt1, hs1, vs1, vis2, txt2, hs2, vs2, vis3, hs3, vs3, inv2;
+    logic        txt1, txt2, inv2;
+    // the sync and blanking pipeline starts idle (the bitstream's INIT values): without this the pins
+    // showed three pixels of whatever the stages held, a spurious VS/HS pulse, right after power-up
+    logic        vis1 = 1'b0, vis2 = 1'b0, vis3 = 1'b0;
+    logic        hs1 = 1'b1, hs2 = 1'b1, hs3 = 1'b1, vs1 = 1'b1, vs2 = 1'b1, vs3 = 1'b1;
     logic [9:0]  x1, y1, x2, y2, x3, y3;
     logic [10:0] cell1;
     logic [2:0]  attr2;
