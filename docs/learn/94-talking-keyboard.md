@@ -192,10 +192,15 @@ table after 94.8's tuning, which never heard these 100 sentences:
 | Moonshine tiny | 65.1 % | **30.7 %** | 33.6 % |
 | Parakeet TDT 0.6B (never used in tuning) | 13.1 % | **9.0 %** | 10.8 % |
 
-The first voice had a real gap: Whisper got half again as many of its words wrong as eSpeak's. The
-tuned voice is now ahead of eSpeak with all three recognizers. Whisper and Moonshine did the tuning,
-so part of their gain could be learning what those two models like; Parakeet is a much larger model
-of a different kind that took no part in it, and it agrees (13.1 → 9.0 %, against eSpeak's 10.8 %).
+The first voice had a real gap: Whisper got half again as many of its words wrong as eSpeak's.
+Against the first voice the tuned one is clearly better with all three recognizers. Against eSpeak
+it is lower with all three, but 100 sentences (926 words) can't always tell such differences from
+chance. A paired bootstrap over the sentences (`tts/results.md` gives the intervals) shows a clear
+lead only with Whisper (-7.3 points, 95 % interval -12.5 to -2.5). With Moonshine (-2.9, -9.6 to
++3.8) and with Parakeet (-1.8, -4.0 to +0.3) the two are level within the noise. Whisper and
+Moonshine did the tuning, so part of their gain could be learning what those two models like;
+Parakeet is a much larger model of a different kind that took no part in it. So the fair summary:
+**the tuned voice closed the gap to eSpeak**, and may be a little ahead; it doesn't clearly beat it.
 These are machines listening, not people: no human listening test was done, and eSpeak (a mature
 system with thousands of rules, a large dictionary and a voice tuned for years) may well still sound
 more natural to a person. Isolated rare words fail most of the time from either voice (90 % vs 91 %
@@ -266,13 +271,14 @@ sentences that contain that phoneme get better. 150 tuning sentences, about 2.5 
 cores (the sample engine runs under numba in `model/fastsynth.py`, checked equal to `tts_model` before
 every run). Three passes took the score from 2.82 to 1.50 (eSpeak: about 1.85); a fourth gained 0.003
 in its first 20 parameters and was stopped. 50 more sentences that the search never scored were
-checked along the way, and they improved with every pass:
+checked along the way (`sentences.check()`). They improved with every pass. The last rows are the shipped table
+(`voice_tuned.json` as committed) and eSpeak, which `make -C tts eval` measures again in `results.md`:
 
 | word errors on the 50 check sentences | Whisper | Moonshine | Parakeet |
 |---|---|---|---|
 | first voice | 60.7 % | 66.2 % | 8.7 % |
-| after pass 1 | 39.6 % | 44.2 % | 6.0 % |
-| after pass 3 | 26.0 % | 20.4 % | 5.3 % |
+| after pass 1 (from the tuning log) | 39.6 % | 44.2 % | 6.0 % |
+| shipped tuned voice | 25.1 % | 21.3 % | 5.8 % |
 | eSpeak NG | 38.0 % | 35.6 % | 7.1 % |
 
 **What it changed** (150 of the 278 values moved; `model/voice_tuned.json` has them all):

@@ -1,6 +1,6 @@
 # Talking keyboard: measured results
 
-Produced by `python3 tts/model/evaluate.py` (420 s). Every synthesized sample comes from the model the RTL matches sample for sample (tts/dv): `fastsynth.py`, checked equal to `tts_model.render` before the run. Nothing here was run on the board.
+Produced by `python3 tts/model/evaluate.py` (455 s). Every synthesized sample comes from the model the RTL matches sample for sample (tts/dv): `fastsynth.py`, checked equal to `tts_model.render` before the run. Nothing here was run on the board.
 
 ## 1. Pronunciation (words outside the exceptions dictionary vs CMUdict)
 
@@ -33,6 +33,24 @@ This number is flattering: the shipped tree was trained on every CMUdict word, s
 | Whisper tiny.en | 54.6 % | **28.6 %** | 36.0 % |
 | Moonshine tiny | 65.1 % | **30.7 %** | 33.6 % |
 | Parakeet TDT 0.6B | 13.1 % | **9.0 %** | 10.8 % |
+
+How sure: the difference in word error rate, in points, with a 95 % interval from a paired bootstrap over the 100 sentences (both voices resampled together). An interval that includes 0 is a difference these sentences can't tell from chance.
+
+| recognizer | tuned minus first voice | tuned voice minus eSpeak NG |
+|---|---|---|
+| Whisper tiny.en | -26.0 [-32.2, -20.0] | -7.3 [-12.5, -2.5] |
+| Moonshine tiny | -34.4 [-41.9, -26.8] | -2.9 [-9.5, +3.8] |
+| Parakeet TDT 0.6B | -4.1 [-6.5, -2.0] | -1.8 [-4.0, +0.3] |
+
+Reading it: an interval wholly below 0 is a real gain. Against eSpeak the tuned voice is clearly ahead with Whisper tiny.en, and level with it within the noise of these sentences with Moonshine tiny and Parakeet TDT 0.6B. Whisper and Moonshine are the recognizers the tuning listened to; Parakeet never took part. So the fair summary is that the tuned voice closed the gap to eSpeak for these recognizers, not that it beats eSpeak.
+
+The 50 check sentences (`sentences.check()`), which the tuning never scored either, same voices:
+
+| recognizer | ours before | ours after | eSpeak NG |
+|---|---|---|---|
+| Whisper tiny.en | 60.7 % | 25.1 % | 38.0 % |
+| Moonshine tiny | 66.2 % | 21.3 % | 35.6 % |
+| Parakeet TDT 0.6B | 8.7 % | 5.8 % | 7.1 % |
 
 ### Where the errors come from
 

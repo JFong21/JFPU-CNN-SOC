@@ -11,7 +11,7 @@
    error rate of each. Then each voice with each phoneme string (ours, CMUdict's, eSpeak's own), which
    separates wrong pronunciation from unclear sound. Also isolated held-out words.
 
-    python3 tts/model/evaluate.py [--sentences 100] [--words 100]      (~20 minutes)
+    python3 tts/model/evaluate.py [--sentences 100] [--words 100]      (~8 minutes)
 """
 import argparse
 import os
@@ -150,8 +150,20 @@ def intelligibility(items, conds, isolated=False):
                 tot[c, r][0] += e
                 tot[c, r][1] += n
                 row[c, r] = h.strip()
+                row["err", c, r] = (e, n)
         rows.append(row)
     return {k: 100 * e / n for k, (e, n) in tot.items()}, rows
+
+
+def paired_ci(rows, a, b, r, reps=10000):
+    """word error rate of condition a minus b (points) with a 95 % paired bootstrap interval over the
+    sentences (resampling whole sentences, both conditions together)"""
+    e = np.array([[row["err", a, r][0], row["err", b, r][0], row["err", a, r][1]] for row in rows], float)
+    rng = np.random.default_rng(0)
+    i = rng.integers(0, len(e), (reps, len(e)))
+    d = 100 * (e[i, 0].sum(1) - e[i, 1].sum(1)) / e[i, 2].sum(1)
+    lo, hi = np.percentile(d, [2.5, 97.5])
+    return 100 * (e[:, 0].sum() - e[:, 1].sum()) / e[:, 2].sum(), lo, hi
 
 
 def espeak_version():
@@ -187,6 +199,9 @@ def main():
     }
     sents = sentences(a.sentences)
     si, srows = intelligibility(sents, conds)
+    import sentences as SS
+    chk = SS.check()
+    ci, crows = intelligibility(chk, {k: conds[k] for k in ("before", "after", "espeak")})
     pool = sorted(w for w in cmu if L.is_test_word(w) and w not in dic and 4 <= len(w) <= 10 and "'" not in w)
     random.seed(3)
     wi, _ = intelligibility(random.sample(pool, a.words),
@@ -243,6 +258,32 @@ def main():
     p("|---|---|---|---|")
     for r in R:
         p("| %s | %.1f %% | **%.1f %%** | %.1f %% |" % (asr.NAMES[r], si["before", r], si["after", r], si["espeak", r]))
+    p("")
+    p("How sure: the difference in word error rate, in points, with a 95 %% interval from a paired "
+      "bootstrap over the %d sentences (both voices resampled together). An interval that includes 0 is "
+      "a difference these sentences can't tell from chance." % len(sents))
+    p("")
+    p("| recognizer | tuned minus first voice | tuned voice minus eSpeak NG |")
+    p("|---|---|---|")
+    for r in R:
+        p("| %s | %+.1f [%+.1f, %+.1f] | %+.1f [%+.1f, %+.1f] |" % (
+            (asr.NAMES[r],) + paired_ci(srows, "after", "before", r) + paired_ci(srows, "after", "espeak", r)))
+    p("")
+    ahead = [asr.NAMES[r] for r in R if paired_ci(srows, "after", "espeak", r)[2] < 0]
+    level = [asr.NAMES[r] for r in R if asr.NAMES[r] not in ahead]
+    p("Reading it: an interval wholly below 0 is a real gain. Against eSpeak the tuned voice is clearly ahead "
+      "with %s, and level with it within the noise of these sentences with %s. Whisper and Moonshine are the "
+      "recognizers the tuning listened to; Parakeet never took part. So the fair summary is that the tuned "
+      "voice closed the gap to eSpeak for these recognizers, not that it beats eSpeak."
+      % (" and ".join(ahead) or "no recognizer", " and ".join(level) or "none"))
+    p("")
+    p("The %d check sentences (`sentences.check()`), which the tuning never scored either, same voices:"
+      % len(chk))
+    p("")
+    p("| recognizer | ours before | ours after | eSpeak NG |")
+    p("|---|---|---|---|")
+    for r in R:
+        p("| %s | %.1f %% | %.1f %% | %.1f %% |" % (asr.NAMES[r], ci["before", r], ci["after", r], ci["espeak", r]))
     p("")
     p("### Where the errors come from")
     p("")
