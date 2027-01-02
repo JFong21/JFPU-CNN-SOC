@@ -9,7 +9,9 @@
 //   (a+i)%BANKS; bank b uses row (a/BANKS) + (b < a%BANKS). Read data comes back one cycle
 //   later, two with RD_REG. wmask[i] gates logical byte i.
 // RD_REG also registers port A's read data. The core needs an ack on the next cycle and can't
-// wait, so with RD_REG a bus read returns what the previous read addressed: read twice.
+// wait, so with RD_REG a bus read returns the word the previous access to this buffer addressed
+// (read or write; a write's word as it was before the write): read twice. That holds however
+// far apart the two reads are and whatever else is on the bus between them.
 module act_buf #(
     parameter int BANKS  = 8,
     parameter int AW     = 13,
@@ -83,7 +85,9 @@ module act_buf #(
             a_grp_q <= '0;
         end else begin
             ack     <= stb;
-            a_grp_q <= a_grp;
+            // only on a strobe: with RD_REG the next read's data comes from this one, and the
+            // address bus holds other things (the core's ALU results) between reads
+            if (stb) a_grp_q <= a_grp;
         end
     end
     logic [31:0] a_mux;

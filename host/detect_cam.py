@@ -45,7 +45,7 @@ def find_port():
 class UartLink:
     def __init__(self, port, baud, timeout=3.0):
         import serial
-        self.s = serial.Serial(port or find_port(), baud, timeout=timeout)
+        self.s = serial.serial_for_url(port or find_port(), baud, timeout=timeout)    # or socket://host:port
         self.s.reset_input_buffer()
         self.s.write(b'P')
         r = self.s.read(5)
@@ -58,6 +58,12 @@ class UartLink:
             raise TimeoutError(f'board sent {len(b)} of {n} bytes')
         return b
 
+    def _resync(self):
+        """After an error the board may be inside a frame made of our leftover bytes: once it's
+        been quiet past its 100 ms timeout it waits for a command again."""
+        time.sleep(0.25)
+        self.s.reset_input_buffer()
+
     def infer(self, frame):
         raw = frame.astype(np.uint8).tobytes()
         assert len(raw) == nd.FRAME_BYTES
@@ -66,8 +72,10 @@ class UartLink:
         tag = self._read(1)
         if tag == b'E':
             code = self._read(1)[0]
+            self._resync()
             raise RuntimeError(f'board error {code}: {ERRORS.get(code, "?")}')
         if tag != b'R':
+            self._resync()
             raise RuntimeError(f'unexpected reply {tag!r}')
         b = self._read(nd.GRID_BYTES + 4)
         return np.frombuffer(b[:nd.GRID_BYTES], dtype=np.int8).reshape(nd.GRID_C, nd.GRID_H, nd.GRID_W), \
@@ -86,12 +94,27 @@ class UdpLink:
         self.addr = (ip, UDP_PORT)
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+        self.s.bind(('', 0))                    # Windows: recvfrom on an unbound socket is WSAEINVAL
+        self.timeout = timeout
         self.s.settimeout(timeout)
         self.id = int(time.time()) & 0xFFFF
 
     def infer(self, frame):
         raw = frame.astype(np.uint8).tobytes()
         self.id = (self.id + 1) & 0xFFFF
+        # The reply has no frame id: a reply to a frame we already gave up on (it came in after
+        # the timeout) would otherwise be taken as this frame's, and every frame after it too.
+        self.s.setblocking(False)
+        try:
+            while True:
+                try:
+                    self.s.recvfrom(2048)
+                except ConnectionResetError:    # Windows: an ICMP unreachable from earlier
+                    pass
+        except (BlockingIOError, InterruptedError):
+            pass
+        finally:
+            self.s.settimeout(self.timeout)
         for off in range(0, len(raw), CHUNK):
             self.s.sendto(b'VF' + struct.pack('<HI', self.id, off) + raw[off:off + CHUNK], self.addr)
         b, _ = self.s.recvfrom(2048)            # a timeout here: a packet was lost, skip the frame
@@ -118,7 +141,8 @@ def s_out():
 
 
 def link_from(a):
-    return UdpLink(a.eth) if a.eth else UartLink(a.port, a.baud)
+    t = {'timeout': a.timeout} if a.timeout else {}
+    return UdpLink(a.eth, **t) if a.eth else UartLink(a.port, a.baud, **t)
 
 
 def draw(view, boxes, color, thick, scores=True):
@@ -183,7 +207,7 @@ def cmd_video(a):
         t0 = time.time()
         try:
             grid, cyc = link.infer(frame)
-        except (TimeoutError, socket.timeout) as e:
+        except (TimeoutError, socket.timeout, RuntimeError) as e:    # a lost or refused frame: go on
             print('skipped a frame:', e)
             stats['skipped'] += 1
             continue
@@ -319,6 +343,10 @@ def cmd_phy(a):
     link = UartLink(a.port, a.baud)
     id1, id2, st = link.phy(2), link.phy(3), link.phy(1)
     print(f'PHY id {id1:04x} {id2:04x} (LAN8720 is 0007 c0fx), status {st:04x}: link {"up" if st & 4 else "down"}')
+    spd = (link.phy(31) >> 2) & 7               # LAN8720 special status: 1/5 = 10 Mbit, 2/6 = 100 Mbit
+    if st & 4 and spd in (1, 5):
+        print('WARNING: link is 10 Mbit; the MAC (video_eth.sv) is 100 Mbit RMII only and will see garbage.'
+              ' Use a 100 Mbit port or force 100 Mbit on the PC.')
     return id1 == 0x0007 and (id2 & 0xFFF0) == 0xC0F0
 
 
@@ -329,6 +357,7 @@ def main():
     ap.add_argument('--port', help='serial port; default: find the Nexys A7')
     ap.add_argument('--baud', type=int, default=4_000_000)
     ap.add_argument('--eth', help="use Ethernet: the board's IP")
+    ap.add_argument('--timeout', type=float, help='seconds to wait for a reply (the SoC model needs ~60)')
     ap.add_argument('--camera', type=int, default=0)
     ap.add_argument('--video', help='a video file instead of the webcam')
     ap.add_argument('--images', help='a folder of images instead of the webcam')

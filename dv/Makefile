@@ -5,26 +5,33 @@
 #
 #   make -C dv                 every block below, then the fabric
 #   make -C dv pe | array | act_buf | requant | uart | gpio | rom | bus | accel | fabric
+#   make -C dv accel_big | video_eth | bus_big | fabric_big     the detector (BIG) build
+#   make -C dv board            the Nexys A7 tops' clocking / reset / pins (board_base,
+#                               board_mmcm, board_det), Xilinx primitives stubbed
 #   make -C dv accel TESTCASE=test_layers N_IMAGES=10 SEED=3
-#   make -C dv VCOV=1 <blocks> also collect Verilator line/branch/toggle coverage
-#   make -C dv cov-regress     every block + fabric + the firmware SoC runs with coverage,
+#   make -C dv VCOV=1 <blocks> also collect Verilator line/branch/toggle coverage (not with
+#                              -j: every Verilator run writes ./coverage.dat)
+#   make -C dv det_soc         the detector SoC on fw/detect.c: RMII, UART frames (~15 min)
+#   make -C dv cov-regress     every block + fabric + board + the firmware SoC runs and the
+#                              UART protocol suites (make uart-proto) with coverage,
 #                              then both reports (build/cov/*.json, COVERAGE.md has the numbers)
 #   make -C dv cov-report      just the reports, from what build/ already has
 #
 # Every run writes its functional coverage to build/fcov/<block>.json. SEED replays a
 # failing random run; WAVES=1 dumps an FST.
 ROOT  := $(abspath ..)
-BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big video_eth
+BLOCKS := pe array act_buf requant uart gpio rom bus accel fabric accel_big video_eth video_eth_50 \
+          bus_big fabric_big board_base board_mmcm board_det
 export PYTHONPATH := $(abspath tests):$(abspath tb):$(ROOT)/ml:$(PYTHONPATH)
 export SEED N_IMAGES N_SHAPES N_ITEMS N_ERRORS
 export FCOV_DIR := $(abspath build/fcov)
 
 all: $(BLOCKS)
 
-# $(call run,block,toplevel,module,srcs[,params])
+# $(call run,block,toplevel,module,srcs[,params[,environment]])
 define run
 	@mkdir -p build/cov build/fcov
-	FCOV_RUN=$(1) $(MAKE) --no-print-directory -f $(abspath cocotb.mk) ROOT=$(ROOT) VCOV=$(VCOV) \
+	$(6) FCOV_RUN=$(1) $(MAKE) --no-print-directory -f $(abspath cocotb.mk) ROOT=$(ROOT) VCOV=$(VCOV) \
 		TOPLEVEL=$(2) MODULE=$(3) SRCS="$(4)" PARAMS="$(5)" RESULTS=results/$(1).xml
 	@if [ "$(VCOV)" = 1 ]; then mv -f coverage.dat build/cov/$(1).dat; fi
 	@! grep -q "<failure" results/$(1).xml
@@ -60,20 +67,55 @@ fabric:
 		rtl/gpio.sv rtl/image_rom.sv rtl/video_eth.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
 		-GIMAGE_INIT='\"$(ROOT)/mem/images.hex\"' -GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8 -GUART_DIV=16)
 
+# the detector's array width; ml/det_netdef.py COLS and board/nexys_a7_det_top.sv must agree
+COLS ?= 16
+export COLS
+# the detector build's map and its one-access-late memories, at the bus level
+fabric_big:
+	$(call run,fabric_big,soc_fabric,test_fabric_big,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv \
+		rtl/gpio.sv rtl/image_rom.sv rtl/video_eth.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv,\
+		-GBIG=1 -GCOLS=$(COLS) -GDEBOUNCE_CYCLES=16 -GREFRESH_CYCLES=8 -GUART_DIV=16)
+# the board tops with stand-ins for the Xilinx primitives, running fw/boardtest.c:
+# board_base (direct 100 MHz), board_mmcm (the CLK_MHZ=50 MMCM fallback), board_det
+BOARD_SRCS = rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv rtl/gpio.sv rtl/image_rom.sv \
+	rtl/video_eth.sv rtl/uart.sv $(ACCEL_SRCS) rtl/soc_fabric.sv rtl/soc_top.sv dv/tb/xilinx_stubs.sv
+BOARD_FW = -F $(ROOT)/ip/riscv-core/rv32i_core.f -GFW_HEX='\"$(ROOT)/fw/hex/boardtest.hex\"'
+board: board_base board_mmcm board_det
+board_base:
+	$(call run,board_base,board_tb,test_board,$(BOARD_SRCS) board/nexys_a7_top.sv \
+		board/nexys_a7_det_top.sv dv/tb/board_tb.sv,$(BOARD_FW) -GCLK_MHZ=100 +define+MMCM_UNLOCK=board_tb.mmcm_unlock,BOARD_DET=0 BOARD_CLK_MHZ=100)
+board_mmcm:
+	$(call run,board_mmcm,board_tb,test_board,$(BOARD_SRCS) board/nexys_a7_top.sv \
+		board/nexys_a7_det_top.sv dv/tb/board_tb.sv,$(BOARD_FW) -GCLK_MHZ=50 +define+MMCM_UNLOCK=board_tb.mmcm_unlock,BOARD_DET=0 BOARD_CLK_MHZ=50)
+board_det:
+	$(call run,board_det,board_det_tb,test_board,$(BOARD_SRCS) board/nexys_a7_top.sv \
+		board/nexys_a7_det_top.sv dv/tb/board_tb.sv,$(BOARD_FW) -GCLK_MHZ=100 +define+MMCM_UNLOCK=board_det_tb.mmcm_unlock,BOARD_DET=1 BOARD_CLK_MHZ=100)
+
+bus_big:
+	$(call run,bus_big,bus_tb,test_bus,rtl/soc_pkg.sv rtl/soc_bus.sv rtl/wb_checker.sv dv/tb/bus_tb.sv,-GBIG=1)
+
 accel_big:
-	$(call run,accel_big,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1)
+	$(call run,accel_big,accel_top,test_accel_big,$(ACCEL_SRCS),-GBIG=1 -GCOLS=$(COLS))
 video_eth:
-	$(call run,video_eth,video_eth,test_video_eth,rtl/video_eth.sv)
+	$(call run,video_eth,video_eth_tb,test_video_eth,rtl/video_eth.sv dv/tb/video_eth_tb.sv,--timing)
+# the 50 MHz bus build: clk = eth_clk in frequency, eth_clk's edges 3 ns after clk's. It also
+# loads the frame RAM from a file (all zero, so the tests see the same RAM), as the SoC does
+video_eth_50:
+	@mkdir -p build
+	python3 -c "print('00000000\\n' * 14400, end='')" > build/eth_init.hex
+	$(call run,video_eth_50,video_eth_tb,test_video_eth,rtl/video_eth.sv dv/tb/video_eth_tb.sv,\
+		--timing -GCLK_NS=20 -GETH_PHASE_NS=3 -GINIT='\"$(abspath build/eth_init.hex)\"')
 det_soc:
 	$(call run,det_soc,soc_top,test_det_soc,$(shell cat ../rtl/soc.f),\
-		-F $(ROOT)/ip/riscv-core/rv32i_core.f -GBIG=1 -GUART_DIV=16 -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 \
+		-F $(ROOT)/ip/riscv-core/rv32i_core.f -GBIG=1 -GCOLS=$(COLS) -GUART_DIV=16 -GDEBOUNCE_CYCLES=4 -GREFRESH_CYCLES=4 \
 		-GFW_HEX='\"$(ROOT)/fw/hex/detect.hex\"' -GWEIGHT_INIT='\"$(ROOT)/mem/det/weights.hex\"' \
 		-GBIAS_INIT='\"$(ROOT)/mem/det/bias.hex\"' -GIMAGE_INIT='\"$(ROOT)/mem/det/images.hex\"')
 
 cov-regress:
 	rm -rf build/cov build/fcov results
-	$(MAKE) --no-print-directory $(BLOCKS) VCOV=1
+	$(MAKE) --no-print-directory $(BLOCKS) det_soc VCOV=1
 	$(MAKE) --no-print-directory -C $(ROOT) soc-cov
+	$(MAKE) --no-print-directory -C $(ROOT) uart-proto VCOV=1
 	$(MAKE) --no-print-directory cov-report
 
 cov-report:
@@ -84,4 +126,4 @@ cov-report:
 clean:
 	rm -rf sim_build results results.xml build __pycache__ tests/__pycache__ tb/__pycache__
 
-.PHONY: all clean cov-regress cov-report $(BLOCKS)
+.PHONY: all clean cov-regress cov-report board $(BLOCKS)

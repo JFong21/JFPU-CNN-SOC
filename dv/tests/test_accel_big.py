@@ -3,17 +3,33 @@
   test_random   random legal layers with stride and padding, output and RUN_CYCLES exact
   test_limits   each memory at its exact limit, and the detector's own biggest layer
   test_errors   what the new modes reject, including the size limits
+  test_det_layers        every detector layer at its own W_BASE / B_BASE
+  test_mem_reads_random  read twice with the bus address wandering in between
+  test_soft_reset_big    SOFT_RST anywhere in a run, then an exact layer
+  test_big_extremes      K at the weight buffer's size, a 255x255 output, Cout 255
 """
 import os
 
 import numpy as np
 import cocotb
+from cocotb.triggers import RisingEdge, FallingEdge
 
 from common import start_clock, seed
 from wb_bfm import WbMaster
 import intmodel as im
 from netdef import pack_weights
-from test_accel import desc_regs, run, load_weights, load_bias, as_bytes, ACT, WBUF, BIAS
+from test_accel import desc_regs, run, load_bias, as_bytes, ACT, WBUF, BIAS, CSR
+from fcov import cov
+
+COLS = int(os.environ.get('COLS') or 8)          # must match the -GCOLS the model was built with
+WB_DEPTH = 32768 * 8 // COLS
+STRIDE = 1 << (COLS - 1).bit_length()             # bytes between weight words on the bus
+
+
+async def load_weights(bus, words, base=0):
+    for i, w in enumerate(words):
+        for l in range(COLS // 4):
+            await bus.write(WBUF + STRIDE * (base + i) + 4 * l, (w >> (32 * l)) & 0xFFFFFFFF)
 
 
 class Bus(WbMaster):
@@ -42,8 +58,11 @@ def out_shape(L):
 
 
 def cycles(L):
+    """per column tile COLS+1 bias cycles; per output tile LOAD + FEED K + WAIT + DRAIN COLS,
+    WAIT = RD_LAT 4 + array latency (7 + COLS-1 + 2) - 1"""
     Ho, Wo = out_shape(L)
-    return 11 + (L['Cout'] + 7) // 8 * (9 + Ho * ((Wo + 7) // 8) * (L['C'] * L['KH'] * L['KW'] + 28))
+    return 11 + (L['Cout'] + COLS - 1) // COLS * (COLS + 1 + Ho * ((Wo + 7) // 8) * (
+        L['C'] * L['KH'] * L['KW'] + 1 + 4 + 7 + COLS - 1 + 2 - 1 + COLS))
 
 
 async def run_one(bus, dut, rng, nrng, L, tag=''):
@@ -53,8 +72,8 @@ async def run_one(bus, dut, rng, nrng, L, tag=''):
     w = nrng.integers(-128, 128, (Cout, C, KH, KW)).astype(np.int8)
     b = nrng.integers(-5000, 5000, Cout)
     x = nrng.integers(-128, 128, (C, H, W)).astype(np.int8)
-    n_pad = (Cout + 7) // 8 * 8
-    await load_weights(bus, pack_weights(w, n_pad), L['w_base'])
+    n_pad = (Cout + COLS - 1) // COLS * COLS
+    await load_weights(bus, pack_weights(w, n_pad, COLS), L['w_base'])
     await load_bias(bus, list(b) + [0] * (n_pad - Cout), L['b_base'])
     await bus.write_bytes(ACT[in_buf], as_bytes(x))
     st, cyc = await run(bus, dut, regs_for(L, in_buf, 1 - in_buf, M, S, relu), max_cycles=2000000)
@@ -73,10 +92,10 @@ def random_layer(rng):
     KH, KW = (3, 3) if pad else (rng.randrange(1, 6), rng.randrange(1, 6))
     H, W = rng.randrange(max(1, KH - 2 * pad), 40), rng.randrange(max(1, KW - 2 * pad), 45)
     C, Cout = rng.randrange(1, 13), rng.randrange(1, 40)
-    n_nt = (Cout + 7) // 8
+    n_nt = (Cout + COLS - 1) // COLS
     K = C * KH * KW
     return dict(H=H, W=W, C=C, KH=KH, KW=KW, Cout=Cout, st2=rng.randrange(2), pad=pad,
-                w_base=rng.randrange(0, 32768 - n_nt * K + 1), b_base=rng.randrange(0, 512 - n_nt * 8 + 1))
+                w_base=rng.randrange(0, WB_DEPTH - n_nt * K + 1), b_base=rng.randrange(0, 512 - n_nt * COLS + 1))
 
 
 @cocotb.test()
@@ -90,7 +109,7 @@ async def test_random(dut):
         if t < 8:                                 # every partial tile width, with stride and padding
             L.update(st2=1, pad=1, KH=3, KW=3, W=2 * (t + 9) - 1 - rng.randrange(2), H=rng.randrange(1, 9), C=2, Cout=4,
                      w_base=0, b_base=0)
-        await run_one(bus, dut, rng, nrng, L, f'#{t} ')
+        await run_cov(bus, dut, rng, nrng, L, f'#{t} ')
 
 
 @cocotb.test()
@@ -100,14 +119,15 @@ async def test_limits(dut):
     await start_clock(dut)
     bus = Bus(dut)
     cases = [
-        dict(H=120, W=160, C=3, KH=3, KW=3, Cout=12, st2=1, pad=1, w_base=32768 - 54, b_base=512 - 16),   # detector c1
+        dict(H=120, W=160, C=3, KH=3, KW=3, Cout=12, st2=1, pad=1, w_base=WB_DEPTH - 27 * ((12 + COLS - 1) // COLS),
+             b_base=512 - (12 + COLS - 1) // COLS * COLS),                                                  # detector c1, at the ends of both memories
         dict(H=128, W=128, C=4, KH=1, KW=1, Cout=4, st2=0, pad=0, w_base=0, b_base=0),                    # 64 KB in, 64 KB out
         dict(H=1, W=1, C=3, KH=3, KW=3, Cout=1, st2=1, pad=1, w_base=0, b_base=0),                        # all padding but one pixel
         dict(H=255, W=4, C=1, KH=3, KW=3, Cout=1, st2=0, pad=1, w_base=0, b_base=0),                      # H = 255 with padding
         dict(H=3, W=255, C=1, KH=3, KW=3, Cout=1, st2=1, pad=0, w_base=0, b_base=0),                      # W = 255 with stride
     ]
     for i, L in enumerate(cases):
-        await run_one(bus, dut, rng, nrng, L, f'limit {i}: ')
+        await run_cov(bus, dut, rng, nrng, L, f'limit {i}: ')
 
 
 @cocotb.test()
@@ -115,13 +135,13 @@ async def test_mem_reads(dut):
     """read twice, alternating memories and buffers: each returns its own word"""
     await start_clock(dut)
     bus = Bus(dut)
-    await bus.write(WBUF + 8 * 100, 0x11223344)
-    await bus.write(WBUF + 8 * 100 + 4, 0x55667788)
+    await bus.write(WBUF + STRIDE * 100, 0x11223344)
+    await bus.write(WBUF + STRIDE * 100 + 4, 0x55667788)
     await bus.write(BIAS + 4 * 500, 0x0BADCAFE)
     await bus.write(ACT[0] + 65532, 0xA5A5A5A5)
     await bus.write(ACT[1] + 12, 0x01020304)
-    assert await bus.read_mem(WBUF + 8 * 100) == 0x11223344
-    assert await bus.read_mem(WBUF + 8 * 100 + 4) == 0x55667788
+    assert await bus.read_mem(WBUF + STRIDE * 100) == 0x11223344
+    assert await bus.read_mem(WBUF + STRIDE * 100 + 4) == 0x55667788
     assert await bus.read_mem(BIAS + 4 * 500) == 0x0BADCAFE
     assert await bus.read_mem(ACT[0] + 65532) == 0xA5A5A5A5
     assert await bus.read_mem(ACT[1] + 12) == 0x01020304
@@ -138,9 +158,159 @@ async def test_errors(dut):
         dict(base, pad=0, H=2),                    # kernel over the input, no padding
         dict(base, H=256 - 1, W=255, C=2),         # input over 64 KB
         dict(base, H=128, W=128, KH=1, KW=1, pad=0, Cout=5),  # output over 64 KB
-        dict(base, w_base=32768 - 8),              # weights past the end
+        dict(base, w_base=WB_DEPTH - 8),           # weights past the end
         dict(base, b_base=512 - 7),                # bias past the end
     ]
     for i, L in enumerate(bad):
         st, _ = await run(bus, dut, regs_for(L, 0, 1, 1, 1, 0))
         assert st & 6 == 6, f'case {i} {L}: STATUS {st:#x}'
+        cov().hit('big:err:' + ['pad_not_3x3', 'pad_not_3x3', 'kh_gt_h', 'in_big', 'out_big', 'w_end', 'b_end'][i])
+    cov().save()
+
+
+@cocotb.test()
+async def test_mem_reads_gap(dut):
+    """read twice with a cycle between the reads in which the address bus moves, as on the real
+    core: its MMIO address is whatever the instruction in MEM computed, load or not. The second
+    read must still return its own word, whatever was on the bus in between."""
+    from cocotb.triggers import RisingEdge, FallingEdge
+    await start_clock(dut)
+    bus = Bus(dut)
+    words = {WBUF + 8 * 7 + 4: 0x55667788, WBUF + 8 * 7: 0x11223344,
+             ACT[0] + 4 * 3: 0x0C0B0A09, ACT[0] + 4 * 0: 0x03020100,
+             ACT[1] + 4 * 1: 0x07060504, ACT[1] + 4 * 2: 0x0B0A0908}
+    for a, v in words.items():
+        await bus.write(a, v)
+    for a, v in words.items():
+        for junk in (0x00000000, 0x0000000C, 0x00000004, 0xFFFFFFF8):
+            await bus.read(a)
+            dut.adr.value = junk                    # an ALU result, no strobe
+            await RisingEdge(dut.clk)
+            await FallingEdge(dut.clk)
+            got = await bus.read(a)
+            assert got == v, f'{a:#x} after bus address {junk:#x} in between: {got:#x}, want {v:#x}'
+
+
+# ---- detector layers, SOFT_RST, functional coverage (fcov group big) ---------------------------
+
+def big_bins(L):
+    """the fcov bins one exact run of layer L covers"""
+    Ho, Wo = out_shape(L)
+    cols = globals().get('COLS', 8)
+    n_nt = (L['Cout'] + cols - 1) // cols
+    b = [f'big:mode:st{L["st2"]}_pad{L["pad"]}', f'big:width:{(Wo - 1) % 8 + 1}']
+    if L['C'] * L['H'] * L['W'] == 65536: b.append('big:in:max')
+    if Ho * Wo * L['Cout'] == 65536: b.append('big:out:max')
+    if L['w_base'] + n_nt * L['C'] * L['KH'] * L['KW'] == globals().get('WB_DEPTH', 32768): b.append('big:w_end:max')
+    if L['b_base'] + n_nt * cols == 512: b.append('big:b_end:max')
+    if L['pad'] and L['H'] == 1 and L['W'] == 1: b.append('big:pad:1x1_in')
+    if L['H'] == 255: b.append('big:h:255')
+    if L['W'] == 255: b.append('big:w:255')
+    if n_nt >= 3: b.append('big:nt:3plus')
+    return b
+
+
+async def run_cov(bus, dut, rng, nrng, L, tag=''):
+    await run_one(bus, dut, rng, nrng, L, tag)
+    for b in big_bins(L):
+        cov().hit(b)
+    cov().save()
+
+
+@cocotb.test()
+async def test_det_layers(dut):
+    """every layer of the detector, at its own W_BASE / B_BASE, back to back"""
+    import det_netdef as nd
+    rng = seed()
+    nrng = np.random.default_rng(rng.randrange(1 << 30))
+    await start_clock(dut)
+    bus = Bus(dut)
+    for D in nd.layout():
+        L = dict(H=D['H'], W=D['W'], C=D['C'], KH=3, KW=3, Cout=D['Cout'], st2=int(D['stride'] == 2),
+                 pad=1, w_base=D['W_BASE'], b_base=D['B_BASE'])
+        await run_cov(bus, dut, rng, nrng, L, f'{D["name"]}: ')
+        cov().hit(f'big:layer:{D["name"]}')
+    cov().hit('big:back_to_back')
+    cov().save()
+
+
+@cocotb.test()
+async def test_mem_reads_random(dut):
+    """read twice with the bus address wandering in between (the core's address changes every
+    cycle, and an instruction can sit between the two loads): every memory, both weight halves"""
+    rng = seed()
+    await start_clock(dut)
+    bus = Bus(dut)
+    wb_words = globals().get('WB_DEPTH', 32768) * globals().get('STRIDE', 8) // 4
+    pick = [('act0', lambda: ACT[0] + 4 * rng.randrange(16384)),
+            ('act1', lambda: ACT[1] + 4 * rng.randrange(16384)),
+            ('wbuf', lambda: WBUF + 4 * rng.randrange(wb_words)),
+            ('bias', lambda: BIAS + 4 * rng.randrange(512))]
+    want = {}
+    for _ in range(400):
+        name, f = rng.choice(pick)
+        a = f()
+        v = rng.randrange(1 << 32)
+        await bus.write(a, v)
+        want[a] = (name, v)
+    for a in rng.sample(sorted(want), len(want)):
+        name, v = want[a]
+        await bus.read(a)
+        for _ in range(rng.randrange(1, 4)):        # idle cycles, a random address on the bus
+            dut.adr.value = rng.randrange(1 << 32)
+            await FallingEdge(dut.clk)
+        got = await bus.read(a)
+        assert got == v, f'{name} {a:#x}: read {got:#x}, wrote {v:#x}'
+        cov().hit(f'big:mem:{name}')
+    cov().hit('big:mem:adr_between_reads')
+    cov().save()
+
+
+@cocotb.test()
+async def test_soft_reset_big(dut):
+    """SOFT_RST anywhere in a BIG run (its longer read and write pipelines): nothing is written
+    after it, and the next layer is exact"""
+    from test_accel import StateMon
+    rng = seed()
+    nrng = np.random.default_rng(rng.randrange(1 << 30))
+    await start_clock(dut)
+    bus = Bus(dut)
+    mon = StateMon(dut)
+    for t in range(12):
+        L = dict(H=rng.randrange(3, 12), W=rng.randrange(3, 30), C=rng.randrange(1, 4), KH=3, KW=3,
+                 Cout=rng.randrange(1, 20), st2=rng.randrange(2), pad=rng.randrange(2), w_base=0, b_base=0)
+        await bus.write_bytes(ACT[0], bytes(L['C'] * L['H'] * L['W']))
+        for o, v in regs_for(L, 0, 1, 1, 0, 0).items():
+            await bus.write(CSR + o, v)
+        await bus.write(CSR, 1)
+        for _ in range(rng.randrange(cycles(L))):
+            await RisingEdge(dut.clk)
+        await FallingEdge(dut.clk)
+        await bus.write(CSR, 2)
+        await bus.read(CSR + 4)                   # BUSY drops one cycle after the CTRL write
+        assert await bus.read(CSR + 4) == 0
+        for _ in range(12):
+            await RisingEdge(dut.clk)
+        await FallingEdge(dut.clk)
+        assert not mon.late, mon.late[:3]
+        await run_cov(bus, dut, rng, nrng, L, f'after SOFT_RST #{t}: ')
+    cov().hit('big:soft_rst_mid_run')
+    cov().save()
+
+
+@cocotb.test()
+async def test_big_extremes(dut):
+    """the counters only the BIG memories can stretch: K up to the weight buffer, a 255x255
+    output (offsets past 2^15, the drain address past 2^18), Cout 255 (32 column tiles)"""
+    rng = seed()
+    nrng = np.random.default_rng(rng.randrange(1 << 30))
+    await start_clock(dut)
+    bus = Bus(dut)
+    C = min(145, globals().get('WB_DEPTH', 32768) // 225)
+    cases = [('big:k:max', dict(H=15, W=15, C=C, KH=15, KW=15, Cout=8, st2=0, pad=0, w_base=0, b_base=0)),
+             ('big:out:255x255', dict(H=255, W=255, C=1, KH=1, KW=1, Cout=1, st2=0, pad=0, w_base=0, b_base=0)),
+             ('big:cout:255', dict(H=1, W=1, C=1, KH=1, KW=1, Cout=255, st2=0, pad=0, w_base=0, b_base=0))]
+    for b, L in cases:
+        await run_cov(bus, dut, rng, nrng, L, b + ': ')
+        cov().hit(b)
+    cov().save()

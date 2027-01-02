@@ -10,7 +10,17 @@ set_property -dict { PACKAGE_PIN A10 IOSTANDARD LVCMOS33 } [get_ports {ETH_TXD[0
 set_property -dict { PACKAGE_PIN A8  IOSTANDARD LVCMOS33 } [get_ports {ETH_TXD[1]}]
 set_property -dict { PACKAGE_PIN D5  IOSTANDARD LVCMOS33 } [get_ports ETH_REFCLK]
 
-## shortcut: the RMII data pins go through IOB flops, whose pad timing is fixed, so these aren't
-## constrained against the forwarded clock; add set_input/output_delay if the link proves marginal
-set_false_path -from [get_ports {ETH_CRSDV ETH_RXD[*] ETH_MDIO}]
-set_false_path -to   [get_ports {ETH_TXEN ETH_TXD[*] ETH_MDC ETH_MDIO ETH_RSTN ETH_REFCLK}]
+## RMII data timed against the forwarded REF_CLK (ODDR u_ref_pin, MMCM CLKOUT2 at 306 deg).
+## LAN8720A REF_CLK-in mode: RXD/CRS_DV valid 3..14 ns after REF_CLK rises; TXD/TXEN need
+## 4 ns setup and 1.5 ns hold. Board traces (<0.5 ns, matched) are folded into those margins.
+create_generated_clock -name eth_refclk_pin -source [get_pins u_ref_pin/C] -multiply_by 1 [get_ports ETH_REFCLK]
+set_input_delay  -clock eth_refclk_pin -max 14.0 [get_ports {ETH_CRSDV ETH_RXD[*]}]
+set_input_delay  -clock eth_refclk_pin -min  3.0 [get_ports {ETH_CRSDV ETH_RXD[*]}]
+set_output_delay -clock eth_refclk_pin -max  4.0 [get_ports {ETH_TXEN ETH_TXD[*]}]
+set_output_delay -clock eth_refclk_pin -min -1.5 [get_ports {ETH_TXEN ETH_TXD[*]}]
+## RX launched on REF_CLK at 17 ns is captured at 40 ns, not the eth_clk edge 3 ns after launch.
+## Hold stays on that 20 ns edge (no -hold 1): the next REF_CLK's data must not reach it.
+set_multicycle_path -setup 2 -from [get_ports {ETH_CRSDV ETH_RXD[*]}]
+## MDIO/MDC/reset are kHz-rate and handshake in firmware
+set_false_path -from [get_ports ETH_MDIO]
+set_false_path -to   [get_ports {ETH_MDC ETH_MDIO ETH_RSTN}]

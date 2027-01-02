@@ -29,6 +29,7 @@ import os
 
 SLAVES = ['gpio', 'csr', 'act0', 'act1', 'wbuf', 'rom', 'bias', 'uart']
 WIN_BITS = [12, 12, 13, 13, 13, 17, 8, 8]
+WIN_BITS_BIG = [12, 12, 16, 16, 18, 20, 11, 8]     # the detector build (soc_pkg WIN_BITS_BIG)
 TARGETS = SLAVES + ['default']
 
 GPIO_REGS = ['leds', 'cycles', 'seg7', 'blank', 'switches', 'buttons', 'scratch', 'console',
@@ -36,6 +37,7 @@ GPIO_REGS = ['leds', 'cycles', 'seg7', 'blank', 'switches', 'buttons', 'scratch'
 CSR_RW = ['shape_in', 'shape_k', 'mode', 'w_base', 'b_base', 'req_m', 'req_cfg']
 ERR_CAUSES = ['kh0', 'kw0', 'c0', 'cout0', 'kh_gt_h', 'kw_gt_w', 'in_big', 'w_end', 'b_end',
               'same_buf', 'out_big', 'raw_not_1x1', 'raw_cout_gt16']
+LATE_MEMS = ['act0', 'act1', 'wbuf', 'bias', 'video']     # BIG: bus reads one access late
 ENGINE_STATES = ['CFG1', 'CFG2', 'CFG3', 'CHECK', 'BIAS', 'LOAD', 'FEED', 'WAIT', 'DRAIN', 'FLUSH']
 
 
@@ -107,7 +109,85 @@ def _bins():
           'soc:reset_mid_uart', 'soc:fw:byte_lanes', 'soc:fw:half_lanes', 'soc:fw:layer',
           'soc:fw:raw', 'soc:fw:err', 'soc:fw:soft_rst', 'soc:fw:uart_loop', 'soc:fw:default',
           'soc:fw:rom']
+    # ---- big: the detector build's accelerator (test_accel_big) ----
+    b += [f'big:layer:{n}' for n in DET_LAYERS]
+    b += [f'big:mode:st{s}_pad{p}' for s in (0, 1) for p in (0, 1)]
+    b += [f'big:width:{w}' for w in range(1, 9)]
+    b += ['big:in:max', 'big:out:max', 'big:w_end:max', 'big:b_end:max', 'big:pad:1x1_in',
+          'big:h:255', 'big:w:255', 'big:nt:3plus', 'big:back_to_back', 'big:soft_rst_mid_run',
+          'big:mem:act0', 'big:mem:act1', 'big:mem:wbuf', 'big:mem:bias',
+          'big:mem:adr_between_reads', 'big:k:max', 'big:out:255x255', 'big:cout:255']
+    b += [f'big:err:{c}' for c in ('pad_not_3x3', 'kh_gt_h', 'in_big', 'out_big', 'w_end', 'b_end')]
+    # ---- eth: video_eth (test_video_eth) ----
+    b += ['eth:video:frame', 'eth:video:back_to_back_frames', 'eth:video:padded_packet',
+          'eth:video:last_byte', 'eth:video:straddles_end', 'eth:video:past_end',
+          'eth:video:new_id_restarts', 'eth:video:id_0', 'eth:video:id_ffff',
+          'eth:video:duplicate', 'eth:video:while_held', 'eth:video:runt']
+    b += [f'eth:not_video:{w}' for w in ('type_hi', 'type_lo', 'proto', 'port_hi', 'port_lo',
+                                          'magic_v', 'magic_f', 'udp_len')]
+    b += ['eth:rx:other', 'eth:rx:held', 'eth:rx:release', 'eth:rx:bad_fcs_video',
+          'eth:rx:bad_fcs_other', 'eth:rx:tiny', 'eth:rx:false_carrier', 'eth:rx:toggling_dv',
+          'eth:rx:min_gap', 'eth:rx:over_2k', 'eth:rx:over_4k', 'eth:rx:reset_mid_frame']
+    b += ['eth:tx:len0', 'eth:tx:padded', 'eth:tx:60', 'eth:tx:61', 'eth:tx:max',
+          'eth:tx:write_while_busy', 'eth:tx:back_to_back', 'eth:tx:reset_mid_frame',
+          'eth:tx:during_rx', 'eth:tx:loopback']
+    b += [f'eth:reg:{r}:r' for r in ('status', 'frame_id', 'rx_len', 'tx_len', 'phy', 'count',
+                                     'unmapped')]
+    b += ['eth:reg:clear_frame', 'eth:reg:clear_rx', 'eth:reg:phy_bits', 'eth:reg:mdio_in']
+    b += [f'eth:mem:{m}:{p}' for m in ('frame', 'rx', 'tx') for p in ('first', 'last')]
+    b += ['eth:mem:byte_lanes', 'eth:mem:rx_write_dropped', 'eth:mem:adr_between_reads']
+    b += ['eth:video:same_id_again', 'eth:video:sender_with_chatter', 'eth:video:single_packet_frame',
+          'eth:video:overshoot_sticks', 'eth:video:over_64k', 'eth:video:df_set',
+          'eth:video:truncated_datagram', 'eth:video:bad_then_resent',
+          'eth:video:short_ulen_mid_frame']
+    b += [f'eth:not_video:{w}' for w in ('ihl', 'frag_mf', 'frag_off_hi', 'frag_off_lo', 'arp', 'mdns',
+                                          'ipv6')]
+    b += ['eth:rx:short_preamble', 'eth:rx:long_preamble', 'eth:rx:gap_min',
+          'eth:rx:count_wrap_good', 'eth:rx:count_wrap_bad', 'eth:rx:release_mid_frame']
+    b += [f'eth:rx:reset_in:{s}' for s in ('PRE', 'DATA', 'DRAIN')]
+    b += [f'eth:tx:reset_in:{s}' for s in ('FETCH', 'PRE', 'BODY', 'FCS', 'GAP')]
+    b += ['eth:reg:src:r', 'eth:reg:hole:r', 'eth:reg:set_wins_rx', 'eth:reg:set_wins_frame', 'eth:reg:phy_all_bits']
+    b += ['eth:clk:100', 'eth:clk:50']
+    b += [f'eth:fsm:rx:{t}' for t in ('IDLE>IDLE', 'IDLE>PRE', 'PRE>PRE', 'PRE>IDLE', 'PRE>DATA',
+                                       'DATA>DATA', 'DATA>DRAIN', 'DRAIN>IDLE')]
+    b += [f'eth:fsm:tx:{t}' for t in ('IDLE>IDLE', 'IDLE>FETCH', 'FETCH>PRE', 'PRE>PRE', 'PRE>BODY',
+                                       'BODY>BODY', 'BODY>FCS', 'FCS>FCS', 'FCS>GAP', 'GAP>GAP',
+                                       'GAP>IDLE')]
+    # ---- det: the detector SoC running fw/detect.c (test_det_soc) ----
+    b += ['det:boot', 'det:arp', 'det:arp_other_ip', 'det:eth_frame', 'det:eth_back_to_back',
+          'det:uart:ping', 'det:uart:frame', 'det:uart:bad_sum', 'det:uart:timeout',
+          'det:uart:unknown', 'det:uart:mdio']
+    # ---- the detector build (BIG): bus map and the one-access-late memories ----
+    for s in SLAVES:
+        b += [f'bus_big:{s}:r', f'bus_big:{s}:w', f'bus_big:{s}:first', f'bus_big:{s}:last',
+              f'bus_big:{s}:hole']
+    b += ['bus_big:default:r', 'bus_big:default:w']
+    for m in LATE_MEMS:
+        b += [f'big:{m}:{k}' for k in ('b2b', 'gap', 'other', 'after_write', 'byte_write',
+                                        'survives_regs')]
+    b += ['big:video:rx_ram', 'big:imm:csr', 'big:imm:gpio', 'big:imm:uart', 'big:imm:video_regs']
+    for s in SLAVES:
+        b += [f'big:map:{s}:first', f'big:map:{s}:last', f'big:map:{s}:hole']
+    b += ['big:map:empty_slot', 'big:random']
+    # ---- the board tops: clocking, reset, pins (dv/tests/test_board.py) ----
+    b += [f'board:{k}' for k in ('por_until_lock', 'direct_clock', 'mmcm_clock', 'sync_release',
+                                 'sw_to_led', 'seg7', 'buttons', 'uart_echo', 'btn_reset_async',
+                                 'run_after_reset', 'btn_reset_pulse', 'lock_loss', 'det:refclk',
+                                 'det:phy_pins', 'det:mdio_in', 'det:rmii_tx')]
+    # ---- the firmware's UART protocol, PC side (scripts/uart_proto_sim.py) ----
+    b += [f'proto:det:{k}' for k in ('ping', 'unknown', 'phy_read', 'frame_ok', 'frame_twice',
+                                     'err_cksum', 'after_err', 'err_timeout_frame', 'err_timeout_sum',
+                                     'err_timeout_m', 'busy_queue', 'overrun_before_frame_ignored',
+                                     'host_link', 'err_overrun', 'after_overrun', 'end')]
+    b += [f'proto:mnist:{k}' for k in ('ping', 'unknown', 'image_ok', 'err_cksum', 'err_timeout_image',
+                                       'err_timeout_sum', 'after_err', 'busy_queue',
+                                       'overrun_before_frame_ignored', 'err_overrun', 'after_overrun',
+                                       'end')]
     return b
+
+
+# the detector's layers (ml/det_netdef.py _NET), named here so fcov needs no numpy
+DET_LAYERS = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'head']
 
 
 ALL_BINS = _bins()
@@ -154,26 +234,36 @@ def cov():
     return _cov
 
 
-def bus_target(adr):
+def bus_target(adr, big=False):
     """The slave name (or 'default') a 32-bit address decodes to, and the
-    position class: 'first', 'last', 'hole', 'empty_slot' or ''."""
+    position class: 'first', 'last', 'hole', 'empty_slot' or ''. big: the BIG map."""
+    wb = WIN_BITS_BIG if big else WIN_BITS
     slot = (adr >> 24) & 0xF          # adr[31:28] is 1 by construction: the core only
     off = adr & 0xFFFFFF              # forwards its IO window, and soc_bus ignores it
     if slot >= len(SLAVES):
         return 'default', 'empty_slot'
-    if off >> WIN_BITS[slot]:
+    if off >> wb[slot]:
         return 'default', 'hole'
     pos = ''
     if off >> 2 == 0:
         pos = 'first'
-    elif off >> 2 == (1 << (WIN_BITS[slot] - 2)) - 1:
+    elif off >> 2 == (1 << (wb[slot] - 2)) - 1:
         pos = 'last'
     return SLAVES[slot], pos
 
 
-def sample_bus(c, adr, we, prev):
-    """One bus request: decode bins and the back-to-back pair with prev (or None)."""
-    tgt, pos = bus_target(adr)
+def sample_bus(c, adr, we, prev, big=False):
+    """One bus request: decode bins and the back-to-back pair with prev (or None).
+    big: the BIG map, whose bins are bus_big:*"""
+    tgt, pos = bus_target(adr, big)
+    if big:
+        slot = (adr >> 24) & 0xF
+        c.hit(f'bus_big:{tgt}:{"w" if we else "r"}')
+        if pos == 'hole':
+            c.hit(f'bus_big:{SLAVES[slot]}:hole')
+        elif pos in ('first', 'last'):
+            c.hit(f'bus_big:{tgt}:{pos}')
+        return tgt
     slot = (adr >> 24) & 0xF
     c.hit(f'bus:{tgt}:{"w" if we else "r"}')
     if pos == 'empty_slot':

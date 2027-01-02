@@ -12,6 +12,10 @@ output-stationary systolic array, reading and writing its own on-chip buffers.
 Hardware, RTL simulation and the Python integer model (`ml/intmodel.py`) agree bit
 for bit, image by image.
 
+New to any of this? [`docs/learn/`](docs/learn/README.md) has beginner guides to the whole
+system, from CNN basics and int8 quantization through the RV32I core, the SoC, firmware,
+host tools, training, Vivado timing closure and verification, plus hands-on labs.
+
 ```
  jfpu_riscv ──Wishbone──┬── GPIO / 7-seg / cycle counter     0x1000_0000
                         ├── accel CSRs ─► sequencer + AGU    0x1100_0000
@@ -255,29 +259,39 @@ has one box. Quantization costs 0.008 AP50.
 | weight buffer | 8 KB | 256 KB |
 | bias RAM | 64 entries | 512 |
 | conv modes | stride 1, no padding | + MODE[3] stride 2, MODE[4] zero padding of 1 (3x3) |
+| PE array | 8x8 | 8x16 (`COLS`, must match `ml/det_netdef.py COLS`) |
 | image source | 78 KB ROM | 57.6 KB frame RAM + 100 Mbit Ethernet MAC (`rtl/video_eth.sv`) |
 
 Stride 2 is why the act buffers have 16 banks: the 8 output columns of a tile read 16
 consecutive input bytes. Padding is a per-lane mask computed with each read, so padded rows
-and columns feed zeros without being stored. The array is still 8x8, 64 MACs a cycle; it folds
-any layer into tiles, so a bigger model just costs frame rate. Weight memory caps model size.
+and columns feed zeros without being stored. The array is 8 rows (8 output columns of the
+image, fixed by the act buffers) by `COLS` kernels. Wider is like more accelerators that share
+the activation stream and split each layer's output channels, with the same weight storage
+in wider words, so it costs logic, not BRAM. It folds any layer into tiles, so a bigger model
+just costs frame rate. Weight memory caps model size.
 
 The BIG memories also register their bus reads, since the core needs data the cycle after a
 request and the BRAMs are spread across a nearly full device. A bus read there returns what
 the previous read of that memory addressed, so firmware reads twice (`rd32`/`rd8` in
 `fw/detect.c`).
 
-Vivado 2023.2, 100 MHz, `-effort ExtraPostPlacementOpt`: WNS +0.07 ns, WHS +0.04 ns.
-13.7k LUTs, 9.6k FFs, 123 of 135 BRAM tiles, 43 DSPs.
+| Vivado 2023.2, 100 MHz | 8x8 (`-effort ExtraPostPlacementOpt`) | 8x16 (`-effort ExtraTimingOpt`) |
+|---|---|---|
+| WNS / WHS | +0.072 / +0.041 ns | +0.128 / +0.036 ns |
+| LUTs | 13.7k | 20.1k |
+| FFs | 9.6k | 13.1k |
+| BRAM tiles | 123 of 135 | 123 of 135 |
+| DSPs | 43 | 43 (synthesis put the other multipliers in LUTs) |
+| board time per frame (measured) | 11.9 ms | 7.0 ms |
 
 ### Frame rate
 
 | | per frame |
 |---|---|
-| accelerator, all 8 layers | 1.07 M cycles, 10.7 ms |
+| accelerator, all 8 layers | 1.08 M cycles at 8x8, 0.59 M at 8x16 |
 | firmware (copy frame, report) | ~0.1 M cycles |
 | USB-UART at 4 Mbaud, 57.6 KB | 144 ms, so 6 fps measured end to end |
-| Ethernet at 100 Mbit | ~5 ms on the wire, so about 50 fps is possible, compute-bound |
+| Ethernet at 100 Mbit | ~5 ms on the wire; with 8x16 about 140 fps of compute, so the wire limits |
 
 ### Protocols (`fw/detect.c`)
 
@@ -291,7 +305,8 @@ the frame and sends `R` + grid + cycles back to the sender's address and port.
 
 Board: 7-seg digits 7-4 frames so far, digit 0 cells that see a person. LEDs 9-0 light for
 grid columns that see someone, 12 UART, 13 Ethernet. LED15 at power-up: the golden frame in
-the frame RAM went through every layer and matched the integer model (LED14: it didn't).
+the frame RAM went through every layer and matched the integer model (LED14: it didn't). The
+reset button keeps the power-up result: by then the frame RAM may hold a video frame instead.
 
 ### Verification
 
@@ -302,6 +317,15 @@ the frame RAM went through every layer and matched the integer model (LED14: it 
 - `make -C dv det_soc`: the whole SoC running `fw/detect.c`: ARP, then a frame over RMII and a
   UDP reply whose grid matches the integer model exactly
 - `make run PROG=detect`: the golden frame through every layer, checksums vs the integer model
+- `python scripts/sys_test.py detect` (after `make sim PROG=detect`): system tests, the real
+  firmware in the SoC model with the host's own link code (`detect_cam.py`) on the other end,
+  UART over TCP and a PC on the RMII pins bridged to UDP (`sim/tb_soc.cpp` `+tcp` `+udp`).
+  Frames over both links bit-exact, a 20-frame Ethernet stream, ARP, every UART error reply,
+  lost and corrupt packets, a broadcast arriving right after a frame, both links at once, an
+  overrun, resets in the middle of a frame on either link, the 7-seg and LEDs, and
+  `detect_cam.py check` and `--record --compare` against the model. `sys_test.py infer` does
+  the digit demo: the buttons and display, UART mode, `test_draw_digit.py`, `cnn_host.py`. On
+  Windows it starts the model through WSL; it runs at about 1 MHz, so it takes ~10 minutes
 - 14 of 14 injected bugs (stride, padding, latency, banking, FCS, framing) are caught
 - On the board, 100 COCO frames over the UART all matched the integer model bit for bit
 

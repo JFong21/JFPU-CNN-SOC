@@ -14,6 +14,6 @@ package soc_pkg;
     // log2 of each slave's window; anything above it inside the 16 MB slot is unmapped
     localparam int WIN_BITS [N_SLAVES] = '{12, 12, 13, 13, 13, 17, 8, 8};
     // the detector build (BIG): 64 KB act buffers, 256 KB weights, 2 KB bias, video/Ethernet
-    localparam int WIN_BITS_BIG [N_SLAVES] = '{12, 12, 16, 16, 18, 20, 11, 8};
+    localparam int WIN_BITS_BIG [N_SLAVES] = '{12, 12, 16, 16, 19, 20, 11, 8};
     localparam logic [31:0] DEFAULT_RDATA = 32'hDEAD_BEEF;
 endpackage

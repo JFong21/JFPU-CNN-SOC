@@ -186,6 +186,15 @@ class SerialAgent(uvm_component):
         d.uart_rxd.value = 1
         self.sending = False
 
+    async def _bits(self, n):
+        """n clock cycles; False if reset was asserted in any of them."""
+        d = self.dut
+        for _ in range(n):
+            await RisingEdge(d.clk)
+            if not int(d.rst_n.value):
+                return False
+        return True
+
     async def run_phase(self):
         d = self.dut
         d.uart_rxd.value = 1
@@ -193,19 +202,25 @@ class SerialAgent(uvm_component):
             await RisingEdge(d.clk)
             if d.uart_txd.value == 1 or not int(d.rst_n.value):
                 continue
+            # A reset cuts the frame (the UART drives txd idle at once): drop it here and go
+            # straight back to looking for a start bit. Finishing the frame's bit times first
+            # would miss a frame that starts soon after the reset, then lock onto a data bit
+            # as its start and misframe every byte after it (SEED=36185568).
             self.tx_busy = True
-            await ClockCycles(d.clk, UART_DIV // 2)
-            ok = d.uart_txd.value == 0
+            ok = await self._bits(UART_DIV // 2) and d.uart_txd.value == 0
             v = 0
+            cut = not ok and not int(d.rst_n.value)
             for i in range(8):
-                await ClockCycles(d.clk, UART_DIV)
+                if cut or not await self._bits(UART_DIV):
+                    cut = True
+                    break
                 v |= d.uart_txd.value.integer << i
-            await ClockCycles(d.clk, UART_DIV)
-            ok = ok and d.uart_txd.value == 1
+            if not cut and not await self._bits(UART_DIV):
+                cut = True
             self.tx_busy = False
-            if self.sb.reset_seen:
-                self.sb.reset_seen = False        # a frame cut by reset: drop it
+            if cut or not int(d.rst_n.value):
                 continue
+            ok = ok and d.uart_txd.value == 1
             self.sb.tx_seen(v, ok)
 
 
@@ -216,7 +231,6 @@ class Scoreboard(uvm_subscriber):
         self.c = cov()
         self.errors = []
         self.mem = {k: [None] * n for k, n in BUFS.items()}
-        self.reset_seen = False
         self.agent = None
         self.reset_state()
 
@@ -264,9 +278,7 @@ class Scoreboard(uvm_subscriber):
                 self._abandon_run('reset')
                 self.c.hit('soc:reset_mid_run')
             if self.agent and (self.agent.sending or self.agent.tx_busy):
-                self.c.hit('soc:reset_mid_uart')
-                if self.agent.tx_busy:
-                    self.reset_seen = True
+                self.c.hit('soc:reset_mid_uart')       # the agent drops a TX frame it cuts
             self.reset_state()
             return
         if self.cycle0 is None:

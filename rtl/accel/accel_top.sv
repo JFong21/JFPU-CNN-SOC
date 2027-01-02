@@ -22,8 +22,11 @@ module accel_top #(
     parameter        WEIGHT_INIT = "",
     parameter        BIAS_INIT   = "",
     parameter bit    BIG         = 0,       // 64 KB act buffers, 256 KB weights, stride + padding
+    parameter int    COLS        = 8,       // array columns: kernels computed side by side
+    localparam int   WB_DEPTH    = (BIG ? 32768 : 1024) * 8 / COLS,
     localparam int   ACT_AW      = BIG ? 16 : 13,
-    localparam int   WB_AW       = BIG ? 15 : 10,
+    localparam int   WB_AW       = $clog2(WB_DEPTH),
+    localparam int   EB          = $clog2(COLS),   // a weight word sits at 2^EB bytes on the bus
     localparam int   B_AW        = BIG ? 9 : 6,
     localparam int   BANKS       = BIG ? 16 : 8
 )(
@@ -142,12 +145,13 @@ module accel_top #(
     logic [ACT_AW-1:0] act_rd_addr, act_wr_addr;
     logic [7:0]  act_wr_mask;
     logic [8*BANKS-1:0] act_rd_data, act0_q, act1_q;
-    logic [63:0] act_wr_data, wt_rd_data;
+    logic [63:0] act_wr_data;
+    logic [8*COLS-1:0] wt_rd_data;
     logic [WB_AW-1:0] wt_rd_addr;
     logic [B_AW-1:0]  bias_rd_addr;
     logic [31:0] bias_rd_data;
 
-    accel_engine #(.BIG(BIG)) u_engine (
+    accel_engine #(.BIG(BIG), .COLS(COLS)) u_engine (
         .clk          (clk),
         .rst_n        (rst_n),
         .start        (start),
@@ -225,30 +229,34 @@ module accel_top #(
         .b_rdata (act1_q)
     );
 
-    // weight buffer: 1024 x 64. bus word 2w = bits 31:0 of word w, 2w+1 = bits 63:32
-    logic [63:0] wbuf_a_q;
-    logic        wbuf_hi_q;
-    tdp_ram #(.WIDTH(64), .DEPTH(1 << WB_AW), .INIT(WEIGHT_INIT)) u_wbuf (
+    // weight buffer: WB_DEPTH words of COLS bytes (1024 x 64 bits in the default build).
+    // Word w is at bus byte w << EB; bus word l within it = bits 32l+31:32l
+    logic [8*COLS-1:0] wbuf_a_q;
+    logic [EB-3:0]     wbuf_lane, wbuf_lane_q;
+    assign wbuf_lane = adr[EB-1:2];
+    tdp_ram #(.WIDTH(8 * COLS), .DEPTH(WB_DEPTH), .INIT(WEIGHT_INIT)) u_wbuf (
         .clk     (clk),
         .a_en    (wbuf_stb),
-        .a_we    (we ? (adr[2] ? {sel, 4'b0} : {4'b0, sel}) : 8'd0),
-        .a_addr  (adr[WB_AW+2:3]),
-        .a_wdata ({dat_w, dat_w}),
+        .a_we    (we ? COLS'({{(COLS - 4){1'b0}}, sel} << (4 * wbuf_lane)) : '0),
+        .a_addr  (adr[WB_AW+EB-1:EB]),
+        .a_wdata ({(COLS / 4){dat_w}}),
         .a_rdata (wbuf_a_q),
         .b_en    (wt_rd_en),
-        .b_we    (8'd0),
+        .b_we    ('0),
         .b_addr  (wt_rd_addr),
-        .b_wdata (64'd0),
+        .b_wdata ('0),
         .b_rdata (wt_rd_data)
     );
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin wbuf_ack <= 1'b0; wbuf_hi_q <= 1'b0; end
-        else        begin wbuf_ack <= wbuf_stb; wbuf_hi_q <= adr[2]; end
+        if (!rst_n) begin wbuf_ack <= 1'b0; wbuf_lane_q <= '0; end
+        else        begin wbuf_ack <= wbuf_stb; if (wbuf_stb) wbuf_lane_q <= wbuf_lane; end
     end
+    logic [31:0] wbuf_word;
+    assign wbuf_word = (32'(wbuf_lane_q) < COLS / 4) ? wbuf_a_q[32*wbuf_lane_q +: 32] : 32'd0;
     if (BIG) begin : g_wbuf_reg
-        always_ff @(posedge clk) wbuf_dat <= wbuf_hi_q ? wbuf_a_q[63:32] : wbuf_a_q[31:0];
+        always_ff @(posedge clk) wbuf_dat <= wbuf_word;
     end else begin : g_wbuf_comb
-        assign wbuf_dat = wbuf_hi_q ? wbuf_a_q[63:32] : wbuf_a_q[31:0];
+        assign wbuf_dat = wbuf_word;
     end
 
     // bias RAM: 64 x int32
