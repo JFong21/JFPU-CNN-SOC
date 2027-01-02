@@ -65,17 +65,20 @@ module fm_text (
         return (x == '0) ? 10'd0 : {m, s[3:0]};
     endfunction
 
-    // ---- derived values (registered; the sequencer is far slower) -----------------------------------
+    // ---- derived values (registered twice: the logs, then the scaling; the sequencer is far slower) -------
     logic signed [31:0] d_level, d_cnr, d_psnr, d_rdsok, d_ppm;
+    logic signed [11:0] c16_q;
+    logic [9:0]         lpw_q;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            d_level <= '0; d_cnr <= '0; d_psnr <= '0; d_rdsok <= '0; d_ppm <= '0;
+            d_level <= '0; d_cnr <= '0; d_psnr <= '0; d_rdsok <= '0; d_ppm <= '0; c16_q <= '0; lpw_q <= '0;
         end else begin
-            automatic logic signed [11:0] c16 = (q_var == '0) ? 12'sd640 :
-                12'($signed({1'b0, log2q(64'(q_m1 >> 4)), 1'b0}) - $signed({2'b0, log2q({q_var, 1'b0})}));
             automatic logic signed [52:0] pp = 53'(as_step) * 53'sd238418;
-            d_level <= 32'(({22'd0, log2q(64'(q_pw))} * 32'd193) >> 10);
-            d_cnr   <= 32'((32'(c16) * 32'sd1927) >>> 10);
+            c16_q <= (q_var == '0) ? 12'sd640 :
+                12'($signed({1'b0, log2q(64'(q_m1 >> 4)), 1'b0}) - $signed({2'b0, log2q({q_var, 1'b0})}));
+            lpw_q <= log2q(64'(q_pw));
+            d_level <= 32'(({22'd0, lpw_q} * 32'd193) >> 10);
+            d_cnr   <= 32'((32'(c16_q) * 32'sd1927) >>> 10);
             d_psnr  <= 32'((32'(p_snr) * 32'sd1927) >>> 10);
             d_rdsok <= 32'(({15'd0, rds_q} * 32'd100) >> 16);
             d_ppm   <= 32'(pp >>> 26);

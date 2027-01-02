@@ -28,6 +28,8 @@ module fm_rds (
 `include "fm_tables.svh"
     localparam int KIC = int'(FM_RDS_KIC), KPC = int'(FM_RDS_KPC), KPT = int'(FM_RDS_KPT), KIT = int'(FM_RDS_KIT);
     logic [31:0]        phi;
+    logic signed [12:0] et_q;                // the timing error, state 6 -> 8
+    logic signed [10:0] ec_q;                // the Costas error
     logic signed [26:0] fc;
     logic signed [25:0] acc;
     logic signed [15:0] ti;
@@ -60,7 +62,7 @@ module fm_rds (
     logic signed [20:0] hq;
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            phi <= '0; fc <= '0; acc <= '0; ti <= '0; wi <= '0; wq <= '0; wi1 <= '0; wq1 <= '0;
+            phi <= '0; et_q <= '0; ec_q <= '0; fc <= '0; acc <= '0; ti <= '0; wi <= '0; wq <= '0; wi1 <= '0; wq1 <= '0;
             yi <= '0; yq <= '0; yon <= '0; ymid <= '0; cprev <= '0; tog <= 1'b0; blast <= 1'b0; kc <= 1'b0;
             amp <= '0; en0 <= '0; en1 <= '0; st <= '0; p_ic <= '0; p_qs <= '0; p_qc <= '0; p_is <= '0; f <= '0;
             sh <= '0; g <= '0; hq <= '0; bv <= 1'b0; bd <= 1'b0; cv <= 1'b0; cd <= '0;
@@ -107,21 +109,24 @@ module fm_rds (
                         st  <= 4'd6;
                     end
                 end
-                4'd6: begin
+                4'd6: begin                                  // the two errors, scaled and clamped ...
                     automatic int s2 = 2 * int'(sh) - 8;
                     automatic int s1 = int'(sh) - 8;
                     automatic logic signed [49:0] eg = (s2 >= 0) ? 50'(g) >>> s2 : 50'(g) <<< (-s2);
                     automatic logic signed [29:0] eh = (s1 >= 0) ? 30'(hq) >>> s1 : 30'(hq) <<< (-s1);
-                    automatic logic signed [12:0] et = (eg > 50'sd4095) ? 13'sd4095 : (eg < -50'sd4096) ? -13'sd4096 : 13'(eg);
-                    automatic logic signed [10:0] ec = (eh > 30'sd1023) ? 11'sd1023 : (eh < -30'sd1024) ? -11'sd1024 : 11'(eh);
-                    automatic logic signed [16:0] tn = 17'(ti) + 17'(et);
-                    automatic logic signed [27:0] fn = 28'(fc) + (28'(ec) <<< KIC);
-                    acc <= acc + (26'(et) <<< KPT);
-                    ti  <= (tn > 17'(FM_RDS_TI_MAX)) ? 16'(FM_RDS_TI_MAX) : (tn < -17'(FM_RDS_TI_MAX)) ? -16'(FM_RDS_TI_MAX) : 16'(tn);
-                    phi <= phi + 32'(33'(ec) <<< KPC);
-                    fc  <= (fn > 28'(FM_RDS_FC_MAX)) ? 27'(FM_RDS_FC_MAX) : (fn < -28'(FM_RDS_FC_MAX)) ? -27'(FM_RDS_FC_MAX) : 27'(fn);
+                    et_q <= (eg > 50'sd4095) ? 13'sd4095 : (eg < -50'sd4096) ? -13'sd4096 : 13'(eg);
+                    ec_q <= (eh > 30'sd1023) ? 11'sd1023 : (eh < -30'sd1024) ? -11'sd1024 : 11'(eh);
                     yon <= yi;
                     cv  <= 1'b1; cd <= yi;
+                    st  <= 4'd8;
+                end
+                4'd8: begin                                  // ... then both loops take them
+                    automatic logic signed [16:0] tn = 17'(ti) + 17'(et_q);
+                    automatic logic signed [27:0] fn = 28'(fc) + (28'(ec_q) <<< KIC);
+                    acc <= acc + (26'(et_q) <<< KPT);
+                    ti  <= (tn > 17'(FM_RDS_TI_MAX)) ? 16'(FM_RDS_TI_MAX) : (tn < -17'(FM_RDS_TI_MAX)) ? -16'(FM_RDS_TI_MAX) : 16'(tn);
+                    phi <= phi + 32'(33'(ec_q) <<< KPC);
+                    fc  <= (fn > 28'(FM_RDS_FC_MAX)) ? 27'(FM_RDS_FC_MAX) : (fn < -28'(FM_RDS_FC_MAX)) ? -27'(FM_RDS_FC_MAX) : 27'(fn);
                     st  <= 4'd7;
                 end
                 4'd7: begin                                  // the chip: biphase pairing

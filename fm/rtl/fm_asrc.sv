@@ -36,7 +36,8 @@ module fm_asrc (
     logic signed [35:0] integ;
     always_ff @(posedge clk) if (wv) bufm[w[AW-1:0]] <= wd;
 
-    typedef enum logic [2:0] {IDLE, TAPS, DRAIN, LOOP, OUT} st_t;
+    typedef enum logic [2:0] {IDLE, TAPS, DRAIN, LOOP, STEP} st_t;
+    logic signed [25:0] e_q;                     // the fill error, from LOOP to STEP
     st_t                st;
     logic signed [16:0] f;               // the fill at the tick
     logic [5:0]         k;
@@ -61,7 +62,7 @@ module fm_asrc (
             w <= '0; primed <= 1'b0; n <= '0; mu <= '0; faa <= '0; integ <= '0; st <= IDLE; f <= '0; k <= '0; ra <= '0; ha <= '0;
             p1 <= 1'b0; p2 <= 1'b0; p3 <= 1'b0; p4 <= 1'b0; l1 <= 1'b0; l2 <= 1'b0; l3 <= 1'b0; l4 <= 1'b0;
             x2 <= '0; x3 <= '0; dfr <= '0; cf <= '0; acc <= '0; ov <= 1'b0; y <= '0; run <= 1'b0;
-            step_o <= '0; n_resync <= '0; n_under <= '0; fill <= '0;
+            step_o <= '0; n_resync <= '0; n_under <= '0; fill <= '0; e_q <= '0;
         end else begin
             ov <= 1'b0;
             if (wv) w <= w + 1'b1;
@@ -91,17 +92,19 @@ module fm_asrc (
                     if (k == 6'd31) st <= DRAIN;
                 end
                 DRAIN: if (!p1 && !p2 && !p3 && !p4 && !l4) st <= LOOP;
-                LOOP: begin
+                LOOP: begin                              // the fill average and the integral ...
                     automatic logic signed [25:0] fq = (26'(f) <<< 8) - $signed({18'd0, mu[31:24]});
                     automatic logic [39:0]        fa = faa + 40'(fq) - (faa >> FM_AS_FA_SH);
                     automatic logic signed [25:0] e = $signed(26'(fa >> FM_AS_FA_SH)) - 26'(FM_AS_TARGET << 8);
                     automatic logic signed [35:0] ig = integ + 36'(e);
-                    automatic logic signed [35:0] sp;
-                    automatic logic [33:0]        t;
                     ig = (ig > 36'(FM_AS_I_MAX)) ? 36'(FM_AS_I_MAX) : (ig < -36'(FM_AS_I_MAX)) ? -36'(FM_AS_I_MAX) : ig;
-                    sp = 36'(FM_AS_STEP0) + (36'(e) <<< FM_AS_KP) + (ig >>> FM_AS_KI);
-                    t  = 34'(mu) + 34'(sp);
-                    faa <= fa; integ <= ig; step_o <= 35'(sp - 36'(FM_AS_STEP0));
+                    faa <= fa; integ <= ig; e_q <= e;
+                    st <= STEP;
+                end
+                STEP: begin                              // ... then the step and the next read position
+                    automatic logic signed [35:0] sp = 36'(FM_AS_STEP0) + (36'(e_q) <<< FM_AS_KP) + (integ >>> FM_AS_KI);
+                    automatic logic [33:0]        t  = 34'(mu) + 34'(sp);
+                    step_o <= 35'(sp - 36'(FM_AS_STEP0));
                     n  <= n + 16'(t[33:32]);
                     mu <= t[31:0];
                     y  <= ((acc + 40'sd32768) >>> 16) > 40'sd32767 ? 16'sd32767 :

@@ -261,7 +261,24 @@ used for this work wasn't allowed.
 **Speed.** The core takes a sample every 20 clocks at most; the PC sends one every 24.4 (2.048 Msps
 at 50 MHz). So there is about 20 % headroom, and the sample FIFO absorbs the network's bursts.
 
-ESTIMATE
+On the chip: not built in Vivado yet (it runs on another PC). The open-source estimate
+(`make -C fm est`, guide 31: Yosys and nextpnr-xilinx) says 14.8k LUTs (Yosys counts about 20 %
+high), 10.0k flip-flops, 79 DSPs, 23 RAMB36 + 10 RAMB18, and a worst logic path of about 13.1 ns
+(the ASRC's loop) against the 20 ns clock. nextpnr placed and routed it at 44.6 MHz; it is usually
+30..45 % pessimistic, so 50 MHz should close, but that is for Vivado to say.
+
+The first estimate was 30.8 MHz. Four paths were split over two clocks, each checked to stay bit exact:
+
+- the output scaling, out = (7y + 8) >> 4, made a 43 × 43-bit multiplier (three DSPs in a row) for
+  a multiply by 7: now 8y − y, a clock after the de-emphasis filter
+- the ASRC's loop did the fill average, the integral and its clamp, the step and the new read
+  position in one clock: now two
+- the RDS loops shifted their errors by a variable amount, clamped them and updated four
+  registers in one clock: the update is now a clock later
+- the screen's CNR took two 64-bit logarithms, a subtraction and a multiply in one clock: the
+  logarithms are now registered first
+
+Estimates, not sign-off.
 
 ## 93.10 Try it
 

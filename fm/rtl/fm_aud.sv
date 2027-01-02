@@ -23,6 +23,7 @@ module fm_aud (
     logic signed [22:0] dd;
     logic signed [17:0] b0, b1, a1;
     logic signed [42:0] al, ar;
+    logic signed [27:0] yl_q, yr_q;               // the filter outputs, before the output scaling
     always_comb begin
         case (deemph)
             2'd2:    begin b0 = 18'(FM_DEEMPH75_B0); b1 = 18'(FM_DEEMPH75_B1); a1 = 18'(FM_DEEMPH75_A1); end
@@ -36,7 +37,7 @@ module fm_aud (
     endfunction
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            st <= '0; xl <= '0; xr <= '0; xl1 <= '0; xr1 <= '0; yl1 <= '0; yr1 <= '0; dd <= '0; al <= '0; ar <= '0;
+            st <= '0; xl <= '0; xr <= '0; xl1 <= '0; xr1 <= '0; yl1 <= '0; yr1 <= '0; dd <= '0; al <= '0; ar <= '0; yl_q <= '0; yr_q <= '0;
             ov <= 1'b0; l_o <= '0; r_o <= '0; mono_o <= '0;
         end else begin
             ov <= 1'b0;
@@ -60,9 +61,13 @@ module fm_aud (
                 3'd3: begin
                     automatic logic signed [42:0] yl = (deemph == 2'd0) ? 43'(xl) : al >>> 16;
                     automatic logic signed [42:0] yr = (deemph == 2'd0) ? 43'(xr) : ar >>> 16;
-                    automatic logic signed [15:0] ol = sat16((yl * 43'sd7 + 43'sd8) >>> 4);
-                    automatic logic signed [15:0] orr = sat16((yr * 43'sd7 + 43'sd8) >>> 4);
                     xl1 <= xl; xr1 <= xr; yl1 <= 22'(yl); yr1 <= 22'(yr);
+                    yl_q <= 28'(yl); yr_q <= 28'(yr);
+                    st <= 3'd4;
+                end
+                3'd4: begin                              // x 7/16, rounded: 7y = 8y - y (no multiplier)
+                    automatic logic signed [15:0] ol  = sat16((43'(yl_q) * 43'sd8 - 43'(yl_q) + 43'sd8) >>> 4);
+                    automatic logic signed [15:0] orr = sat16((43'(yr_q) * 43'sd8 - 43'(yr_q) + 43'sd8) >>> 4);
                     l_o <= ol; r_o <= orr;
                     mono_o <= 16'((17'(ol) + 17'(orr)) >>> 1);
                     ov <= 1'b1;
