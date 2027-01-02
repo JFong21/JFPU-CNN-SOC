@@ -161,6 +161,8 @@ TASKS := \
 	ab_udp/ab_udp.sby:cover \
 	fm_udp/fm_udp.sby:prove \
 	fm_udp/fm_udp.sby:cover \
+	tt_edit/tt_edit.sby:prove \
+	tt_edit/tt_edit.sby:cover \
 	rl_game/rl_game.sby:prove \
 	rl_game/rl_game.sby:cover \
 	rl_lane/rl_lane.sby:bmc \
@@ -179,4 +181,4 @@ kvs:
 	@python3 run.py $(filter kv_%,$(TASKS))
 
 clean:
-	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve odl/odl stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic gp_simt/gp_simt vs_bufctl/vs_bufctl wind/wind sr_conv/sr_conv kv_tx/kv_tx kv_rx/kv_rx sd_bufctl/sd_bufctl ld_ctl/ld_ctl ld_rot/ld_rot dn_pe/dn_pe rd_fft/rd_fft_dl rd_fft/rd_fft_s0 rd_fft/rd_fft_s0_halve rd_fft/rd_fft_s2 rd_fft/rd_fft_s3 systolic/gemm_*/ ct_div/ct_div ct_in/ct_in mk_udp/mk_udp gx_udp/gx_udp qs_agen/qs_agen sl_line/sl_line si_udp/si_udp ab_udp/ab_udp fm_udp/fm_udp rl_game/rl_game rl_lane/rl_lane results.txt
+	rm -rf */*_prove* */*_cover* */*_bmc* */*_loopback accel_engine/accel_engine accel_top/accel_top bus/fabric servo/servo ddr_arb/ddr_arb mve/mve odl/odl stepper/stepper drop/drop vospi/vospi pe_array/pe_array requant/requant uart/uart sd/sd_spi sbu/sbu_lock sbu/sbu_lock_prod sbu/sbu_engine nic/nic gp_simt/gp_simt vs_bufctl/vs_bufctl wind/wind sr_conv/sr_conv kv_tx/kv_tx kv_rx/kv_rx sd_bufctl/sd_bufctl ld_ctl/ld_ctl ld_rot/ld_rot dn_pe/dn_pe rd_fft/rd_fft_dl rd_fft/rd_fft_s0 rd_fft/rd_fft_s0_halve rd_fft/rd_fft_s2 rd_fft/rd_fft_s3 systolic/gemm_*/ ct_div/ct_div ct_in/ct_in mk_udp/mk_udp gx_udp/gx_udp qs_agen/qs_agen sl_line/sl_line si_udp/si_udp ab_udp/ab_udp fm_udp/fm_udp tt_edit/tt_edit rl_game/rl_game rl_lane/rl_lane results.txt

@@ -1,0 +1,25 @@
+# tt_edit: the talking keyboard's line editor (tt_edit_formal.sv; tts/rtl/tt_edit.sv, guide 94)
+#   prove  FIFO pointers and counts, a byte read is the one written there after its write landed,
+#          the pending word's bounds, the screen handshake, abort one clock (k-induction)
+#   cover  a spelled letter read by the front end, an abort, bytes out with a word pending
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 24
+
+[engines]
+smtbmc yices
+
+[script]
+prove: read_slang -j 1 tt_edit.sv tt_edit_formal.sv --top tt_edit_formal
+cover: read_slang -j 1 -D COVER tt_edit.sv tt_edit_formal.sv --top tt_edit_formal
+prep -top tt_edit_formal
+
+[files]
+../../tts/rtl/tt_edit.sv
+tt_edit_formal.sv
