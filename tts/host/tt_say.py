@@ -4,7 +4,8 @@
     python3 tts/host/tt_say.py COM6 "Hello there. How are you?"       type the text over the USB-UART
     python3 tts/host/tt_say.py --model "Hello there." --wav hello.wav the bit-exact model instead, to a WAV
     options: --word / --spell (as SW0 / SW1), --speed 6|8|10|12, --pitch 100|125|160|200 (model only:
-             on the board these are the switches), --gap 0.0 seconds between characters (board)
+             on the board these are the switches), --gap 0.0 seconds between characters (board),
+             --textbook (model only: the first, hand-written voice instead of the tuned one)
 
 On the board the UART is 115,200 baud 8N1, receive only (the board never answers). Enter (CR) ends a
 sentence; this script adds one at the end. Esc (\\x1b) stops the speech at once.
@@ -51,7 +52,10 @@ def main():
     ap.add_argument("--speed", type=int, default=8)
     ap.add_argument("--pitch", type=int, default=125)
     ap.add_argument("--gap", type=float, default=0.0)
+    ap.add_argument("--textbook", action="store_true")
     a = ap.parse_args()
+    if a.textbook:
+        os.environ["TTS_VOICE"] = "textbook"         # read when the model's tables load
     if a.model or not a.port:
         s = model_wav(a.text, a.wav, a.word, a.spell, a.speed, a.pitch)
         print("wrote %s (%.1f s, 48.8 kHz)" % (a.wav, s))

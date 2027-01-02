@@ -8,9 +8,10 @@ D=$(cd "$(dirname "$0")/.." && pwd)/data; mkdir -p "$D"; cd "$D"
 [ -d gutenberg ] || { curl -sSL -o gutenberg.zip \
     https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/gutenberg.zip && unzip -q gutenberg.zip; }
 echo "data in $D"
-# --asr: the recognizer for the intelligibility numbers (Whisper tiny.en for sherpa-onnx, ~120 MB)
-if [ "${1:-}" = "--asr" ] && [ ! -d sherpa-onnx-whisper-tiny.en ]; then
-    curl -sSL -o st.tar.bz2 \
-        https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2
-    tar xjf st.tar.bz2 && rm st.tar.bz2
+# --asr: the recognizers for the intelligibility numbers (sherpa-onnx models: Whisper tiny.en ~120 MB,
+# Moonshine tiny ~110 MB, Parakeet TDT 0.6B v2 ~480 MB)
+if [ "${1:-}" = "--asr" ]; then
+    for m in sherpa-onnx-whisper-tiny.en sherpa-onnx-moonshine-tiny-en-int8 sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8; do
+        [ -d "$m" ] || curl -sSL https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$m.tar.bz2 | tar xj
+    done
 fi

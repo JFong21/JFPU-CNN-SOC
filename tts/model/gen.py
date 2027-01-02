@@ -59,9 +59,9 @@ KP_SH = 10
 KP = round((1 << 24) / (16 * FS) * (1 << KP_SH))
 
 
-# ---- glottal source: a Rosenberg pulse's derivative (flow rising 40 % of the period, falling 16 %) -
-def _glot():
-    N, tp, tn = 256, 0.40, 0.16
+# ---- glottal source: a Rosenberg pulse's derivative (flow rising tp, falling tn of the period) ----
+def glot_table(tp, tn):
+    N = 256
     g = []
     for i in range(N):
         t = i / N
@@ -75,6 +75,11 @@ def _glot():
     d = [g[(i + 1) % N] - g[i] for i in range(N)]
     m = max(abs(x) for x in d)
     return [round(GLOT_PEAK * x / m) for x in d]
+
+
+def _glot():
+    import voice
+    return glot_table(*voice.glot_shape())    # textbook 0.40 / 0.16; the tuned voice's from voice_tuned.json
 
 
 GLOT_PEAK = 8192

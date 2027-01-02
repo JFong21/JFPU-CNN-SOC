@@ -5143,13 +5143,13 @@ sections:
 - id: TTS
   title: "Text to speech, the talking keyboard (tts/)"
   builds: [tts]
-  about: "English text to speech in RTL with no CPU, bit exact with tts/model/tts_model.py (front end, frame engine, synthesizer) and ui.py (keyboard, editor, screen); tables learned from CMUdict (BSD) and public-domain Gutenberg books; pronunciation measured on held-out CMUdict words, intelligibility with Whisper tiny.en against eSpeak NG (tts/results.md)"
+  about: "English text to speech in RTL with no CPU, bit exact with tts/model/tts_model.py (front end, frame engine, synthesizer) and ui.py (keyboard, editor, screen); tables learned from CMUdict (BSD) and public-domain Gutenberg books, the voice's segment table tuned by listening with two speech recognizers (model/tune.py); pronunciation measured on held-out CMUdict words, intelligibility with three recognizers (Whisper tiny.en, Moonshine tiny, Parakeet TDT 0.6B) against eSpeak NG (tts/results.md)"
   scenarios:
   - id: TTS-01
     kind: feature
-    title: "the tables and their measurements: the letter-to-sound tree's flattened ROM walk gives the same phonemes as the Python tree on 5000 words; generated ROMs and tt_cfg.svh current; tts/results.md: held-out CMUdict words outside the dictionary (word exact with/without stress, phoneme error rate), running text of four books that did not pick the dictionary, Whisper word error rate ours vs eSpeak NG on 100 sentences and 100 isolated words"
+    title: "the tables and their measurements: the letter-to-sound tree's flattened ROM walk gives the same phonemes as the Python tree on 5000 words; generated ROMs and tt_cfg.svh current; tts/results.md: held-out CMUdict words outside the dictionary (word exact with/without stress, phoneme error rate), running text of four books that did not pick the dictionary, word error rate of three recognizers for the textbook voice, the tuned voice and eSpeak NG on 100 report sentences and 100 isolated words, and each voice with each phoneme string (ours, CMUdict's, eSpeak's own) to separate pronunciation from sound"
     stimulus: "make -C tts gen-check; make -C tts eval"
-    check: "CMUdict pronunciations, Whisper tiny.en transcripts, eSpeak NG"
+    check: "CMUdict pronunciations, Whisper tiny.en / Moonshine tiny / Parakeet TDT 0.6B transcripts, eSpeak NG"
     no_bins: "independent references"
     tests: [py/tts/model/evaluate.py]
     status: covered
@@ -5192,6 +5192,14 @@ sections:
     check: "all tasks PASS; formal/mutate.py: 4 tt_edit_* mutants caught"
     no_bins: "formal"
     tests: [formal/tt_edit/tt_edit.sby:prove, formal/tt_edit/tt_edit.sby:cover]
+    status: covered
+  - id: TTS-08
+    kind: feature
+    title: "the tuned voice: model/tune.py's coordinate search over 278 segment-table values (formants, durations, levels, stop bursts, glottal pulse) on Whisper + Moonshine cross-entropy of 150 tuning sentences, disjoint from the 100 report sentences (sentences.py); every tuned value inside its ROM field, so the RTL is unchanged; fastsynth.py equal to tts_model.render (checked before every tuning and evaluation run); the textbook voice still reproducible (TTS_VOICE=textbook); Parakeet, never used in tuning, as the independent check in results.md"
+    stimulus: "make -C tts tune; make -C tts gen; make -C tts eval"
+    check: "the report sentences' word error rate with the recognizer tuning never consulted; RTL vs model (TTS-02, TTS-05) with the tuned ROMs"
+    no_bins: "measurement"
+    tests: [py/tts/model/tune.py, py/tts/model/evaluate.py]
     status: covered
   - id: TTS-07
     kind: system

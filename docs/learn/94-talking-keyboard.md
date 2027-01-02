@@ -18,8 +18,10 @@ What you'll meet:
 - a **formant synthesizer**: a buzz for the vocal folds, a hiss for air, and a handful of resonators
   that shape them into vowels and consonants, all run by a tiny microprogram on one multiplier
 - **resampling** 16 kHz speech to 48.8 kHz and a **delta-sigma** output on one pin (from guide 53)
-- measuring honestly: pronunciation on words the system never saw, and intelligibility scored by an
-  independent speech recognizer, side by side with eSpeak NG
+- measuring honestly: pronunciation on words the system never saw, and intelligibility scored by
+  independent speech recognizers, side by side with eSpeak NG
+- finding **where the errors come from** (the words or the sound), and then **tuning the voice by
+  listening**: a search that lets two speech recognizers judge every value in the sound table
 
 ![the VGA screen from the RTL's own pins at the end of the board test: the title and status row (mode, speed, pitch, words said, words that needed the rules), what was typed, the phonemes of the last phrase (cyan from the dictionary, yellow from the rules) and the pitch (yellow) and formant (red, green, blue) chart](img/94-screen.png)
 
@@ -127,7 +129,8 @@ pixel every fourth clock; the phoneme being spoken is drawn inverted.
 | `make -C tts test` (15) | the synthesizer sample for sample, its 48.8 kHz stream; the frame engine frame for frame (statement, question, every phoneme, a long phrase, speed and pitch switches, Esc); the front end token for token (numbers, spelling, the ring full, 300 random CMUdict words and junk) |
 | `make -C tts board` | the whole board from its pins: a sentence over the UART pin, a question on the PS/2 pins with a backspace, a switch change: editor bytes and screen operations, phrases, every frame and sample, the audio pin, and a whole VGA frame, all against the models; the bench also follows HS and VS at the pins from power-up (800 x 525 timing, pulse widths, no colour in blanking) and checks every pixel sits where the syncs put it |
 | `make -C formal tt_edit` | the line editor for any input (below) |
-| `make -C tts eval` | the measurements in 94.7 |
+| `make -C tts eval` | the measurements in 94.7 (three recognizers, first voice, tuned voice, eSpeak, and which part the errors come from) |
+| `make -C tts tune` | the voice tuning of 94.8 (hours); `fastsynth` is checked equal to the model first |
 
 **The proof.** `formal/tt_edit` checks by k-induction, for any keys at any rate, any switches, a
 front end that reads whenever it likes and a screen that answers whenever it likes: the FIFO counts
@@ -178,21 +181,31 @@ of tokens come out exactly as CMUdict says (62 % are dictionary hits; the tree a
 That number flatters: the shipped tree was trained on every CMUdict word, so the running-text words
 it handles were in its training data. The held-out number above is the honest one for new words.
 
-**Intelligibility.** Whisper tiny.en (an independent open speech recognizer, run with sherpa-onnx)
-transcribed 100 sentences from *Alice* and *Sense and Sensibility* spoken by this design and by
-eSpeak NG 1.51:
+**Intelligibility.** Three independent open speech recognizers (run with sherpa-onnx) transcribed
+100 sentences from *Alice* and *Sense and Sensibility* spoken by this design and by eSpeak NG 1.51.
+"First voice" is the hand-written segment table this design first shipped with; "tuned voice" is the
+table after 94.8's tuning, which never heard these 100 sentences:
 
-| | word error rate |
-|---|---|
-| this design (16 kHz, default switches) | **54.6 %** |
-| eSpeak NG, en-us | **36.0 %** |
+| word error rate | first voice | tuned voice | eSpeak NG, en-us |
+|---|---|---|---|
+| Whisper tiny.en | 54.6 % | **28.6 %** | 36.0 % |
+| Moonshine tiny | 65.1 % | **30.7 %** | 33.6 % |
+| Parakeet TDT 0.6B (never used in tuning) | 13.1 % | **9.0 %** | 10.8 % |
 
-**The gap is real: the recognizer gets about half again as many of our words wrong as eSpeak's.**
-eSpeak is a mature system with thousands of hand-written rules, a large dictionary and a voice tuned
-for years; this one fits its rules in 40 block RAMs, has one segment table and simple prosody, and
-was tuned on 30 sentences. A small recognizer is also harsh on any synthetic voice (isolated rare
-words fail 97 % vs 91 % for eSpeak; those words were in the shipped tree's training data, so
-that row is about the voice and the recognizer, not about guessing new words), and no human listening test was done.
+The first voice had a real gap: Whisper got half again as many of its words wrong as eSpeak's.
+Against the first voice the tuned one is clearly better with all three recognizers. Against eSpeak
+it is lower with all three, but 100 sentences (926 words) can't always tell such differences from
+chance. A paired bootstrap over the sentences (`tts/results.md` gives the intervals) shows a clear
+lead only with Whisper (-7.3 points, 95 % interval -12.5 to -2.5). With Moonshine (-2.9, -9.6 to
++3.8) and with Parakeet (-1.8, -4.0 to +0.3) the two are level within the noise. Whisper and
+Moonshine did the tuning, so part of their gain could be learning what those two models like;
+Parakeet is a much larger model of a different kind that took no part in it. So the fair summary:
+**the tuned voice closed the gap to eSpeak**, and may be a little ahead; it doesn't clearly beat it.
+These are machines listening, not people: no human listening test was done, and eSpeak (a mature
+system with thousands of rules, a large dictionary and a voice tuned for years) may well still sound
+more natural to a person. Isolated rare words fail most of the time from either voice (90 % vs 91 %
+with Whisper; those words were in the shipped tree's training data, so that row is about the voice
+and the recognizer, not about guessing new words).
 
 **Size and speed** (`make -C tts est`, the open-source flow of guide 31; estimates, not Vivado):
 about 5.3k LUTs (+200 as LUT RAM), 3.8k flip-flops, 7 DSPs, 43 RAMB36 + 20 RAMB18 (the tree alone is
@@ -217,9 +230,88 @@ has been 30-45 % pessimistic against Vivado here (guide 31). 100 MHz is likely b
 wasn't run. Everything depends on the 100 MHz clock (the audio rate is clock / 6144, the UART and
 pixel rates too), so if it doesn't close, the fix is another register, not a slower clock.
 
-## 94.8 Try it
+## 94.8 Tuning the voice by listening
 
-- `make -C tts demo` writes `tts/demo.wav` from the model: a short self-introduction.
+The first version's voice came from a hand-written table (`model/phonemes.py`): textbook formant
+frequencies, durations and levels for each of the 40 phonemes. Whisper got 54.6 % of its words
+wrong. Before fixing anything, the question was *which part* costs the most.
+
+**Words or sound?** The front end turns letters into phonemes; the synthesizer turns phonemes into
+sound. A wrong pronunciation and an unclear sound look the same to a listener, so they were pulled
+apart by swapping parts between the two systems on 100 sentences (not the report ones): eSpeak's
+voice speaking *our* phonemes, and our voice speaking CMUdict's phonemes.
+
+| Whisper tiny.en word errors | our phonemes | CMUdict's phonemes | eSpeak's own |
+|---|---|---|---|
+| our first voice | 56.7 % | 59.1 % | |
+| eSpeak's voice | 35.6 % | 35.0 % | 35.8 % |
+
+Giving eSpeak our phonemes changed nothing (35.6 vs 35.8 %), and giving our voice "perfect" phonemes
+didn't help it either. **The pronunciation cost almost nothing; the whole gap was in the sound.** So
+the letter-to-sound rules were left alone and the work went into the voice. (Section 2 of
+`tts/results.md` repeats this table on the report sentences for the tuned voice, with all three
+recognizers.)
+
+**No single knob.** Shorter stop closures, louder bursts, a sharper glottal pulse, a faster speed,
+another pitch: each moved the score by a few percent at most, some the wrong way. A pre-emphasis
+filter that made the voice brighter made Whisper *worse*. The problem was spread over the whole
+table, so the whole table had to be tuned.
+
+**A score you can climb.** Word error rate moves in whole words, so a small improvement usually
+changes nothing. `model/score.py` asks a recognizer a finer question: given our audio, how surprised
+is it by the *right* words? It feeds the correct transcript into the recognizer's decoder (teacher
+forcing) and averages the negative log-probability of each correct token. That number moves a
+little with every small improvement. The objective is Whisper tiny.en's plus Moonshine tiny's (two
+small models of different design), so a change has to help both.
+
+**The search** (`model/tune.py`). 278 parameters, each one field of one phoneme: a formant × 0.94
+or × 1.06, a duration × 0.85 or × 1.15, a level ± 2 dB, a stop's burst one frame longer, the glottal
+pulse's closing time. One at a time, try a step up, else a step down, and keep it if the tuning
+sentences that contain that phoneme get better. 150 tuning sentences, about 2.5 hours a pass on 4
+cores (the sample engine runs under numba in `model/fastsynth.py`, checked equal to `tts_model` before
+every run). Three passes took the score from 2.82 to 1.50 (eSpeak: about 1.85); a fourth gained 0.003
+in its first 20 parameters and was stopped. 50 more sentences that the search never scored were
+checked along the way (`sentences.check()`). They improved with every pass. The last rows are the shipped table
+(`voice_tuned.json` as committed) and eSpeak, which `make -C tts eval` measures again in `results.md`:
+
+| word errors on the 50 check sentences | Whisper | Moonshine | Parakeet |
+|---|---|---|---|
+| first voice | 60.7 % | 66.2 % | 8.7 % |
+| after pass 1 (from the tuning log) | 39.6 % | 44.2 % | 6.0 % |
+| shipped tuned voice | 25.1 % | 21.3 % | 5.8 % |
+| eSpeak NG | 38.0 % | 35.6 % | 7.1 % |
+
+**What it changed** (150 of the 278 values moved; `model/voice_tuned.json` has them all):
+
+- **shorter vowels**: most stressed vowels 15-30 % shorter. The first voice dragged, and a recognizer
+  hears a drawn-out vowel as a different word
+- **quieter weak fricatives and aspiration**: F, TH, V, DH 4-6 dB down, the breath after P, T, K and
+  the H sound 6 dB down. Too much hiss smeared into the neighbouring sounds
+- **stronger voicing in B, D, G** (a louder voice bar during the closure), so they stop sounding like
+  P, T, K; a longer burst for T and CH
+- **back vowels and the K/G locus**: F2 of OW, UW, UH and the K, G bursts moved up 12-18 %; R's F1 up 18 %
+- **louder nasals and sonorants** (M, N, L, R up 2-4 dB), a slightly longer glottal closing phase
+
+Every value stays inside its ROM field, so **the RTL did not change at all**: `make gen` writes the
+new `tt_seg.hex` and `tt_glot.hex`, and the same 15 RTL-vs-model tests and the whole-board test pass
+with them. The tuned table also saturates less (108 clipped samples in 60 sentences, against 611).
+
+**Timing and pitch.** The prosody rules (stress and final lengthening, pitch fall and accents, pause
+lengths, how fast the tracks glide) are constants in `tt_prosody.sv`, so changing them would mean an
+RTL change. A search over 17 of them on top of the tuned table found only one worth moving, by 0.003,
+because the table's own durations had already absorbed what the rules could give. They stay as they
+were.
+
+**Keeping the numbers honest.** The sentence sets (`model/sentences.py`) never overlap: 30 the first
+version was tuned on, 100 every reported number uses, 150 the search listens to, 50 to check it.
+Parakeet never takes part in the search, so it is the check that the voice got clearer rather than
+fitted to two recognizers' quirks. `TTS_VOICE=textbook` (or `tt_say.py --textbook`) still gives the
+first voice, so before and after can be heard side by side (`make -C tts demo` writes both).
+
+## 94.9 Try it
+
+- `make -C tts demo` writes `tts/demo.wav` from the model, a short self-introduction, and
+  `tts/demo-textbook.wav`, the same text in the first voice. Listen to both.
 - `python3 tts/host/tt_say.py --model "Your sentence here." --wav out.wav` says anything;
   `--speed 12 --pitch 200`, `--spell`, `--word` as the switches.
 - With a board (`tts/scripts/build.tcl` in Vivado): a USB keyboard in the USB host port, headphones in
@@ -229,5 +321,8 @@ pixel rates too), so if it doesn't close, the fix is another register, not a slo
 - Type a word it mispronounces, then add it to the dictionary: `build_dict` in `model/tables.py`
   takes the most frequent wrong words; put yours in `FUNCTION_WORDS`-style forced entries,
   `make -C tts gen`, rebuild. Which words would *you* spend the 2048 entries on?
+- Tune it yourself: `make -C tts tune` (hours), then `make -C tts gen` and `make -C tts eval`. Try
+  another objective in `model/score.py` (only Whisper, or add your own recognizer) and see whether
+  Parakeet still agrees.
 - Change `GAIN` in `model/tables.py` to 1: the tree gets 3.5x bigger and 4 points better on held-out
   words. Does it still fit?

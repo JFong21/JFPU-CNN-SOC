@@ -97,7 +97,7 @@ so in the coverage column.
 
 ## Summary
 
-538 scenarios: 20 closed, 468 covered, 50 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
+539 scenarios: 20 closed, 469 covered, 50 gap. Coverage bins claimed: soc 1202, net 254, bf 159, core 1490.
 
 | section | scenarios | covered | closed here | gap | pending |
 |---|---:|---:|---:|---:|---:|
@@ -153,7 +153,7 @@ so in the coverage column.
 | [SI](#si) Song recognizer: landmark fingerprints in RTL (songid/) | 10 | 8 | 0 | 2 | 0 |
 | [RL](#rl) Self-teaching game player: deep Q-learning trained on the chip (rl/) | 6 | 5 | 0 | 1 | 0 |
 | [FM](#fm) FM broadcast receiver with stereo and RDS (fm/) | 7 | 6 | 0 | 1 | 0 |
-| [TTS](#tts) Text to speech, the talking keyboard (tts/) | 7 | 6 | 0 | 1 | 0 |
+| [TTS](#tts) Text to speech, the talking keyboard (tts/) | 8 | 7 | 0 | 1 | 0 |
 
 ## Gaps
 
@@ -1406,16 +1406,17 @@ An FM radio in RTL with no CPU, bit exact with fm/model/fm_model.py (audio, RDS 
 
 **Text to speech, the talking keyboard (tts/)** (builds: tts)
 
-English text to speech in RTL with no CPU, bit exact with tts/model/tts_model.py (front end, frame engine, synthesizer) and ui.py (keyboard, editor, screen); tables learned from CMUdict (BSD) and public-domain Gutenberg books; pronunciation measured on held-out CMUdict words, intelligibility with Whisper tiny.en against eSpeak NG (tts/results.md)
+English text to speech in RTL with no CPU, bit exact with tts/model/tts_model.py (front end, frame engine, synthesizer) and ui.py (keyboard, editor, screen); tables learned from CMUdict (BSD) and public-domain Gutenberg books, the voice's segment table tuned by listening with two speech recognizers (model/tune.py); pronunciation measured on held-out CMUdict words, intelligibility with three recognizers (Whisper tiny.en, Moonshine tiny, Parakeet TDT 0.6B) against eSpeak NG (tts/results.md)
 
 | id | kind | scenario | stimulus | check | coverage | tests | status |
 |---|---|---|---|---|---|---|---|
-| TTS-01 | feature | the tables and their measurements: the letter-to-sound tree's flattened ROM walk gives the same phonemes as the Python tree on 5000 words; generated ROMs and tt_cfg.svh current; tts/results.md: held-out CMUdict words outside the dictionary (word exact with/without stress, phoneme error rate), running text of four books that did not pick the dictionary, Whisper word error rate ours vs eSpeak NG on 100 sentences and 100 isolated words | make -C tts gen-check; make -C tts eval | CMUdict pronunciations, Whisper tiny.en transcripts, eSpeak NG | _independent references_ | `py/tts/model/evaluate.py` | covered |
+| TTS-01 | feature | the tables and their measurements: the letter-to-sound tree's flattened ROM walk gives the same phonemes as the Python tree on 5000 words; generated ROMs and tt_cfg.svh current; tts/results.md: held-out CMUdict words outside the dictionary (word exact with/without stress, phoneme error rate), running text of four books that did not pick the dictionary, word error rate of three recognizers for the textbook voice, the tuned voice and eSpeak NG on 100 report sentences and 100 isolated words, and each voice with each phoneme string (ours, CMUdict's, eSpeak's own) to separate pronunciation from sound | make -C tts gen-check; make -C tts eval | CMUdict pronunciations, Whisper tiny.en / Moonshine tiny / Parakeet TDT 0.6B transcripts, eSpeak NG | _independent references_ | `py/tts/model/evaluate.py` | covered |
 | TTS-02 | feature | the synthesizer (coefficient engine, microcoded sample engine, x3 interpolator) vs the model sample for sample, and its 48.8 kHz stream, for a sentence with every phoneme class | make -C tts test | tts_model.render samples, up48 | _bit-exact model_ | `py/tts/dv/test_synth.py` | covered |
 | TTS-03 | feature | the frame engine (durations with stress, pre-voiced and final lengthening, pauses, pitch declination, accents, statement/comma/question tunes, smoothing) vs the model frame for frame: a statement, a question, every phoneme, a long phrase, fast/slow speed and high/low pitch, Esc in the middle of a phrase | make -C tts test | tts_model.Prosody frames, releases | _bit-exact model_ | `py/tts/dv/test_prosody.py` | covered |
 | TTS-04 | feature | the front end (dictionary binary search, letter-to-sound tree walk, stress fix, numbers read as words or digit by digit, spelled letters, phrase cuts at the phoneme limit, the 512-token ring full) vs the model token for token, with 300 random CMUdict words and junk bytes | make -C tts test | tts_model.Front phrases and word trace | _bit-exact model_ | `py/tts/dv/test_front.py` | covered |
 | TTS-05 | system | the whole board top from its pins: a sentence with a number over the UART pin, a question typed at the PS/2 pins with a backspace, a switch change (speed, pitch) between them: the bytes into the front end and the screen operations == ui.Editor, the phrases the frame engine started == tts_model.Front, every frame and sample == tts_model.render with the logged phrase starts, aborts and switches, the audio pin == x3 + interpolation + delta-sigma, a whole 640x480 VGA frame == ui.render of ui.Console and the chart, and HS/VS at the pins from power-up: 800 x 525 periods, 96-pixel and 2-line pulses, VS on a line start, every pixel where the syncs put it, no colour in blanking | make -C tts board | ui.Kbd/Editor/Console/render, tts_model.Front/render, synth's delta-sigma model | _system test_ | `py/tts/dv/test_board.py` | covered |
 | TTS-06 | proof | the line editor for any keys, switches, front-end reads and screen answers (k-induction): FIFO pointers and counts agree and stay in bounds with the output write in flight for one clock, a byte read is the one written to that slot after its write landed, the pending word stays inside its 40 keys, a screen operation held until answered and dropped the clock after, abort one clock | make -C formal tt_edit | all tasks PASS; formal/mutate.py: 4 tt_edit_* mutants caught | _formal_ | `formal/tt_edit/tt_edit.sby:prove`<br>`formal/tt_edit/tt_edit.sby:cover` | covered |
+| TTS-08 | feature | the tuned voice: model/tune.py's coordinate search over 278 segment-table values (formants, durations, levels, stop bursts, glottal pulse) on Whisper + Moonshine cross-entropy of 150 tuning sentences, disjoint from the 100 report sentences (sentences.py); every tuned value inside its ROM field, so the RTL is unchanged; fastsynth.py equal to tts_model.render (checked before every tuning and evaluation run); the textbook voice still reproducible (TTS_VOICE=textbook); Parakeet, never used in tuning, as the independent check in results.md | make -C tts tune; make -C tts gen; make -C tts eval | the report sentences' word error rate with the recognizer tuning never consulted; RTL vs model (TTS-02, TTS-05) with the tuned ROMs | _measurement_ | `py/tts/model/tune.py`<br>`py/tts/model/evaluate.py` | covered |
 | TTS-07 | system | on the board: Vivado timing and resources at 100 MHz, speech from the audio jack on headphones, a USB keyboard and a terminal on the USB-UART, the screen on a VGA monitor | tts/scripts/build.tcl in Vivado; the board | WNS/WHS >= 0; speech the same as tts/model (make -C tts demo) | _lab_ |  | gap: Vivado and the board not run yet (the PC was offline) |
 
 ## Test reference forms
