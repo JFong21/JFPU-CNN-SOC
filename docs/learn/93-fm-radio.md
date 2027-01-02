@@ -135,7 +135,15 @@ ones, so the keyboard sets the maximum (0..5, default 2, like most receivers).
 `fm_rdsdec.sv` turns groups into text: group 0A carries 2 characters of the station name (PS) per
 group, 2A 4 characters of radiotext, 4A the clock time (Modified Julian Day, hours, minutes, local
 offset). Every character is shown only after two receptions agree, so one corrupted group doesn't
-flash a wrong letter.
+flash a wrong letter. The same goes for PI (the station's code) and PTY/TP. Things that can't wait
+for a second copy need clean blocks, ones that needed no correction: the radiotext A/B flag (a change
+clears the text) and TA need a clean block B, and the clock time clean B, C and D, because it comes
+only once a minute. The reason is in the numbers. A burst correction of a block that noise has
+wrecked is wrong about one time in twenty with the 2-bit fix (51 of the 1024 syndromes are
+correctable) and about one time in three with the 5-bit fix. The first version showed any corrected
+PI, PTY and clock time straight away: at 10..12 dB CNR a wrong PI was on screen for 2..20 % of the
+time, and at 12 dB a clock time appeared, and stayed, on a station that sends none (the review
+found it; `fm/model/rds_screen.py` measures it).
 
 ## 93.6 Two clocks that never agree
 
@@ -230,6 +238,8 @@ L only.
   CNR. It's a fixed gap, so probably its L − R path's filtering or gain, not the PLL.
 - **Separation**: 57..61 dB against GNU Radio's 35 dB. Probably GNU Radio's pilot path leaves a small
   phase or gain error in its 38 kHz carrier (not checked); here the PLL's doubled phase is used directly.
+  GNU Radio's figure doesn't move with the signal, so this is a property of its stock `wfm_rcv_pll`
+  block, not of software receivers: a better-built GNU Radio flowgraph could do better.
 - **Auto blend**: GNU Radio always plays full stereo, so below 40 dB CNR it is 10..25 dB noisier
   than the blended output. Above a 54 dB pilot SNR (about 42 dB CNR) this receiver is full stereo
   and matches it. Between the two, auto trades separation for noise: 42..46 dB SINAD with 0..18 dB
@@ -238,10 +248,23 @@ L only.
   multiplex, the same RDS decoder does the same, except at 14 dB, where this receiver lost sync once
   (9.8 % against 1.7 %). At 10..14 dB, 4..14 blocks per run were "corrected" into the wrong data
   (with the 2-bit burst fix; GNU Radio's multiplex gives the same counts). Two agreeing receptions
-  before a character is shown keep those off the screen.
+  (PS, radiotext, PI, PTY) and clean blocks (clock time, radiotext A/B, TA) keep those off the
+  screen. `fm/model/rds_screen.py` counts the groups during which the screen shows something wrong
+  (4 runs of 30 s a CNR; the station sends no clock time). Before the review's fix and after:
+
+  | CNR | groups | wrong PI | wrong PTY/TP | wrong PS/RT letter | RT wiped | clock time shown |
+  |---|---|---|---|---|---|---|
+  | 10 dB | 537 | 107 → 0 | 97 → 0 | 0 → 0 | 0 → 0 | 0 → 0 |
+  | 11 dB | 1272 | 104 → 0 | 59 → 0 | 0 → 0 | 1 → 0 | 0 → 0 |
+  | 12 dB | 1362 | 24 → 0 | 16 → 0 | 0 → 0 | 0 → 0 | 278 → 0 |
+  | 13 dB | 1366 | 5 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 0 → 0 |
+  | 14 dB | 1367 | 2 → 0 | 1 → 0 | 0 → 0 | 0 → 0 | 0 → 0 |
 - **A neighbour 200 or 400 kHz away**: 20 dB stronger costs 5 dB (GNU Radio: 11 dB), 30 dB stronger
   nothing more (GNU Radio drops to 28 dB SINAD), and at 40 dB stronger this receiver still has
-  28..34 dB of SINAD (GNU Radio 17) but RDS is gone.
+  28..34 dB of SINAD (GNU Radio 17) but RDS is gone. This mostly compares channel filters: the
+  one `gr_ref.py` gives GNU Radio (firdes Hamming, 155 taps) is about 64 dB down at 200 kHz, the
+  board's CH about 76 dB. A sharper filter in GNU Radio (Kaiser or Blackman, more taps) would close
+  most of the gap. Forced stereo SINAD is the like-for-like row.
 - **Multipath**: one echo 1..6 µs and 6 dB down costs nothing in mono (better SINAD than GNU Radio
   throughout). Separation falls with the echo's delay for both; with a moving echo (2..5 Hz Doppler)
   the pilot SNR falls, so the blend goes to mono (separation ~1..10 dB) while GNU Radio stays in

@@ -4,6 +4,12 @@ All numbers from the bit-exact model (fm_model.receive == the RTL sample for sam
 fm_tx.py, 8-bit I/Q at 2.048 Msps. GNU Radio = gr_ref.py (GNU Radio 3.10, analog.wfm_rcv_pll behind a
 frequency-translating channel filter of about the same width). CNR = carrier to noise in 200 kHz.
 
+How far the GNU Radio numbers go: they are one configuration of GNU Radio's stock blocks, not the best
+software receiver. wfm_rcv_pll's separation stops near 35 dB whatever the signal (its 38 kHz path, not
+the noise), and gr_ref.py's channel filter (firdes Hamming, 155 taps: about -58 dB at 150 kHz, -64 dB at 200 kHz)
+rejects less than the board's CH filter (-76 dB from 128 kHz): the neighbour table mostly measures that
+choice. The forced-stereo SINAD column is the like-for-like comparison. No real recording was used.
+
 ## 1. Audio and stereo against signal
 
 | CNR dB | SINAD auto | mono | stereo | GNU Radio | separation auto | stereo | GNU Radio | blend /16 | pilot SNR dB | CNR est dB |

@@ -42,6 +42,24 @@ def test_rds_encoder_decoder():
     assert dec.ct == (60000, 7, 5, -3)
 
 
+def test_rds_decoder_one_bad_reception():
+    """a single wrong but accepted (corrected) block must not reach the screen: PI and PTY/TP need
+    two agreeing receptions, a radiotext A/B change and clock time need uncorrected blocks"""
+    enc = T.RdsEncoder(pi=0xC0DE, ps="ABCDEFGH", rt="Hello", pty=7, ct=None)
+    dec = M.RdsDecoder()
+    gs = [enc.next_group()[:4] for _ in range(40)]
+    for a, b, c, d in gs:
+        dec.group((a, b, c, d, (0, 0, 0, 0), 0))
+    assert dec.pi == 0xC0DE and dec.pty == 7 and dec.rt_text() == "Hello"
+    a, b, c, d = next(g for g in gs if g[1] >> 12 == 2)
+    dec.group((0x1234, b ^ (1 << 4) ^ (3 << 5), c, d, (1, 1, 0, 0), 0))   # wrong PI, PTY, A/B flag
+    assert dec.pi == 0xC0DE and dec.pty == 7 and dec.rt_text() == "Hello"
+    dec.group((a, (4 << 12) | (b & 0x7E0), 0x1111, 0x2222, (0, 1, 0, 0), 0))   # clock time on a corrected B
+    assert dec.ct is None
+    for _ in range(2):                                                  # the same new PI twice: shown
+        dec.group((0x1234, b, c, d, (0, 0, 0, 0), 0))
+    assert dec.pi == 0x1234
+
 def test_receive_clean():
     """a clean stereo station: audio there, separation and RDS working (the model end to end)"""
     secs = 1.0

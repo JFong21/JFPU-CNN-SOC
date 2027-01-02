@@ -17,6 +17,7 @@
 #   make formal       the network side (formal/fm_udp): k-induction + covers
 #   make eval         SINAD, separation, RDS errors, neighbours, multipath, ASRC against GNU Radio
 #                     -> model/results.md, results.png (FM_QUICK=1: shorter) (~1 h)
+#   make rds-screen   what the RDS screen would show wrong at 10..14 dB CNR (model, ~15 min)
 #   make demo         the demo band through the model -> demo.wav (make demo BOARD=ip: the board)
 #   make lint         Verilator -Wall lint of the board top
 #   make est          open-source size/timing estimate (needs study/timing/setup.sh tools)
@@ -28,7 +29,7 @@ NET = ../netstack/rtl/net_pkg.sv ../netstack/rtl/rmii_rx.sv ../netstack/rtl/rmii
       ../netstack/rtl/net_stack.sv
 RTL = $(addprefix rtl/,$(shell cat rtl/fm.f))
 
-.PHONY: model gen gen-check test board formal eval demo lint est
+.PHONY: model gen gen-check test board formal eval rds-screen demo lint est
 model:
 	cd dv && $(PY) -m pytest -q test_model.py
 
@@ -39,13 +40,16 @@ gen-check:
 	cd model && $(PY) gen.py --check
 
 test:
-	cd dv && $(PY) -m pytest -q test_core.py test_asrc.py test_screen.py
+	cd dv && $(PY) -m pytest -q test_core.py test_asrc.py test_screen.py test_rdsdec.py
 
 board:
 	cd dv && $(PY) -m pytest -q test_board.py
 
 formal:
 	$(MAKE) --no-print-directory -C ../formal fm_udp
+
+rds-screen:
+	cd model && $(PY) rds_screen.py
 
 eval:
 	cd model && $(PY) evaluate.py

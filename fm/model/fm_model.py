@@ -423,7 +423,10 @@ CORR = _corr_table()
 
 class RdsDecoder:
     """PI, PTY, TP, TA, PS, radiotext and clock time from groups; a PS pair or RT part is shown only
-    after the same value came twice in a row for its place (o = a block with status 0 or 1)"""
+    after the same value came twice in a row for its place (o = a block with status 0 or 1). PI and
+    PTY/TP also need the same value twice in a row. What acts on one reception needs clean blocks
+    (status 0, no correction): TA and a radiotext A/B change need a clean B, clock time clean B, C
+    and D (a burst correction of a noisy block is wrong often enough to matter: guide 93)"""
 
     def __init__(self):
         self.pi = None
@@ -436,20 +439,28 @@ class RdsDecoder:
         self.rt_c = [None] * 32      # per 2-char half
         self.rt_ab = None
         self.ct = None               # (mjd, h, m, off)
+        self.pi_c = None             # the last PI received (shown once it comes twice)
+        self.bt_c = None             # the last (TP, PTY) received
 
     def group(self, g):
         a, b, c, d, st, cp = g
         ok = [s != 2 for s in st]
-        if ok[0]:
-            self.pi = a
-        elif cp and ok[2]:
-            self.pi = c
+        clean = [s == 0 for s in st]
+        v = a if ok[0] else c if (cp and ok[2]) else None
+        if v is not None:
+            if self.pi_c == v:
+                self.pi = v
+            self.pi_c = v
         if not ok[1]:
             return
         gt, ver = b >> 12, (b >> 11) & 1
-        self.tp, self.pty = (b >> 10) & 1, (b >> 5) & 31
+        bt = (b >> 5) & 63
+        if self.bt_c == bt:
+            self.tp, self.pty = bt >> 5, bt & 31
+        self.bt_c = bt
         if gt == 0 and ok[3]:
-            self.ta = (b >> 4) & 1
+            if clean[1]:
+                self.ta = (b >> 4) & 1
             seg = b & 3
             v = d
             if self.ps_c[seg] == v:
@@ -458,6 +469,8 @@ class RdsDecoder:
             self.ps_c[seg] = v
         elif gt == 2:
             ab = (b >> 4) & 1
+            if self.rt_ab is not None and ab != self.rt_ab and not clean[1]:
+                return                   # a change of text on a corrected B: wait for a clean one
             if self.rt_ab is not None and ab != self.rt_ab:
                 self.rt = bytearray(b" " * 64)
                 self.rt_c = [None] * 32
@@ -471,7 +484,7 @@ class RdsDecoder:
                     self.rt[2 * h] = v >> 8
                     self.rt[2 * h + 1] = v & 255
                 self.rt_c[h] = v
-        elif gt == 4 and ver == 0 and ok[2] and ok[3]:
+        elif gt == 4 and ver == 0 and clean[1] and clean[2] and clean[3]:
             mjd = ((b & 3) << 15) | (c >> 1)
             hh = ((c & 1) << 4) | (d >> 12)
             mm = (d >> 6) & 63
