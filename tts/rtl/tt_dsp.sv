@@ -78,14 +78,25 @@ module tt_dsp #(
     wire [31:0] s2 = s1 ^ (s1 >> 17);
     wire [31:0] s3 = s2 ^ (s2 << 5);
 
-    // round and saturate acc >>> sh
-    wire signed [47:0] rnd_v = (acc + (48'sd1 <<< (op_sh - 4'd1))) >>> op_sh;
-    wire signed [23:0] st_v  = (rnd_v > 48'sd8388607)  ? 24'sd8388607 :
-                               (rnd_v < -48'sd8388608) ? -24'sd8388608 : 24'(rnd_v);
-    wire               st_sat = (rnd_v > 48'sd8388607) || (rnd_v < -48'sd8388608);
-    wire signed [15:0] out_v = (rnd_v > 48'sd32767)  ? 16'sd32767 :
-                               (rnd_v < -48'sd32768) ? -16'sd32768 : 16'(rnd_v);
-    wire               out_sat = (rnd_v > 48'sd32767) || (rnd_v < -48'sd32768);
+    // round and saturate acc >>> sh, in three registered steps while an op is read and multiplied
+    // (acc is final from the previous op's EXEC, op from FETCH): S_READ adds the rounding bit, S_MUL
+    // shifts, S_MUL2 saturates; EXEC stores. (Before: one 12-level path, ~10.7 ns est.)
+    logic signed [47:0] rnd_a, rnd_v;
+    logic signed [23:0] st_v;
+    logic signed [15:0] out_v;
+    logic               st_sat, out_sat;
+    always_ff @(posedge clk) begin
+        if (st == S_READ) rnd_a <= acc + (48'sd1 <<< (op_sh - 4'd1));
+        if (st == S_MUL)  rnd_v <= rnd_a >>> op_sh;
+        if (st == S_MUL2) begin
+            st_v    <= (rnd_v > 48'sd8388607)  ? 24'sd8388607 :
+                       (rnd_v < -48'sd8388608) ? -24'sd8388608 : 24'(rnd_v);
+            st_sat  <= (rnd_v > 48'sd8388607) || (rnd_v < -48'sd8388608);
+            out_v   <= (rnd_v > 48'sd32767)  ? 16'sd32767 :
+                       (rnd_v < -48'sd32768) ? -16'sd32768 : 16'(rnd_v);
+            out_sat <= (rnd_v > 48'sd32767) || (rnd_v < -48'sd32768);
+        end
+    end
 
     // coefficient writes share the bank port with the clear pass
     always_comb begin

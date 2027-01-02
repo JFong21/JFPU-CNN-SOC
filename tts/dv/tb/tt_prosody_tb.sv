@@ -5,7 +5,7 @@ module tt_prosody_tb;
     import tt_pkg::*;
     logic clk = 0, rst_n = 0;
     always #5 clk = ~clk;
-    logic fstep = 0, abort = 0, q_v, q_pop, rel, fdone, busy, ph_new;
+    logic fstep = 0, abort = 0, q_v, q_pop, rel, fdone, busy, ph_new, abq;
     logic [3:0] spd;
     logic [7:0] f0top, q_len, rel_len, ph_n, pi;
     logic [8:0] q_start, ra, ph_base;

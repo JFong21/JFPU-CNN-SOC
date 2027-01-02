@@ -249,9 +249,9 @@ module tt_front #(
                             end
                             A_SPELL: begin
                                 if (b_let) begin
-                                    ent <= TT_LETIX[bl - 8'h61]; eret <= 2'd0; st <= S_ENT0;
+                                    ent <= TT_LETIX[5'(bl - 8'h61)]; eret <= 2'd0; st <= S_ENT0;
                                 end else if (b_dig) begin
-                                    ent <= TT_NUMIX[bl - 8'h30]; eret <= 2'd0; st <= S_ENT0;
+                                    ent <= TT_NUMIX[5'(bl - 8'h30)]; eret <= 2'd0; st <= S_ENT0;
                                 end
                             end
                             A_PHR: begin

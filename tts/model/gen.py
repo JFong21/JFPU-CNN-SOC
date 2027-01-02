@@ -208,6 +208,7 @@ def pack(vals, widths):
 def images():
     """file name -> (width in bits, list of values)"""
     import tables as T
+    import ui as U
     tree, dic = T.shipped()
     nodes = T.flat_tree(tree)
     cls = [0xFFFF] * 512
@@ -230,8 +231,35 @@ def images():
         "tt_r2tab.hex": (18, R2TAB),
         "tt_nz.hex": (54, [pack([u(a, 18), u(b, 18), u(c, 18)], (18, 18, 18)) for a, b, c in NZTAB]),
         "tt_prog.hex": (23, [prog_word(op) for op in PROGRAM]),
+        "tt_kbd.hex": (8, U.KBD),
+        "tt_font.hex": (8, [int(U.FONT[c, r]) for c in range(128) for r in range(8)]),
+        "tt_tmpl.hex": (10, [(a << 7) | (ch & 127) for ch, a in U.template()]),
+        "tt_stat.hex": (8, stat_rom() + [0x20] * (128 - len(stat_rom()))),
     }
     return img, keys
+
+
+def stat_rom():
+    import ui as U
+    """the status row: literal characters, or 0x80 | field << 4 | digit (numbers: 0 = ones; mode:
+    the letter's place). Fields: 0 mode, 1 speed (%2d), 2 pitch (%3d), 3 words, 4 from rules (%05d)"""
+    fmt = U.status_text(False, False, 88, 888, 88888, 88888)
+    marks = {"MODE ": (0, 8), "SPEED ": (1, 2), "PITCH ": (2, 3), "WORDS ": (3, 5), "RULES ": (4, 5)}
+    out, k = [], 0
+    while k < len(fmt):
+        hit = None
+        for m, (f, n) in marks.items():
+            if fmt.startswith(m, k - len(m)) and k >= len(m) and (f, n) and not out[-1:] == ["F"]:
+                hit = (f, n)
+        if hit and (fmt[k] in "8S"):
+            f, n = hit
+            for j in range(n):
+                out.append(0x80 | (f << 4) | (j if f == 0 else n - 1 - j))
+            k += n
+        else:
+            out.append(ord(fmt[k]))
+            k += 1
+    return out
 
 
 def prog_word(op):
@@ -249,6 +277,7 @@ def prog_word(op):
 
 
 def svh():
+    import ui as U  # noqa: F401
     import phonemes as P
     import tables as T
     tree, dic = T.shipped()
@@ -292,6 +321,14 @@ def svh():
         if p in ("P", "T", "K", "F", "TH", "S", "SH", "CH"):
             vl |= 1 << k
     L.append("localparam logic [39:0] TT_VOICED_C = 40'h%010x;" % vm)
+    nm = []
+    for p in T.PHONES + ["PAU"] * (64 - len(T.PHONES)):
+        q = p if p != "PAU" else "  "
+        nm.append("16'h%02x%02x" % (ord(q[0]), ord(q[1]) if len(q) > 1 else 0))
+    L.append("localparam logic [15:0] TT_PNAME [64] = '{%s};" % ", ".join(nm))
+    L.append("localparam logic [63:0] TT_MODE [3] = '{%s};" % ", ".join(
+        "64'h" + "".join("%02x" % ord(c) for c in m) for m in ("SENTENCE", "WORD    ", "SPELL   ")))
+    L.append("localparam int TT_NSTAT = %d;" % len(stat_rom()))
     L.append("localparam logic [39:0] TT_VOICELESS_C = 40'h%010x;" % vl)
     return "\n".join(L) + "\n"
 

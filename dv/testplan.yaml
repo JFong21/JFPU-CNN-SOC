@@ -258,6 +258,9 @@ builds:
     what: "stand-alone self-teaching game player: a paddle-and-ball game in logic and a 6-64-3 deep Q-network that learns to play it from its own score, trained on the chip (replay memory 16,384, target network, minibatch 32, fixed point; 64 SIMD lanes with a DSP each), ~52,000 decisions a second at 50 MHz; the game, Q values and learning curve live on VGA, USB keyboard takeover/speed/restart, curve points over UART; no CPU, 50 MHz (MMCM)"
     select: "rl/ (separate top rl/board/nexys_a7_rl_top.sv)"
 
+  tts:
+    what: "stand-alone text to speech (a talking keyboard): USB keyboard (PS/2 emulation) or USB-UART text -> line editor -> 2048-word exceptions dictionary + letter-to-sound tree (40k nodes, learned from CMUdict) + numbers and spelling -> durations, pitch and smoothed targets per 4.9 ms frame -> a cascade/parallel formant synthesizer (microcoded, one multiplier) at 16,276 Hz -> x3 -> delta-sigma audio jack; typed text, phonemes, pitch and formant tracks on VGA; no CPU, 100 MHz"
+    select: "tts/ (separate top tts/board/nexys_a7_tts_top.sv)"
   fm:
     what: "stand-alone FM broadcast receiver: the FM band as 8-bit I/Q at 2.048 Msps over UDP -> NCO tuner -> three /2 filters to 256 kHz -> CORDIC discriminator -> 19 kHz pilot PLL, stereo decoding with a pilot-SNR blend, 50/75 us de-emphasis -> 32 kHz stereo back over UDP; RDS (57 kHz, Costas + Gardner, block sync, burst correction, PS/RT/PI/PTY/CT); the mono mix through a clock-drift ASRC to the audio jack; band and multiplex spectra (512-point FFT), tuning, signal quality and RDS text on VGA; USB keyboard tune/seek; no CPU, 50 MHz"
     select: "fm/ (separate top fm/board/nexys_a7_fm_top.sv)"
@@ -5135,3 +5138,67 @@ sections:
     tests: []
     status: gap
     open: "Vivado and the board not run yet"
+
+# ==================================================================================================
+- id: TTS
+  title: "Text to speech, the talking keyboard (tts/)"
+  builds: [tts]
+  about: "English text to speech in RTL with no CPU, bit exact with tts/model/tts_model.py (front end, frame engine, synthesizer) and ui.py (keyboard, editor, screen); tables learned from CMUdict (BSD) and public-domain Gutenberg books; pronunciation measured on held-out CMUdict words, intelligibility with Whisper tiny.en against eSpeak NG (tts/results.md)"
+  scenarios:
+  - id: TTS-01
+    kind: feature
+    title: "the tables and their measurements: the letter-to-sound tree's flattened ROM walk gives the same phonemes as the Python tree on 5000 words; generated ROMs and tt_cfg.svh current; tts/results.md: held-out CMUdict words outside the dictionary (word exact with/without stress, phoneme error rate), running text of four books that did not pick the dictionary, Whisper word error rate ours vs eSpeak NG on 100 sentences and 100 isolated words"
+    stimulus: "make -C tts gen-check; make -C tts eval"
+    check: "CMUdict pronunciations, Whisper tiny.en transcripts, eSpeak NG"
+    no_bins: "independent references"
+    tests: [py/tts/model/evaluate.py]
+    status: covered
+  - id: TTS-02
+    kind: feature
+    title: "the synthesizer (coefficient engine, microcoded sample engine, x3 interpolator) vs the model sample for sample, and its 48.8 kHz stream, for a sentence with every phoneme class"
+    stimulus: "make -C tts test"
+    check: "tts_model.render samples, up48"
+    no_bins: "bit-exact model"
+    tests: [py/tts/dv/test_synth.py]
+    status: covered
+  - id: TTS-03
+    kind: feature
+    title: "the frame engine (durations with stress, pre-voiced and final lengthening, pauses, pitch declination, accents, statement/comma/question tunes, smoothing) vs the model frame for frame: a statement, a question, every phoneme, a long phrase, fast/slow speed and high/low pitch, Esc in the middle of a phrase"
+    stimulus: "make -C tts test"
+    check: "tts_model.Prosody frames, releases"
+    no_bins: "bit-exact model"
+    tests: [py/tts/dv/test_prosody.py]
+    status: covered
+  - id: TTS-04
+    kind: feature
+    title: "the front end (dictionary binary search, letter-to-sound tree walk, stress fix, numbers read as words or digit by digit, spelled letters, phrase cuts at the phoneme limit, the 512-token ring full) vs the model token for token, with 300 random CMUdict words and junk bytes"
+    stimulus: "make -C tts test"
+    check: "tts_model.Front phrases and word trace"
+    no_bins: "bit-exact model"
+    tests: [py/tts/dv/test_front.py]
+    status: covered
+  - id: TTS-05
+    kind: system
+    title: "the whole board top from its pins: a sentence with a number over the UART pin, a question typed at the PS/2 pins with a backspace, a switch change (speed, pitch) between them: the bytes into the front end and the screen operations == ui.Editor, the phrases the frame engine started == tts_model.Front, every frame and sample == tts_model.render with the logged phrase starts, aborts and switches, the audio pin == x3 + interpolation + delta-sigma, a whole 640x480 VGA frame == ui.render of ui.Console and the chart"
+    stimulus: "make -C tts board"
+    check: "ui.Kbd/Editor/Console/render, tts_model.Front/render, synth's delta-sigma model"
+    no_bins: "system test"
+    tests: [py/tts/dv/test_board.py]
+    status: covered
+  - id: TTS-06
+    kind: proof
+    title: "the line editor for any keys, switches, front-end reads and screen answers (k-induction): FIFO pointers and counts agree and stay in bounds with the output write in flight for one clock, a byte read is the one written to that slot after its write landed, the pending word stays inside its 40 keys, a screen operation held until answered and dropped the clock after, abort one clock"
+    stimulus: "make -C formal tt_edit"
+    check: "all tasks PASS; formal/mutate.py: 4 tt_edit_* mutants caught"
+    no_bins: "formal"
+    tests: [formal/tt_edit/tt_edit.sby:prove, formal/tt_edit/tt_edit.sby:cover]
+    status: covered
+  - id: TTS-07
+    kind: system
+    title: "on the board: Vivado timing and resources at 100 MHz, speech from the audio jack on headphones, a USB keyboard and a terminal on the USB-UART, the screen on a VGA monitor"
+    stimulus: "tts/scripts/build.tcl in Vivado; the board"
+    check: "WNS/WHS >= 0; speech the same as tts/model (make -C tts demo)"
+    no_bins: "lab"
+    tests: []
+    status: gap
+    open: "Vivado and the board not run yet (the PC was offline)"

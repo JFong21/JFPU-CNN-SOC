@@ -43,7 +43,8 @@ module tt_prosody import tt_pkg::*; #(
     output logic [8:0]  ph_base,
     output logic [7:0]  ph_n,
     output logic [7:0]  pi,             // phoneme being spoken (ph_n: the pause)
-    output logic        ph_new          // a clock: a phrase starts
+    output logic        ph_new,         // a clock: a phrase starts
+    output logic        abq             // an abort is waiting for the next step
 );
     `include "tt_cfg.svh"
 
@@ -72,7 +73,7 @@ module tt_prosody import tt_pkg::*; #(
     endfunction
 
     typedef enum logic [4:0] {P_IDLE, P_CHK, P_AN_A, P_AN_D, P_AN_E, P_AN_F, P_LCHK, P_L0, P_TOK0, P_TOK1, P_TOK2,
-                              P_SEG0, P_SEG1, P_SEG2, P_NX0, P_NX1, P_NX2, P_DUR0, P_DUR1, P_DUR2, P_F0,
+                              P_SEG0, P_SEG1, P_SEG2, P_NX0, P_NX1, P_NX2, P_DUR0, P_DUR1, P_DUR2, P_F0A, P_F0,
                               P_TRK} pst_t;
     pst_t st;
 
@@ -110,6 +111,7 @@ module tt_prosody import tt_pkg::*; #(
     wire signed [17:0] b_floor = (18'(l_f0) - 18'sd30) * 18'sd16;
     wire signed [17:0] base    = (b_line > b_floor) ? b_line : b_floor;
     wire signed [17:0] rise    = (since >= 16'd20) ? 18'sd960 : 18'(since) * 18'sd48;
+    logic signed [17:0] base_q, rise_q;          // (P_F0A: off the path into f0t)
 
     function automatic logic signed [17:0] step(input logic signed [17:0] xv, input logic signed [17:0] tv,
                                                 input int r);
@@ -121,7 +123,7 @@ module tt_prosody import tt_pkg::*; #(
         if (!rst_n) begin
             st <= P_IDLE; bt <= '0; n <= '0; i <= '0; lastv <= '0; lasta <= '0; lv <= '0; nuc <= '0;
             anyv <= 1'b0; anya <= 1'b0; nuc_v <= 1'b0; pre <= 1'b0; abort_q <= 1'b0; si <= '0; left <= '0;
-            t <= '0; since <= '0; l_spd <= 4'd8; l_f0 <= 8'd125; cur <= '0; nxt <= '0; cur_ns <= '0;
+            t <= '0; since <= '0; base_q <= '0; rise_q <= '0; l_spd <= 4'd8; l_f0 <= 8'd125; cur <= '0; nxt <= '0; cur_ns <= '0;
             sg <= '0; dp <= '0; fs <= '0; ff <= '0; f0t <= '0; busy <= 1'b0; ph_base <= '0; ph_n <= '0;
             pi <= '0; ph_new <= 1'b0; q_pop <= 1'b0; ra <= '0; rel <= 1'b0; rel_len <= '0; fdone <= 1'b0;
             seg_a <= '0;
@@ -204,7 +206,7 @@ module tt_prosody import tt_pkg::*; #(
                             busy    <= 1'b0;
                             rel     <= 1'b1;
                             rel_len <= n;
-                            st      <= P_F0;
+                            st      <= P_F0A;
                         end else st <= P_TOK0;
                     end
                 end
@@ -271,14 +273,19 @@ module tt_prosody import tt_pkg::*; #(
                     if (!sg.s) left <= 8'(sg.d) - 8'd1;
                     else if ((q >> 9) <= 21'd1) left <= '0;
                     else left <= 8'((q >> 9) - 21'd1);
-                    st <= P_F0;
+                    st <= P_F0A;
                 end
                 P_LCHK: begin
                     if (busy && left == 8'd0) st <= P_L0;
                     else begin
                         if (busy) left <= left - 8'd1;
-                        st <= P_F0;
+                        st <= P_F0A;
                     end
+                end
+                P_F0A: begin                   // the pitch line and the question's rise, registered
+                    base_q <= base;
+                    rise_q <= rise;
+                    st     <= P_F0;
                 end
                 P_F0: begin
                     if (!busy) begin
@@ -287,16 +294,16 @@ module tt_prosody import tt_pkg::*; #(
                         f0t <= 18'(f0top) * 18'sd16;
                     end else begin
                         if (pi >= n)
-                            f0t <= base;
+                            f0t <= base_q;
                         else if (nuc_v && pi == nuc)
-                            f0t <= (bt == 2'd3) ? base : base + 18'sd288;
+                            f0t <= (bt == 2'd3) ? base_q : base_q + 18'sd288;
                         else if (nuc_v && pi > nuc)
-                            f0t <= (bt == 2'd3) ? base + 18'sd160 + rise :
-                                   (bt == 2'd1) ? base + 18'sd128 : base - 18'sd320;
+                            f0t <= (bt == 2'd3) ? base_q + 18'sd160 + rise_q :
+                                   (bt == 2'd1) ? base_q + 18'sd128 : base_q - 18'sd320;
                         else if (acc_cur)
-                            f0t <= base + 18'sd320;
+                            f0t <= base_q + 18'sd320;
                         else
-                            f0t <= base;
+                            f0t <= base_q;
                         if (t != 16'hFFFF) t <= t + 16'd1;
                         if (nuc_v && pi > nuc && since != 16'hFFFF) since <= since + 16'd1;
                     end
@@ -326,6 +333,8 @@ module tt_prosody import tt_pkg::*; #(
             endcase
         end
     end
+
+    assign abq = abort_q;
 
     // the frame: tracks >> 4 (f0 stays Q4); registered with fdone
     always_comb begin

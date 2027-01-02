@@ -427,12 +427,13 @@ class Up3:
 
 
 # ---- the whole chain ------------------------------------------------------------------------------
-def render(phrases, sched=None, frames=None, spd=8, f0top=125, lead=4, tail=40, trace=None, aborts=()):
+def render(phrases, sched=None, frames=None, spd=8, f0top=125, lead=4, tail=40, trace=None, aborts=(), live=None):
     """phrases -> 16,276 Hz samples (int16 array), as tt_synth makes them after reset: first a frame of
     zeros (the coefficient banks are cleared while frame 0 is computed), then frame 0, 1, ...
     sched: the frame at which each phrase reaches the queue (default: all at frame lead).
     frames: how many frames (default: until the last phrase and its pause are done, + tail).
-    aborts: frames before whose step an Esc arrives."""
+    aborts: frames before whose step an Esc arrives. live: {frame: (spd, f0top)}, the switches from that
+    frame on (latched at a phrase's start, followed while idle)."""
     pr = Prosody(spd, f0top)
     dsp = Dsp()
     out = [dsp.sample([0] * G.NK, 0) for _ in range(SPF)]
@@ -440,6 +441,8 @@ def render(phrases, sched=None, frames=None, spd=8, f0top=125, lead=4, tail=40, 
     pend = sorted(zip(sched, range(len(phrases))))
     nfr, idle_after = 0, 0
     while True:
+        if live and nfr in live:
+            pr.spd, pr.f0top = live[nfr]
         if nfr in aborts:
             pr.abort()
         while pend and pend[0][0] <= nfr:

@@ -32,3 +32,4 @@ manycore/formal/*/*_*/
 tts/data/
 tts/dv/build/
 tts/model/__pycache__/
+tts/demo.wav

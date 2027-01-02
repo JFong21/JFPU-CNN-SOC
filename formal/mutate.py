@@ -626,6 +626,21 @@ MUTANTS = {
     "rl_lane_sync_bits": ("../rl/rtl/rl_lane.sv",
         "OP_SYNC:      wt[o3.idx] <= $signed(wr3[23:8]);", "OP_SYNC:      wt[o3.idx] <= $signed(wr3[22:7]);",
         "rl_lane/rl_lane.sby:bmc"),
+    # tt_edit (the talking keyboard's line editor): counting a byte before its write lands, a word
+    # buffer one too long, a screen op repeated, a full FIFO not seen with a write in flight
+    "tt_edit_count_at_push": ("../tts/rtl/tt_edit.sv",
+        "on <= on + (oq_we ? 9'd1 : 9'd0)", "on <= on + (opush ? 9'd1 : 9'd0)",
+        "tt_edit/tt_edit.sby:prove"),
+    "tt_edit_word_41": ("../tts/rtl/tt_edit.sv",
+        "if (pn == 6'd39) begin pn <= 6'd40;", "if (pn == 6'd40) begin pn <= 6'd41;",
+        "tt_edit/tt_edit.sby:prove"),
+    "tt_edit_con_held": ("../tts/rtl/tt_edit.sv",
+        "E_CON: if (c_rdy) begin             // the screen took the operation\n                    c_v <= 1'b0;",
+        "E_CON: if (c_rdy) begin             // the screen took the operation\n                    c_v <= c_op == 2'd2;",
+        "tt_edit/tt_edit.sby:prove"),
+    "tt_edit_full_in_flight": ("../tts/rtl/tt_edit.sv",
+        "if (on + (oq_we ? 9'd1 : 9'd0) == 9'd256) begin", "if (on == 9'd256) begin",
+        "tt_edit/tt_edit.sby:prove"),
 }
 
 
@@ -638,7 +653,7 @@ def run(name):
     for d in ("rtl", "mem"):
         shutil.copytree(os.path.join(ROOT, "beamformer", d), os.path.join(tmp, "beamformer", d))
     # and the keyword spotter's and spectrogram's packages and configs (kws build)
-    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct", "mlkem", "gx", "slam", "songid", "adsb", "rl", "fm"):
+    for blk in ("kws", "spectro", "sd", "nic", "netstack", "llm", "learn", "sboot", "gpu", "stab", "kvs", "sr", "wind", "stereo", "ldpc", "dna", "radar", "ct", "mlkem", "gx", "slam", "songid", "adsb", "rl", "fm", "tts"):
         shutil.copytree(os.path.join(ROOT, blk, "rtl"), os.path.join(tmp, blk, "rtl"))
     shutil.copytree(HERE, os.path.join(tmp, "formal"),
                     ignore=shutil.ignore_patterns("*_prove*", "*_cover*", "*_bmc*", "*_loopback*",
