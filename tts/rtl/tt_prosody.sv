@@ -73,7 +73,7 @@ module tt_prosody import tt_pkg::*; #(
     endfunction
 
     typedef enum logic [4:0] {P_IDLE, P_CHK, P_AN_A, P_AN_D, P_AN_E, P_AN_F, P_LCHK, P_L0, P_TOK0, P_TOK1, P_TOK2,
-                              P_SEG0, P_SEG1, P_SEG2, P_NX0, P_NX1, P_NX2, P_DUR0, P_DUR1, P_DUR2, P_F0A, P_F0,
+                              P_SEG0, P_SEG1, P_SEG2, P_NX0, P_NX1, P_NX2, P_DUR0, P_DUR1, P_DUR1B, P_DUR2, P_DUR3, P_F0A, P_F0,
                               P_TRK} pst_t;
     pst_t st;
 
@@ -90,6 +90,7 @@ module tt_prosody import tt_pkg::*; #(
     logic [1:0]  cur_ns;
     seg_t        sg;
     logic [16:0] dp;
+    logic [20:0] dq;
     logic [3:0]  fs;
     logic [3:0]  ff;
 
@@ -124,7 +125,7 @@ module tt_prosody import tt_pkg::*; #(
             st <= P_IDLE; bt <= '0; n <= '0; i <= '0; lastv <= '0; lasta <= '0; lv <= '0; nuc <= '0;
             anyv <= 1'b0; anya <= 1'b0; nuc_v <= 1'b0; pre <= 1'b0; abort_q <= 1'b0; si <= '0; left <= '0;
             t <= '0; since <= '0; base_q <= '0; rise_q <= '0; l_spd <= 4'd8; l_f0 <= 8'd125; cur <= '0; nxt <= '0; cur_ns <= '0;
-            sg <= '0; dp <= '0; fs <= '0; ff <= '0; f0t <= '0; busy <= 1'b0; ph_base <= '0; ph_n <= '0;
+            sg <= '0; dp <= '0; dq <= '0; fs <= '0; ff <= '0; f0t <= '0; busy <= 1'b0; ph_base <= '0; ph_n <= '0;
             pi <= '0; ph_new <= 1'b0; q_pop <= 1'b0; ra <= '0; rel <= 1'b0; rel_len <= '0; fdone <= 1'b0;
             seg_a <= '0;
             t_av <= '0; t_ah <= '0; t_af <= '0; t_a2 <= '0; t_a3 <= '0; t_a4 <= '0; t_a5 <= '0; t_a6 <= '0;
@@ -263,16 +264,22 @@ module tt_prosody import tt_pkg::*; #(
                     ff <= (lv <= pi && pi < n) ? 4'd12 : 4'd8;
                     st <= P_DUR1;
                 end
-                P_DUR1: begin
-                    dp <= 17'(sg.d) * 17'(fs) * 17'(ff);
+                P_DUR1: begin                  // (two clocks: one multiply each)
+                    dp <= 17'(sg.d) * 17'(fs);
+                    st <= P_DUR1B;
+                end
+                P_DUR1B: begin
+                    dp <= dp * 17'(ff);
                     st <= P_DUR2;
                 end
                 P_DUR2: begin
-                    logic [20:0] q;
-                    q = 21'(dp) * 21'(l_spd);
+                    dq <= 21'(dp) * 21'(l_spd);
+                    st <= P_DUR3;
+                end
+                P_DUR3: begin
                     if (!sg.s) left <= 8'(sg.d) - 8'd1;
-                    else if ((q >> 9) <= 21'd1) left <= '0;
-                    else left <= 8'((q >> 9) - 21'd1);
+                    else if ((dq >> 9) <= 21'd1) left <= '0;
+                    else left <= 8'((dq >> 9) - 21'd1);
                     st <= P_F0A;
                 end
                 P_LCHK: begin

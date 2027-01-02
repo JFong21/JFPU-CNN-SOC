@@ -113,7 +113,7 @@ module tt_front #(
 
     typedef enum logic [5:0] {
         S_IDLE, S_DEC, S_NEXT, S_FW, S_FW1, S_SR0, S_SR1, S_SR2, S_SRW, S_SRD, S_ENT0, S_ENT1, S_ENT2,
-        S_ENW, S_END, S_LT0, S_LT1, S_LTW, S_LTD, S_LTK, S_LKW, S_LKD, S_LTC, S_LCW, S_LCD, S_FX1, S_RUL,
+        S_ENW, S_END, S_LT0, S_LT1, S_LTW, S_LTD, S_LTK, S_LKW, S_LKD, S_LTC, S_LCW, S_LCD, S_FX1, S_FX2, S_RUL, S_RU2,
         S_FD, S_NUMW, S_PUT, S_PUTW, S_PHR, S_ABW
     } st_t;
     st_t st;
@@ -153,6 +153,7 @@ module tt_front #(
     logic [4:0]  feat;
     // stress fix
     logic [5:0]  fi, f1i, f2i, fni, fvi, tgt;
+    logic [7:0]  wq;                     // wp[fi], registered
     logic        h1, h2, hn, hv;
 
     // the context letter at feature f for letter li (0 outside the word)
@@ -176,7 +177,7 @@ module tt_front #(
             t_a <= '0; c_a <= '0; x_a <= '0; d_a <= '0; ent <= '0; eret <= '0; rules <= 1'b0;
             e_src <= 1'b0; e_fw <= 1'b0; e_first <= 1'b0; cut <= 1'b0; e_code <= '0; e_ph <= '0;
             s_idx <= '0; s_probe <= '0; s_bit <= '0; s_j <= '0; nwn <= '0; nwi <= '0; li <= '0; lvl <= '0;
-            kid <= '0; kleft <= '0; cls <= '0; fi <= '0; f1i <= '0; f2i <= '0; fni <= '0; fvi <= '0;
+            kid <= '0; kleft <= '0; cls <= '0; fi <= '0; wq <= '0; f1i <= '0; f2i <= '0; fni <= '0; fvi <= '0;
             tgt <= '0; h1 <= 1'b0; h2 <= 1'b0; hn <= 1'b0; hv <= 1'b0;
             w_v <= 1'b0; w_src <= 1'b0; n_words <= '0; n_rules <= '0;
         end else begin
@@ -412,31 +413,40 @@ module tt_front #(
                         rules   <= 1'b1;
                         st      <= S_RUL;
                     end else begin
-                        if (wp[fi][5:0] >= 6'd1 && wp[fi][5:0] <= 6'd15) begin
-                            if (!hv) begin hv <= 1'b1; fvi <= fi; end
-                            if (wp[fi][7:6] == 2'd1 && !h1) begin h1 <= 1'b1; f1i <= fi; end
-                            if (wp[fi][7:6] == 2'd2 && !h2) begin h2 <= 1'b1; f2i <= fi; end
-                            if (wp[fi] != 8'(TT_AH0) && !hn) begin hn <= 1'b1; fni <= fi; end
-                        end
-                        fi <= fi + 6'd1;
+                        wq <= wp[fi];                  // (the 40-way read registered first)
+                        st <= S_FX2;
                     end
+                end
+                S_FX2: begin
+                    if (wq[5:0] >= 6'd1 && wq[5:0] <= 6'd15) begin
+                        if (!hv) begin hv <= 1'b1; fvi <= fi; end
+                        if (wq[7:6] == 2'd1 && !h1) begin h1 <= 1'b1; f1i <= fi; end
+                        if (wq[7:6] == 2'd2 && !h2) begin h2 <= 1'b1; f2i <= fi; end
+                        if (wq != 8'(TT_AH0) && !hn) begin hn <= 1'b1; fni <= fi; end
+                    end
+                    fi <= fi + 6'd1;
+                    st <= S_FX1;
                 end
                 S_RUL: begin                   // the rules' phonemes, stress fixed
                     if (fi == wpn) begin
                         wn <= '0;
                         st <= S_NEXT;
                     end else begin
-                        logic [7:0] c;
-                        c = wp[fi];
-                        if (c[5:0] >= 6'd1 && c[5:0] <= 6'd15) begin
-                            if (h1) begin
-                                if (c[7:6] == 2'd1 && fi != f1i) c[7:6] = 2'd2;
-                            end else if (fi == tgt) c[7:6] = 2'd1;
-                        end
-                        e_code <= c;
-                        fi     <= fi + 6'd1;
-                        st     <= S_PUT;
+                        wq <= wp[fi];
+                        st <= S_RU2;
                     end
+                end
+                S_RU2: begin
+                    logic [7:0] c;
+                    c = wq;
+                    if (c[5:0] >= 6'd1 && c[5:0] <= 6'd15) begin
+                        if (h1) begin
+                            if (c[7:6] == 2'd1 && fi != f1i) c[7:6] = 2'd2;
+                        end else if (fi == tgt) c[7:6] = 2'd1;
+                    end
+                    e_code <= c;
+                    fi     <= fi + 6'd1;
+                    st     <= S_PUT;
                 end
                 // ---- flush the digits ---------------------------------------------------------
                 S_FD: begin

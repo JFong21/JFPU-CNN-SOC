@@ -182,8 +182,28 @@ for years; this one fits its rules in 40 block RAMs, has one segment table and s
 was tuned on 30 sentences. A small recognizer is also harsh on any synthetic voice (isolated unknown
 words fail 97 % vs 91 % for eSpeak), and no human listening test was done.
 
-**Size and speed** (open-source estimate, guide 31; not Vivado): see `build/timing/tts` after
-`make -C tts est`. ESTIMATE_PLACEHOLDER
+**Size and speed** (`make -C tts est`, the open-source flow of guide 31; estimates, not Vivado):
+about 5.3k LUTs (+200 as LUT RAM), 3.8k flip-flops, 7 DSPs, 43 RAMB36 + 20 RAMB18 (the tree alone is
+40 of them), so roughly 8 % of the LUTs and 40 % of the block RAM of the XC7A100T. The first estimate
+was a logic depth of 10.7 ns and 50-55 MHz in nextpnr. Seven paths were split, each checked to stay bit
+exact:
+
+- the ×3 interpolator did tap index → multiply → accumulate → round → saturate in one clock: now a
+  four-stage pipeline (its outputs are ready ~150 clocks after the sample, long before their ticks)
+- the sample engine's round-and-saturate after the accumulator: three registered steps while the next
+  instruction is fetched and multiplied
+- the pitch target (declination line, floor, question rise) and the duration products (two multiplies
+  in a row, then a third and a compare): one multiply a clock
+- the coefficient engine's 19 × 19 multiplier took two DSPs in a row: cos and sin reach exactly 1.0
+  (2^17), so they go on the DSP's 25-bit side and every other operand fits the 18-bit side
+- the stress pass's 40-way read of the word's phonemes and the screen's phoneme-name lookup: registered
+  a clock before they're used
+
+After that: worst logic depth 8.1 ns (the front end's ring count), nextpnr 80-88 MHz over three
+seeds. For comparison, synth/ (guide 53) showed 80-84 MHz in nextpnr and met 100 MHz in Vivado; nextpnr
+has been 30-45 % pessimistic against Vivado here (guide 31). 100 MHz is likely but not shown: Vivado
+wasn't run. Everything depends on the 100 MHz clock (the audio rate is clock / 6144, the UART and
+pixel rates too), so if it doesn't close, the fix is another register, not a slower clock.
 
 ## 94.8 Try it
 

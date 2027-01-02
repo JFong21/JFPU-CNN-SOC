@@ -27,7 +27,7 @@ module tt_front_tb;
     always @(posedge clk) if (in_take) pos <= pos + 1;
     always @(posedge clk) if (w_v) $display("W %0d", w_src);
     int maxu = 0;
-    always @(posedge clk) if (int'(dut.used) > maxu) maxu = int'(dut.used);
+    always @(posedge clk) if (rst_n && int'(dut.used) > maxu) maxu = int'(dut.used);   // (random before reset)
     // drain: wait slow clocks, then read the phrase's tokens and pop it
     initial begin
         @(posedge rst_n);

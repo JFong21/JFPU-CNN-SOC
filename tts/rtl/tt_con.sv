@@ -81,7 +81,7 @@ module tt_con #(
     end
 
     typedef enum logic [4:0] {C_IR, C_IW1, C_IW2, C_IDLE, C_SR, C_SW1, C_SW2, C_SCLR, C_PCLR, C_PTOK, C_PTW,
-                              C_PTD, C_PCH, C_DD, C_SW} cst_t;
+                              C_PTD, C_PT2, C_PCH, C_DD, C_SW} cst_t;
     cst_t st;
     logic [4:0]  row;
     logic [6:0]  col;
@@ -104,9 +104,13 @@ module tt_con #(
     wire [15:0] t_nm = TT_PNAME[t_ix];
     wire        t_vw = t_ix >= 6'd1 && t_ix <= 6'd15;
     wire [1:0]  t_len = 2'd1 + ((t_nm[7:0] != 8'd0) ? 2'd1 : 2'd0) + (t_vw ? 2'd1 : 2'd0);
-    wire [7:0]  t_ch = (j == 2'd0) ? t_nm[15:8] : (j == 2'd1 && t_nm[7:0] != 8'd0) ? t_nm[7:0] :
-                       8'h30 + 8'(tok[7:6]);
     wire [8:0]  t_cell = pcell + ((tok[9] && k != 8'd0) ? 9'd1 : 9'd0);
+    // registered in C_PT2 (off the path from the token through the name ROM into the panel's checks)
+    logic [15:0] tn_q;
+    logic [1:0]  tl_q;
+    logic [8:0]  tc_q;
+    wire [7:0]  t_ch = (j == 2'd0) ? tn_q[15:8] : (j == 2'd1 && tn_q[7:0] != 8'd0) ? tn_q[7:0] :
+                       8'h30 + 8'(tok[7:6]);
 
     // a status character: literal, or a field's letter/digit
     logic [7:0] s_ch;
@@ -142,7 +146,7 @@ module tt_con #(
             n <= '0; k <= '0; pcell <= '0; tok <= '0; j <= '0; len <= '0; npos <= '0; we <= 1'b0;
             pos_we <= 1'b0; pos_wa <= '0; pos_wd <= '0;
             wa <= '0; wd <= '0; ra <= '0; ra2 <= '0; c_rdy <= 1'b0; dd_v <= '0; dd_b <= '0; dd_i <= '0;
-            dd_f <= '0;
+            dd_f <= '0; tn_q <= '0; tl_q <= '0; tc_q <= '0;
             for (int q = 0; q < 4; q++) bcd[q] <= '0;
         end else begin
             we     <= 1'b0;
@@ -247,22 +251,28 @@ module tt_con #(
                 C_PTW: st <= C_PTD;
                 C_PTD: begin
                     tok <= rd2;
-                    st  <= C_PCH;
+                    st  <= C_PT2;
                     j   <= '0;
-                    len <= '0;               // (computed in C_PCH from tok)
+                    len <= '0;               // (computed in C_PT2 from tok)
+                end
+                C_PT2: begin
+                    tn_q <= t_nm;
+                    tl_q <= t_len;
+                    tc_q <= t_cell;
+                    st   <= C_PCH;
                 end
                 C_PCH: begin
-                    if (j == 2'd0 && 10'(t_cell) + 10'(t_len) > 10'(NPH)) st <= C_IDLE;   // full: the rest unseen
+                    if (j == 2'd0 && 10'(tc_q) + 10'(tl_q) > 10'(NPH)) st <= C_IDLE;   // full: the rest unseen
                     else begin
                         if (j == 2'd0) begin
-                            pos_we <= 1'b1; pos_wa <= npos[6:0]; pos_wd <= {t_cell, t_len};
+                            pos_we <= 1'b1; pos_wa <= npos[6:0]; pos_wd <= {tc_q, tl_q};
                             npos <= npos + 8'd1;
                         end
                         we <= 1'b1;
-                        wa <= 11'(PH0) + 11'(t_cell) + 11'(j);
+                        wa <= 11'(PH0) + 11'(tc_q) + 11'(j);
                         wd <= {tok[10] ? A_DICT : A_RULE, t_ch[6:0]};
-                        if (j + 2'd1 == t_len) begin
-                            pcell <= t_cell + 9'(t_len) + 9'd1;
+                        if (j + 2'd1 == tl_q) begin
+                            pcell <= tc_q + 9'(tl_q) + 9'd1;
                             k    <= k + 8'd1;
                             st   <= C_PTOK;
                         end else j <= j + 2'd1;

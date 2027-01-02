@@ -8,7 +8,7 @@
 //   B = round(r cs >> 18), C = -round(r2 >> 2), A = 32768 - B - C (cascade: unity gain at 0 Hz)
 //   Ap = round((2^17 - r) sn >> 18)    (parallel: about unity gain at the peak)
 // then the nasal zero from its table (by fz / 16), the nine gains from the dB table, the constant 1.0,
-// and inc = f0 * KP >> KP_SH. One 19 x 19 multiplier; ~130 clocks a frame.
+// and inc = f0 * KP >> KP_SH. One 25 x 18 multiplier; ~130 clocks a frame.
 module tt_coef import tt_pkg::*; #(
     parameter COS_INIT = "tt_cos.hex",
     parameter RT_INIT  = "tt_rtab.hex",
@@ -79,7 +79,11 @@ module tt_coef import tt_pkg::*; #(
     wire [12:0] fcl   = (rf_f < 13'(TT_FMIN)) ? 13'(TT_FMIN) : (rf_f > 13'(TT_FMAX)) ? 13'(TT_FMAX) : rf_f;
     wire [9:0]  bcl   = (rf_b < 10'(TT_BMIN)) ? 10'(TT_BMIN) : rf_b;
 
-    logic signed [18:0] ma, mb;
+    // the multiplier, 25 x 18 so it is one DSP48 (19 x 19 took two in a row): the 25-bit side takes
+    // the operands that can reach 2^17 (cos and sin, Q17, up to 1.0) and the constants; the 18-bit side
+    // the ones that stay below 2^17 (f, f0, r = exp(-pi b / FS) < 1 for b >= TT_BMIN, 2^17 - r)
+    logic signed [24:0] ma;
+    logic signed [17:0] mb;
     logic signed [37:0] mp;
     logic [10:0]        n;
     logic               neg;
@@ -113,7 +117,7 @@ module tt_coef import tt_pkg::*; #(
         end else begin
             kw_en <= 1'b0;
             done  <= 1'b0;
-            mp    <= ma * mb;
+            mp    <= 38'(ma * mb);
             case (st)
                 C_IDLE: if (start) begin
                     f   <= fr;
@@ -124,7 +128,7 @@ module tt_coef import tt_pkg::*; #(
                 C_RES: begin
                     stp <= stp + 4'd1;
                     case (stp)
-                        4'd0: begin ma <= 19'(fcl); mb <= 19'(TT_KF); end
+                        4'd0: begin ma <= 25'(TT_KF); mb <= 18'(fcl); end
                         4'd1: ;                                          // mp = f * KF next clock
                         4'd2: n <= 11'(mp >>> 16);
                         4'd3: begin
@@ -140,12 +144,12 @@ module tt_coef import tt_pkg::*; #(
                         end
                         4'd6: begin
                             sn <= $signed({1'b0, cos_q});
-                            ma <= $signed({1'b0, r});
-                            mb <= cs;
+                            ma <= 25'(cs);
+                            mb <= $signed({1'b0, r[16:0]});
                         end
                         4'd7: begin
-                            ma <= $signed({1'b0, 18'd131072 - r});
-                            mb <= sn;
+                            ma <= 25'(sn);
+                            mb <= $signed({1'b0, 17'(18'd131072 - r)});
                         end
                         4'd8: begin
                             B <= 18'((mp + 38'sd131072) >>> 18);
@@ -196,8 +200,8 @@ module tt_coef import tt_pkg::*; #(
                     if (gi == 5'd9) begin
                         st  <= C_INC;
                         stp <= '0;
-                        ma  <= 19'(f.f0);
-                        mb  <= 19'(TT_KP);
+                        ma  <= 25'(TT_KP);
+                        mb  <= 18'(f.f0);
                     end
                 end
                 default: begin                // C_INC

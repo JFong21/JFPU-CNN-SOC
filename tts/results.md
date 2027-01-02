@@ -1,6 +1,6 @@
 # Talking keyboard: measured results
 
-Produced by `python3 tts/model/evaluate.py` (302 s). Every synthesized sample comes from `tts_model.py`, the model the RTL matches sample for sample (tts/dv). Nothing here was run on the board.
+Produced by `python3 tts/model/evaluate.py` (191 s). Every synthesized sample comes from `tts_model.py`, the model the RTL matches sample for sample (tts/dv). Nothing here was run on the board.
 
 ## 1. Pronunciation (words outside the exceptions dictionary vs CMUdict)
 
@@ -12,7 +12,7 @@ Letter-to-sound tree trained on CMUdict without its held-out 10 % (crc32 split, 
 | words exactly right, ignoring stress | 56.8 % |
 | phoneme error rate (edit distance / reference phonemes, no stress) | 9.7 % |
 
-Caveat: the letter-phoneme alignment (EM) was estimated on all of CMUdict, held-out words included; the tree itself never saw them. Published letter-to-sound systems on CMUdict reach ~65-75 % words exact (ignoring stress) with much larger models; this tree is sized to fit 40 block RAMs.
+Caveat: the letter-phoneme alignment (EM) was estimated on all of CMUdict, held-out words included; the tree itself never saw them. The tree is pruned to fit 40 block RAMs: with GAIN = 1 it has 3.5x the nodes and gets about 4 points more words right.
 
 Running text, the shipped system (dictionary, then the tree trained on all of CMUdict), on 248681 tokens of four books that took no part in choosing the dictionary (austen-sense, carroll-alice, chesterton-brown, shakespeare-hamlet); 241006 tokens have a CMUdict entry to score against:
 

@@ -55,14 +55,19 @@ def build(top, srcs, params=None, tag="", jobs="4"):
     return exe
 
 
-def run(exe, name, args, timeout=7200):
+def run(exe, name, args, timeout=7200, seed=None):
+    """registers without a reset start random (--x-initial unique); the seed comes from the run's name
+    (or TT_SEED) so a failure can be repeated"""
+    import zlib
+    seed = seed or int(os.environ.get("TT_SEED", 0)) or (zlib.crc32(name.encode()) & 0x7FFFFFFF) | 1
     d = os.path.join(BUILD, name)
     os.makedirs(d, exist_ok=True)
     for f in os.listdir(MEM):                  # $readmemh finds the images in the run directory
         dst = os.path.join(d, f)
         if not os.path.exists(dst):
             os.symlink(os.path.join(MEM, f), dst)
-    subprocess.run([exe] + args + ["+verilator+rand+reset+2"], check=True, cwd=d, timeout=timeout,
+    subprocess.run([exe] + args + ["+verilator+rand+reset+2", "+verilator+seed+%d" % seed], check=True, cwd=d,
+                   timeout=timeout,
                    stdout=open(os.path.join(d, "sim.log"), "w"), stderr=subprocess.STDOUT)
     return d
 

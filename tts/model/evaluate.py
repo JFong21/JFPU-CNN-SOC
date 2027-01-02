@@ -157,8 +157,8 @@ def main():
     p("| phoneme error rate (edit distance / reference phonemes, no stress) | %.1f %% |" % (100 * ho["per"]))
     p("")
     p("Caveat: the letter-phoneme alignment (EM) was estimated on all of CMUdict, held-out words included; "
-      "the tree itself never saw them. Published letter-to-sound systems on CMUdict reach ~65-75 % words "
-      "exact (ignoring stress) with much larger models; this tree is sized to fit 40 block RAMs.")
+      "the tree itself never saw them. The tree is pruned to fit 40 block RAMs: with GAIN = 1 it has "
+      "3.5x the nodes and gets about 4 points more words right.")
     p("")
     p("Running text, the shipped system (dictionary, then the tree trained on all of CMUdict), on %d tokens "
       "of four books that took no part in choosing the dictionary (%s); %d tokens have a CMUdict entry to "
